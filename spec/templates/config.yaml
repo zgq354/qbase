@@ -1,0 +1,27 @@
+# .qbase/config.yaml — qbase v0 repository configuration
+protocol: qbase/v0
+name: my-qbase
+
+# Map logical roles to actual directories in your vault.
+# Existing Obsidian vaults can point these to their current folder names without migrating files.
+roles:
+  raw: raw
+  inbox: inbox
+  daily: daily
+  projects: projects
+  domains: domains
+  wiki: wiki
+  works: works
+
+assets:
+  blobs_dir: assets/blobs
+  index_module: assets
+
+# Paths protected for pure-human slow thinking & authoring.
+# Agents following the qbase Skill treat these paths as read-only unless explicitly asked.
+human_only_paths:
+  - works/
+
+# Optional external workspace root (device-relative using ~).
+workspaces:
+  default_root: ~/workspaces

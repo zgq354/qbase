@@ -1,0 +1,21 @@
+protocol: qbase/v0
+name: minimal-vault
+
+roles:
+  raw: raw
+  inbox: inbox
+  daily: daily
+  projects: projects
+  domains: domains
+  wiki: wiki
+  works: works
+
+assets:
+  blobs_dir: assets/blobs
+  index_module: assets
+
+human_only_paths:
+  - works/
+
+workspaces:
+  default_root: ~/workspaces

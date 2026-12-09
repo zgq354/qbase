@@ -1,0 +1,7 @@
+# .qbase/data/<module>/schema.yaml — self-describing structured data module
+module: assets
+schema_version: 1
+format: yaml          # yaml | jsonl
+primary_key: assetId  # globally unique ID (ULID / UUID / prefixed opaque ID), never auto-increment int
+sharding: none        # none | monthly (e.g., YYYY-MM.jsonl for append-heavy streams)
+description: Content-addressed binary asset registry paired with assets/blobs/

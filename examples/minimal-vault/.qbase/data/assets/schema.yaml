@@ -1,0 +1,6 @@
+module: assets
+schema_version: 1
+format: yaml
+primary_key: assetId
+sharding: none
+description: Content-addressed binary asset registry paired with assets/blobs/
