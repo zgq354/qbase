@@ -2,7 +2,7 @@
 
 **An agent-agnostic, local-first filesystem protocol and collaboration methodology for personal digital infrastructure.**
 
-`qbase` is not another closed note-taking app. It defines a minimal, plain-file convention so that **one local folder** works simultaneously as:
+`qbase` is not another closed note-taking app—it is a **unified kernel for note-taking and personal infrastructure**. In the AI era, the moat of any single "editing UI" has largely disappeared, yet note-taking apps still lose notes, overwrite drafts during sync, and break attachments when users switch tools. What is scarce is an **individual-centric integration kernel** where editors (Obsidian, VS Code, Typora, AI-built workbenches) and AI agents are all replaceable views over one durable local directory:
 
 - an **Obsidian vault** (plain Markdown + relative asset paths, readable with zero plugins),
 - a **Git repository** (versioned text truth + auditable diffs), and
