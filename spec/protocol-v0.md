@@ -2,6 +2,8 @@
 
 `qbase` defines an **agent-agnostic, local-first filesystem protocol and collaboration methodology**. One local directory acts simultaneously as an Obsidian vault, a Git repository, and a shared workspace for any AI agent.
 
+While AI absorbs accidental complexity (editing UIs, boilerplate, mechanical organization) and formalizable search, it cannot substitute for **value-laden essential complexity**—the choices, trade-offs, and boundaries an individual owns and bears consequences for. `qbase` provides a stable kernel for persisting those individual choices and decision trails so they remain traceable and constrain every AI agent, rather than letting silent model defaults take over.
+
 ## 1. Core Methodology
 
 1. **Source of truth lives in the repository, not in agent chat history**: Plans, states, decisions, and checkpoints are written to versioned files so any agent can resume cold without reading prior transcripts.
