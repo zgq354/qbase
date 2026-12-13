@@ -77,6 +77,7 @@ const DEFAULT_CLAUDE_MD = `请先阅读本目录下的 \`@AGENTS.md\` 获取仓�
 
 const DEFAULT_GITIGNORE = `.qbase/local/
 assets/blobs/
+.workbuddy/
 .DS_Store
 `;
 

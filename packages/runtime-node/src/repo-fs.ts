@@ -79,7 +79,7 @@ export async function writeReadOnlyBlob(repoRoot: string, blobRelPath: string, b
   }
 }
 
-const IGNORED_SCAN_DIRS = new Set([".git", ".obsidian", ".qbase", "node_modules"]);
+const IGNORED_SCAN_DIRS = new Set([".git", ".obsidian", ".qbase", ".workbuddy", "node_modules"]);
 
 export async function scanRepositoryFiles(repoRoot: string, blobsDir: string): Promise<{
   blobsOnDisk: string[];

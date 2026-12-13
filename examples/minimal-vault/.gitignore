@@ -1,3 +1,4 @@
 .qbase/local/
 assets/blobs/
+.workbuddy/
 .DS_Store
