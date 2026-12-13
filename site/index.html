@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>qbase — 本地优先的个人知识仓库协议</title>
-  <meta name="description" content="基于普通 Markdown、Git 纯文本快照与只读素材库的个人知识仓库协议，裸 Obsidian 可读，支持任意 AI Agent 协作。" />
+  <meta name="description" content="基于普通目录 Markdown + Git + 只读素材库构成存储底座，裸 Obsidian 零插件可读，不绑定特定 AI Agent。" />
   <link rel="stylesheet" href="/assets/style.css" />
 </head>
 <body>
@@ -39,7 +39,7 @@
       <p class="eyebrow">protocol: qbase/v0 · local-first · agent-ready</p>
       <h1>本地优先的个人知识内核</h1>
       <p class="lead">
-        普通 Markdown、Git 纯文本快照与只读素材库构成稳定存储底座。裸 Obsidian 零插件可读，任意 AI Agent 装入一份 Skill 即可协同工作，让重要判断与长期沉淀留在本地、有迹可循。
+        基于普通目录 Markdown + Git + 只读素材库构成存储底座。裸 Obsidian 零插件可读，不绑定特定 AI Agent，装入一份 Skill 即可协同工作，让重要判断与长期沉淀留在本地、有迹可循。
       </p>
       <div class="actions">
         <a class="btn btn-primary" href="/quickstart.html">快速上手</a>
@@ -50,26 +50,6 @@
 
     <div class="callout">
       <strong>两层原则：</strong>持久存储是地基（本地文件、零锁定、不丢稿不破图），选择主权是目的（Agent 承担搬运、检索与体检，深度思考与关键判断由人主导）。
-    </div>
-
-    <h2>设计边界</h2>
-    <div class="stance-grid">
-      <div class="stance-item">
-        <strong>人类写主权</strong>
-        <p><code>works/</code> 默认 <code>human-only</code>，Agent 只做素材检索、事实核对与结构追问，不代笔正文。</p>
-      </div>
-      <div class="stance-item">
-        <strong>脱离工具可读</strong>
-        <p>无专有数据库，裸 Obsidian 与任意文本编辑器开箱可读，随时可 <code>qbase eject</code> 无损导出普通目录。</p>
-      </div>
-      <div class="stance-item">
-        <strong>存量零强迁</strong>
-        <p>既有 Obsidian vault 通过 <code>.qbase/config.yaml</code> 直接映射旧目录角色，无需搬迁存量笔记。</p>
-      </div>
-      <div class="stance-item">
-        <strong>纯文本 Git</strong>
-        <p>不采用破坏可读性的 LFS pointer 假文件；Binary Guard 拦截落单二进制，素材统一入只读 <code>assets/blobs/</code>。</p>
-      </div>
     </div>
 
     <h2>文档与入口</h2>
@@ -134,6 +114,26 @@
         </tr>
       </tbody>
     </table>
+
+    <h2>设计边界</h2>
+    <div class="stance-grid">
+      <div class="stance-item">
+        <strong>人类写主权</strong>
+        <p><code>works/</code> 默认 <code>human-only</code>，Agent 只做素材检索、事实核对与结构追问，不代笔正文。</p>
+      </div>
+      <div class="stance-item">
+        <strong>脱离工具可读</strong>
+        <p>无专有数据库，裸 Obsidian 与任意文本编辑器开箱可读，随时可 <code>qbase eject</code> 无损导出普通目录。</p>
+      </div>
+      <div class="stance-item">
+        <strong>存量零强迁</strong>
+        <p>既有 Obsidian vault 通过 <code>.qbase/config.yaml</code> 直接映射旧目录角色，无需搬迁存量笔记。</p>
+      </div>
+      <div class="stance-item">
+        <strong>纯文本 Git</strong>
+        <p>不采用破坏可读性的 LFS pointer 假文件；Binary Guard 拦截落单二进制，素材统一入只读 <code>assets/blobs/</code>。</p>
+      </div>
+    </div>
 
     <h2>Agent 接入端点</h2>
     <pre><code>Skill:    https://qbase.zgq.me/skills/qbase-vault/SKILL.md
