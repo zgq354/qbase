@@ -56,10 +56,9 @@ description: >-
 ## 3. 协作硬边界
 
 - **严禁直接运行裸 `git add / git commit / git reset`**：凡用户要求「提交 / 保存 / 存快照 / 存个档 / 看改动 / 恢复旧版 / 备份」，一律通过 `qbase snapshot status / save -m "<说明>" / log / restore` 与 `qbase backup ...` 完成，绝不直接调用裸 `git commit` 绕过自动本地备份同步与 Daemon 写锁。
-- **快照时机控制与主动提醒（提醒而不越权静默提交）**：
-  - 感知到未保存改动积压较多（如 `qbase snapshot status` 显示 `>= 5` 个文件或跨多区改动）时，主动提醒用户确认是否存一版快照；
-  - 一轮纯文档讨论基本收敛、inbox 分流/wiki 提炼/素材规整收尾、或准备切换话题/结束会话时，简报本次改动并给出建议的 `qbase snapshot save -m "<说明>"`（若含新附件可提示 `--auto-ingest`），待用户确认后再执行；
-  - 除用户显式要求提交外，不静默把半成品草稿直接打进快照历史。
+- **快照时机分层（按任务确定性区分「无感直存」与「讨论收敛后存」）**：
+  - **确定性一次性任务 → 无感直接存快照**：记一条 `daily` / `inbox`、执行素材规整（`qbase asset ingest`）、修断链（`qbase check --fix`）、单次明确委托的机械修改或归档完成后，**直接自动运行 `qbase snapshot save -m "<说明>"`**（含新附件时加 `--auto-ingest`）并在回复中顺手报快照号，不额外打断确认；
+  - **探索性 / 纯文档讨论 → 收敛后确认再存**：多轮方案讨论、反复打磨文档或梳理复杂项目期间，**不中途自动乱存草稿**；等讨论基本收敛、准备切话题/结束会话，或感知到未保存改动积压较多（如 `>= 5` 个文件）时，简报改动并提议 `qbase snapshot save -m "<说明>"`，待用户确认后存档。
 - **只读原件（`raw/`）**：绝对只读。不改原件，摘要与提炼写入 `wiki/`、`projects/` 或 `domains/` 并标注 `sources:` 溯源。
 - **纯人类空间（`human_only_paths` 如 `works/`，或单页 `authoring: human-only`）**：默认只读不代写。
 - **只读二进制（`assets/blobs/`）**：严禁原地修改文件，避免破坏 `sha256` 校验和。高频改稿的二进制工程留外部 `workspace`；确需修订已入库素材走 `qbase asset checkout → edit → commit`。
