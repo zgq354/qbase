@@ -21,6 +21,12 @@ import {
   type LinkRewrite,
 } from "@qbase/core/markdown-links";
 import {
+  resolveDefaultBackupDir,
+  runBackupAdd,
+  runBackupSync,
+  type BackupSyncTargetResult,
+} from "./backup.js";
+import {
   findQbaseRoot,
   generateAssetId,
   getBaseName,
@@ -106,6 +112,7 @@ export interface InitResult {
   createdFiles: string[];
   gitInitialized: boolean;
   initialCommit?: string;
+  defaultBackupDir?: string;
 }
 
 async function ensureGitIdentity(repoRoot: string): Promise<void> {
@@ -130,7 +137,10 @@ async function hasGitHead(repoRoot: string): Promise<boolean> {
   }
 }
 
-export async function runInit(targetDir: string, options?: { name?: string; skipGit?: boolean }): Promise<InitResult> {
+export async function runInit(
+  targetDir: string,
+  options?: { name?: string; skipGit?: boolean; skipBackup?: boolean },
+): Promise<InitResult> {
   const absRoot = resolve(targetDir);
   await mkdir(absRoot, { recursive: true });
   const name = options?.name ?? basename(absRoot);
@@ -188,11 +198,23 @@ export async function runInit(targetDir: string, options?: { name?: string; skip
     }
   }
 
+  let defaultBackupDir: string | undefined;
+  if (!options?.skipGit && !options?.skipBackup) {
+    defaultBackupDir = resolveDefaultBackupDir(name, absRoot);
+    await runBackupAdd(absRoot, defaultBackupDir, {
+      name: "local-default",
+      autoOnSnapshot: true,
+      isDefault: true,
+    });
+    await runBackupSync(absRoot, { targetName: "local-default" });
+  }
+
   return {
     root: absRoot,
     createdFiles,
     gitInitialized,
     ...(initialCommit ? { initialCommit } : {}),
+    ...(defaultBackupDir ? { defaultBackupDir } : {}),
   };
 }
 
@@ -438,27 +460,34 @@ export interface SnapshotSaveResult {
   commit?: string;
   message: string;
   changedFiles: number;
+  backups: BackupSyncTargetResult[];
 }
 
-export async function runSnapshotSave(cwd: string, options?: { message?: string }): Promise<SnapshotSaveResult> {
+export async function runSnapshotSave(
+  cwd: string,
+  options?: { message?: string; skipBackup?: boolean },
+): Promise<SnapshotSaveResult> {
   const repoRoot = await findQbaseRoot(cwd);
   const status = await runSnapshotStatus(repoRoot);
   const message = options?.message?.trim() || `snapshot: ${new Date().toISOString()}`;
 
   if (status.clean) {
-    return { created: false, message, changedFiles: 0 };
+    const backups = options?.skipBackup ? [] : await runBackupSync(repoRoot, { autoOnly: true });
+    return { created: false, message, changedFiles: 0, backups };
   }
 
   await ensureGitIdentity(repoRoot);
   await execFileAsync("git", ["add", "-A"], { cwd: repoRoot });
   await execFileAsync("git", ["commit", "-m", message], { cwd: repoRoot });
   const { stdout } = await execFileAsync("git", ["rev-parse", "--short", "HEAD"], { cwd: repoRoot });
+  const backups = options?.skipBackup ? [] : await runBackupSync(repoRoot, { autoOnly: true });
 
   return {
     created: true,
     commit: stdout.trim(),
     message,
     changedFiles: status.entries.length,
+    backups,
   };
 }
 

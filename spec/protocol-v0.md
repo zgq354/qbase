@@ -49,7 +49,7 @@ my-qbase/
 
 **数据面原则**：小体积文本真源与不可重建元数据进 Git；大体积不可变二进制与本机可重建运行态出 Git。
 
-**完整备份** = `Git 仓库` + `assets/blobs/`。`.qbase/local/` 中的任何 SQLite 数据库均可从 `.qbase/data/` 无损重建。
+**完整备份** = `Git 仓库` + `assets/blobs/`。`.qbase/local/` 中的任何 SQLite 数据库均可从 `.qbase/data/` 无损重建。初始化时默认开启快照并自动绑定系统本地应用数据目录下的默认备份镜像（macOS `~/Library/Application Support/qbase/backups/`、Windows `%LOCALAPPDATA%\qbase\backups\`、Linux `$XDG_DATA_HOME/qbase/backups/`），同时支持经 `.qbase/local/backup.yaml` 追加绑定任意外接盘或本地目录（`qbase backup add`），每次 `qbase snapshot save` 自动执行跨平台零依赖双通道增量备份（bare `repo.git` + append-only `assets/blobs/`），离线目标优雅跳过不阻塞保存。
 
 ## 3. 刚性内核与自由区边界
 

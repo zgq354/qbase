@@ -57,7 +57,8 @@ description: >-
 
 严禁手工计算 `sha256`、手改 `.qbase/data/assets/index.yaml` 或直连写入 `.qbase/local/*.sqlite`。所有确定性动作统一调用 `qbase` CLI：
 
-- `qbase snapshot status / save [-m "<说明>"] / log / restore <rev> <file>` — 查看未保存改动、存一版快照、查快照历史、或受控恢复单个旧版正文（不回退 `.qbase/data/` 账本）。
+- `qbase snapshot status / save [-m "<说明>"] / log / restore <rev> <file>` — 查看未保存改动、存一版快照（默认自动增量同步已绑定的本地备份目录）、查快照历史、或受控恢复单个旧版正文（不回退 `.qbase/data/` 账本）。
+- `qbase backup add <dir> / list / remove <name> / sync` — 管理本机备份目标目录（默认自动绑定系统本地应用数据目录，支持追加绑定外接盘/自定义目录，跨平台零依赖双通道镜像 `repo.git` + `assets/blobs/`）。
 - `qbase check` / `qbase check --fix` — 扫描缺失 Blob、孤儿 Blob、未纳管附件、schema 异常，并自动修复断链相对路径。
 - `qbase asset add <file>` / `qbase asset path <assetId> --from <md>` — 导入只读素材并计算准确的相对路径引用。
 - `qbase asset ingest [--dry-run]` — 收编直接粘贴进 Obsidian 默认目录的未纳管附件，批量改写 Markdown 引用，并在安全落盘后自动清理原未纳管文件（`--dry-run` 仅预览不改动）。

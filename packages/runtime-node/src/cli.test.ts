@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
+import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync } from "./backup.js";
 import {
   runAssetAdd,
   runAssetIngest,
@@ -14,6 +17,8 @@ import {
   runSnapshotSave,
   runSnapshotStatus,
 } from "./commands.js";
+
+const execFileAsync = promisify(execFile);
 
 test("end-to-end qbase init, read-only asset add, moved-file check --fix, and asset ingest", async () => {
   const workDir = await mkdtemp(join(tmpdir(), "qbase-e2e-"));
@@ -92,7 +97,7 @@ test("end-to-end qbase init, read-only asset add, moved-file check --fix, and as
 test("qbase init creates initial git snapshot and snapshot save/log/restore works safely", async () => {
   const workDir = await mkdtemp(join(tmpdir(), "qbase-snap-"));
   try {
-    const initRes = await runInit(workDir, { name: "snap-vault" });
+    const initRes = await runInit(workDir, { name: "snap-vault", skipBackup: true });
     assert.equal(initRes.gitInitialized, true);
     assert.ok(initRes.initialCommit && initRes.initialCommit.length >= 7);
 
@@ -127,5 +132,64 @@ test("qbase init creates initial git snapshot and snapshot save/log/restore work
     );
   } finally {
     await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test("default local-data backup, custom bound backup, offline skip, and bare repo restore", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "qbase-backup-"));
+  const prevDataHome = process.env.QBASE_DATA_HOME;
+  process.env.QBASE_DATA_HOME = join(sandbox, "local-data");
+  try {
+    const vaultDir = join(sandbox, "my-vault");
+    const extraBackup = join(sandbox, "external-drive", "qbase-bak");
+    await mkdir(join(sandbox, "external-drive"), { recursive: true });
+
+    const initRes = await runInit(vaultDir, { name: "my-vault" });
+    assert.ok(initRes.defaultBackupDir);
+    assert.ok(initRes.defaultBackupDir.startsWith(join(sandbox, "local-data", "backups")));
+    await stat(join(initRes.defaultBackupDir, "repo.git", "HEAD"));
+
+    // Bind extra local dir + an offline target whose parent does not exist
+    await runBackupAdd(vaultDir, extraBackup, { name: "usb" });
+    await runBackupAdd(vaultDir, join(sandbox, "unmounted-volume", "qbase-bak"), { name: "offline-usb" });
+
+    const targets = await runBackupList(vaultDir);
+    assert.equal(targets.length, 3);
+    assert.equal(targets.find((t) => t.name === "offline-usb")?.online, false);
+
+    // Add a binary asset and a note, then save snapshot -> auto-syncs default + usb, gracefully skips offline-usb
+    const sampleImg = join(sandbox, "chart.png");
+    await writeFile(sampleImg, Buffer.from("backup-blob-bytes-777"));
+    const added = await runAssetAdd(vaultDir, sampleImg, { fromMarkdown: "wiki/chart.md" });
+    await writeFile(join(vaultDir, "wiki/chart.md"), `![chart](${added.markdownPath})\n`, "utf8");
+
+    const snap = await runSnapshotSave(vaultDir, { message: "add chart note" });
+    assert.equal(snap.created, true);
+    assert.equal(snap.backups.length, 3);
+    assert.equal(snap.backups.find((b) => b.name === "local-default")?.blobsCopied, 1);
+    assert.equal(snap.backups.find((b) => b.name === "usb")?.blobsCopied, 1);
+    assert.equal(snap.backups.find((b) => b.name === "offline-usb")?.status, "offline");
+
+    // Re-running sync skips already-copied blobs
+    const secondSync = await runBackupSync(vaultDir, { targetName: "usb" });
+    assert.equal(secondSync[0]?.blobsCopied, 0);
+    assert.equal(secondSync[0]?.blobsSkipped, 1);
+
+    // Verify bare repo restore via git clone + blob existence
+    const restoredDir = join(sandbox, "restored");
+    await execFileAsync("git", ["clone", join(extraBackup, "repo.git"), restoredDir]);
+    const restoredNote = await readFile(join(restoredDir, "wiki/chart.md"), "utf8");
+    assert.ok(restoredNote.includes(added.markdownPath));
+    await stat(join(extraBackup, added.blobPath));
+
+    const removed = await runBackupRemove(vaultDir, "offline-usb");
+    assert.equal(removed, true);
+  } finally {
+    if (prevDataHome === undefined) {
+      delete process.env.QBASE_DATA_HOME;
+    } else {
+      process.env.QBASE_DATA_HOME = prevDataHome;
+    }
+    await rm(sandbox, { recursive: true, force: true });
   }
 });

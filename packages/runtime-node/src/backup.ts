@@ -1,0 +1,306 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmod, copyFile, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { parse, stringify } from "yaml";
+import { findQbaseRoot, loadConfig } from "./repo-fs.js";
+
+const execFileAsync = promisify(execFile);
+
+export const QBASE_BACKUP_CONFIG_REL = ".qbase/local/backup.yaml";
+
+export interface BackupTarget {
+  name: string;
+  path: string;
+  autoOnSnapshot: boolean;
+  isDefault?: boolean;
+}
+
+export interface BackupConfig {
+  targets: BackupTarget[];
+}
+
+interface RawBackupTarget {
+  name?: unknown;
+  path?: unknown;
+  auto_on_snapshot?: unknown;
+  is_default?: unknown;
+}
+
+interface RawBackupConfig {
+  targets?: RawBackupTarget[];
+}
+
+export function resolveLocalDataHome(): string {
+  const override = process.env.QBASE_DATA_HOME?.trim();
+  if (override) return resolve(override);
+
+  const home = homedir();
+  if (process.platform === "darwin") {
+    return join(home, "Library", "Application Support", "qbase");
+  }
+  if (process.platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA?.trim() || join(home, "AppData", "Local");
+    return join(localAppData, "qbase");
+  }
+  const xdgData = process.env.XDG_DATA_HOME?.trim() || join(home, ".local", "share");
+  return join(xdgData, "qbase");
+}
+
+export function resolveDefaultBackupDir(vaultName: string, repoRoot: string): string {
+  const safeName = vaultName.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "vault";
+  const shortHash = createHash("sha256").update(resolve(repoRoot)).digest("hex").slice(0, 8);
+  return join(resolveLocalDataHome(), "backups", `${safeName}-${shortHash}`);
+}
+
+export async function loadBackupConfig(repoRoot: string): Promise<BackupConfig> {
+  try {
+    const rawText = await readFile(join(repoRoot, QBASE_BACKUP_CONFIG_REL), "utf8");
+    const parsed = parse(rawText) as RawBackupConfig | null;
+    if (!parsed || !Array.isArray(parsed.targets)) {
+      return { targets: [] };
+    }
+    const targets: BackupTarget[] = [];
+    for (const item of parsed.targets) {
+      if (typeof item?.name === "string" && typeof item?.path === "string") {
+        targets.push({
+          name: item.name,
+          path: item.path,
+          autoOnSnapshot: item.auto_on_snapshot !== false,
+          ...(item.is_default === true ? { isDefault: true } : {}),
+        });
+      }
+    }
+    return { targets };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { targets: [] };
+    }
+    throw err;
+  }
+}
+
+export async function saveBackupConfig(repoRoot: string, config: BackupConfig): Promise<void> {
+  const targetFile = join(repoRoot, QBASE_BACKUP_CONFIG_REL);
+  await mkdir(dirname(targetFile), { recursive: true });
+  const wire = {
+    targets: config.targets.map((t) => ({
+      name: t.name,
+      path: t.path,
+      auto_on_snapshot: t.autoOnSnapshot,
+      ...(t.isDefault ? { is_default: true } : {}),
+    })),
+  };
+  const header = "# Machine-local backup targets (git-ignored).\n";
+  await writeFile(
+    targetFile,
+    header + stringify(wire, { defaultStringType: "QUOTE_DOUBLE", defaultKeyType: "PLAIN" }),
+    "utf8",
+  );
+}
+
+async function pathExists(p: string): Promise<boolean> {
+  try {
+    await stat(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function runBackupAdd(
+  cwd: string,
+  targetDir: string,
+  options?: { name?: string; autoOnSnapshot?: boolean; isDefault?: boolean },
+): Promise<BackupTarget> {
+  const repoRoot = await findQbaseRoot(cwd);
+  const absTarget = resolve(cwd, targetDir);
+  if (absTarget === repoRoot || absTarget.startsWith(`${repoRoot}/`) || absTarget.startsWith(`${repoRoot}\\`)) {
+    throw new Error(`Backup target must live outside the qbase repository: ${absTarget}`);
+  }
+
+  const config = await loadBackupConfig(repoRoot);
+  const name =
+    options?.name?.trim() ||
+    basename(absTarget)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-") ||
+    "backup";
+
+  const nextTarget: BackupTarget = {
+    name,
+    path: absTarget,
+    autoOnSnapshot: options?.autoOnSnapshot ?? true,
+    ...(options?.isDefault ? { isDefault: true } : {}),
+  };
+
+  const filtered = config.targets.filter((t) => t.name !== name);
+  filtered.push(nextTarget);
+  await saveBackupConfig(repoRoot, { targets: filtered });
+  return nextTarget;
+}
+
+export async function runBackupRemove(cwd: string, name: string): Promise<boolean> {
+  const repoRoot = await findQbaseRoot(cwd);
+  const config = await loadBackupConfig(repoRoot);
+  const next = config.targets.filter((t) => t.name !== name);
+  if (next.length === config.targets.length) {
+    return false;
+  }
+  await saveBackupConfig(repoRoot, { targets: next });
+  return true;
+}
+
+export interface BackupListItem extends BackupTarget {
+  online: boolean;
+}
+
+export async function runBackupList(cwd: string): Promise<BackupListItem[]> {
+  const repoRoot = await findQbaseRoot(cwd);
+  const config = await loadBackupConfig(repoRoot);
+  const items: BackupListItem[] = [];
+  for (const t of config.targets) {
+    const online = t.isDefault ? true : (await pathExists(t.path)) || (await pathExists(dirname(t.path)));
+    items.push({ ...t, online });
+  }
+  return items;
+}
+
+async function syncBlobsAppendOnly(
+  srcBlobsAbs: string,
+  dstBlobsAbs: string,
+): Promise<{ copied: number; skipped: number }> {
+  let copied = 0;
+  let skipped = 0;
+
+  if (!(await pathExists(srcBlobsAbs))) {
+    return { copied, skipped };
+  }
+
+  async function walk(relDir: string): Promise<void> {
+    const absSrcDir = relDir ? join(srcBlobsAbs, relDir) : srcBlobsAbs;
+    const entries = await readdir(absSrcDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const childRel = relDir ? join(relDir, entry.name) : entry.name;
+      if (entry.isDirectory()) {
+        await walk(childRel);
+      } else if (entry.isFile()) {
+        const srcFile = join(srcBlobsAbs, childRel);
+        const dstFile = join(dstBlobsAbs, childRel);
+        const srcStat = await stat(srcFile);
+
+        try {
+          const dstStat = await stat(dstFile);
+          if (dstStat.size === srcStat.size) {
+            skipped += 1;
+            continue;
+          }
+        } catch {
+          // destination missing, copy below
+        }
+
+        await mkdir(dirname(dstFile), { recursive: true });
+        const tmpFile = `${dstFile}.tmp-${process.pid}-${Date.now()}`;
+        await copyFile(srcFile, tmpFile);
+        await chmod(tmpFile, 0o444);
+        await rename(tmpFile, dstFile);
+        copied += 1;
+      }
+    }
+  }
+
+  await walk("");
+  return { copied, skipped };
+}
+
+const BACKUP_README = `This directory is a qbase local backup mirror (NOT a second working vault).
+
+Contents:
+- repo.git/      Bare Git repository containing all Markdown notes, history, and .qbase/data/ ledgers.
+- assets/blobs/  Append-only content-addressed mirror of read-only binary assets.
+
+Restore steps:
+1. git clone ./repo.git /path/to/restored-vault
+2. Copy ./assets/blobs into /path/to/restored-vault/assets/blobs
+`;
+
+export interface BackupSyncTargetResult {
+  name: string;
+  path: string;
+  status: "synced" | "offline";
+  gitPushed: boolean;
+  blobsCopied: number;
+  blobsSkipped: number;
+}
+
+export async function runBackupSync(
+  cwd: string,
+  options?: { targetName?: string; autoOnly?: boolean },
+): Promise<BackupSyncTargetResult[]> {
+  const repoRoot = await findQbaseRoot(cwd);
+  const qbaseConfig = await loadConfig(repoRoot);
+  const backupConfig = await loadBackupConfig(repoRoot);
+
+  const selected = backupConfig.targets.filter((t) => {
+    if (options?.targetName && t.name !== options.targetName) return false;
+    if (options?.autoOnly && !t.autoOnSnapshot) return false;
+    return true;
+  });
+
+  const results: BackupSyncTargetResult[] = [];
+  const srcBlobsAbs = join(repoRoot, qbaseConfig.assets.blobsDir);
+
+  for (const target of selected) {
+    const parentOnline = target.isDefault
+      ? true
+      : (await pathExists(target.path)) || (await pathExists(dirname(target.path)));
+    if (!parentOnline) {
+      results.push({
+        name: target.name,
+        path: target.path,
+        status: "offline",
+        gitPushed: false,
+        blobsCopied: 0,
+        blobsSkipped: 0,
+      });
+      continue;
+    }
+
+    await mkdir(target.path, { recursive: true });
+    const bareRepoDir = join(target.path, "repo.git");
+    if (!(await pathExists(join(bareRepoDir, "HEAD")))) {
+      await mkdir(bareRepoDir, { recursive: true });
+      await execFileAsync("git", ["init", "--bare", "-b", "main"], { cwd: bareRepoDir });
+    }
+
+    const readmePath = join(target.path, "README.txt");
+    if (!(await pathExists(readmePath))) {
+      await writeFile(readmePath, BACKUP_README, "utf8");
+    }
+
+    let gitPushed = false;
+    try {
+      await execFileAsync("git", ["rev-parse", "--verify", "HEAD"], { cwd: repoRoot });
+      await execFileAsync("git", ["push", "--quiet", bareRepoDir, "HEAD:refs/heads/main"], { cwd: repoRoot });
+      gitPushed = true;
+    } catch {
+      // No commits yet
+    }
+
+    const dstBlobsAbs = join(target.path, qbaseConfig.assets.blobsDir);
+    const { copied, skipped } = await syncBlobsAppendOnly(srcBlobsAbs, dstBlobsAbs);
+
+    results.push({
+      name: target.name,
+      path: target.path,
+      status: "synced",
+      gitPushed,
+      blobsCopied: copied,
+      blobsSkipped: skipped,
+    });
+  }
+
+  return results;
+}

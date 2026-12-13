@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync } from "./backup.js";
 import {
   runAssetAdd,
   runAssetIngest,
@@ -15,14 +16,18 @@ function printHelp(): void {
   console.log(`qbase v0 CLI
 
 Usage:
-  qbase init [dir] [--name <name>] [--skip-git]
+  qbase init [dir] [--name <name>] [--skip-git] [--skip-backup]
   qbase asset add <file> [--from <markdown>] [--json]
   qbase asset path <assetId> [--from <markdown>]
   qbase asset ingest [--dry-run] [--json]
   qbase snapshot status [--json]
-  qbase snapshot save [-m "<message>"] [--json]
+  qbase snapshot save [-m "<message>"] [--skip-backup] [--json]
   qbase snapshot log [--limit <n>] [--json]
   qbase snapshot restore <rev> <file> [--json]
+  qbase backup add <dir> [--name <label>] [--manual-only] [--json]
+  qbase backup list [--json]
+  qbase backup remove <name>
+  qbase backup sync [--target <name>] [--json]
   qbase check [--fix] [--json]
 `);
 }
@@ -67,9 +72,11 @@ async function main(): Promise<void> {
     const targetDir = pos[0] ?? ".";
     const name = getFlagValue(rest, "--name");
     const skipGit = hasFlag(rest, "--skip-git");
+    const skipBackup = hasFlag(rest, "--skip-backup");
     const result = await runInit(targetDir, {
       ...(name ? { name } : {}),
       skipGit,
+      skipBackup,
     });
     if (hasFlag(rest, "--json")) {
       console.log(JSON.stringify(result, null, 2));
@@ -78,6 +85,9 @@ async function main(): Promise<void> {
       console.log(
         `Created ${result.createdFiles.length} file(s); gitInitialized=${result.gitInitialized}${result.initialCommit ? `; initialCommit=${result.initialCommit}` : ""}`,
       );
+      if (result.defaultBackupDir) {
+        console.log(`Default local backup bound: ${result.defaultBackupDir}`);
+      }
     }
     return;
   }
@@ -101,13 +111,28 @@ async function main(): Promise<void> {
     }
     if (sub === "save") {
       const message = getFlagValue(rest, "-m") ?? getFlagValue(rest, "--message");
-      const result = await runSnapshotSave(cwd, message ? { message } : undefined);
+      const skipBackup = hasFlag(rest, "--skip-backup");
+      const result = await runSnapshotSave(cwd, {
+        ...(message ? { message } : {}),
+        skipBackup,
+      });
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(result, null, 2));
-      } else if (!result.created) {
-        console.log("No changes to snapshot.");
       } else {
-        console.log(`Saved snapshot ${result.commit} (${result.changedFiles} file(s)): ${result.message}`);
+        if (!result.created) {
+          console.log("No changes to snapshot.");
+        } else {
+          console.log(`Saved snapshot ${result.commit} (${result.changedFiles} file(s)): ${result.message}`);
+        }
+        for (const b of result.backups) {
+          if (b.status === "offline") {
+            console.log(`  [backup:${b.name}] skipped (offline: ${b.path})`);
+          } else {
+            console.log(
+              `  [backup:${b.name}] synced -> ${b.path} (git=${b.gitPushed}, blobs=+${b.blobsCopied}/skip=${b.blobsSkipped})`,
+            );
+          }
+        }
       }
       return;
     }
@@ -143,6 +168,72 @@ async function main(): Promise<void> {
       return;
     }
     throw new Error(`Unknown snapshot subcommand: ${sub ?? "(missing)"}`);
+  }
+
+  if (cmd === "backup") {
+    const sub = argv[1];
+    const rest = argv.slice(2);
+    if (sub === "add") {
+      const pos = positionalArgs(rest, new Set(["--name"]));
+      const targetDir = pos[0];
+      if (!targetDir) throw new Error("Usage: qbase backup add <dir> [--name <label>] [--manual-only] [--json]");
+      const name = getFlagValue(rest, "--name");
+      const autoOnSnapshot = !hasFlag(rest, "--manual-only");
+      const target = await runBackupAdd(cwd, targetDir, {
+        ...(name ? { name } : {}),
+        autoOnSnapshot,
+      });
+      if (hasFlag(rest, "--json")) {
+        console.log(JSON.stringify(target, null, 2));
+      } else {
+        console.log(`Bound backup target "${target.name}" -> ${target.path} (autoOnSnapshot=${target.autoOnSnapshot})`);
+      }
+      return;
+    }
+    if (sub === "list") {
+      const items = await runBackupList(cwd);
+      if (hasFlag(rest, "--json")) {
+        console.log(JSON.stringify(items, null, 2));
+      } else if (items.length === 0) {
+        console.log("No local backup targets configured.");
+      } else {
+        for (const item of items) {
+          console.log(
+            `${item.name}\t${item.online ? "online" : "offline"}\tauto=${item.autoOnSnapshot}\t${item.path}`,
+          );
+        }
+      }
+      return;
+    }
+    if (sub === "remove") {
+      const pos = positionalArgs(rest, new Set());
+      const name = pos[0];
+      if (!name) throw new Error("Usage: qbase backup remove <name>");
+      const removed = await runBackupRemove(cwd, name);
+      console.log(removed ? `Removed backup target "${name}" (files on disk kept).` : `Backup target "${name}" not found.`);
+      return;
+    }
+    if (sub === "sync") {
+      const targetName = getFlagValue(rest, "--target");
+      const results = await runBackupSync(cwd, targetName ? { targetName } : undefined);
+      if (hasFlag(rest, "--json")) {
+        console.log(JSON.stringify(results, null, 2));
+      } else if (results.length === 0) {
+        console.log("No matching backup targets to sync.");
+      } else {
+        for (const b of results) {
+          if (b.status === "offline") {
+            console.log(`[backup:${b.name}] skipped (offline: ${b.path})`);
+          } else {
+            console.log(
+              `[backup:${b.name}] synced -> ${b.path} (git=${b.gitPushed}, blobs=+${b.blobsCopied}/skip=${b.blobsSkipped})`,
+            );
+          }
+        }
+      }
+      return;
+    }
+    throw new Error(`Unknown backup subcommand: ${sub ?? "(missing)"}`);
   }
 
   if (cmd === "asset") {
