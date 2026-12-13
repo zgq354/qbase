@@ -206,8 +206,8 @@ function renderDocPage({ slug, meta, bodyHtml, brandTag }) {
       </a>
       <nav class="nav" aria-label="主导航">
 ${navHtml}
-        <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换配色模式">☾ 夜间</button>
       </nav>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换配色模式">☾ 夜间</button>
     </div>
   </header>
 
