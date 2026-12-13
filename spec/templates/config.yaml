@@ -25,3 +25,11 @@ human_only_paths:
 # 可选外部工作区默认根目录（使用 ~ 相对家目录，跨设备兼容）。
 workspaces:
   default_root: ~/workspaces
+
+# 跨设备同步协议预留槽（共享策略进 Git，不含任何凭据或本机绝对路径；
+# 具体远端端点绑定与本机设备身份放 .qbase/local/sync.yaml 与 .qbase/local/device.yaml）。
+sync:
+  mode: manual             # manual | on-snapshot | daemon
+  transport: none          # none | git-and-blobs | git-and-s3 | p2p | managed
+  conflict_policy: keep-both # keep-both | manual
+  blobs_pull: eager        # eager（桌面全量）| on-demand（移动按需）

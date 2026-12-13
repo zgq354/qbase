@@ -3,7 +3,11 @@
 本目录是一个 **qbase** 仓库（Obsidian vault + Git 仓库 + Agent 共享工作区）。
 协议配置与目录映射真源位于 `.qbase/config.yaml`。
 
-> **Agent 入口约定**：进入本仓库后，请优先加载 **`qbase-vault`** Agent Skill 配合操作（包含现状巡检、inbox 分流、检查点维护、素材规整与 `qbase` CLI 联动规则）；若当前环境尚未安装该 Skill，至少遵守下方目录地图与协作红线。
+> **Agent 入口约定**：进入本仓库后，**无论用户请求的是整理、记录还是「提交 / 保存 / 备份 / 查状态」**，都先加载 **`qbase-vault`** Agent Skill 配合操作；若当前环境尚未安装该 Skill，至少严格遵守下方硬规则。
+>
+> **快照与版本操作硬规则（严禁直接跑裸 git 提交）**：
+> - **禁止直接运行 `git add`、`git commit`、`git reset` 或 `git checkout -- <file>`**（会绕过 `qbase` 自动本地备份同步与后续 Daemon 写锁）。
+> - 凡「提交 / 保存 / 存快照 / 存个档 / 看改动 / 恢复旧版 / 备份」请求，一律改用 `qbase snapshot status / save / log / restore` 与 `qbase backup ...`。
 
 ## 目录地图
 

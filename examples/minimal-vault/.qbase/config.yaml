@@ -19,3 +19,9 @@ human_only_paths:
 
 workspaces:
   default_root: ~/workspaces
+
+sync:
+  mode: manual
+  transport: none
+  conflict_policy: keep-both
+  blobs_pull: eager

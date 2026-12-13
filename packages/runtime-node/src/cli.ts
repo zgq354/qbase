@@ -11,6 +11,14 @@ import {
   runSnapshotSave,
   runSnapshotStatus,
 } from "./commands.js";
+import {
+  runAssetCheckout,
+  runAssetCommit,
+  runEject,
+  runWorkspaceArchive,
+  runWorkspaceInit,
+  runWorkspaceList,
+} from "./extended-commands.js";
 
 function printHelp(): void {
   console.log(`qbase v0 CLI
@@ -20,6 +28,11 @@ Usage:
   qbase asset add <file> [--from <markdown>] [--json]
   qbase asset path <assetId> [--from <markdown>]
   qbase asset ingest [--dry-run] [--json]
+  qbase asset checkout <assetId> [--json]
+  qbase asset commit <sessionId> [--json]
+  qbase workspace init <slug> [--root <dir>] [--project <rel>] [--json]
+  qbase workspace list [--json]
+  qbase workspace archive <slug> [--json]
   qbase snapshot status [--json]
   qbase snapshot save [-m "<message>"] [--skip-backup] [--json]
   qbase snapshot log [--limit <n>] [--json]
@@ -29,6 +42,7 @@ Usage:
   qbase backup remove <name>
   qbase backup sync [--target <name>] [--json]
   qbase check [--fix] [--json]
+  qbase eject <out-dir> [--json]
 `);
 }
 
@@ -284,7 +298,102 @@ async function main(): Promise<void> {
       }
       return;
     }
+    if (sub === "checkout") {
+      const pos = positionalArgs(rest, new Set());
+      const assetId = pos[0];
+      if (!assetId) throw new Error("Usage: qbase asset checkout <assetId> [--json]");
+      const session = await runAssetCheckout(cwd, assetId);
+      if (hasFlag(rest, "--json")) {
+        console.log(JSON.stringify(session, null, 2));
+      } else {
+        console.log(`Checked out ${session.assetId} -> ${session.editPath}`);
+        console.log(`Session ID: ${session.sessionId} (run \`qbase asset commit ${session.sessionId}\` when done)`);
+      }
+      return;
+    }
+    if (sub === "commit") {
+      const pos = positionalArgs(rest, new Set());
+      const sessionId = pos[0];
+      if (!sessionId) throw new Error("Usage: qbase asset commit <sessionId> [--json]");
+      const result = await runAssetCommit(cwd, sessionId);
+      if (hasFlag(rest, "--json")) {
+        console.log(JSON.stringify(result, null, 2));
+      } else if (!result.changed) {
+        console.log(`No byte changes for ${result.assetId}; cleaned up session ${result.sessionId}.`);
+      } else {
+        console.log(`Committed ${result.assetId} -> ${result.newBlobRelPath}`);
+        console.log(`Updated ${result.updatedMarkdownFiles.length} markdown file(s).`);
+      }
+      return;
+    }
     throw new Error(`Unknown asset subcommand: ${sub ?? "(missing)"}`);
+  }
+
+  if (cmd === "workspace") {
+    const sub = argv[1];
+    const rest = argv.slice(2);
+    if (sub === "init") {
+      const pos = positionalArgs(rest, new Set(["--root", "--project"]));
+      const slug = pos[0];
+      if (!slug) throw new Error("Usage: qbase workspace init <slug> [--root <dir>] [--project <rel>] [--json]");
+      const rootDir = getFlagValue(rest, "--root");
+      const project = getFlagValue(rest, "--project");
+      const result = await runWorkspaceInit(cwd, slug, {
+        ...(rootDir ? { rootDir } : {}),
+        ...(project ? { project } : {}),
+      });
+      if (hasFlag(rest, "--json")) {
+        console.log(JSON.stringify(result, null, 2));
+      } else {
+        console.log(
+          `${result.createdDir ? "Created" : "Bound"} external workspace ${result.record.workspaceId} -> ${result.absPath}`,
+        );
+        console.log(`Ledger path: ${result.record.devicePath}`);
+      }
+      return;
+    }
+    if (sub === "list") {
+      const items = await runWorkspaceList(cwd);
+      if (hasFlag(rest, "--json")) {
+        console.log(JSON.stringify(items, null, 2));
+      } else if (items.length === 0) {
+        console.log("No external workspaces registered.");
+      } else {
+        for (const ws of items) {
+          console.log(`${ws.workspaceId}\t${ws.status}\t${ws.devicePath}${ws.project ? `\t(${ws.project})` : ""}`);
+        }
+      }
+      return;
+    }
+    if (sub === "archive") {
+      const pos = positionalArgs(rest, new Set());
+      const slug = pos[0];
+      if (!slug) throw new Error("Usage: qbase workspace archive <slug> [--json]");
+      const record = await runWorkspaceArchive(cwd, slug);
+      if (hasFlag(rest, "--json")) {
+        console.log(JSON.stringify(record, null, 2));
+      } else {
+        console.log(`Archived workspace ${record.workspaceId} (external directory kept on disk).`);
+      }
+      return;
+    }
+    throw new Error(`Unknown workspace subcommand: ${sub ?? "(missing)"}`);
+  }
+
+  if (cmd === "eject") {
+    const rest = argv.slice(1);
+    const pos = positionalArgs(rest, new Set());
+    const outDir = pos[0];
+    if (!outDir) throw new Error("Usage: qbase eject <out-dir> [--json]");
+    const result = await runEject(cwd, outDir);
+    if (hasFlag(rest, "--json")) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      console.log(
+        `Ejected readable snapshot to ${result.outDir} (${result.exportedFiles} file(s), ${result.exportedAssets} asset(s), ${result.rewrittenLinks} rewritten link(s)).`,
+      );
+    }
+    return;
   }
 
   if (cmd === "check") {

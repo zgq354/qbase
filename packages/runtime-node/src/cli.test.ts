@@ -17,6 +17,14 @@ import {
   runSnapshotSave,
   runSnapshotStatus,
 } from "./commands.js";
+import {
+  runAssetCheckout,
+  runAssetCommit,
+  runEject,
+  runWorkspaceArchive,
+  runWorkspaceInit,
+  runWorkspaceList,
+} from "./extended-commands.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -198,6 +206,65 @@ test("default local-data backup, custom bound backup, offline skip, and bare rep
     } else {
       process.env.QBASE_DATA_HOME = prevDataHome;
     }
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("asset checkout/commit, workspace lifecycle, and human-readable eject", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "qbase-ext-"));
+  try {
+    const vaultDir = join(sandbox, "vault");
+    const wsRoot = join(sandbox, "workspaces");
+    const ejectDir = join(sandbox, "ejected");
+
+    await runInit(vaultDir, { name: "ext-vault", skipBackup: true });
+
+    // 1. Add an asset, reference it in wiki/, then checkout -> edit -> commit
+    const srcImg = join(sandbox, "diagram.png");
+    await writeFile(srcImg, Buffer.from("diagram-v1-bytes"));
+    const added = await runAssetAdd(vaultDir, srcImg, { fromMarkdown: "wiki/arch.md" });
+    await writeFile(join(vaultDir, "wiki/arch.md"), `# Arch\n\n![diagram](${added.markdownPath})\n`, "utf8");
+
+    const session = await runAssetCheckout(vaultDir, added.assetId);
+    assert.ok(session.sessionId.startsWith("chk_"));
+    await writeFile(session.editPath, Buffer.from("diagram-v2-updated-bytes"));
+
+    const committed = await runAssetCommit(vaultDir, session.sessionId);
+    assert.equal(committed.changed, true);
+    assert.notEqual(committed.newSha256, committed.oldSha256);
+    assert.deepEqual(committed.updatedMarkdownFiles, ["wiki/arch.md"]);
+
+    const updatedMd = await readFile(join(vaultDir, "wiki/arch.md"), "utf8");
+    assert.ok(updatedMd.includes(committed.newSha256));
+    assert.ok(!updatedMd.includes(committed.oldSha256));
+    const newBlobStat = await stat(join(vaultDir, committed.newBlobRelPath));
+    assert.equal(newBlobStat.mode & 0o222, 0);
+
+    // 2. External workspace init -> list -> archive
+    const ws = await runWorkspaceInit(vaultDir, "demo-app", { rootDir: wsRoot, project: "projects/demo" });
+    assert.equal(ws.createdDir, true);
+    assert.equal(ws.record.status, "active");
+    await stat(ws.absPath);
+
+    const listed = await runWorkspaceList(vaultDir);
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0]?.slug, "demo-app");
+
+    const archived = await runWorkspaceArchive(vaultDir, "demo-app");
+    assert.equal(archived.status, "archived");
+
+    // 3. Eject readable snapshot without touching source vault
+    const ejected = await runEject(vaultDir, ejectDir);
+    assert.ok(ejected.exportedFiles >= 5);
+    assert.ok(ejected.exportedAssets >= 1);
+    assert.equal(ejected.rewrittenLinks, 1);
+
+    const ejectedMd = await readFile(join(ejectDir, "wiki/arch.md"), "utf8");
+    assert.ok(ejectedMd.includes("../assets/diagram"));
+    assert.ok(!ejectedMd.includes("assets/blobs/"));
+    await assert.rejects(() => stat(join(ejectDir, ".qbase")));
+    await assert.rejects(() => stat(join(ejectDir, ".git")));
+  } finally {
     await rm(sandbox, { recursive: true, force: true });
   }
 });

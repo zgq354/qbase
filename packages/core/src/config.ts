@@ -19,6 +19,18 @@ export interface QbaseWorkspacesConfig {
   defaultRoot: string;
 }
 
+export type QbaseSyncMode = "manual" | "on-snapshot" | "daemon";
+export type QbaseSyncTransport = "none" | "git-and-blobs" | "git-and-s3" | "p2p" | "managed";
+export type QbaseSyncConflictPolicy = "keep-both" | "manual";
+export type QbaseSyncBlobsPull = "eager" | "on-demand";
+
+export interface QbaseSyncConfig {
+  mode: QbaseSyncMode;
+  transport: QbaseSyncTransport;
+  conflictPolicy: QbaseSyncConflictPolicy;
+  blobsPull: QbaseSyncBlobsPull;
+}
+
 export interface QbaseConfig {
   protocol: string;
   name: string;
@@ -26,6 +38,7 @@ export interface QbaseConfig {
   assets: QbaseAssetsConfig;
   humanOnlyPaths: string[];
   workspaces: QbaseWorkspacesConfig;
+  sync: QbaseSyncConfig;
 }
 
 export function createDefaultConfig(name: string): QbaseConfig {
@@ -49,6 +62,12 @@ export function createDefaultConfig(name: string): QbaseConfig {
     workspaces: {
       defaultRoot: "~/workspaces",
     },
+    sync: {
+      mode: "manual",
+      transport: "none",
+      conflictPolicy: "keep-both",
+      blobsPull: "eager",
+    },
   };
 }
 
@@ -64,6 +83,16 @@ interface RawConfigWire {
   workspaces?: {
     default_root?: unknown;
   };
+  sync?: {
+    mode?: unknown;
+    transport?: unknown;
+    conflict_policy?: unknown;
+    blobs_pull?: unknown;
+  };
+}
+
+function asEnum<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof value === "string" && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
 }
 
 function asNonEmptyString(value: unknown, fallback: string): string {
@@ -106,6 +135,20 @@ export function parseConfigYaml(source: string): QbaseConfig {
     workspaces: {
       defaultRoot: asNonEmptyString(raw.workspaces?.default_root, defaults.workspaces.defaultRoot),
     },
+    sync: {
+      mode: asEnum(raw.sync?.mode, ["manual", "on-snapshot", "daemon"] as const, defaults.sync.mode),
+      transport: asEnum(
+        raw.sync?.transport,
+        ["none", "git-and-blobs", "git-and-s3", "p2p", "managed"] as const,
+        defaults.sync.transport,
+      ),
+      conflictPolicy: asEnum(
+        raw.sync?.conflict_policy,
+        ["keep-both", "manual"] as const,
+        defaults.sync.conflictPolicy,
+      ),
+      blobsPull: asEnum(raw.sync?.blobs_pull, ["eager", "on-demand"] as const, defaults.sync.blobsPull),
+    },
   };
 }
 
@@ -121,6 +164,12 @@ export function serializeConfigYaml(config: QbaseConfig): string {
     human_only_paths: config.humanOnlyPaths,
     workspaces: {
       default_root: config.workspaces.defaultRoot,
+    },
+    sync: {
+      mode: config.sync.mode,
+      transport: config.sync.transport,
+      conflict_policy: config.sync.conflictPolicy,
+      blobs_pull: config.sync.blobsPull,
     },
   };
   return stringify(wire, { defaultStringType: "QUOTE_DOUBLE", defaultKeyType: "PLAIN" });

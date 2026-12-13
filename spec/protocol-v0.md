@@ -33,7 +33,7 @@ my-qbase/
 │   │   └── <module>/         # 扩展数据槽（如 memos、自定义应用模块）
 │   ├── plugins/              # [进 Git] 预留插件配置槽（<plugin-id>/config.yaml）
 │   ├── skills/               # [进 Git] 可选仓内薄技能入口
-│   └── local/                # [出 Git] 一切本机运行态：*.sqlite、device.yaml、daemon.sock/.json、锁
+│   └── local/                # [出 Git] 一切本机运行态：*.sqlite、device.yaml、backup.yaml、sync.yaml、daemon.sock/.json、锁
 │
 ├── assets/
 │   └── blobs/<前2位>/<sha256>.<ext>  # [出 Git] 默认只读的内容寻址二进制字节
@@ -77,15 +77,22 @@ my-qbase/
 - 区分三层：长期仓 `repos`（`.qbase/data/repos/`）、有生命周期的活跃作业区 `workspaces`（`.qbase/data/workspaces/`）、设备物理落点 `device_id:~/path`（本机由 `.qbase/local/device.yaml` 声明 `device_id`）。
 - 完整生命周期：在 `qbase` 中讨论立项 → 生成并绑定外部工作区 → 外部独立执行 → 显式**毕业回流**（结论进 `projects/` / `domains/` / `wiki/`，终稿二进制进 `assets/blobs/`）→ 归档或清理工作区。
 
-## 7. 多设备同步与最终一致性（`qbase Sync`）
+## 7. 本地备份与跨设备仓库同步（`qbase Backup` / `qbase Sync`）
 
+协议在 v0 明确区分**单机本地备份**（已实现，防单盘损坏与误删）与**跨设备仓库同步**（协议配置槽与数据面边界已预留，供后续多端传输实现直接挂载）：
+
+- **单机本地备份（`.qbase/local/backup.yaml`，已实现）**：本机私有绑定，支持系统本地应用数据目录默认镜像与任意外接盘/自定义目录，由 `qbase snapshot save` 自动触发或 `qbase backup sync` 手动触发，走 bare `repo.git` + 只增不改 `assets/blobs/`。
+- **跨设备同步协议槽位（`.qbase/config.yaml` + `.qbase/local/sync.yaml` + `.qbase/local/device.yaml`）**：
+  - 跨设备共享的**同步策略**落在 `.qbase/config.yaml` 的 `sync:` 节（`mode: manual | on-snapshot | daemon`、`transport: none | git-and-blobs | git-and-s3 | p2p | managed`、`conflict_policy: keep-both | manual`、`blobs_pull: eager | on-demand`），**不含任何凭据或设备绝对路径**；
+  - 本机特定的**远端端点与对端绑定**落在 `.qbase/local/sync.yaml`（出 Git），设备身份落在 `.qbase/local/device.yaml`（出 Git），密钥/Token 一律留 OS 凭据库或 XDG operator 配置；
+  - 既有未声明 `sync:` 的 v0 仓库自动按 `transport: none` 兼容解析，零强迁成本。
 - **按四类数据面分治合并**：
   - `assets/blobs/`：内容寻址集合并集复制（**天然零冲突**）；
   - `.qbase/data/`：领域感知确定性合并器按 `(primary_key, updated_at)` 自动合流；
   - Markdown 正文：Git 三方合并 + 真实段落冲突无损保留并提示人裁决；
   - `.qbase/local/`：永不跨设备同步，文本收敛后本地增量重建。
-- **统一产品编排与安全阀**：推送时先上传新 Blob 再推 Git（防破图）；拉取时先秒级拉齐 Git 文本与账本，再后台异步补齐缺失 Blob（桌面全量 / 手机按需）。遇到大版本迁移或极端分叉提供显式 **Normal / Full Sync** 单向覆盖安全阀，覆盖前自动为被覆盖侧保留本地只读快照，且不牵连 `assets/blobs/` 全量重传。
-- **传输拓扑解耦**：同一套合并与编排语义同时兼容局域网 P2P、自托管 Git + S3/R2 与商业托管同步服务。
+- **统一产品编排与安全阀**：推送时先上传新 Blob 再推 Git（防破图）；拉取时先秒级拉齐 Git 文本与账本，再后台异步补齐缺失 Blob（桌面 `eager` 全量 / 手机 `on-demand` 按需）。遇到大版本迁移或极端分叉提供显式 **Normal / Full Sync** 单向覆盖安全阀，覆盖前自动为被覆盖侧保留本地只读快照，且不牵连 `assets/blobs/` 全量重传。
+- **传输拓扑解耦**：同一套合并与编排语义同时兼容自托管 Git + 共享盘（`git-and-blobs`）、Git + S3/R2（`git-and-s3`）、局域网/覆盖网 P2P（`p2p`）与商业托管同步服务（`managed`）。
 
 ## 8. 两档运行态、Skill 分发与开源边界
 
