@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -240,6 +240,7 @@ export interface AssetIngestResult {
   dryRun: boolean;
   ingestedCount: number;
   changes: IngestChange[];
+  removedSourceFiles: string[];
 }
 
 export async function runAssetIngest(cwd: string, options?: { dryRun?: boolean }): Promise<AssetIngestResult> {
@@ -249,6 +250,7 @@ export async function runAssetIngest(cwd: string, options?: { dryRun?: boolean }
   let index = await loadAssetIndex(repoRoot);
   const scan = await scanRepositoryFiles(repoRoot, config.assets.blobsDir);
   const changes: IngestChange[] = [];
+  const ingestedSources = new Set<string>();
   let indexDirty = false;
 
   for (const md of scan.markdownFiles) {
@@ -298,6 +300,7 @@ export async function runAssetIngest(cwd: string, options?: { dryRun?: boolean }
       out += `${prefix}[${link.label}](${newRelTarget})`;
       cursor = link.endIndex;
       mdChanged = true;
+      ingestedSources.add(resolvedRel);
 
       changes.push({
         markdownPath: md.relPath,
@@ -318,7 +321,15 @@ export async function runAssetIngest(cwd: string, options?: { dryRun?: boolean }
     await saveAssetIndex(repoRoot, index);
   }
 
-  return { dryRun, ingestedCount: changes.length, changes };
+  const removedSourceFiles: string[] = [];
+  for (const sourceRel of [...ingestedSources].sort()) {
+    if (!dryRun) {
+      await unlink(join(repoRoot, sourceRel));
+    }
+    removedSourceFiles.push(sourceRel);
+  }
+
+  return { dryRun, ingestedCount: changes.length, changes, removedSourceFiles };
 }
 
 export interface CheckCommandResult {

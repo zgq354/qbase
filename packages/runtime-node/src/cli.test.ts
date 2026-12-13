@@ -62,9 +62,13 @@ test("end-to-end qbase init, read-only asset add, moved-file check --fix, and as
 
     const dryRunRes = await runAssetIngest(workDir, { dryRun: true });
     assert.equal(dryRunRes.ingestedCount, 1);
+    assert.deepEqual(dryRunRes.removedSourceFiles, ["daily/pasted.png"]);
+    await stat(pastedImg); // dry-run must NOT delete the original file
 
     const ingestRes = await runAssetIngest(workDir);
     assert.equal(ingestRes.ingestedCount, 1);
+    assert.deepEqual(ingestRes.removedSourceFiles, ["daily/pasted.png"]);
+    await assert.rejects(() => stat(pastedImg), /ENOENT/); // real ingest deletes the original unmanaged file
 
     const afterIngest = await runCheck(workDir);
     assert.equal(afterIngest.report.ok, true);

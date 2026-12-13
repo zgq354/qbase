@@ -103,6 +103,14 @@ async function main(): Promise<void> {
         for (const c of result.changes) {
           console.log(`  ${c.markdownPath}: ${c.oldTarget} -> ${c.newTarget} (${c.assetId})`);
         }
+        if (result.removedSourceFiles.length > 0) {
+          console.log(
+            `${dryRun ? "[dry-run] Would remove" : "Removed"} ${result.removedSourceFiles.length} original unmanaged file(s):`,
+          );
+          for (const f of result.removedSourceFiles) {
+            console.log(`  - ${f}`);
+          }
+        }
       }
       return;
     }
