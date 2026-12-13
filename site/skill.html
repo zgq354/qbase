@@ -22,36 +22,34 @@
           </svg>
         </span>
         <span>qbase</span>
-        <span class="brand-tag">v0</span>
+        <span class="brand-tag">0.1-dev</span>
       </a>
       <nav class="nav" aria-label="主导航">
         <a href="/">首页</a>
-        <a href="/methodology.html">核心方法论</a>
-        <a href="/quickstart.html">10 分钟上手</a>
+        <a href="/methodology.html">方法论</a>
+        <a href="/quickstart.html">快速上手</a>
         <a href="/skill.html" aria-current="page">Agent Skill</a>
-        <a href="/spec/protocol-v0.md">协议原文</a>
+        <a href="/changelog.md">演进日志</a>
       </nav>
     </div>
   </header>
 
   <main>
     <p class="eyebrow">AGENT SKILL · 统一协作方法论与 CLI 联动</p>
-    <h1><code>qbase-vault</code> Agent Skill</h1>
-    <p class="lead">
-      <code>qbase-vault</code> 是面向主流 AI 编码与桌面 Agent 的标准 Skill 包。装入后，任意 Agent 进入你的 qbase 仓库都会自动按同一套信息角色、只读红线、两档快照节奏与 <code>qbase</code> CLI 开展协作。
-    </p>
+    <h1>qbase-vault Agent Skill</h1>
+    <p class="lead">qbase-vault 是面向主流 AI 编码与桌面 Agent 的标准 Skill 包。装入后，任意 Agent 进入 qbase 仓库都会按同一套信息角色、只读红线、两档快照节奏与 qbase CLI 开展协作。</p>
 
-    <h2>原始 Skill 地址（可直接供 Agent 读取或下载）</h2>
-    <pre><code>https://qbase.zgq.me/skills/qbase-vault/SKILL.md</code></pre>
-    <div class="actions">
-      <a class="btn btn-primary" href="/skills/qbase-vault/SKILL.md">打开 SKILL.md 原文</a>
-      <a class="btn" href="/manifest.json">查看 manifest.json</a>
-      <a class="btn" href="/changelog.md">查看更新日志</a>
-    </div>
+<h2>原始 Skill 与发布清单地址</h2>
 
-    <h2>安装到常见 Agent 客户端</h2>
-    <p>选择你正在使用的客户端目录，拉取同一份 <code>SKILL.md</code> 即可（仓库内也可在 <code>.qbase/skills/</code> 追加私有扩展 Skill）：</p>
-    <pre><code># Codex
+<pre><code>Skill:     https://qbase.zgq.me/skills/qbase-vault/SKILL.md
+Manifest:  https://qbase.zgq.me/manifest.json
+Changelog: https://qbase.zgq.me/changelog.md</code></pre>
+
+<h2>安装到常见 Agent 客户端</h2>
+
+<p>选择正在使用的客户端目录拉取同一份 <code>SKILL.md</code>（仓库内也可在 <code>.qbase/skills/</code> 追加私有扩展 Skill）：</p>
+
+<pre><code># Codex
 mkdir -p ~/.codex/skills/qbase-vault
 curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
   -o ~/.codex/skills/qbase-vault/SKILL.md
@@ -66,40 +64,42 @@ mkdir -p ~/.workbuddy/skills/qbase-vault
 curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
   -o ~/.workbuddy/skills/qbase-vault/SKILL.md</code></pre>
 
-    <h2>装入后 Agent 会如何与你协作</h2>
-    <div class="grid">
-      <article class="card">
-        <h3>冷启动轻感知</h3>
-        <p>进仓先读 <code>AGENTS.md</code> 与 <code>.qbase/config.yaml</code>，查概念先读 <code>wiki/index.md</code>，不盲目整仓通读。</p>
-      </article>
-      <article class="card">
-        <h3>六种标准交互模式</h3>
-        <p>现状巡检、inbox 捕获分流、项目推进与检查点、LLM-Wiki（<code>ingest/query/lint</code>）、素材规整体检、纯人类写作只读陪跑。</p>
-      </article>
-      <article class="card">
-        <h3>两档快照节奏</h3>
-        <p>确定性一次性任务（记一条、整理图片、修断链）做完无感直存 <code>qbase snapshot save</code>；多轮纯文档讨论收敛后再提醒确认存档。</p>
-      </article>
-      <article class="card">
-        <h3>守住硬边界</h3>
-        <p>严禁直接跑裸 <code>git commit</code> 绕过 Binary Guard 与本地备份；严禁修改 <code>raw/</code>、<code>assets/blobs/</code> 与 <code>works/</code>。</p>
-      </article>
-    </div>
+<h2>装入后 Agent 的协作边界</h2>
 
-    <h2>试试这样对你的 Agent 说话</h2>
-    <ul>
-      <li>「看看仓库现在什么状态，有什么待处理的？」</li>
-      <li>「帮我在今天 daily 里记一条刚才的想法」</li>
-      <li>「把我刚在 Obsidian 里粘贴的截图整理一下」</li>
-      <li>「把 <code>raw/</code> 里这篇摘录提炼成一页 wiki，并更新目录和日志」</li>
-      <li>「刚才的方案差不多定下来了，帮我存个快照」</li>
-    </ul>
+<ul>
+<li><strong>冷启动轻感知</strong>：进仓先读 <code>AGENTS.md</code> 与 <code>.qbase/config.yaml</code>，查概念先读 <code>wiki/index.md</code>，不盲目整仓通读。</li>
+<li><strong>六种标准交互模式</strong>：现状巡检、inbox 捕获分流、项目推进与检查点、LLM-Wiki（<code>ingest / query / lint</code>）、素材规整体检、纯人类写作只读陪跑。</li>
+<li><strong>两档快照节奏</strong>：确定性一次性任务（记一条、整理图片、修断链）完成后无感直存 <code>qbase snapshot save</code>；多轮纯文档讨论收敛后再提醒确认存档。</li>
+<li><strong>硬边界与持续更新</strong>：严禁直接跑裸 <code>git commit</code> 绕过 Binary Guard 与本地备份；严禁修改 <code>raw/</code>、<code>assets/blobs/</code> 与 <code>works/</code>；随时可通过 <code>manifest.json</code>（<code>sha256</code> + <code>build_id</code>）向站点检查并同步最新 <code>-dev</code> 改动。</li>
+</ul>
+
+<h2>常见对话示例</h2>
+
+<ul>
+<li>「看看仓库现在什么状态，有什么待处理的？」</li>
+<li>「帮我在今天 daily 里记一条刚才的想法」</li>
+<li>「把我刚在 Obsidian 里粘贴的截图整理一下」</li>
+<li>「把 <code>raw/</code> 里这篇摘录提炼成一页 wiki，并更新目录和日志」</li>
+<li>「检查一下 qbase 有没有更新，顺便看看最新 changelog 写了什么」</li>
+</ul>
+
+    <div class="actions" style="margin-top: 1.8rem;">
+      <a class="btn btn-primary" href="/skills/qbase-vault/SKILL.md">打开 SKILL.md 原文</a>
+      <a class="btn" href="/manifest.json">查看 manifest.json</a>
+    </div>
   </main>
 
   <footer class="site-footer">
     <div class="footer-inner">
-      <span>qbase · qbase-vault Agent Skill（v0）</span>
-      <span><a href="/">首页</a> · <a href="/methodology.html">方法论</a> · <a href="/quickstart.html">10 分钟上手</a></span>
+      <span>qbase · qbase-vault Agent Skill（<a href="/docs/skill.md">Markdown 原文</a>）</span>
+      <span>
+        <a href="https://zgq.me" rel="noopener">zgq.me</a> ·
+        <a href="https://0xffff.one" rel="noopener">0xFFFF</a> ·
+        <a href="/">首页</a> ·
+        <a href="/methodology.html">方法论</a> ·
+        <a href="/quickstart.html">快速上手</a> ·
+        <a href="/skill.html">Skill</a>
+      </span>
     </div>
   </footer>
 </body>

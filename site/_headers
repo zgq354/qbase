@@ -6,6 +6,10 @@
   Content-Type: text/markdown; charset=utf-8
   Access-Control-Allow-Origin: *
 
+/docs/*
+  Content-Type: text/markdown; charset=utf-8
+  Access-Control-Allow-Origin: *
+
 /changelog.md
   Content-Type: text/markdown; charset=utf-8
   Access-Control-Allow-Origin: *

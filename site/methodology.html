@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>核心方法论 — qbase</title>
-  <meta name="description" content="从自我管理体系走向个人数字基建：个体有限性下的三个聚焦、放下 Block 回归 Page 粒度、溯源与熵减/熵增边界，以及五区 + 纯人类空间结构。" />
+  <meta name="description" content="从自我管理体系走向个人数字基建：个体有限性下的三个聚焦、放下 Block 回归 Page 粒度、溯源与复杂性边界，以及五区 + 纯人类空间结构。" />
   <link rel="stylesheet" href="/assets/style.css" />
 </head>
 <body>
@@ -37,116 +37,90 @@
   <main>
     <p class="eyebrow">METHODOLOGY · 从自我管理体系走向个人数字基建</p>
     <h1>核心方法论</h1>
-    <p class="lead">
-      qbase 的方法论不是从工具出发，而是从「知识管理 + 项目管理」的多年自我管理实践演化而来，在 AI Agent 成熟后进一步收敛为面向个人数字基建的轻量文件系统协议。
-    </p>
+    <p class="lead">qbase 的方法论不是从工具出发，而是从「知识管理 + 项目管理」的多年自我管理实践演化而来，在 AI Agent 成熟后进一步收敛为面向个人数字基建的轻量文件系统协议。</p>
 
-    <h2>1. 起点：个体有限性下的三个聚焦</h2>
-    <p>
-      这套体系延续自 <a href="https://wiki.0xffff.one/getting-started/self-management" rel="noopener">0xFFFF Wiki · 自我管理体系的建立</a> 与 <a href="https://zgq.me/posts/personal-digital-infrastructure/" rel="noopener">《从知识管理到个人数字基建》</a>：用同一套骨架承接<strong>知识管理</strong>（DIKW：信息固定 → 组织内化 → 交流碰撞）与<strong>项目管理</strong>（行动跟踪与规划），以日常记录作为两者的原料。一切设计服务于个体有限性下的三个聚焦：
-    </p>
-    <ul>
-      <li><strong>注意力聚焦</strong>：认知可以发散，但行动力有限，当下行动必须有边界、有优先级；</li>
-      <li><strong>知识聚焦</strong>：不追逐囤积所有信息（对抗松鼠病），只把真正消化的内容锚入自己的知识网络；</li>
-      <li><strong>对外影响聚焦</strong>：工作、学习、生活与长期作品落在稳定的责任域中持续积累，而不是东一棒西一锤。</li>
-    </ul>
+<h2>1. 起点：个体有限性下的三个聚焦</h2>
 
-    <h2>2. AI 时代的信息原子：放下 Block，回归 Page 粒度</h2>
-    <p>
-      过去笔记软件热衷于 Block 级 ID 与强结构化双链，前提假设是「程序无法理解非结构化自然语言」，人不得不承担高昂的机械整理成本。LLM 与 Agentic AI 打破了这一前提——跨文件关联、摘要与一致性检查可以交由 Agent 辅助完成，数据结构化可以回归简洁透明的三类原子：
-    </p>
-    <ul>
-      <li><strong>非结构化文本 + 结构化 Metadata（Markdown + Frontmatter）</strong>：以文档 Page 为基本单位，兼顾人类阅读、AI 理解与机器解析，无需强制维护重型双链。</li>
-      <li><strong>不可变二进制 Blob + Metadata（<code>assets/blobs/</code>）</strong>：图片、PDF 等大文件与文本分离存放，内容寻址且默认只读，不污染 Git 历史，同时裸 Obsidian 开箱渲染。</li>
-      <li><strong>结构化关系数据（<code>.qbase/data/</code>）</strong>：规范 YAML / JSONL 存真源（进 Git），本机 SQLite 缓存可随时无损重建（出 Git）。</li>
-    </ul>
+<p>这套体系延续自 <a href="https://wiki.0xffff.one/getting-started/self-management" rel="noopener">0xFFFF Wiki · 自我管理体系的建立</a> 与 <a href="https://zgq.me/posts/personal-digital-infrastructure/" rel="noopener">《从知识管理到个人数字基建》</a>：用同一套骨架承接<strong>知识管理</strong>（DIKW：信息固定 → 组织内化 → 交流碰撞）与<strong>项目管理</strong>（行动跟踪与规划），以日常记录作为两者的原料。一切设计服务于个体有限性下的三个聚焦：</p>
 
-    <h2>3. 核心问题：溯源、熵减与人类见证</h2>
-    <p>
-      AI 可以轻松生成「逻辑自洽的胡说八道」，仅靠行文自洽已不足以判断可靠性。无论 LLM-Wiki 还是个人数字基建，落到根上都是<strong>信息的溯源与可靠性如何有效传递</strong>：
-    </p>
-    <ul>
-      <li><strong>信任根与溯源（<code>raw/</code> + <code>sources:</code>）</strong>：外部原件进入 <code>raw/</code> 后绝对只读；所有提炼与抽象通过 <code>sources:</code> 回指来源，并显式区分事实基线与本地推论，保留可检查、可证伪、可撤回的结构。</li>
-      <li><strong>熵减推理（可继承信任）</strong>：让 AI 对人已认可的原始材料做摘要、去重、归并与结构化梳理——输入可信，压缩后的产出大概率可靠，这是 AI 提效最稳的区间。</li>
-      <li><strong>熵增生成（必须人类见证）</strong>：演绎生成新结论、跨越个人认知边界的产出默认未经验证，必须经过人充分的上下文见证，不把未确认的 AI 产出混入正式知识库。</li>
-      <li><strong>复杂性边界与默认价值取舍陷阱</strong>：AI 能够实质性压缩所有<strong>目标已定、可验证的复杂性</strong>（既包括偶然复杂性，也包括本质复杂性中结构与组合求解的那一半）；但本质复杂性中涉及<strong>语义定义、价值取舍与责任承担</strong>的另一半无法外包——事实推不出价值，AI 也不承受后果。若不显式沉淀个体视角的取舍，模型会用统计平均值暗中替代本该由人拍板的决定（默认价值取舍陷阱），同时在现实反馈到来前仍须保留认知从混沌到清晰的演化空间。</li>
-    </ul>
+<ul>
+<li><strong>注意力聚焦</strong>：认知可以发散，但行动力有限，当下行动必须有边界、有优先级；</li>
+<li><strong>知识聚焦</strong>：不追逐囤积所有信息（对抗松鼠病），只把真正消化的内容锚入自己的知识网络；</li>
+<li><strong>对外影响聚焦</strong>：工作、学习、生活与长期作品落在稳定的责任域中持续积累，而不是东一棒西一锤。</li>
+</ul>
 
-    <h2>4. 结构分工：五区信息流 + 纯人类慢思考空间</h2>
-    <p>
-      借鉴 P.A.R.A 的分工直觉但不做机械四分——不设松鼠病式的 Resource 囤积区，也不单设孤立 Archive 目录（完成项目直接改状态标记），而是按信息生命周期与写主权划分角色：
-    </p>
-    <table>
-      <thead>
-        <tr>
-          <th>目录</th>
-          <th>信息角色</th>
-          <th>定位与边界</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td><code>raw/</code></td>
-          <td>只读外部原件</td>
-          <td>信任根。严禁修改；只收准备消化的材料，否则不如丢掉。</td>
-        </tr>
-        <tr>
-          <td><code>daily/</code></td>
-          <td>时间流捕获</td>
-          <td>日常记录与信号捕获（<code>YYYY/MM/YYYY-MM-DD.md</code>），构成知识与行动的原料。</td>
-        </tr>
-        <tr>
-          <td><code>projects/</code></td>
-          <td>有界行动载体</td>
-          <td>单次有始有终的目标与执行上下文（<code>projects/&lt;slug&gt;/</code>），记录状态、检查点与退出条件；完成后标为归档并回流结论。</td>
-        </tr>
-        <tr>
-          <td><code>domains/</code></td>
-          <td>长期责任边界</td>
-          <td>体系升级的核心层：工作、开源与做饭、运动、理财等生活领域平等纳入，一面收束行动，一面沉淀长期方向与 roadmap；按密度渐进展开。</td>
-        </tr>
-        <tr>
-          <td><code>wiki/</code></td>
-          <td>跨领域稳定沉淀</td>
-          <td>采用 LLM-Wiki 轻量约定（<code>index.md</code> + <code>log.md</code>），沉淀可复用的概念、方法与知识地图。</td>
-        </tr>
-        <tr>
-          <td><code>inbox/</code></td>
-          <td>待消化捕获队列（可选）</td>
-          <td><strong>纯人类空间</strong>：快速固定、延后推理，由人按自己的节奏筛选分流或丢弃。</td>
-        </tr>
-        <tr>
-          <td><code>works/</code></td>
-          <td>深度写作与作品（可选）</td>
-          <td><strong>纯人类空间（<code>human-only</code>）</strong>：写作本身是思考的锻炼，不可外包；AI 退居幕后做检索、核对与整理，不代笔正文。</td>
-        </tr>
-      </tbody>
-    </table>
+<h2>2. AI 时代的信息原子：放下 Block，回归 Page 粒度</h2>
 
-    <h2>5. <code>wiki/</code> 的 LLM-Wiki 轻量闭环</h2>
-    <p>在 <code>wiki/</code> 下内置两个纯 Markdown 元文件，作为知识目录与演进记录：</p>
-    <ul>
-      <li><code>wiki/index.md</code>：内容导向目录（相对路径 + 一句话摘要），作为 Agent 回答概念/方法问题时的第一站，避免盲目整仓通读。</li>
-      <li><code>wiki/log.md</code>：append-only 知识演进日志（<code>## [YYYY-MM-DD] &lt;ingest | query | lint&gt; | &lt;主题&gt;</code>），只记知识演进，不替代 Git 快照或 <code>daily/</code>。</li>
-    </ul>
-    <p>依托这两个元文件，日常维护收敛为三类互补操作：</p>
-    <ul>
-      <li><strong><code>ingest</code>（提炼入库）</strong>：从 <code>raw/</code>、<code>inbox/</code> 或成熟项目提炼进 <code>wiki/</code> → 标 <code>sources:</code> → 更新 <code>index.md</code> → 追加 <code>ingest</code> 日志。</li>
-      <li><strong><code>query</code>（索引检索与回流）</strong>：先读 <code>index.md</code> 精准定位作答；有长期价值的综合结论经人确认后落页并追加 <code>query</code> 日志。</li>
-      <li><strong><code>lint</code>（语义巡检）</strong>：排查漏挂 <code>index.md</code> 的孤儿页、过时/矛盾陈述与缺失互链，修订后追加 <code>lint</code> 日志。</li>
-    </ul>
+<p>过去笔记软件热衷于 Block 级 ID 与强结构化双链，前提假设是「程序无法理解非结构化自然语言」，人不得不承担高昂的机械整理成本。LLM 与 Agentic AI 打破了这一前提——跨文件关联、摘要与一致性检查可以交由 Agent 辅助完成，数据结构化可以回归简洁透明的三类原子：</p>
 
-    <h2>6. 外部 Workspace 闭环</h2>
-    <p>
-      代码仓、构建产物与高频修改的办公草稿不嵌套进知识库，通过 <code>qbase workspace init</code> 在仓库外部生成绑定作业区；阶段完成后将稳定结论写回 <code>projects/</code> / <code>domains/</code> / <code>wiki/</code>、终稿二进制入 <code>assets/blobs/</code>，再归档外部工作区。
-    </p>
+<ul>
+<li><strong>非结构化文本 + 结构化 Metadata（Markdown + Frontmatter）</strong>：以文档 Page 为基本单位，兼顾人类阅读、AI 理解与机器解析，无需强制维护重型双链。</li>
+<li><strong>不可变二进制 Blob + Metadata（<code>assets/blobs/</code>）</strong>：图片、PDF 等大文件与文本分离存放，内容寻址且默认只读，不污染 Git 历史，同时裸 Obsidian 开箱渲染。</li>
+<li><strong>结构化关系数据（<code>.qbase/data/</code>）</strong>：规范 YAML / JSONL 存真源（进 Git），本机 SQLite 缓存可随时无损重建（出 Git）。</li>
+</ul>
 
-    <h2>延伸阅读</h2>
-    <ul>
-      <li><a href="https://zgq.me/posts/personal-digital-infrastructure/" rel="noopener">从知识管理到个人数字基建（zgq.me）</a></li>
-      <li><a href="https://wiki.0xffff.one/getting-started/self-management" rel="noopener">自我管理体系的建立（0xFFFF Wiki）</a></li>
-      <li><a href="/spec/protocol-v0.md">qbase 协议原文（protocol-v0.md）</a></li>
-    </ul>
+<h2>3. 核心问题：溯源、熵减与价值选择边界</h2>
+
+<p>AI 可以轻松生成「逻辑自洽的胡说八道」，仅靠行文自洽已不足以判断可靠性。无论 LLM-Wiki 还是个人数字基建，落到根上都是<strong>信息的溯源与可靠性如何有效传递</strong>：</p>
+
+<ul>
+<li><strong>信任根与溯源（<code>raw/</code> + <code>sources:</code>）</strong>：外部原件进入 <code>raw/</code> 后绝对只读；所有提炼与抽象通过 <code>sources:</code> 回指来源，并显式区分事实基线与本地推论，保留可检查、可证伪、可撤回的结构。</li>
+<li><strong>熵减推理（可继承信任）</strong>：让 AI 对人已认可的原始材料做摘要、去重、归并与结构化梳理——输入可信，压缩后的产出大概率可靠，这是 AI 提效最稳的区间。</li>
+<li><strong>熵增生成（必须人类见证）</strong>：演绎生成新结论、跨越个人认知边界的产出默认未经验证，必须经过人充分的上下文见证，不把未确认的 AI 产出混入正式知识库。</li>
+<li><strong>复杂性边界与默认价值取舍陷阱</strong>：AI 能够实质性压缩所有<strong>目标已定、可验证的复杂性</strong>（既包括偶然复杂性，也包括本质复杂性中结构与组合求解的那一半）；但本质复杂性中涉及<strong>语义定义、价值取舍与责任承担</strong>的另一半无法外包——事实推不出价值，AI 也不承受后果。若不显式沉淀个体视角的取舍，模型会用统计平均值暗中替代本该由人拍板的决定（默认价值取舍陷阱），同时在现实反馈到来前仍须保留认知从混沌到清晰的演化空间。</li>
+</ul>
+
+<h2>4. 结构分工：五区信息流 + 纯人类慢思考空间</h2>
+
+<p>借鉴 P.A.R.A 的分工直觉但不做机械四分——不设松鼠病式的 Resource 囤积区，也不单设孤立 Archive 目录（完成项目直接改状态标记），而是按信息生命周期与写主权划分角色：</p>
+
+<p>| 目录 | 信息角色 | 定位与边界 |</p>
+
+<p>|---|---|---|</p>
+
+<p>| <code>raw/</code> | 只读外部原件 | 信任根。严禁修改；只收准备消化的材料，否则不如丢掉。 |</p>
+
+<p>| <code>daily/</code> | 时间流捕获 | 日常记录与信号捕获（<code>YYYY/MM/YYYY-MM-DD.md</code>），构成知识与行动的原料。 |</p>
+
+<p>| <code>projects/</code> | 有界行动载体 | 单次有始有终的目标与执行上下文（<code>projects/&lt;slug&gt;/</code>），记录状态、检查点与退出条件；完成后标为归档并回流结论。 |</p>
+
+<p>| <code>domains/</code> | 长期责任边界 | 体系升级的核心层：工作、开源与做饭、运动、理财等生活领域平等纳入，一面收束行动，一面沉淀长期方向与 roadmap；按密度渐进展开。 |</p>
+
+<p>| <code>wiki/</code> | 跨领域稳定沉淀 | 采用 LLM-Wiki 轻量约定（<code>index.md</code> + <code>log.md</code>），沉淀可复用的概念、方法与知识地图。 |</p>
+
+<p>| <code>inbox/</code> | 待消化捕获队列（可选） | <strong>纯人类空间</strong>：快速固定、延后推理，由人按自己的节奏筛选分流或丢弃。 |</p>
+
+<p>| <code>works/</code> | 深度写作与作品（可选） | <strong>纯人类空间（<code>human-only</code>）</strong>：写作本身是思考的锻炼，不可外包；AI 退居幕后做检索、核对与整理，不代笔正文。 |</p>
+
+<h2>5. <code>wiki/</code> 的 LLM-Wiki 轻量闭环</h2>
+
+<p>受 Andrej Karpathy 的 <a href="https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f" rel="noopener">LLM Wiki</a> 启发，在 <code>wiki/</code> 下内置两个纯 Markdown 元文件，作为知识目录与演进记录：</p>
+
+<ul>
+<li><code>wiki/index.md</code>：内容导向目录（相对路径 + 一句话摘要），作为 Agent 回答概念/方法问题时的第一站，避免盲目整仓通读。</li>
+<li><code>wiki/log.md</code>：append-only 知识演进日志（<code>## [YYYY-MM-DD] &lt;ingest | query | lint&gt; | &lt;主题&gt;</code>），只记知识演进，不替代 Git 快照或 <code>daily/</code>。</li>
+</ul>
+
+<p>依托这两个元文件，日常维护收敛为三类互补操作：</p>
+
+<ul>
+<li><strong><code>ingest</code>（提炼入库）</strong>：从 <code>raw/</code>、<code>inbox/</code> 或成熟项目提炼进 <code>wiki/</code> → 标 <code>sources:</code> → 更新 <code>index.md</code> → 追加 <code>ingest</code> 日志。</li>
+<li><strong><code>query</code>（索引检索与回流）</strong>：先读 <code>index.md</code> 精准定位作答；有长期价值的综合结论经人确认后落页并追加 <code>query</code> 日志。</li>
+<li><strong><code>lint</code>（语义巡检）</strong>：排查漏挂 <code>index.md</code> 的孤儿页、过时/矛盾陈述与缺失互链，修订后追加 <code>lint</code> 日志。</li>
+</ul>
+
+<h2>6. 外部 Workspace 闭环</h2>
+
+<p>代码仓、构建产物与高频修改的办公草稿不嵌套进知识库，通过 <code>qbase workspace init</code> 在仓库外部生成绑定作业区；阶段完成后将稳定结论写回 <code>projects/</code> / <code>domains/</code> / <code>wiki/</code>、终稿二进制入 <code>assets/blobs/</code>，再归档外部工作区。</p>
+
+<h2>延伸阅读</h2>
+
+<ul>
+<li><a href="https://zgq.me/posts/personal-digital-infrastructure/" rel="noopener">从知识管理到个人数字基建（zgq.me）</a></li>
+<li><a href="https://wiki.0xffff.one/getting-started/self-management" rel="noopener">自我管理体系的建立（0xFFFF Wiki）</a></li>
+<li><a href="https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f" rel="noopener">LLM Wiki 原文（Andrej Karpathy）</a></li>
+<li><a href="/spec/protocol-v0.md">qbase 协议原文（protocol-v0.md）</a></li>
+</ul>
 
     <div class="actions" style="margin-top: 1.8rem;">
       <a class="btn btn-primary" href="/quickstart.html">下一步：快速上手 →</a>
@@ -156,8 +130,15 @@
 
   <footer class="site-footer">
     <div class="footer-inner">
-      <span>qbase · 核心方法论（0.1.0-dev）</span>
-      <span><a href="/">首页</a> · <a href="/quickstart.html">快速上手</a> · <a href="/skill.html">Agent Skill</a></span>
+      <span>qbase · 核心方法论（<a href="/docs/methodology.md">Markdown 原文</a>）</span>
+      <span>
+        <a href="https://zgq.me" rel="noopener">zgq.me</a> ·
+        <a href="https://0xffff.one" rel="noopener">0xFFFF</a> ·
+        <a href="/">首页</a> ·
+        <a href="/methodology.html">方法论</a> ·
+        <a href="/quickstart.html">快速上手</a> ·
+        <a href="/skill.html">Skill</a>
+      </span>
     </div>
   </footer>
 </body>
