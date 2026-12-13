@@ -64,6 +64,8 @@ qbase backup list</code></pre>
 
 <pre><code>qbase backup add /Volumes/MyDrive/qbase-backup --name usb</code></pre>
 
+<p>如果 <code>init</code>、<code>snapshot save</code> 或 <code>backup sync</code> 报告某个备份目标 <code>failed</code>，命令会返回退出码 1，但已创建的本地快照仍然保留。检查目标目录及写入权限，排除故障后运行 <code>qbase backup sync</code> 重试，无需重新提交。只有 <code>synced</code> 表示 Git 镜像和附件都已同步；<code>offline</code> 表示目标离线，<code>no-commits</code> 表示还没有可推送的提交。</p>
+
 <h2>3. 用裸 Obsidian 打开（零插件，也可多编辑器混用）</h2>
 
 <p>在 Obsidian 中选择「打开本地仓库（Open folder as vault）」指向 <code>~/my-qbase</code>。<code>.obsidian/</code> 与 <code>.DS_Store</code> 默认已被忽略，不会污染快照历史。</p>

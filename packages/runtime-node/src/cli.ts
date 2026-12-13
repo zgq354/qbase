@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync } from "./backup.js";
+import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync, type BackupSyncTargetResult } from "./backup.js";
 import {
   runAssetAdd,
   runAssetIngest,
@@ -70,6 +70,24 @@ function positionalArgs(args: string[], valueFlags: Set<string>): string[] {
   return out;
 }
 
+function reportBackups(results: BackupSyncTargetResult[], json: boolean): void {
+  for (const target of results) {
+    const label = `[backup:${target.name}]`;
+    if (target.status === "failed") {
+      process.exitCode = 1;
+      if (!json) console.error(`${label} ${target.error}: ${target.path}. Retry with qbase backup sync.`);
+    } else if (!json) {
+      if (target.status === "offline") {
+        console.log(`${label} skipped (offline: ${target.path})`);
+      } else {
+        console.log(
+          `${label} ${target.status} -> ${target.path} (git=${target.gitPushed}, blobs=+${target.blobsCopied}/skip=${target.blobsSkipped})`,
+        );
+      }
+    }
+  }
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const cmd = argv[0];
@@ -103,6 +121,7 @@ async function main(): Promise<void> {
         console.log(`Default local backup bound: ${result.defaultBackupDir}`);
       }
     }
+    reportBackups(result.backups ?? [], hasFlag(rest, "--json"));
     return;
   }
 
@@ -142,16 +161,8 @@ async function main(): Promise<void> {
         } else {
           console.log(`Saved snapshot ${result.commit} (${result.changedFiles} file(s)): ${result.message}`);
         }
-        for (const b of result.backups) {
-          if (b.status === "offline") {
-            console.log(`  [backup:${b.name}] skipped (offline: ${b.path})`);
-          } else {
-            console.log(
-              `  [backup:${b.name}] synced -> ${b.path} (git=${b.gitPushed}, blobs=+${b.blobsCopied}/skip=${b.blobsSkipped})`,
-            );
-          }
-        }
       }
+      reportBackups(result.backups, hasFlag(rest, "--json"));
       return;
     }
     if (sub === "log") {
@@ -238,17 +249,8 @@ async function main(): Promise<void> {
         console.log(JSON.stringify(results, null, 2));
       } else if (results.length === 0) {
         console.log("No matching backup targets to sync.");
-      } else {
-        for (const b of results) {
-          if (b.status === "offline") {
-            console.log(`[backup:${b.name}] skipped (offline: ${b.path})`);
-          } else {
-            console.log(
-              `[backup:${b.name}] synced -> ${b.path} (git=${b.gitPushed}, blobs=+${b.blobsCopied}/skip=${b.blobsSkipped})`,
-            );
-          }
-        }
       }
+      reportBackups(results, hasFlag(rest, "--json"));
       return;
     }
     throw new Error(`Unknown backup subcommand: ${sub ?? "(missing)"}`);

@@ -105,8 +105,9 @@ async function pathExists(p: string): Promise<boolean> {
   try {
     await stat(p);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
+    throw error;
   }
 }
 
@@ -229,10 +230,69 @@ Restore steps:
 export interface BackupSyncTargetResult {
   name: string;
   path: string;
-  status: "synced" | "offline";
+  status: "synced" | "offline" | "no-commits" | "failed";
+  error?: string;
   gitPushed: boolean;
   blobsCopied: number;
   blobsSkipped: number;
+}
+
+async function hasBackupHead(repoRoot: string): Promise<boolean> {
+  const gitDir = `--git-dir=${join(repoRoot, ".git")}`;
+  try {
+    await execFileAsync("git", [gitDir, "rev-parse", "--verify", "--quiet", "HEAD"], { cwd: repoRoot });
+    return true;
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === 1)) throw error;
+    await execFileAsync("git", [gitDir, "symbolic-ref", "HEAD"], { cwd: repoRoot });
+    return false;
+  }
+}
+
+async function syncTarget(repoRoot: string, blobsDir: string, target: BackupTarget): Promise<BackupSyncTargetResult> {
+  const result: BackupSyncTargetResult = {
+    name: target.name,
+    path: target.path,
+    status: "offline",
+    gitPushed: false,
+    blobsCopied: 0,
+    blobsSkipped: 0,
+  };
+  let stage = "prepare backup";
+  try {
+    if (!target.isDefault && !(await pathExists(target.path)) && !(await pathExists(dirname(target.path)))) {
+      return result;
+    }
+    await mkdir(target.path, { recursive: true });
+    const bareRepoDir = join(target.path, "repo.git");
+    if (!(await pathExists(join(bareRepoDir, "HEAD")))) {
+      await mkdir(bareRepoDir, { recursive: true });
+      await execFileAsync("git", ["init", "--bare", "-b", "main"], { cwd: bareRepoDir });
+    }
+
+    const readmePath = join(target.path, "README.txt");
+    if (!(await pathExists(readmePath))) {
+      await writeFile(readmePath, BACKUP_README, "utf8");
+    }
+
+    stage = "check Git HEAD";
+    if (await hasBackupHead(repoRoot)) {
+      stage = "git push";
+      await execFileAsync("git", ["push", "--quiet", bareRepoDir, "HEAD:refs/heads/main"], { cwd: repoRoot });
+      result.gitPushed = true;
+    }
+
+    stage = "copy blobs";
+    const { copied, skipped } = await syncBlobsAppendOnly(join(repoRoot, blobsDir), join(target.path, blobsDir));
+    result.blobsCopied = copied;
+    result.blobsSkipped = skipped;
+    result.status = result.gitPushed ? "synced" : "no-commits";
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? ` (${error.code})` : "";
+    result.status = "failed";
+    result.error = `${stage} failed${code}`;
+  }
+  return result;
 }
 
 export async function runBackupSync(
@@ -250,56 +310,8 @@ export async function runBackupSync(
   });
 
   const results: BackupSyncTargetResult[] = [];
-  const srcBlobsAbs = join(repoRoot, qbaseConfig.assets.blobsDir);
-
   for (const target of selected) {
-    const parentOnline = target.isDefault
-      ? true
-      : (await pathExists(target.path)) || (await pathExists(dirname(target.path)));
-    if (!parentOnline) {
-      results.push({
-        name: target.name,
-        path: target.path,
-        status: "offline",
-        gitPushed: false,
-        blobsCopied: 0,
-        blobsSkipped: 0,
-      });
-      continue;
-    }
-
-    await mkdir(target.path, { recursive: true });
-    const bareRepoDir = join(target.path, "repo.git");
-    if (!(await pathExists(join(bareRepoDir, "HEAD")))) {
-      await mkdir(bareRepoDir, { recursive: true });
-      await execFileAsync("git", ["init", "--bare", "-b", "main"], { cwd: bareRepoDir });
-    }
-
-    const readmePath = join(target.path, "README.txt");
-    if (!(await pathExists(readmePath))) {
-      await writeFile(readmePath, BACKUP_README, "utf8");
-    }
-
-    let gitPushed = false;
-    try {
-      await execFileAsync("git", ["rev-parse", "--verify", "HEAD"], { cwd: repoRoot });
-      await execFileAsync("git", ["push", "--quiet", bareRepoDir, "HEAD:refs/heads/main"], { cwd: repoRoot });
-      gitPushed = true;
-    } catch {
-      // No commits yet
-    }
-
-    const dstBlobsAbs = join(target.path, qbaseConfig.assets.blobsDir);
-    const { copied, skipped } = await syncBlobsAppendOnly(srcBlobsAbs, dstBlobsAbs);
-
-    results.push({
-      name: target.name,
-      path: target.path,
-      status: "synced",
-      gitPushed,
-      blobsCopied: copied,
-      blobsSkipped: skipped,
-    });
+    results.push(await syncTarget(repoRoot, qbaseConfig.assets.blobsDir, target));
   }
 
   return results;

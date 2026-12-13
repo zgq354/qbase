@@ -172,6 +172,7 @@ export interface InitResult {
   gitInitialized: boolean;
   initialCommit?: string;
   defaultBackupDir?: string;
+  backups?: BackupSyncTargetResult[];
 }
 
 async function ensureGitIdentity(repoRoot: string): Promise<void> {
@@ -262,6 +263,7 @@ export async function runInit(
   }
 
   let defaultBackupDir: string | undefined;
+  let backups: BackupSyncTargetResult[] | undefined;
   if (!options?.skipGit && !options?.skipBackup) {
     defaultBackupDir = resolveDefaultBackupDir(name, absRoot);
     await runBackupAdd(absRoot, defaultBackupDir, {
@@ -269,7 +271,7 @@ export async function runInit(
       autoOnSnapshot: true,
       isDefault: true,
     });
-    await runBackupSync(absRoot, { targetName: "local-default" });
+    backups = await runBackupSync(absRoot, { targetName: "local-default" });
   }
 
   return {
@@ -278,6 +280,7 @@ export async function runInit(
     gitInitialized,
     ...(initialCommit ? { initialCommit } : {}),
     ...(defaultBackupDir ? { defaultBackupDir } : {}),
+    ...(backups ? { backups } : {}),
   };
 }
 

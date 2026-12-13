@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -160,6 +160,67 @@ test("qbase init creates initial git snapshot and snapshot save/log/restore work
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
+});
+
+test("failed mirror pushes report failure without losing the local snapshot, then retry", async (context) => {
+  const sandbox = await mkdtemp(join(tmpdir(), "qbase-push-"));
+  context.after(() => rm(sandbox, { recursive: true, force: true }));
+  const vault = join(sandbox, "vault");
+  await mkdir(vault);
+  const cli = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "cli.js"), ...args], {
+    cwd: vault,
+    env: { ...process.env, QBASE_DATA_HOME: join(sandbox, "data"), GIT_ALLOW_PROTOCOL: "https" },
+    encoding: "utf8",
+  });
+  const init = cli("init", "--json");
+  assert.equal(init.status, 1, init.stdout);
+  const initialized = JSON.parse(init.stdout);
+  assert.equal(initialized.backups[0].status, "failed");
+  assert.ok(initialized.initialCommit);
+  await writeFile(join(vault, "note.md"), "saved locally");
+  const save = cli("snapshot", "save", "--json");
+  assert.equal(save.status, 1);
+  const snapshot = JSON.parse(save.stdout);
+  assert.equal(snapshot.created, true);
+  assert.equal(snapshot.backups[0].status, "failed");
+  const head = (await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: vault })).stdout.trim();
+  assert.ok(head.startsWith(snapshot.commit));
+  const sync = cli("backup", "sync", "--json");
+  assert.equal(sync.status, 1);
+  const [target] = JSON.parse(sync.stdout);
+  assert.equal(target.status, "failed");
+  assert.equal(target.gitPushed, false);
+  assert.match(target.error, /push/i);
+  const retry = cli("snapshot", "save");
+  assert.equal(retry.status, 1);
+  assert.match(retry.stderr, /failed.*backup sync/i);
+  const mirror = join(target.path, "repo.git");
+  await assert.rejects(execFileAsync("git", ["rev-parse", "--verify", "HEAD"], { cwd: mirror }));
+  assert.equal((await runBackupSync(vault))[0]?.status, "synced");
+  assert.equal((await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: mirror })).stdout.trim(), head);
+});
+
+test("backup distinguishes an unborn branch, a missing repository and target failures", async (context) => {
+  const sandbox = await mkdtemp(join(tmpdir(), "qbase-targets-"));
+  context.after(() => rm(sandbox, { recursive: true, force: true }));
+  const vault = join(sandbox, "vault");
+  await runInit(vault, { skipGit: true });
+  const broken = join(sandbox, "broken");
+  await runBackupAdd(vault, broken);
+  assert.equal((await runBackupSync(vault))[0]?.status, "failed");
+  await execFileAsync("git", ["init", "-b", "main"], { cwd: vault });
+  assert.equal((await runBackupSync(vault))[0]?.status, "no-commits");
+  await runInit(vault, { skipBackup: true });
+  await runBackupAdd(vault, join(sandbox, "healthy"));
+  const image = join(sandbox, "image.png");
+  await writeFile(image, "sample");
+  await runAssetAdd(vault, image);
+  await writeFile(join(broken, "assets"), "not a directory");
+  const [failed, healthy] = await runBackupSync(vault);
+  assert.equal(failed?.status, "failed");
+  assert.equal(failed.gitPushed, true);
+  assert.equal(healthy?.status, "synced");
+  assert.equal(healthy.blobsCopied, 1);
 });
 
 test("default local-data backup, custom bound backup, offline skip, and bare repo restore", async () => {
