@@ -39,8 +39,8 @@ description: >-
    - 先读目标 `projects/<slug>/README.md` 或 `domains/<slug>/README.md`；
    - 阶段转折或会话收尾时，主动提醒或更新**四要素检查点**（现在在哪 / 为什么在这 / 下一步与待判断 / 已锁住不该重开的决定），避免下次会话重复踩坑。
 4. **素材规整与体检模式（"整理一下图片 / 检查断链"）**
-   - 先运行 `qbase check` 与 `qbase asset ingest --dry-run` 向用户展示将要收编或修复的清单；
-   - 获确认后执行 `qbase asset ingest` 或 `qbase check --fix`，并汇报改动范围供 Git diff 复核。
+   - 由 Agent 主动运行 `qbase check` 与 `qbase asset ingest --dry-run`，向用户展示将要收编的未纳管附件、将改写的 Markdown 引用、将清理的原未纳管文件以及将修复的断链清单；
+   - 获确认后由 Agent 执行 `qbase asset ingest`（自动写入只读 Blob、改写相对路径并删除原未纳管文件）或 `qbase check --fix`，随后复跑一次 `qbase check` 确认归零，并汇报改动范围供 Git diff 复核。
 5. **纯人类写作陪跑模式（触及 `works/` 或 `authoring: human-only`）**
    - 自动切为**只读陪跑态**：协助检索仓内素材、核对事实与引用、提出结构或论证追问、按显式要求做机械错别字/格式检查；
    - **绝不越权代写或静默改写人类正文**。
@@ -59,7 +59,7 @@ description: >-
 
 - `qbase check` / `qbase check --fix` — 扫描缺失 Blob、孤儿 Blob、未纳管附件、schema 异常，并自动修复断链相对路径。
 - `qbase asset add <file>` / `qbase asset path <assetId> --from <md>` — 导入只读素材并计算准确的相对路径引用。
-- `qbase asset ingest [--dry-run]` — 收编直接粘贴进 Obsidian 默认目录的未纳管附件并批量改写 Markdown 引用。
+- `qbase asset ingest [--dry-run]` — 收编直接粘贴进 Obsidian 默认目录的未纳管附件，批量改写 Markdown 引用，并在安全落盘后自动清理原未纳管文件（`--dry-run` 仅预览不改动）。
 - `qbase asset checkout <assetId>` / `qbase asset commit <sessionId>` — 通过临时可写会话安全修订已入库只读素材。
 - `qbase workspace init / list / archive` — 在仓库外生成、查看并归档外部代码/草稿工作区。
 
