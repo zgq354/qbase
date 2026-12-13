@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "name": "qbase",
+  "protocol": "qbase/v0",
+  "version": "0.1.0",
+  "updated_at": "2026-12-13",
+  "site_url": "https://qbase.zgq.me",
+  "changelog_url": "https://qbase.zgq.me/changelog.md",
+  "spec": {
+    "version": "v0",
+    "url": "https://qbase.zgq.me/spec/protocol-v0.md",
+    "sha256": "c7d06cd5077fd7549f62027c93074b2618ad81e3a33eeb1130ee5947b3cbd178"
+  },
+  "skill": {
+    "name": "qbase-vault",
+    "version": "0.1.0",
+    "url": "https://qbase.zgq.me/skills/qbase-vault/SKILL.md",
+    "sha256": "2643c39b08ca7bc4cb67d36306c43b97cb83dcc70b27b72cf4533a52c403fbbc"
+  },
+  "cli": {
+    "version": "0.1.0",
+    "repo_url": "https://github.com/zgq354/qbase",
+    "quickstart_url": "https://qbase.zgq.me/quickstart"
+  },
+  "highlights": [
+    "v0.1 最小自闭环：7 区目录 + LLM-Wiki (wiki/index.md & log.md) + 裸 Obsidian 零插件可读",
+    "qbase snapshot save 内置 Binary Guard 防二进制污染 Git，支持 --auto-ingest 与默认本地应用数据目录备份",
+    "支持 Agent 通过 manifest.json 与 changelog.md 持续检查并同步更新 qbase-vault Skill"
+  ]
+}

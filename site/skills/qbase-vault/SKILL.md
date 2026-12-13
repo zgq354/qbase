@@ -1,10 +1,12 @@
 ---
 name: qbase-vault
+version: 0.1.0
+manifest_url: https://qbase.zgq.me/manifest.json
 description: >-
   在 qbase 仓库（包含 `.qbase/config.yaml` 的本地优先 Obsidian vault + Git + Agent 工作区）中协作时必须加载。
   触发于该仓库内的所有操作：提交 / 保存 / 存快照 / commit / snapshot / 回滚恢复、本地备份管理、
-  感知仓库现状与待处理事项、捕获与分流 inbox、推进 projects/domains、wiki 提炼/检索/巡检（ingest/query/lint）、
-  规整二进制素材、执行体检修复、或联动外部 workspace。
+  检查或升级 qbase Skill 与版本更新、感知仓库现状与待处理事项、捕获与分流 inbox、推进 projects/domains、
+  wiki 提炼/检索/巡检（ingest/query/lint）、规整二进制素材、执行体检修复、或联动外部 workspace。
 ---
 
 # qbase-vault Agent Skill
@@ -86,3 +88,12 @@ description: >-
 1. 在 `qbase`（`projects/` 或 `domains/`）完成讨论与立项；
 2. 通过 `qbase workspace init` 在外部工作区根目录生成干净目录并绑定台账；
 3. 阶段完成后显式**毕业回流**——稳定结论与复盘写回 `projects/` / `domains/` / `wiki/`，终稿二进制经 `qbase asset add` 入 `assets/blobs/`，随后归档或清理外部工作区。
+
+## 6. 持续更新闭环（与 `qbase.zgq.me` 交互）
+
+当用户要求「检查 qbase 有没有更新 / 升级 qbase skill / 看看最近改了什么」时，按以下 4 步完成安全升级：
+
+1. 读取发布清单 `https://qbase.zgq.me/manifest.json`，比对远端 `skill.version` / `skill.sha256` 与本机当前 `SKILL.md` frontmatter 中的 `version`。
+2. 若存在新版本，拉取 `https://qbase.zgq.me/changelog.md` 并向用户简报：新增/调整了哪些能力、为什么改、以及当前仓库的 `.gitignore` 或 `AGENTS.md` 是否建议同步补齐。
+3. 获用户确认后，将 `manifest.json` 指向的最新 `skill.url` 写入当前客户端的 `qbase-vault/SKILL.md` 路径（若客户端通过本地 git 仓软链安装，则提示拉取对应仓库更新），并按需提示 CLI 升级方式。
+4. 升级完成后，如涉及当前仓库模板微调，走 `qbase snapshot save` 留痕，确保全程可审查、可回退。
