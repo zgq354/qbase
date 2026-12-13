@@ -21,10 +21,11 @@ description: >-
    - 按当前话题读取相关 `domains/*/README.md` 与 `backlog.md`；
    - 回答概念、方法或历史沉淀类问题时，**先读 `wiki/index.md`** 定位页面，不盲目全仓通读；
    - 用户要求梳理或盘点时，检查 `inbox/` 中的待消化条目与最新 `daily/`。
-3. **识别待处理事项**：结合 `qbase check`（若已安装 CLI）或轻量目录检查，主动向用户提示：
+3. **识别待处理事项**：结合 `qbase check` 与 `qbase snapshot status`（若已安装 CLI）或轻量目录检查，主动向用户提示：
    - 落在 `assets/blobs/` 之外的未纳管图片 / 附件；
    - 因移动笔记目录深度导致的素材相对路径断链；
    - `.qbase/data/assets/index.yaml` 中登记但本机缺失的 Blob；
+   - 未保存改动积压过多（如 `>= 5` 个待提交文件）需确认存一版快照；
    - 已完成但尚未毕业回流或归档的外部 `workspace`。
 
 ## 2. 六种标准交互模式
@@ -55,6 +56,10 @@ description: >-
 ## 3. 协作硬边界
 
 - **严禁直接运行裸 `git add / git commit / git reset`**：凡用户要求「提交 / 保存 / 存快照 / 存个档 / 看改动 / 恢复旧版 / 备份」，一律通过 `qbase snapshot status / save -m "<说明>" / log / restore` 与 `qbase backup ...` 完成，绝不直接调用裸 `git commit` 绕过自动本地备份同步与 Daemon 写锁。
+- **快照时机控制与主动提醒（提醒而不越权静默提交）**：
+  - 感知到未保存改动积压较多（如 `qbase snapshot status` 显示 `>= 5` 个文件或跨多区改动）时，主动提醒用户确认是否存一版快照；
+  - 一轮纯文档讨论基本收敛、inbox 分流/wiki 提炼/素材规整收尾、或准备切换话题/结束会话时，简报本次改动并给出建议的 `qbase snapshot save -m "<说明>"`（若含新附件可提示 `--auto-ingest`），待用户确认后再执行；
+  - 除用户显式要求提交外，不静默把半成品草稿直接打进快照历史。
 - **只读原件（`raw/`）**：绝对只读。不改原件，摘要与提炼写入 `wiki/`、`projects/` 或 `domains/` 并标注 `sources:` 溯源。
 - **纯人类空间（`human_only_paths` 如 `works/`，或单页 `authoring: human-only`）**：默认只读不代写。
 - **只读二进制（`assets/blobs/`）**：严禁原地修改文件，避免破坏 `sha256` 校验和。高频改稿的二进制工程留外部 `workspace`；确需修订已入库素材走 `qbase asset checkout → edit → commit`。

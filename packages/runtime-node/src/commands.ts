@@ -66,6 +66,7 @@ const DEFAULT_AGENTS_MD = `# AGENTS.md
 >   - \`qbase snapshot save -m "<说明>"\` — 提交快照并自动增量同步本地备份目录
 >   - \`qbase snapshot log\` / \`qbase snapshot restore <rev> <file>\` — 查历史或恢复单文件
 >   - \`qbase backup list / add / sync\` — 查看、绑定或手动同步本地备份目录
+> - **快照时机控制**：感知到未保存改动积压较多（如 \`>= 5\` 个文件）或一轮纯文档讨论/整理基本收敛时，主动提醒用户确认执行 \`qbase snapshot save\`，不静默擅自提交半成品。
 
 ## 目录地图
 

@@ -8,6 +8,7 @@
 > **快照与版本操作硬规则（严禁直接跑裸 git 提交）**：
 > - **禁止直接运行 `git add`、`git commit`、`git reset` 或 `git checkout -- <file>`**（会绕过 `qbase` 自动本地备份同步与后续 Daemon 写锁）。
 > - 凡「提交 / 保存 / 存快照 / 存个档 / 看改动 / 恢复旧版 / 备份」请求，一律改用 `qbase snapshot status / save / log / restore` 与 `qbase backup ...`。
+> - **快照时机控制**：感知到未保存改动积压较多（如 `>= 5` 个文件）或一轮纯文档讨论/整理基本收敛时，主动提醒用户确认执行 `qbase snapshot save`，不静默擅自提交半成品。
 
 ## 目录地图
 
