@@ -3,6 +3,8 @@
 本目录是 **qbase** 最小示例仓（Obsidian vault + Git 仓库 + Agent 共享工作区）。
 协议配置与目录映射位于 `.qbase/config.yaml`。
 
+> **Agent 入口约定**：进入本仓库后，请优先加载 **`qbase-vault`** Agent Skill 配合操作（包含现状巡检、inbox 分流、检查点维护、素材规整与 `qbase` CLI 联动规则）；若当前环境尚未安装该 Skill，至少遵守下方目录地图与协作红线。
+
 ## 目录地图
 
 - `raw/` — 只读外部原件（严禁修改）。
