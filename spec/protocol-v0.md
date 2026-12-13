@@ -43,7 +43,7 @@ my-qbase/
 ├── daily/                    # [进 Git] 时间流捕获
 ├── projects/                 # [进 Git] 有界行动载体
 ├── domains/                  # [进 Git] 长期责任边界
-├── wiki/                     # [进 Git] 跨领域稳定沉淀
+├── wiki/                     # [进 Git] 跨领域稳定沉淀（推荐含 index.md 目录 + log.md 演进日志）
 └── works/                    # [进 Git，可选] 纯人类作品与深度写作区（默认 human-only）
 ```
 
@@ -56,6 +56,7 @@ my-qbase/
 - **刚性内核**：`.qbase/config.yaml`（`protocol: qbase/v0`）、`.qbase/data/<module>/schema.yaml`、`assets/blobs/<前2位>/<sha256>.<ext>` 与 `.qbase/local/`。
 - **零强迁兼容**：既有 Obsidian vault 无需重命名或搬迁旧目录，直接在 `.qbase/config.yaml` 中将旧目录映射到对应角色即可。
 - **Frontmatter（零强制、按需生成 `id`）**：任意普通 Markdown 均合法。推荐保留字段为 `id`（被 `.qbase/data/` 或 API 持久引用时按需生成 ULID / UUID，移动或重组目录时内部结构化引用不断链）、`title`、`status`、`updated`、`sources`、`authoring: human-only`。Markdown 正文之间仍保持普通相对路径，保证裸 Obsidian 零插件可读。
+- **`wiki/` 的 LLM-Wiki 轻量约定（推荐内置、零强迁）**：`qbase init` 默认在 `wiki/` 下生成 `index.md`（内容导向目录：每页相对链接 + 一句话摘要，作为 Agent `query` 的第一站）与 `log.md`（按时间序 append-only 活动日志，记录 `ingest / query / lint` 三类知识演进事件，不替代 Git 快照或 `daily/`）。既有 vault 未包含这两个文件仍完全合法。
 
 ## 4. 二进制素材约定（`assets/blobs/`）
 

@@ -3,7 +3,8 @@ name: qbase-vault
 description: >-
   在 qbase 仓库（包含 `.qbase/config.yaml` 的本地优先 Obsidian vault + Git + Agent 工作区）中协作时必须加载。
   触发于该仓库内的所有操作：提交 / 保存 / 存快照 / commit / snapshot / 回滚恢复、本地备份管理、
-  感知仓库现状与待处理事项、捕获与分流 inbox、推进 projects/domains/wiki、规整二进制素材、执行体检修复、或联动外部 workspace。
+  感知仓库现状与待处理事项、捕获与分流 inbox、推进 projects/domains、wiki 提炼/检索/巡检（ingest/query/lint）、
+  规整二进制素材、执行体检修复、或联动外部 workspace。
 ---
 
 # qbase-vault Agent Skill
@@ -18,6 +19,7 @@ description: >-
 2. **感知活跃现场**：
    - 查看 `projects/*/README.md` 中 `status: active` 的活跃项目、当前检查点与下一步；
    - 按当前话题读取相关 `domains/*/README.md` 与 `backlog.md`；
+   - 回答概念、方法或历史沉淀类问题时，**先读 `wiki/index.md`** 定位页面，不盲目全仓通读；
    - 用户要求梳理或盘点时，检查 `inbox/` 中的待消化条目与最新 `daily/`。
 3. **识别待处理事项**：结合 `qbase check`（若已安装 CLI）或轻量目录检查，主动向用户提示：
    - 落在 `assets/blobs/` 之外的未纳管图片 / 附件；
@@ -25,7 +27,7 @@ description: >-
    - `.qbase/data/assets/index.yaml` 中登记但本机缺失的 Blob；
    - 已完成但尚未毕业回流或归档的外部 `workspace`。
 
-## 2. 五种标准交互模式
+## 2. 六种标准交互模式
 
 根据用户意图自动进入对应交互模式，保持低摩擦、可审查：
 
@@ -38,10 +40,15 @@ description: >-
 3. **项目与领域推进模式（"继续推 X / 存个检查点"）**
    - 先读目标 `projects/<slug>/README.md` 或 `domains/<slug>/README.md`；
    - 阶段转折或会话收尾时，主动提醒或更新**四要素检查点**（现在在哪 / 为什么在这 / 下一步与待判断 / 已锁住不该重开的决定），避免下次会话重复踩坑。
-4. **素材规整与体检模式（"整理一下图片 / 检查断链"）**
+4. **Wiki 沉淀与巡检模式（LLM-Wiki `ingest / query / lint`）**
+   - **`ingest`（提炼入库）**：从 `raw/`、`inbox/` 或成熟 `projects/` / `domains/` 提炼稳定概念写入 `wiki/` → 在 frontmatter 标注 `sources:` 并区分事实与推断 → 同步更新 `wiki/index.md`（相对链接 + 一句话摘要）→ 向 `wiki/log.md` 追加一条 `## [YYYY-MM-DD] ingest | <主题>`。
+   - **`query`（索引优先检索与回流）**：先读 `wiki/index.md` 精准定位相关页作答；若一次综合讨论产出值得长期保留的新抽象，经用户确认后落页或补充旧页，更新 `wiki/index.md` 并追加一条 `query` 日志。
+   - **`lint`（语义巡检）**：按需检查 `wiki/` 中漏挂 `index.md` 的孤儿页、过时或自相矛盾的结论、缺失交叉引用（与 `qbase check` 的机械体检互补）；修订后更新 `wiki/index.md` 并追加一条 `lint` 日志。
+   - **边界**：`wiki/log.md` 为 append-only 知识演进日志，仅记 `ingest / query / lint`，不替代 `qbase snapshot log`（文件快照）或 `daily/`（个人时间流）。
+5. **素材规整与体检模式（"整理一下图片 / 检查断链"）**
    - 由 Agent 主动运行 `qbase check` 与 `qbase asset ingest --dry-run`，向用户展示将要收编的未纳管附件、将改写的 Markdown 引用、将清理的原未纳管文件以及将修复的断链清单；
    - 获确认后由 Agent 执行 `qbase asset ingest`（自动写入只读 Blob、改写相对路径并删除原未纳管文件）或 `qbase check --fix`，随后复跑一次 `qbase check` 确认归零，并汇报改动范围供 Git diff 复核。
-5. **纯人类写作陪跑模式（触及 `works/` 或 `authoring: human-only`）**
+6. **纯人类写作陪跑模式（触及 `works/` 或 `authoring: human-only`）**
    - 自动切为**只读陪跑态**：协助检索仓内素材、核对事实与引用、提出结构或论证追问、按显式要求做机械错别字/格式检查；
    - **绝不越权代写或静默改写人类正文**。
 

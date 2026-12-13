@@ -100,6 +100,8 @@ test("qbase init creates initial git snapshot and snapshot save/log/restore work
     const initRes = await runInit(workDir, { name: "snap-vault", skipBackup: true });
     assert.equal(initRes.gitInitialized, true);
     assert.ok(initRes.initialCommit && initRes.initialCommit.length >= 7);
+    assert.ok(initRes.createdFiles.includes("wiki/index.md"));
+    assert.ok(initRes.createdFiles.includes("wiki/log.md"));
 
     const statusClean = await runSnapshotStatus(workDir);
     assert.equal(statusClean.clean, true);

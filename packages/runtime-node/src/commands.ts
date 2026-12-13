@@ -102,9 +102,55 @@ const ROLE_READMES: Record<string, string> = {
   daily: "# daily\n\n时间流日志与日常捕获（如 `YYYY/MM/YYYY-MM-DD.md`）。仅作捕获层，不作长期组织主轴。\n",
   projects: "# projects\n\n有界行动载体（`projects/<slug>/README.md`），记录目标、状态、检查点与退出条件。\n",
   domains: "# domains\n\n长期责任边界（`domains/<slug>/README.md`）。仅在局部维护密度升高时按需递归展开。\n",
-  wiki: "# wiki\n\n跨项目、跨领域的稳定沉淀与抽象。\n",
+  wiki: "# wiki\n\n跨项目、跨领域的稳定沉淀与抽象。采用 LLM-Wiki 轻量约定：目录索引见 `index.md`，演进日志见 `log.md`。\n",
   works: "---\nauthoring: human-only\n---\n\n# works\n\n纯人类作品与深度写作空间。AI Agent 默认只读，不代笔改写。\n",
 };
+
+function createDefaultWikiIndex(today: string): string {
+  return `---
+title: wiki index
+updated: ${today}
+---
+
+# wiki index
+
+内容导向目录（LLM-Wiki 检索入口）。按主题或关注域列出 \`wiki/\` 下每页的相对链接与一句话摘要，作为 \`query\` 时的第一站。
+
+维护节奏：每次 \`ingest\` 新来源、新增页面或 \`lint\` 修订后增量更新。
+
+## 主题目录
+
+- （尚未收录页面；新增 \`wiki/\` 页面后按主题分组挂链并补一句话摘要）
+`;
+}
+
+function createDefaultWikiLog(today: string): string {
+  return `---
+title: wiki log
+updated: ${today}
+---
+
+# wiki log
+
+按时间序的 **append-only** 知识演进日志，记录 \`ingest\`（来源提炼入库）、\`query\`（高价值综合回答回流）与 \`lint\`（一致性巡检修订）三类事件。仅记知识演进，不替代 \`qbase snapshot log\` 或 \`daily/\`。
+
+格式约定：
+
+\`\`\`markdown
+## [YYYY-MM-DD] <ingest | query | lint> | <主题或来源标题>
+- 涉及页面：...
+- 关键变更 / 产出：...
+- 备注：...
+\`\`\`
+
+---
+
+## [${today}] bootstrap | 初始化 wiki/index.md 与 wiki/log.md
+
+- 涉及页面：\`wiki/index.md\`、\`wiki/log.md\`
+- 关键变更 / 产出：建立 LLM-Wiki 索引与演进日志骨架
+`;
+}
 
 async function writeIfMissing(filePath: string, content: string): Promise<boolean> {
   try {
@@ -182,6 +228,10 @@ export async function runInit(
     const folder = config.roles[roleKey as keyof typeof config.roles];
     filesToSeed.push([`${folder}/README.md`, readme]);
   }
+
+  const today = new Date().toISOString().slice(0, 10);
+  filesToSeed.push([`${config.roles.wiki}/index.md`, createDefaultWikiIndex(today)]);
+  filesToSeed.push([`${config.roles.wiki}/log.md`, createDefaultWikiLog(today)]);
 
   for (const [relPath, content] of filesToSeed) {
     const wrote = await writeIfMissing(join(absRoot, relPath), content);
