@@ -1,0 +1,28 @@
+qbase preview 第三方组件源码与构建索引
+
+Git 以独立程序运行。试装包从下列发行物中选取文件，不修改二进制。许可随组件分发。
+
+Linux x64：Debian 13 git 1:2.47.3-0+deb13u1，源码、Debian 补丁与 debian/rules：
+https://deb.debian.org/debian/pool/main/g/git/git_2.47.3.orig.tar.xz
+https://deb.debian.org/debian/pool/main/g/git/git_2.47.3-0+deb13u1.debian.tar.xz
+https://deb.debian.org/debian/pool/main/g/git/git_2.47.3-0+deb13u1.dsc
+https://deb.debian.org/debian/pool/main/p/pcre2/pcre2_10.46.orig.tar.gz
+https://deb.debian.org/debian/pool/main/p/pcre2/pcre2_10.46-1~deb13u1.diff.gz
+https://sources.debian.org/src/zlib/1%3A1.3.dfsg%2Breally1.3.1-1/
+
+macOS arm64：Dugite Native v2.56.1，构建入口 script/build-macos.sh，Git 子模块：
+https://github.com/desktop/dugite-native/tree/v2.56.1
+https://github.com/git/git/tree/03b41523c576f26ad34085378717a0c1b287470f
+
+Windows x64：MinGit 2.56.1.2 BusyBox，sh.exe 为 busybox.exe 的副本。
+https://github.com/git-for-windows/git/tree/v2.56.1.windows.2
+https://github.com/git-for-windows/busybox-w32/commit/d8d8bb397
+https://github.com/git-for-windows/MINGW-packages/tree/1263be20973d5739ce5bb8846dc5b0f57a772f85/mingw-w64-git
+https://github.com/git-for-windows/MINGW-packages
+https://ftp.gnu.org/gnu/libiconv/libiconv-1.19.1.tar.gz
+https://ftp.gnu.org/gnu/gettext/gettext-1.0.tar.gz
+https://github.com/PCRE2Project/pcre2/tree/pcre2-10.49
+https://github.com/madler/zlib/tree/v1.4
+
+Node.js 24.22.1：
+https://nodejs.org/dist/v24.22.1/node-v24.22.1.tar.gz

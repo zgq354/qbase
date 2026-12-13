@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { checkUpdates, installSkill, version } from "./distribution.js";
 import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync, type BackupSyncTargetResult } from "./backup.js";
 import {
   runAssetAdd,
@@ -24,6 +25,9 @@ function printHelp(): void {
   console.log(`qbase v0 CLI
 
 Usage:
+  qbase --version
+  qbase skill install [--target codex|claude | --dir <skills-dir>]
+  qbase update check [--json]
   qbase init [dir] [--name <name>] [--skip-git] [--skip-backup]
   qbase asset add <file> [--from <markdown>] [--json]
   qbase asset path <assetId> [--from <markdown>]
@@ -92,6 +96,17 @@ async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const cmd = argv[0];
   const cwd = process.cwd();
+
+  if (cmd === "--version") return console.log(`qbase ${version}`);
+  if (cmd === "skill" && argv[1] === "install") return console.log(await installSkill(argv.slice(2)));
+  if (cmd === "update" && argv[1] === "check") {
+    if (argv.slice(2).some(arg => arg !== "--json")) throw new Error("Usage: qbase update check [--json]");
+    const result = await checkUpdates();
+    if (argv.includes("--json")) return console.log(JSON.stringify(result, null, 2));
+    console.log(`qbase ${version} (preview: ${result.available})`);
+    for (const [name, status] of Object.entries(result.components)) console.log(`${name}: ${status}`);
+    return;
+  }
 
   if (!cmd || cmd === "--help" || cmd === "-h") {
     printHelp();

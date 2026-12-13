@@ -1,7 +1,6 @@
-import { execFile } from "node:child_process";
+import { git, hasGitHead } from "./git.js";
 import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { promisify } from "node:util";
 import {
   computeBlobRelativePath,
   computeRelativePath,
@@ -41,8 +40,6 @@ import {
   toRepoRelativePath,
   writeReadOnlyBlob,
 } from "./repo-fs.js";
-
-const execFileAsync = promisify(execFile);
 
 const DEFAULT_ASSETS_SCHEMA = `module: assets
 schema_version: 1
@@ -175,28 +172,6 @@ export interface InitResult {
   backups?: BackupSyncTargetResult[];
 }
 
-async function ensureGitIdentity(repoRoot: string): Promise<void> {
-  try {
-    await execFileAsync("git", ["config", "user.name"], { cwd: repoRoot });
-  } catch {
-    await execFileAsync("git", ["config", "user.name", "qbase"], { cwd: repoRoot });
-  }
-  try {
-    await execFileAsync("git", ["config", "user.email"], { cwd: repoRoot });
-  } catch {
-    await execFileAsync("git", ["config", "user.email", "qbase@local"], { cwd: repoRoot });
-  }
-}
-
-async function hasGitHead(repoRoot: string): Promise<boolean> {
-  try {
-    await execFileAsync("git", ["rev-parse", "--verify", "HEAD"], { cwd: repoRoot });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export async function runInit(
   targetDir: string,
   options?: { name?: string; skipGit?: boolean; skipBackup?: boolean },
@@ -249,15 +224,14 @@ export async function runInit(
     try {
       await stat(join(absRoot, ".git"));
     } catch {
-      await execFileAsync("git", ["init", "-b", "main"], { cwd: absRoot });
+      await git(absRoot, ["init", "-b", "main"]);
       gitInitialized = true;
     }
 
     if (!(await hasGitHead(absRoot))) {
-      await ensureGitIdentity(absRoot);
-      await execFileAsync("git", ["add", "-A"], { cwd: absRoot });
-      await execFileAsync("git", ["commit", "-m", "qbase: initial vault snapshot"], { cwd: absRoot });
-      const { stdout } = await execFileAsync("git", ["rev-parse", "--short", "HEAD"], { cwd: absRoot });
+      await git(absRoot, ["add", "-A"]);
+      await git(absRoot, ["commit", "-m", "qbase: initial vault snapshot"]);
+      const { stdout } = await git(absRoot, ["rev-parse", "--short", "HEAD"]);
       initialCommit = stdout.trim();
     }
   }
@@ -525,11 +499,7 @@ export interface SnapshotStatusResult {
 
 export async function runSnapshotStatus(cwd: string): Promise<SnapshotStatusResult> {
   const repoRoot = await findQbaseRoot(cwd);
-  const { stdout } = await execFileAsync(
-    "git",
-    ["-c", "core.quotepath=false", "status", "--porcelain", "-uall"],
-    { cwd: repoRoot },
-  );
+  const { stdout } = await git(repoRoot, ["-c", "core.quotepath=false", "status", "--porcelain", "-uall"]);
   const entries: SnapshotStatusEntry[] = stdout
     .split("\n")
     .filter((line) => line.length >= 4)
@@ -622,10 +592,9 @@ export async function runSnapshotSave(
     }
   }
 
-  await ensureGitIdentity(repoRoot);
-  await execFileAsync("git", ["add", "-A"], { cwd: repoRoot });
-  await execFileAsync("git", ["commit", "-m", message], { cwd: repoRoot });
-  const { stdout } = await execFileAsync("git", ["rev-parse", "--short", "HEAD"], { cwd: repoRoot });
+  await git(repoRoot, ["add", "-A"]);
+  await git(repoRoot, ["commit", "-m", message]);
+  const { stdout } = await git(repoRoot, ["rev-parse", "--short", "HEAD"]);
   const backups = options?.skipBackup ? [] : await runBackupSync(repoRoot, { autoOnly: true });
 
   return {
@@ -650,11 +619,7 @@ export async function runSnapshotLog(cwd: string, options?: { limit?: number }):
     return [];
   }
   const limit = Math.max(1, Math.min(options?.limit ?? 10, 100));
-  const { stdout } = await execFileAsync(
-    "git",
-    ["log", `-n`, String(limit), "--pretty=format:%h%x09%cI%x09%s"],
-    { cwd: repoRoot },
-  );
+  const { stdout } = await git(repoRoot, ["log", `-n`, String(limit), "--pretty=format:%h%x09%cI%x09%s"]);
   return stdout
     .split("\n")
     .filter((line) => line.trim().length > 0)
@@ -681,6 +646,7 @@ export async function runSnapshotRestore(
       `Refusing to restore structured index "${relPath}" directly; restore only content files so asset lineage stays intact`,
     );
   }
-  await execFileAsync("git", ["checkout", revision, "--", relPath], { cwd: repoRoot });
+  if (revision.startsWith("-")) throw new Error("Invalid revision");
+  await git(repoRoot, ["checkout", revision, "--", relPath]);
   return { revision, file: relPath };
 }

@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync } from "./backup.js";
+import { resolveDefaultBackupDir, runBackupAdd, runBackupList, runBackupRemove, runBackupSync } from "./backup.js";
 import {
   runAssetAdd,
   runAssetIngest,
@@ -162,14 +162,55 @@ test("qbase init creates initial git snapshot and snapshot save/log/restore work
   }
 });
 
+test("local snapshots isolate identity, signing, hooks, environment and transport", async (context) => {
+  const sandbox = await mkdtemp(join(tmpdir(), "qbase-isolation-"));
+  context.after(() => rm(sandbox, { recursive: true, force: true }));
+  const vault = join(sandbox, "vault");
+  const mirror = join(sandbox, "backup", "repo.git");
+  await runInit(vault, { skipBackup: true });
+  await runBackupAdd(vault, join(sandbox, "backup"));
+  await runBackupSync(vault);
+  const config = join(vault, ".git", "config");
+  const original = await readFile(config, "utf8");
+  const local = `${original}\n[user]\n name = other\n[commit]\n gpgSign = true\n[remote "origin"]\n url = https://example.invalid/repo\n`;
+  await writeFile(config, local);
+  for (const [dir, hook] of [[join(vault, ".git"), "pre-commit"], [mirror, "pre-receive"]] as const) {
+    await mkdir(join(dir, "hooks"), { recursive: true });
+    await writeFile(join(dir, "hooks", hook), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  }
+  await writeFile(join(sandbox, ".gitconfig"), "[invalid");
+  await writeFile(join(vault, "note.md"), "local");
+  const result = spawnSync(process.execPath, [join(import.meta.dirname, "cli.js"), "snapshot", "save", "--json"], {
+    cwd: vault, encoding: "utf8", env: { ...process.env, HOME: sandbox, GIT_DIR: mirror,
+      GIT_AUTHOR_NAME: "other", GIT_ALLOW_PROTOCOL: "https", GIT_CONFIG_COUNT: "invalid" },
+  });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(JSON.parse(result.stdout).backups[0].status, "synced");
+  assert.equal((await execFileAsync("git", ["log", "-1", "--format=%an:%ae:%cn:%ce"], { cwd: mirror })).stdout.trim(),
+    "qbase:qbase@local:qbase:qbase@local");
+  assert.equal(await readFile(config, "utf8"), local);
+  for (const setting of ['[url "file:///elsewhere"]\n insteadOf = /', '[filter "custom"]\n clean = false', '[include]\n path = other']) {
+    await writeFile(config, `${local}${setting}\n`);
+    await assert.rejects(runSnapshotStatus(vault), /Unsupported local Git config/);
+  }
+  await writeFile(config, local);
+  await writeFile(join(mirror, "config"), "[include]\n path = other\n");
+  assert.equal((await runBackupSync(vault))[0]?.status, "failed");
+});
+
 test("failed mirror pushes report failure without losing the local snapshot, then retry", async (context) => {
   const sandbox = await mkdtemp(join(tmpdir(), "qbase-push-"));
   context.after(() => rm(sandbox, { recursive: true, force: true }));
   const vault = join(sandbox, "vault");
   await mkdir(vault);
+  const data = join(sandbox, "data");
+  const mirror = join(data, "backups", basename(resolveDefaultBackupDir("vault", vault)), "repo.git");
+  await execFileAsync("git", ["init", "--bare", "-b", "main", mirror]);
+  const lock = join(mirror, "refs", "heads", "main.lock");
+  await writeFile(lock, "busy");
   const cli = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "cli.js"), ...args], {
     cwd: vault,
-    env: { ...process.env, QBASE_DATA_HOME: join(sandbox, "data"), GIT_ALLOW_PROTOCOL: "https" },
+    env: { ...process.env, QBASE_DATA_HOME: data },
     encoding: "utf8",
   });
   const init = cli("init", "--json");
@@ -194,7 +235,7 @@ test("failed mirror pushes report failure without losing the local snapshot, the
   const retry = cli("snapshot", "save");
   assert.equal(retry.status, 1);
   assert.match(retry.stderr, /failed.*backup sync/i);
-  const mirror = join(target.path, "repo.git");
+  await rm(lock);
   await assert.rejects(execFileAsync("git", ["rev-parse", "--verify", "HEAD"], { cwd: mirror }));
   assert.equal((await runBackupSync(vault))[0]?.status, "synced");
   assert.equal((await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: mirror })).stdout.trim(), head);

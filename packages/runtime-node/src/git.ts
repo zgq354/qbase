@@ -1,0 +1,107 @@
+import { execFile } from "node:child_process";
+import { lstat, readdir } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { promisify } from "node:util";
+
+declare const QBASE_BUNDLED: boolean;
+const bundled = typeof QBASE_BUNDLED !== "undefined" && QBASE_BUNDLED;
+const bin = join(import.meta.dirname, "git", "bin");
+const executable = bundled ? join(bin, process.platform === "win32" ? "git.exe" : "git") : "git";
+const execute = promisify(execFile);
+
+function environment(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    PATH: bundled ? bin : process.env.PATH,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_ATTR_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ALLOW_PROTOCOL: "file",
+    GIT_AUTHOR_NAME: "qbase",
+    GIT_COMMITTER_NAME: "qbase",
+    GIT_AUTHOR_EMAIL: "qbase@local",
+    GIT_COMMITTER_EMAIL: "qbase@local",
+    GIT_LITERAL_PATHSPECS: "1",
+    GIT_CONFIG_COUNT: "3",
+    GIT_CONFIG_KEY_0: "core.hooksPath",
+    GIT_CONFIG_VALUE_0: "/dev/null",
+    GIT_CONFIG_KEY_1: "commit.gpgSign",
+    GIT_CONFIG_VALUE_1: "false",
+    GIT_CONFIG_KEY_2: "core.fsmonitor",
+    GIT_CONFIG_VALUE_2: "false",
+    LC_ALL: "C",
+  };
+  if (bundled) {
+    env.GIT_EXEC_PATH = bin;
+    if (process.platform === "linux") env.LD_LIBRARY_PATH = join(bin, "..", "lib");
+  }
+  if (process.platform === "win32") {
+    env.SystemRoot = process.env.SystemRoot;
+    env.TEMP = process.env.TEMP;
+    env.TMP = process.env.TMP;
+  }
+  return env;
+}
+
+const allowedKey = /^(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|longpaths|hookspath|fsmonitor)|user\.(?:name|email)|commit\.gpgsign|remote\.[\w.-]+\.(?:url|fetch|pushurl)|branch\..+\.(?:remote|merge))$/;
+
+async function checkRepository(dir: string, env: NodeJS.ProcessEnv): Promise<void> {
+  if (!(await lstat(dir)).isDirectory()) throw new Error("Expected a local Git directory");
+  for (const name of ["commondir", "objects/info/alternates", "config.worktree"]) {
+    const entry = await lstat(join(dir, name)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (entry) throw new Error(`Unsupported Git metadata: ${name}`);
+  }
+  const config = join(dir, "config");
+  if (!(await lstat(config)).isFile()) throw new Error("Expected a regular Git config");
+  const { stdout } = await execute(executable, ["config", "--file", config, "--no-includes", "--null", "--name-only", "--list"], {
+    cwd: bundled ? bin : import.meta.dirname, env: { ...env, GIT_DIR: "/dev/null" },
+  });
+  if (stdout.split("\0").some(key => key && !allowedKey.test(key))) {
+    throw new Error("Unsupported local Git config; use a plain repository without includes, filters or URL rewrites");
+  }
+}
+
+export function checkLocalPath(path: string): void {
+  if (!isAbsolute(path) || /^[/\\]{2}/.test(path) || /[\r\n\0]/.test(path) ||
+      (process.platform === "win32" && !/^[a-z]:[/\\]/i.test(path))) {
+    throw new Error("Expected an absolute local path");
+  }
+}
+
+export async function git(cwd: string, args: string[]) {
+  checkLocalPath(cwd);
+  const env = environment();
+  const bare = args.includes("--bare") && args[0] === "init";
+  const dir = bare ? cwd : join(cwd, ".git");
+  if (args[0] === "init") {
+    const existing = await lstat(dir).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (existing && (!bare || !existing.isDirectory() || (await readdir(dir)).length)) {
+      throw new Error("Refusing to reinitialize an existing Git repository");
+    }
+    return execute(executable, [...args, "--template="], { cwd, env });
+  }
+  await checkRepository(dir, env);
+  return execute(executable, [`--git-dir=${dir}`, `--work-tree=${cwd}`, ...args], { cwd, env });
+}
+
+export async function pushMirror(cwd: string, mirror: string): Promise<void> {
+  checkLocalPath(mirror);
+  await checkRepository(mirror, environment());
+  await git(cwd, ["push", "--quiet", "--no-verify", "--receive-pack=git -c core.hooksPath=/dev/null receive-pack",
+    "--", mirror, "HEAD:refs/heads/main"]);
+}
+
+export async function hasGitHead(cwd: string): Promise<boolean> {
+  try {
+    await git(cwd, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+    return true;
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === 1)) throw error;
+    await git(cwd, ["symbolic-ref", "HEAD"]);
+    return false;
+  }
+}

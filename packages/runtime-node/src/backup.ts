@@ -1,13 +1,10 @@
-import { execFile } from "node:child_process";
+import { git, hasGitHead, checkLocalPath, pushMirror } from "./git.js";
 import { createHash } from "node:crypto";
-import { chmod, copyFile, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import { promisify } from "node:util";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse, stringify } from "yaml";
 import { findQbaseRoot, loadConfig } from "./repo-fs.js";
-
-const execFileAsync = promisify(execFile);
 
 export const QBASE_BACKUP_CONFIG_REL = ".qbase/local/backup.yaml";
 
@@ -111,6 +108,14 @@ async function pathExists(p: string): Promise<boolean> {
   }
 }
 
+function checkBackupTarget(repoRoot: string, target: string): void {
+  checkLocalPath(target);
+  const rel = relative(repoRoot, target);
+  if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)) {
+    throw new Error(`Backup target must live outside the qbase repository: ${target}`);
+  }
+}
+
 export async function runBackupAdd(
   cwd: string,
   targetDir: string,
@@ -118,9 +123,7 @@ export async function runBackupAdd(
 ): Promise<BackupTarget> {
   const repoRoot = await findQbaseRoot(cwd);
   const absTarget = resolve(cwd, targetDir);
-  if (absTarget === repoRoot || absTarget.startsWith(`${repoRoot}/`) || absTarget.startsWith(`${repoRoot}\\`)) {
-    throw new Error(`Backup target must live outside the qbase repository: ${absTarget}`);
-  }
+  checkBackupTarget(repoRoot, absTarget);
 
   const config = await loadBackupConfig(repoRoot);
   const name =
@@ -237,18 +240,6 @@ export interface BackupSyncTargetResult {
   blobsSkipped: number;
 }
 
-async function hasBackupHead(repoRoot: string): Promise<boolean> {
-  const gitDir = `--git-dir=${join(repoRoot, ".git")}`;
-  try {
-    await execFileAsync("git", [gitDir, "rev-parse", "--verify", "--quiet", "HEAD"], { cwd: repoRoot });
-    return true;
-  } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === 1)) throw error;
-    await execFileAsync("git", [gitDir, "symbolic-ref", "HEAD"], { cwd: repoRoot });
-    return false;
-  }
-}
-
 async function syncTarget(repoRoot: string, blobsDir: string, target: BackupTarget): Promise<BackupSyncTargetResult> {
   const result: BackupSyncTargetResult = {
     name: target.name,
@@ -260,14 +251,17 @@ async function syncTarget(repoRoot: string, blobsDir: string, target: BackupTarg
   };
   let stage = "prepare backup";
   try {
+    checkBackupTarget(repoRoot, target.path);
     if (!target.isDefault && !(await pathExists(target.path)) && !(await pathExists(dirname(target.path)))) {
       return result;
     }
     await mkdir(target.path, { recursive: true });
-    const bareRepoDir = join(target.path, "repo.git");
+    const destination = await realpath(target.path);
+    checkBackupTarget(await realpath(repoRoot), destination);
+    const bareRepoDir = join(destination, "repo.git");
     if (!(await pathExists(join(bareRepoDir, "HEAD")))) {
       await mkdir(bareRepoDir, { recursive: true });
-      await execFileAsync("git", ["init", "--bare", "-b", "main"], { cwd: bareRepoDir });
+      await git(bareRepoDir, ["init", "--bare", "-b", "main"]);
     }
 
     const readmePath = join(target.path, "README.txt");
@@ -276,9 +270,9 @@ async function syncTarget(repoRoot: string, blobsDir: string, target: BackupTarg
     }
 
     stage = "check Git HEAD";
-    if (await hasBackupHead(repoRoot)) {
+    if (await hasGitHead(repoRoot)) {
       stage = "git push";
-      await execFileAsync("git", ["push", "--quiet", bareRepoDir, "HEAD:refs/heads/main"], { cwd: repoRoot });
+      await pushMirror(repoRoot, bareRepoDir);
       result.gitPushed = true;
     }
 

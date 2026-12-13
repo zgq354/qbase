@@ -10,11 +10,14 @@
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "site:sync": "node scripts/sync-site.mjs",
+    "preview:build": "pnpm build && node scripts/build-preview.mjs",
+    "preview:check": "node scripts/stage-preview.mjs --check",
     "site:deploy": "pnpm site:sync && wrangler pages deploy site --project-name qbase --branch main",
     "verify": "pnpm build && pnpm typecheck && pnpm test"
   },
   "devDependencies": {
-    "typescript": "^5.9.3",
-    "@types/node": "^24.0.0"
+    "@types/node": "^24.0.0",
+    "esbuild": "0.27.3",
+    "typescript": "^5.9.3"
   }
 }
