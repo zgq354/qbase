@@ -67,6 +67,10 @@ AI 可以轻松生成「逻辑自洽的胡说八道」，仅靠行文自洽已�
 
 代码仓、构建产物与高频修改的办公草稿不嵌套进知识库，通过 `qbase workspace init` 在仓库外部生成绑定作业区；阶段完成后将稳定结论写回 `projects/` / `domains/` / `wiki/`、终稿二进制入 `assets/blobs/`，再归档外部工作区。
 
+## 7. 预留扩展面：个人上下文的应用内核
+
+当 AI 编程把「手搓个人小应用」（闪念、题库、阅读器、复盘工作台等）的门槛压低后，真正稀缺的不是应用本身，而是稳定、统一、可备份的个人上下文底座。qbase 在协议层预留了 `.qbase/data/<module>/`（带自描述 `schema.yaml` 的 YAML / JSONL 真源）与 `assets/blobs/` 统一素材引用，并规划了本机 Daemon Loopback API——让任意个人应用直接复用同一份上下文与备份链路，应用随时可重写、可废弃，数据不形成孤岛。
+
 ## 延伸阅读
 
 - [从知识管理到个人数字基建（zgq.me）](https://zgq.me/posts/personal-digital-infrastructure/)

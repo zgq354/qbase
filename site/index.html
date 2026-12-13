@@ -138,6 +138,12 @@
       </div>
     </div>
 
+    <h2>面向个人应用的上下文内核（预留扩展面）</h2>
+    <p>
+      AI 编程让手搓个人小应用（闪念流、题库、复盘台、个人仪表盘等）变得极低成本，但数据孤岛、备份与同步仍是负担。
+      qbase 在协议层已预留 <code>.qbase/data/&lt;module&gt;/</code> 结构化数据槽与 <code>assets/blobs/</code> 统一素材地址（后续配合本机 Daemon API），让各类自研或 AI 生成的个人应用直接挂载在同一份个人上下文之上——应用随时可重写或替换，底层数据与备份始终统一留在自己手里。
+    </p>
+
     <h2>Agent 接入端点</h2>
     <pre><code>Skill:    https://qbase.zgq.me/skills/qbase-vault/SKILL.md
 Manifest: https://qbase.zgq.me/manifest.json</code></pre>
