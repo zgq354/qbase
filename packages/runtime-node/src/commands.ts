@@ -95,6 +95,9 @@ assets/blobs/
 .obsidian/
 .workbuddy/
 .DS_Store
+._*
+Thumbs.db
+Desktop.ini
 `;
 
 const ROLE_READMES: Record<string, string> = {
@@ -457,14 +460,20 @@ export async function runAssetIngest(cwd: string, options?: { dryRun?: boolean }
 export interface CheckCommandResult {
   report: CheckReport;
   fixedLinks: LinkRewrite[];
+  systemJunkFiles: string[];
+  cleanedJunkFiles: string[];
 }
 
-export async function runCheck(cwd: string, options?: { fix?: boolean }): Promise<CheckCommandResult> {
+export async function runCheck(
+  cwd: string,
+  options?: { fix?: boolean; cleanJunk?: boolean },
+): Promise<CheckCommandResult> {
   const repoRoot = await findQbaseRoot(cwd);
   const config = await loadConfig(repoRoot);
   const index = await loadAssetIndex(repoRoot);
   const scan = await scanRepositoryFiles(repoRoot, config.assets.blobsDir);
   const fixedLinks: LinkRewrite[] = [];
+  const cleanedJunkFiles: string[] = [];
 
   if (options?.fix) {
     for (const md of scan.markdownFiles) {
@@ -481,6 +490,15 @@ export async function runCheck(cwd: string, options?: { fix?: boolean }): Promis
     }
   }
 
+  let remainingJunk = scan.systemJunkFiles;
+  if (options?.fix || options?.cleanJunk) {
+    for (const junkRel of scan.systemJunkFiles) {
+      await unlink(join(repoRoot, junkRel));
+      cleanedJunkFiles.push(junkRel);
+    }
+    remainingJunk = [];
+  }
+
   const report = runPureCheck({
     config,
     index,
@@ -489,7 +507,7 @@ export async function runCheck(cwd: string, options?: { fix?: boolean }): Promis
     markdownFiles: scan.markdownFiles,
   });
 
-  return { report, fixedLinks };
+  return { report, fixedLinks, systemJunkFiles: remainingJunk, cleanedJunkFiles };
 }
 
 export interface SnapshotStatusEntry {

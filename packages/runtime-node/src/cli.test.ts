@@ -114,11 +114,22 @@ test("qbase init creates initial git snapshot and snapshot save/log/restore work
     const statusClean = await runSnapshotStatus(workDir);
     assert.equal(statusClean.clean, true);
 
-    // Local editor/client noise like .obsidian/ must stay ignored by default.
+    // Local editor/client noise like .obsidian/ and OS junk (.DS_Store, Thumbs.db) stay ignored.
     await mkdir(join(workDir, ".obsidian"), { recursive: true });
     await writeFile(join(workDir, ".obsidian/workspace.json"), '{"main":{}}\n', "utf8");
+    await writeFile(join(workDir, ".DS_Store"), Buffer.from([0x00, 0x00, 0x00, 0x01]));
+    await writeFile(join(workDir, "wiki/Thumbs.db"), Buffer.from([0x00, 0x02]));
     const statusAfterObsidian = await runSnapshotStatus(workDir);
     assert.equal(statusAfterObsidian.clean, true);
+
+    // qbase check reports OS junk without failing ok, and --clean-junk removes them on demand.
+    const checkWithJunk = await runCheck(workDir);
+    assert.equal(checkWithJunk.report.ok, true);
+    assert.deepEqual(checkWithJunk.systemJunkFiles, [".DS_Store", "wiki/Thumbs.db"]);
+    const cleaned = await runCheck(workDir, { cleanJunk: true });
+    assert.deepEqual(cleaned.cleanedJunkFiles, [".DS_Store", "wiki/Thumbs.db"]);
+    assert.deepEqual(cleaned.systemJunkFiles, []);
+    await assert.rejects(() => stat(join(workDir, ".DS_Store")));
 
     const notePath = join(workDir, "wiki/topic.md");
     await writeFile(notePath, "# Topic v1\n", "utf8");

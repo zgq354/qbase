@@ -81,14 +81,22 @@ export async function writeReadOnlyBlob(repoRoot: string, blobRelPath: string, b
 
 const IGNORED_SCAN_DIRS = new Set([".git", ".obsidian", ".qbase", ".workbuddy", "node_modules"]);
 
+export function isIgnoredSystemFile(fileName: string): boolean {
+  if (fileName === ".DS_Store" || fileName.startsWith("._")) return true;
+  const lower = fileName.toLowerCase();
+  return lower === "thumbs.db" || lower === "desktop.ini";
+}
+
 export async function scanRepositoryFiles(repoRoot: string, blobsDir: string): Promise<{
   blobsOnDisk: string[];
   allFilesOnDisk: Set<string>;
   markdownFiles: MarkdownFileSnapshot[];
+  systemJunkFiles: string[];
 }> {
   const blobsOnDisk: string[] = [];
   const allFilesOnDisk = new Set<string>();
   const markdownFiles: MarkdownFileSnapshot[] = [];
+  const systemJunkFiles: string[] = [];
   const cleanBlobsDir = blobsDir.replace(/^\/+|\/+$/g, "");
 
   async function walk(absDir: string): Promise<void> {
@@ -100,6 +108,10 @@ export async function scanRepositoryFiles(repoRoot: string, blobsDir: string): P
         await walk(absChild);
       } else if (entry.isFile()) {
         const rel = toPosixPath(relative(repoRoot, absChild));
+        if (isIgnoredSystemFile(entry.name)) {
+          systemJunkFiles.push(rel);
+          continue;
+        }
         allFilesOnDisk.add(rel);
         if (rel.startsWith(`${cleanBlobsDir}/`)) {
           blobsOnDisk.push(rel);
@@ -114,8 +126,9 @@ export async function scanRepositoryFiles(repoRoot: string, blobsDir: string): P
   await walk(repoRoot);
   blobsOnDisk.sort();
   markdownFiles.sort((a, b) => a.relPath.localeCompare(b.relPath));
+  systemJunkFiles.sort();
 
-  return { blobsOnDisk, allFilesOnDisk, markdownFiles };
+  return { blobsOnDisk, allFilesOnDisk, markdownFiles, systemJunkFiles };
 }
 
 export function toRepoRelativePath(repoRoot: string, maybeRelativePath: string): string {

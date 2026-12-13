@@ -41,7 +41,7 @@ Usage:
   qbase backup list [--json]
   qbase backup remove <name>
   qbase backup sync [--target <name>] [--json]
-  qbase check [--fix] [--json]
+  qbase check [--fix] [--clean-junk] [--json]
   qbase eject <out-dir> [--json]
 `);
 }
@@ -403,7 +403,8 @@ async function main(): Promise<void> {
   if (cmd === "check") {
     const rest = argv.slice(1);
     const fix = hasFlag(rest, "--fix");
-    const result = await runCheck(cwd, { fix });
+    const cleanJunk = hasFlag(rest, "--clean-junk");
+    const result = await runCheck(cwd, { fix, cleanJunk });
     if (hasFlag(rest, "--json")) {
       console.log(JSON.stringify(result, null, 2));
     } else {
@@ -413,9 +414,15 @@ async function main(): Promise<void> {
           console.log(`  ${f.markdownPath}: ${f.oldTarget} -> ${f.newTarget}`);
         }
       }
+      if (result.cleanedJunkFiles.length > 0) {
+        console.log(`Cleaned ${result.cleanedJunkFiles.length} OS junk file(s) (.DS_Store / Thumbs.db / etc.):`);
+        for (const j of result.cleanedJunkFiles) {
+          console.log(`  - ${j}`);
+        }
+      }
       const { report } = result;
       console.log(
-        `check ${report.ok ? "OK" : "ISSUES"}: missingBlobs=${report.missingBlobs.length}, orphanBlobs=${report.orphanBlobs.length}, brokenBlobLinks=${report.brokenBlobLinks.length}, unmanagedAttachments=${report.unmanagedAttachments.length}`,
+        `check ${report.ok ? "OK" : "ISSUES"}: missingBlobs=${report.missingBlobs.length}, orphanBlobs=${report.orphanBlobs.length}, brokenBlobLinks=${report.brokenBlobLinks.length}, unmanagedAttachments=${report.unmanagedAttachments.length}${result.systemJunkFiles.length > 0 ? `, osJunk=${result.systemJunkFiles.length} (run --clean-junk)` : ""}`,
       );
       for (const b of report.missingBlobs) console.log(`  [missing-blob] ${b}`);
       for (const o of report.orphanBlobs) console.log(`  [orphan-blob] ${o}`);

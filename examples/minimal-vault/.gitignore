@@ -3,3 +3,6 @@ assets/blobs/
 .obsidian/
 .workbuddy/
 .DS_Store
+._*
+Thumbs.db
+Desktop.ini

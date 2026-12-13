@@ -13,6 +13,7 @@ import { extractLocalLinks, parseBlobLink } from "@qbase/core/markdown-links";
 import {
   findQbaseRoot,
   hashFileSha256,
+  isIgnoredSystemFile,
   loadAssetIndex,
   loadConfig,
   saveAssetIndex,
@@ -445,6 +446,7 @@ export async function runEject(startDir: string, outDirInput: string): Promise<E
       if (entry.isDirectory()) {
         await copyTree(absChild);
       } else if (entry.isFile()) {
+        if (isIgnoredSystemFile(entry.name)) continue;
         const dstAbs = join(outDir, rel);
         await mkdir(dirname(dstAbs), { recursive: true });
         if (entry.name.toLowerCase().endsWith(".md")) {
