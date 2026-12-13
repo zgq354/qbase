@@ -268,3 +268,45 @@ test("asset checkout/commit, workspace lifecycle, and human-readable eject", asy
     await rm(sandbox, { recursive: true, force: true });
   }
 });
+
+test("snapshot save Binary Guard blocks unmanaged binaries, supports --auto-ingest and --allow-binary", async () => {
+  const workDir = await mkdtemp(join(tmpdir(), "qbase-guard-"));
+  try {
+    await runInit(workDir, { name: "guard-vault", skipBackup: true });
+
+    // Drop an unmanaged PNG referenced by a daily note
+    await writeFile(join(workDir, "daily/pasted.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+    await writeFile(join(workDir, "daily/2026-12-13.md"), "# Note\n\n![pasted](pasted.png)\n", "utf8");
+
+    // Default snapshot save must reject the unmanaged binary
+    await assert.rejects(
+      () => runSnapshotSave(workDir, { message: "should block", skipBackup: true }),
+      /Binary Guard blocked/,
+    );
+
+    // With autoIngest, PNG is moved into assets/blobs/ and pure-text snapshot succeeds
+    const saved = await runSnapshotSave(workDir, {
+      message: "ingest and save",
+      autoIngest: true,
+      skipBackup: true,
+    });
+    assert.equal(saved.created, true);
+    assert.equal(saved.ingestedAttachments, 1);
+    await assert.rejects(() => stat(join(workDir, "daily/pasted.png")));
+
+    // A standalone binary with NUL bytes is blocked unless --allow-binary is explicit
+    await writeFile(join(workDir, "raw/custom.dat"), Buffer.from([0x00, 0x01, 0x02, 0x03]));
+    await assert.rejects(
+      () => runSnapshotSave(workDir, { message: "block nul", skipBackup: true }),
+      /Binary Guard blocked/,
+    );
+    const allowed = await runSnapshotSave(workDir, {
+      message: "allow small binary explicitly",
+      allowBinary: true,
+      skipBackup: true,
+    });
+    assert.equal(allowed.created, true);
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});

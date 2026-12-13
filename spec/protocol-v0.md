@@ -62,7 +62,7 @@ my-qbase/
 
 - **为何 v0 置于 `assets/blobs/`**：理想形态下内容寻址字节应与 `.git/objects/` 同构归口于 `.qbase/` 下，但裸 Obsidian 在 vault adapter 层硬性忽略所有 `.` 开头的点目录（`.obsidian/` 例外）。v0 显式接受这一面向 Obsidian 的兼容妥协以换取零插件开箱渲染；在 Obsidian 内的隐藏/弱化展示归为平台特定投影（如 `Excluded files` / 侧边栏 CSS），同时通过 `protocol` 与 `schema_version` 保留后续演进空间。
 - **默认只读与受控编辑**：`assets/blobs/` 下文件默认设为只读（`0444`），严禁原地修改破坏 `sha256` 校验和。高频改稿的二进制工程文件（DOCX / PPTX / PSD / 视频工程）留在外部 `workspace`，到里程碑或定稿时冻结入库；修订已入库素材走 `checkout → edit → commit` 临时会话（复制可读副本编辑 → 生成新只读 Blob 与新 Representation → 预览更新旧 `head` 引用 → 清理临时副本）。
-- **规整、修复与导出**：`qbase asset ingest` 收编直接粘贴进 Obsidian 默认目录的未纳管附件；`qbase check --fix` 依托唯一 64 位 `<sha256>` 自动修复因移动笔记层级导致的相对路径断链；`qbase eject` 导出人类可读文件名与普通目录结构的只读快照而不改动原仓。
+- **规整、防御门禁与导出**：`qbase asset ingest` 收编直接粘贴进 Obsidian 默认目录的未纳管附件；`qbase snapshot save` 内置 **Binary Guard**（默认拦截未忽略的二进制或超大文件直接进入 Git，确保 Git 严格保持纯文本引擎，支持 `--auto-ingest` 自动收编 Markdown 附件或 `--allow-binary` 显式例外，不引入破坏裸 Obsidian 可读性的 LFS pointer 假文件）；`qbase check --fix` 依托唯一 64 位 `<sha256>` 自动修复因移动笔记层级导致的相对路径断链；`qbase eject` 导出人类可读文件名与普通目录结构的只读快照而不改动原仓。
 
 ## 5. 结构化数据与插件预留槽
 

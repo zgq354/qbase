@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
@@ -503,15 +503,61 @@ export interface SnapshotStatusResult {
 
 export async function runSnapshotStatus(cwd: string): Promise<SnapshotStatusResult> {
   const repoRoot = await findQbaseRoot(cwd);
-  const { stdout } = await execFileAsync("git", ["status", "--porcelain"], { cwd: repoRoot });
+  const { stdout } = await execFileAsync(
+    "git",
+    ["-c", "core.quotepath=false", "status", "--porcelain", "-uall"],
+    { cwd: repoRoot },
+  );
   const entries: SnapshotStatusEntry[] = stdout
     .split("\n")
     .filter((line) => line.length >= 4)
     .map((line) => ({
       status: line.slice(0, 2).trim(),
-      path: line.slice(3).trim(),
+      path: line.slice(3).trim().replace(/^"|"$/g, ""),
     }));
   return { clean: entries.length === 0, entries };
+}
+
+const BINARY_GUARD_MAX_BYTES = 1024 * 1024; // 1 MiB
+
+export interface BlockedBinaryEntry {
+  path: string;
+  reason: "binary-extension" | "binary-bytes" | "oversized";
+  sizeBytes: number;
+}
+
+async function detectBlockedBinaries(
+  repoRoot: string,
+  entries: SnapshotStatusEntry[],
+): Promise<BlockedBinaryEntry[]> {
+  const blocked: BlockedBinaryEntry[] = [];
+  for (const entry of entries) {
+    if (entry.status === "D") continue;
+    const relPath = entry.path.includes(" -> ") ? entry.path.split(" -> ").pop() ?? entry.path : entry.path;
+    const absPath = join(repoRoot, relPath);
+    let info;
+    try {
+      info = await stat(absPath);
+    } catch {
+      continue;
+    }
+    if (!info.isFile()) continue;
+
+    if (isManagedBinaryExtension(relPath)) {
+      blocked.push({ path: relPath, reason: "binary-extension", sizeBytes: info.size });
+      continue;
+    }
+    if (info.size > BINARY_GUARD_MAX_BYTES) {
+      blocked.push({ path: relPath, reason: "oversized", sizeBytes: info.size });
+      continue;
+    }
+    const buf = await readFile(absPath);
+    const sample = buf.subarray(0, Math.min(buf.length, 8192));
+    if (sample.includes(0)) {
+      blocked.push({ path: relPath, reason: "binary-bytes", sizeBytes: info.size });
+    }
+  }
+  return blocked;
 }
 
 export interface SnapshotSaveResult {
@@ -519,20 +565,39 @@ export interface SnapshotSaveResult {
   commit?: string;
   message: string;
   changedFiles: number;
+  ingestedAttachments: number;
   backups: BackupSyncTargetResult[];
 }
 
 export async function runSnapshotSave(
   cwd: string,
-  options?: { message?: string; skipBackup?: boolean },
+  options?: { message?: string; skipBackup?: boolean; autoIngest?: boolean; allowBinary?: boolean },
 ): Promise<SnapshotSaveResult> {
   const repoRoot = await findQbaseRoot(cwd);
+  let ingestedAttachments = 0;
+  if (options?.autoIngest) {
+    const ingestRes = await runAssetIngest(repoRoot);
+    ingestedAttachments = ingestRes.ingestedCount;
+  }
+
   const status = await runSnapshotStatus(repoRoot);
   const message = options?.message?.trim() || `snapshot: ${new Date().toISOString()}`;
 
   if (status.clean) {
     const backups = options?.skipBackup ? [] : await runBackupSync(repoRoot, { autoOnly: true });
-    return { created: false, message, changedFiles: 0, backups };
+    return { created: false, message, changedFiles: 0, ingestedAttachments, backups };
+  }
+
+  if (!options?.allowBinary) {
+    const blocked = await detectBlockedBinaries(repoRoot, status.entries);
+    if (blocked.length > 0) {
+      const details = blocked.map((b) => `  - ${b.path} (${b.reason}, ${b.sizeBytes} bytes)`).join("\n");
+      throw new Error(
+        `Binary Guard blocked ${blocked.length} non-text/oversized file(s) from entering Git:\n${details}\n` +
+          `Fix: run \`qbase asset ingest\` (or \`qbase snapshot save --auto-ingest\`) for Markdown attachments, ` +
+          `\`qbase asset add <file>\` for standalone binaries, or pass \`--allow-binary\` to override.`,
+      );
+    }
   }
 
   await ensureGitIdentity(repoRoot);
@@ -546,6 +611,7 @@ export async function runSnapshotSave(
     commit: stdout.trim(),
     message,
     changedFiles: status.entries.length,
+    ingestedAttachments,
     backups,
   };
 }

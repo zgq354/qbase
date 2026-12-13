@@ -34,7 +34,7 @@ Usage:
   qbase workspace list [--json]
   qbase workspace archive <slug> [--json]
   qbase snapshot status [--json]
-  qbase snapshot save [-m "<message>"] [--skip-backup] [--json]
+  qbase snapshot save [-m "<message>"] [--auto-ingest] [--allow-binary] [--skip-backup] [--json]
   qbase snapshot log [--limit <n>] [--json]
   qbase snapshot restore <rev> <file> [--json]
   qbase backup add <dir> [--name <label>] [--manual-only] [--json]
@@ -126,9 +126,13 @@ async function main(): Promise<void> {
     if (sub === "save") {
       const message = getFlagValue(rest, "-m") ?? getFlagValue(rest, "--message");
       const skipBackup = hasFlag(rest, "--skip-backup");
+      const autoIngest = hasFlag(rest, "--auto-ingest");
+      const allowBinary = hasFlag(rest, "--allow-binary");
       const result = await runSnapshotSave(cwd, {
         ...(message ? { message } : {}),
         skipBackup,
+        autoIngest,
+        allowBinary,
       });
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(result, null, 2));
