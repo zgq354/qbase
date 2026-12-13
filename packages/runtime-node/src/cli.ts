@@ -1,5 +1,15 @@
 #!/usr/bin/env node
-import { runAssetAdd, runAssetIngest, runAssetPath, runCheck, runInit } from "./commands.js";
+import {
+  runAssetAdd,
+  runAssetIngest,
+  runAssetPath,
+  runCheck,
+  runInit,
+  runSnapshotLog,
+  runSnapshotRestore,
+  runSnapshotSave,
+  runSnapshotStatus,
+} from "./commands.js";
 
 function printHelp(): void {
   console.log(`qbase v0 CLI
@@ -9,6 +19,10 @@ Usage:
   qbase asset add <file> [--from <markdown>] [--json]
   qbase asset path <assetId> [--from <markdown>]
   qbase asset ingest [--dry-run] [--json]
+  qbase snapshot status [--json]
+  qbase snapshot save [-m "<message>"] [--json]
+  qbase snapshot log [--limit <n>] [--json]
+  qbase snapshot restore <rev> <file> [--json]
   qbase check [--fix] [--json]
 `);
 }
@@ -61,9 +75,74 @@ async function main(): Promise<void> {
       console.log(JSON.stringify(result, null, 2));
     } else {
       console.log(`Initialized qbase vault at ${result.root}`);
-      console.log(`Created ${result.createdFiles.length} file(s); gitInitialized=${result.gitInitialized}`);
+      console.log(
+        `Created ${result.createdFiles.length} file(s); gitInitialized=${result.gitInitialized}${result.initialCommit ? `; initialCommit=${result.initialCommit}` : ""}`,
+      );
     }
     return;
+  }
+
+  if (cmd === "snapshot") {
+    const sub = argv[1];
+    const rest = argv.slice(2);
+    if (sub === "status") {
+      const result = await runSnapshotStatus(cwd);
+      if (hasFlag(rest, "--json")) {
+        console.log(JSON.stringify(result, null, 2));
+      } else if (result.clean) {
+        console.log("Working tree is clean (no unsaved changes).");
+      } else {
+        console.log(`Unsaved changes (${result.entries.length}):`);
+        for (const e of result.entries) {
+          console.log(`  ${e.status}\t${e.path}`);
+        }
+      }
+      return;
+    }
+    if (sub === "save") {
+      const message = getFlagValue(rest, "-m") ?? getFlagValue(rest, "--message");
+      const result = await runSnapshotSave(cwd, message ? { message } : undefined);
+      if (hasFlag(rest, "--json")) {
+        console.log(JSON.stringify(result, null, 2));
+      } else if (!result.created) {
+        console.log("No changes to snapshot.");
+      } else {
+        console.log(`Saved snapshot ${result.commit} (${result.changedFiles} file(s)): ${result.message}`);
+      }
+      return;
+    }
+    if (sub === "log") {
+      const rawLimit = getFlagValue(rest, "--limit");
+      const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
+      const entries = await runSnapshotLog(
+        cwd,
+        parsedLimit && Number.isFinite(parsedLimit) ? { limit: parsedLimit } : undefined,
+      );
+      if (hasFlag(rest, "--json")) {
+        console.log(JSON.stringify(entries, null, 2));
+      } else if (entries.length === 0) {
+        console.log("No snapshots yet.");
+      } else {
+        for (const e of entries) {
+          console.log(`${e.commit}\t${e.date}\t${e.message}`);
+        }
+      }
+      return;
+    }
+    if (sub === "restore") {
+      const pos = positionalArgs(rest, new Set());
+      const rev = pos[0];
+      const file = pos[1];
+      if (!rev || !file) throw new Error("Usage: qbase snapshot restore <rev> <file> [--json]");
+      const result = await runSnapshotRestore(cwd, rev, file);
+      if (hasFlag(rest, "--json")) {
+        console.log(JSON.stringify(result, null, 2));
+      } else {
+        console.log(`Restored ${result.file} from snapshot ${result.revision}. Review diff and run \`qbase snapshot save\` to record.`);
+      }
+      return;
+    }
+    throw new Error(`Unknown snapshot subcommand: ${sub ?? "(missing)"}`);
   }
 
   if (cmd === "asset") {

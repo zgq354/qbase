@@ -104,6 +104,29 @@ export interface InitResult {
   root: string;
   createdFiles: string[];
   gitInitialized: boolean;
+  initialCommit?: string;
+}
+
+async function ensureGitIdentity(repoRoot: string): Promise<void> {
+  try {
+    await execFileAsync("git", ["config", "user.name"], { cwd: repoRoot });
+  } catch {
+    await execFileAsync("git", ["config", "user.name", "qbase"], { cwd: repoRoot });
+  }
+  try {
+    await execFileAsync("git", ["config", "user.email"], { cwd: repoRoot });
+  } catch {
+    await execFileAsync("git", ["config", "user.email", "qbase@local"], { cwd: repoRoot });
+  }
+}
+
+async function hasGitHead(repoRoot: string): Promise<boolean> {
+  try {
+    await execFileAsync("git", ["rev-parse", "--verify", "HEAD"], { cwd: repoRoot });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function runInit(targetDir: string, options?: { name?: string; skipGit?: boolean }): Promise<InitResult> {
@@ -146,6 +169,7 @@ export async function runInit(targetDir: string, options?: { name?: string; skip
   }
 
   let gitInitialized = false;
+  let initialCommit: string | undefined;
   if (!options?.skipGit) {
     try {
       await stat(join(absRoot, ".git"));
@@ -153,9 +177,22 @@ export async function runInit(targetDir: string, options?: { name?: string; skip
       await execFileAsync("git", ["init", "-b", "main"], { cwd: absRoot });
       gitInitialized = true;
     }
+
+    if (!(await hasGitHead(absRoot))) {
+      await ensureGitIdentity(absRoot);
+      await execFileAsync("git", ["add", "-A"], { cwd: absRoot });
+      await execFileAsync("git", ["commit", "-m", "qbase: initial vault snapshot"], { cwd: absRoot });
+      const { stdout } = await execFileAsync("git", ["rev-parse", "--short", "HEAD"], { cwd: absRoot });
+      initialCommit = stdout.trim();
+    }
   }
 
-  return { root: absRoot, createdFiles, gitInitialized };
+  return {
+    root: absRoot,
+    createdFiles,
+    gitInitialized,
+    ...(initialCommit ? { initialCommit } : {}),
+  };
 }
 
 export interface AssetAddResult {
@@ -370,4 +407,103 @@ export async function runCheck(cwd: string, options?: { fix?: boolean }): Promis
   });
 
   return { report, fixedLinks };
+}
+
+export interface SnapshotStatusEntry {
+  status: string;
+  path: string;
+}
+
+export interface SnapshotStatusResult {
+  clean: boolean;
+  entries: SnapshotStatusEntry[];
+}
+
+export async function runSnapshotStatus(cwd: string): Promise<SnapshotStatusResult> {
+  const repoRoot = await findQbaseRoot(cwd);
+  const { stdout } = await execFileAsync("git", ["status", "--porcelain"], { cwd: repoRoot });
+  const entries: SnapshotStatusEntry[] = stdout
+    .split("\n")
+    .filter((line) => line.length >= 4)
+    .map((line) => ({
+      status: line.slice(0, 2).trim(),
+      path: line.slice(3).trim(),
+    }));
+  return { clean: entries.length === 0, entries };
+}
+
+export interface SnapshotSaveResult {
+  created: boolean;
+  commit?: string;
+  message: string;
+  changedFiles: number;
+}
+
+export async function runSnapshotSave(cwd: string, options?: { message?: string }): Promise<SnapshotSaveResult> {
+  const repoRoot = await findQbaseRoot(cwd);
+  const status = await runSnapshotStatus(repoRoot);
+  const message = options?.message?.trim() || `snapshot: ${new Date().toISOString()}`;
+
+  if (status.clean) {
+    return { created: false, message, changedFiles: 0 };
+  }
+
+  await ensureGitIdentity(repoRoot);
+  await execFileAsync("git", ["add", "-A"], { cwd: repoRoot });
+  await execFileAsync("git", ["commit", "-m", message], { cwd: repoRoot });
+  const { stdout } = await execFileAsync("git", ["rev-parse", "--short", "HEAD"], { cwd: repoRoot });
+
+  return {
+    created: true,
+    commit: stdout.trim(),
+    message,
+    changedFiles: status.entries.length,
+  };
+}
+
+export interface SnapshotLogEntry {
+  commit: string;
+  date: string;
+  message: string;
+}
+
+export async function runSnapshotLog(cwd: string, options?: { limit?: number }): Promise<SnapshotLogEntry[]> {
+  const repoRoot = await findQbaseRoot(cwd);
+  if (!(await hasGitHead(repoRoot))) {
+    return [];
+  }
+  const limit = Math.max(1, Math.min(options?.limit ?? 10, 100));
+  const { stdout } = await execFileAsync(
+    "git",
+    ["log", `-n`, String(limit), "--pretty=format:%h%x09%cI%x09%s"],
+    { cwd: repoRoot },
+  );
+  return stdout
+    .split("\n")
+    .filter((line) => line.trim().length > 0)
+    .map((line) => {
+      const [commit = "", date = "", ...msgParts] = line.split("\t");
+      return { commit, date, message: msgParts.join("\t") };
+    });
+}
+
+export interface SnapshotRestoreResult {
+  revision: string;
+  file: string;
+}
+
+export async function runSnapshotRestore(
+  cwd: string,
+  revision: string,
+  targetFile: string,
+): Promise<SnapshotRestoreResult> {
+  const repoRoot = await findQbaseRoot(cwd);
+  const relPath = toRepoRelativePath(repoRoot, resolve(cwd, targetFile));
+  if (relPath === QBASE_ASSETS_INDEX_REL || relPath.startsWith(".qbase/data/")) {
+    throw new Error(
+      `Refusing to restore structured index "${relPath}" directly; restore only content files so asset lineage stays intact`,
+    );
+  }
+  await execFileAsync("git", ["checkout", revision, "--", relPath], { cwd: repoRoot });
+  return { revision, file: relPath };
 }

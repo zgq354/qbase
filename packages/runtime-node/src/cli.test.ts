@@ -3,7 +3,17 @@ import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { runAssetAdd, runAssetIngest, runAssetPath, runCheck, runInit } from "./commands.js";
+import {
+  runAssetAdd,
+  runAssetIngest,
+  runAssetPath,
+  runCheck,
+  runInit,
+  runSnapshotLog,
+  runSnapshotRestore,
+  runSnapshotSave,
+  runSnapshotStatus,
+} from "./commands.js";
 
 test("end-to-end qbase init, read-only asset add, moved-file check --fix, and asset ingest", async () => {
   const workDir = await mkdtemp(join(tmpdir(), "qbase-e2e-"));
@@ -74,6 +84,47 @@ test("end-to-end qbase init, read-only asset add, moved-file check --fix, and as
     assert.equal(afterIngest.report.ok, true);
     const updatedDaily = await readFile(notePath, "utf8");
     assert.ok(updatedDaily.includes("../assets/blobs/"));
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test("qbase init creates initial git snapshot and snapshot save/log/restore works safely", async () => {
+  const workDir = await mkdtemp(join(tmpdir(), "qbase-snap-"));
+  try {
+    const initRes = await runInit(workDir, { name: "snap-vault" });
+    assert.equal(initRes.gitInitialized, true);
+    assert.ok(initRes.initialCommit && initRes.initialCommit.length >= 7);
+
+    const statusClean = await runSnapshotStatus(workDir);
+    assert.equal(statusClean.clean, true);
+
+    const notePath = join(workDir, "wiki/topic.md");
+    await writeFile(notePath, "# Topic v1\n", "utf8");
+    const statusDirty = await runSnapshotStatus(workDir);
+    assert.equal(statusDirty.clean, false);
+
+    const snap1 = await runSnapshotSave(workDir, { message: "add topic v1" });
+    assert.equal(snap1.created, true);
+    const commit1 = snap1.commit;
+    assert.ok(commit1);
+
+    await writeFile(notePath, "# Topic v2 (mistake)\n", "utf8");
+    const snap2 = await runSnapshotSave(workDir, { message: "overwrite topic" });
+    assert.equal(snap2.created, true);
+
+    const logs = await runSnapshotLog(workDir, { limit: 5 });
+    assert.equal(logs.length, 3);
+    assert.equal(logs[0]?.message, "overwrite topic");
+
+    await runSnapshotRestore(workDir, commit1, "wiki/topic.md");
+    const restored = await readFile(notePath, "utf8");
+    assert.equal(restored, "# Topic v1\n");
+
+    await assert.rejects(
+      () => runSnapshotRestore(workDir, commit1, ".qbase/data/assets/index.yaml"),
+      /Refusing to restore structured index/,
+    );
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
