@@ -1,9 +1,9 @@
 ---
 name: qbase-vault
 description: >-
-  在 qbase 仓库（本地优先 Obsidian vault + Git 仓库 + Agent 共享工作区）中高效协作。
-  当进入包含 `.qbase/config.yaml` 的目录，或需要感知仓库现状与待处理事项、捕获与分流 inbox、
-  推进 projects/domains/wiki、规整二进制素材、执行体检修复、或联动外部 workspace 时使用。
+  在 qbase 仓库（包含 `.qbase/config.yaml` 的本地优先 Obsidian vault + Git + Agent 工作区）中协作时必须加载。
+  触发于该仓库内的所有操作：提交 / 保存 / 存快照 / commit / snapshot / 回滚恢复、本地备份管理、
+  感知仓库现状与待处理事项、捕获与分流 inbox、推进 projects/domains/wiki、规整二进制素材、执行体检修复、或联动外部 workspace。
 ---
 
 # qbase-vault Agent Skill
@@ -47,6 +47,7 @@ description: >-
 
 ## 3. 协作硬边界
 
+- **严禁直接运行裸 `git add / git commit / git reset`**：凡用户要求「提交 / 保存 / 存快照 / 存个档 / 看改动 / 恢复旧版 / 备份」，一律通过 `qbase snapshot status / save -m "<说明>" / log / restore` 与 `qbase backup ...` 完成，绝不直接调用裸 `git commit` 绕过自动本地备份同步与 Daemon 写锁。
 - **只读原件（`raw/`）**：绝对只读。不改原件，摘要与提炼写入 `wiki/`、`projects/` 或 `domains/` 并标注 `sources:` 溯源。
 - **纯人类空间（`human_only_paths` 如 `works/`，或单页 `authoring: human-only`）**：默认只读不代写。
 - **只读二进制（`assets/blobs/`）**：严禁原地修改文件，避免破坏 `sha256` 校验和。高频改稿的二进制工程留外部 `workspace`；确需修订已入库素材走 `qbase asset checkout → edit → commit`。

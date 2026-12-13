@@ -104,6 +104,12 @@ test("qbase init creates initial git snapshot and snapshot save/log/restore work
     const statusClean = await runSnapshotStatus(workDir);
     assert.equal(statusClean.clean, true);
 
+    // Local editor/client noise like .obsidian/ must stay ignored by default.
+    await mkdir(join(workDir, ".obsidian"), { recursive: true });
+    await writeFile(join(workDir, ".obsidian/workspace.json"), '{"main":{}}\n', "utf8");
+    const statusAfterObsidian = await runSnapshotStatus(workDir);
+    assert.equal(statusAfterObsidian.clean, true);
+
     const notePath = join(workDir, "wiki/topic.md");
     await writeFile(notePath, "# Topic v1\n", "utf8");
     const statusDirty = await runSnapshotStatus(workDir);

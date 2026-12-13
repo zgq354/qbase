@@ -22,7 +22,7 @@ AI 可以吸收偶然复杂性（编辑界面、样板代码、机械整理）�
 my-qbase/
 ├── AGENTS.md                 # [进 Git] 单屏 Agent 通用入口（地图与协作边界）
 ├── CLAUDE.md                 # [进 Git，可选] 2 行跨平台薄指针（指向 AGENTS.md，避开 Windows symlink 坑）
-├── .gitignore                # [进 Git] 核心仅排除两行：.qbase/local/ 与 assets/blobs/
+├── .gitignore                # [进 Git] 默认排除 .qbase/local/、assets/blobs/、.obsidian/ 与 .workbuddy/ 等本机客户端状态
 │
 ├── .qbase/                   # 协议与机械层（显式避开 Obsidian 内置 Bases 的 .base 后缀）
 │   ├── config.yaml           # [进 Git] 协议版本、目录角色映射、human-only 路径声明
