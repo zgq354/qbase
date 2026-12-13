@@ -1,0 +1,360 @@
+import { execFile } from "node:child_process";
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import {
+  computeBlobRelativePath,
+  computeRelativePath,
+  normalizeExtension,
+  resolveAssetHeadPath,
+  serializeAssetIndexYaml,
+  upsertAssetBySha256,
+} from "@qbase/core/asset-model";
+import { runPureCheck, type CheckReport } from "@qbase/core/check";
+import { createDefaultConfig, serializeConfigYaml } from "@qbase/core/config";
+import {
+  extractLocalLinks,
+  isManagedBinaryExtension,
+  parseBlobLink,
+  resolveRelativePosix,
+  rewriteBrokenBlobLinks,
+  type LinkRewrite,
+} from "@qbase/core/markdown-links";
+import {
+  findQbaseRoot,
+  generateAssetId,
+  getBaseName,
+  hashFileSha256,
+  loadAssetIndex,
+  loadConfig,
+  QBASE_ASSETS_INDEX_REL,
+  QBASE_ASSETS_SCHEMA_REL,
+  QBASE_CONFIG_REL,
+  saveAssetIndex,
+  scanRepositoryFiles,
+  toRepoRelativePath,
+  writeReadOnlyBlob,
+} from "./repo-fs.js";
+
+const execFileAsync = promisify(execFile);
+
+const DEFAULT_ASSETS_SCHEMA = `module: assets
+schema_version: 1
+format: yaml
+primary_key: assetId
+sharding: none
+description: 与根目录 assets/blobs/ 配对的内容寻址二进制素材账本
+`;
+
+const DEFAULT_AGENTS_MD = `# AGENTS.md
+
+本目录是一个 **qbase** 仓库（Obsidian vault + Git 仓库 + Agent 共享工作区）。
+协议配置与目录映射真源位于 \`.qbase/config.yaml\`。
+
+## 目录地图
+
+- \`raw/\` — 只读外部原件（严禁修改，仅可引用与摘录）。
+- \`inbox/\` — 待消化捕获队列（由人主导筛选与分流）。
+- \`daily/\` — 时间流日志与随手记录。
+- \`projects/\` — 活跃有界行动载体（动手前先读对应项目的 \`README.md\` 与当前检查点）。
+- \`domains/\` — 长期责任边界（密度升高时可包含子级 \`README.md\` 与 \`backlog.md\`）。
+- \`wiki/\` — 跨项目、跨领域的稳定沉淀。
+- \`works/\` — 纯人类作品与深度写作空间（默认只读，禁止代笔）。
+- \`assets/blobs/\` — 默认只读的内容寻址二进制素材（不进 Git，统一走 \`qbase asset\` 管理）。
+
+## 协作红线
+
+1. 改动前先读 \`.qbase/config.yaml\` 与目标项目或领域入口。
+2. 严禁修改 \`raw/\`、\`assets/blobs/\` 以及 \`.qbase/config.yaml\` 中声明的 \`human_only_paths\`。
+3. 从 \`raw/\` 或外部材料提炼内容时，在 frontmatter 标注 \`sources:\` 溯源，并区分事实与推断。
+4. 保持改动经 Git diff 可审查；修改权威计划、决策或规范前须交由人见证。
+5. 对 \`.qbase/data/\` 与二进制素材的确定性操作优先调用 \`qbase\` CLI，不手工改写 hash 或账本。
+`;
+
+const DEFAULT_CLAUDE_MD = `请先阅读本目录下的 \`@AGENTS.md\` 获取仓库地图与协作红线。\n`;
+
+const DEFAULT_GITIGNORE = `.qbase/local/
+assets/blobs/
+.DS_Store
+`;
+
+const ROLE_READMES: Record<string, string> = {
+  raw: "# raw\n\n只读外部原件（文章、PDF、网页快照）。Agent 只读不改；提炼内容时通过 `sources:` 标注溯源。\n",
+  inbox: "# inbox\n\n纯人类待消化捕获队列（快速固定、延后推理）。由人定期筛选分流或丢弃。\n",
+  daily: "# daily\n\n时间流日志与日常捕获（如 `YYYY/MM/YYYY-MM-DD.md`）。仅作捕获层，不作长期组织主轴。\n",
+  projects: "# projects\n\n有界行动载体（`projects/<slug>/README.md`），记录目标、状态、检查点与退出条件。\n",
+  domains: "# domains\n\n长期责任边界（`domains/<slug>/README.md`）。仅在局部维护密度升高时按需递归展开。\n",
+  wiki: "# wiki\n\n跨项目、跨领域的稳定沉淀与抽象。\n",
+  works: "---\nauthoring: human-only\n---\n\n# works\n\n纯人类作品与深度写作空间。AI Agent 默认只读，不代笔改写。\n",
+};
+
+async function writeIfMissing(filePath: string, content: string): Promise<boolean> {
+  try {
+    await stat(filePath);
+    return false;
+  } catch {
+    await writeFile(filePath, content, "utf8");
+    return true;
+  }
+}
+
+export interface InitResult {
+  root: string;
+  createdFiles: string[];
+  gitInitialized: boolean;
+}
+
+export async function runInit(targetDir: string, options?: { name?: string; skipGit?: boolean }): Promise<InitResult> {
+  const absRoot = resolve(targetDir);
+  await mkdir(absRoot, { recursive: true });
+  const name = options?.name ?? basename(absRoot);
+  const config = createDefaultConfig(name);
+
+  const createdFiles: string[] = [];
+  const dirs = [
+    ".qbase/data/assets",
+    ".qbase/plugins",
+    ".qbase/skills",
+    ".qbase/local",
+    config.assets.blobsDir,
+    ...Object.values(config.roles),
+  ];
+
+  for (const dir of dirs) {
+    await mkdir(join(absRoot, dir), { recursive: true });
+  }
+
+  const filesToSeed: Array<[string, string]> = [
+    [QBASE_CONFIG_REL, serializeConfigYaml(config)],
+    [QBASE_ASSETS_SCHEMA_REL, DEFAULT_ASSETS_SCHEMA],
+    [QBASE_ASSETS_INDEX_REL, serializeAssetIndexYaml({ assets: {} })],
+    ["AGENTS.md", DEFAULT_AGENTS_MD],
+    ["CLAUDE.md", DEFAULT_CLAUDE_MD],
+    [".gitignore", DEFAULT_GITIGNORE],
+  ];
+
+  for (const [roleKey, readme] of Object.entries(ROLE_READMES)) {
+    const folder = config.roles[roleKey as keyof typeof config.roles];
+    filesToSeed.push([`${folder}/README.md`, readme]);
+  }
+
+  for (const [relPath, content] of filesToSeed) {
+    const wrote = await writeIfMissing(join(absRoot, relPath), content);
+    if (wrote) createdFiles.push(relPath);
+  }
+
+  let gitInitialized = false;
+  if (!options?.skipGit) {
+    try {
+      await stat(join(absRoot, ".git"));
+    } catch {
+      await execFileAsync("git", ["init", "-b", "main"], { cwd: absRoot });
+      gitInitialized = true;
+    }
+  }
+
+  return { root: absRoot, createdFiles, gitInitialized };
+}
+
+export interface AssetAddResult {
+  assetId: string;
+  sha256: string;
+  blobPath: string;
+  markdownPath: string;
+  created: boolean;
+}
+
+export async function runAssetAdd(
+  cwd: string,
+  sourceFile: string,
+  options?: { fromMarkdown?: string },
+): Promise<AssetAddResult> {
+  const repoRoot = await findQbaseRoot(cwd);
+  const config = await loadConfig(repoRoot);
+  const index = await loadAssetIndex(repoRoot);
+
+  const absSource = resolve(cwd, sourceFile);
+  const { sha256, sizeBytes, bytes } = await hashFileSha256(absSource);
+  const originalName = getBaseName(absSource);
+  const ext = normalizeExtension(originalName);
+  const blobPath = computeBlobRelativePath(config.assets.blobsDir, sha256, ext);
+
+  await writeReadOnlyBlob(repoRoot, blobPath, bytes);
+
+  const { index: nextIndex, record, created } = upsertAssetBySha256(index, {
+    sha256,
+    ext,
+    sizeBytes,
+    originalName,
+    nowIso: new Date().toISOString(),
+    newAssetId: generateAssetId(),
+  });
+
+  if (created) {
+    await saveAssetIndex(repoRoot, nextIndex);
+  }
+
+  const headPath = resolveAssetHeadPath(nextIndex, config.assets.blobsDir, record.assetId) ?? blobPath;
+  const markdownPath = options?.fromMarkdown
+    ? computeRelativePath(toRepoRelativePath(repoRoot, resolve(cwd, options.fromMarkdown)), headPath)
+    : headPath;
+
+  return {
+    assetId: record.assetId,
+    sha256: record.head,
+    blobPath: headPath,
+    markdownPath,
+    created,
+  };
+}
+
+export async function runAssetPath(
+  cwd: string,
+  assetId: string,
+  options?: { fromMarkdown?: string },
+): Promise<string> {
+  const repoRoot = await findQbaseRoot(cwd);
+  const config = await loadConfig(repoRoot);
+  const index = await loadAssetIndex(repoRoot);
+
+  const headPath = resolveAssetHeadPath(index, config.assets.blobsDir, assetId);
+  if (!headPath) {
+    throw new Error(`Asset not found: ${assetId}`);
+  }
+  if (!options?.fromMarkdown) {
+    return headPath;
+  }
+  const fromRel = toRepoRelativePath(repoRoot, resolve(cwd, options.fromMarkdown));
+  return computeRelativePath(fromRel, headPath);
+}
+
+export interface IngestChange {
+  markdownPath: string;
+  sourceFile: string;
+  assetId: string;
+  oldTarget: string;
+  newTarget: string;
+}
+
+export interface AssetIngestResult {
+  dryRun: boolean;
+  ingestedCount: number;
+  changes: IngestChange[];
+}
+
+export async function runAssetIngest(cwd: string, options?: { dryRun?: boolean }): Promise<AssetIngestResult> {
+  const dryRun = options?.dryRun ?? false;
+  const repoRoot = await findQbaseRoot(cwd);
+  const config = await loadConfig(repoRoot);
+  let index = await loadAssetIndex(repoRoot);
+  const scan = await scanRepositoryFiles(repoRoot, config.assets.blobsDir);
+  const changes: IngestChange[] = [];
+  let indexDirty = false;
+
+  for (const md of scan.markdownFiles) {
+    const links = extractLocalLinks(md.content);
+    let cursor = 0;
+    let out = "";
+    let mdChanged = false;
+
+    for (const link of links) {
+      if (parseBlobLink(link.cleanTarget, config.assets.blobsDir)) continue;
+      if (!link.isImage && !isManagedBinaryExtension(link.cleanTarget)) continue;
+
+      const resolvedRel = resolveRelativePosix(md.relPath, link.cleanTarget);
+      if (!resolvedRel || resolvedRel.startsWith(`${config.assets.blobsDir}/`)) continue;
+      if (!scan.allFilesOnDisk.has(resolvedRel)) continue;
+
+      const absSource = join(repoRoot, resolvedRel);
+      const { sha256, sizeBytes, bytes } = await hashFileSha256(absSource);
+      const originalName = getBaseName(absSource);
+      const ext = normalizeExtension(originalName);
+      const blobPath = computeBlobRelativePath(config.assets.blobsDir, sha256, ext);
+
+      const upsert = upsertAssetBySha256(index, {
+        sha256,
+        ext,
+        sizeBytes,
+        originalName,
+        nowIso: new Date().toISOString(),
+        newAssetId: generateAssetId(),
+      });
+
+      const headPath = resolveAssetHeadPath(upsert.index, config.assets.blobsDir, upsert.record.assetId) ?? blobPath;
+      const newRelTarget = computeRelativePath(md.relPath, headPath);
+
+      if (!dryRun) {
+        await writeReadOnlyBlob(repoRoot, blobPath, bytes);
+        if (upsert.created) {
+          index = upsert.index;
+          indexDirty = true;
+        }
+      } else if (upsert.created) {
+        index = upsert.index;
+      }
+
+      out += md.content.slice(cursor, link.startIndex);
+      const prefix = link.isImage ? "!" : "";
+      out += `${prefix}[${link.label}](${newRelTarget})`;
+      cursor = link.endIndex;
+      mdChanged = true;
+
+      changes.push({
+        markdownPath: md.relPath,
+        sourceFile: resolvedRel,
+        assetId: upsert.record.assetId,
+        oldTarget: link.rawTarget,
+        newTarget: newRelTarget,
+      });
+    }
+
+    if (mdChanged && !dryRun) {
+      out += md.content.slice(cursor);
+      await writeFile(join(repoRoot, md.relPath), out, "utf8");
+    }
+  }
+
+  if (indexDirty && !dryRun) {
+    await saveAssetIndex(repoRoot, index);
+  }
+
+  return { dryRun, ingestedCount: changes.length, changes };
+}
+
+export interface CheckCommandResult {
+  report: CheckReport;
+  fixedLinks: LinkRewrite[];
+}
+
+export async function runCheck(cwd: string, options?: { fix?: boolean }): Promise<CheckCommandResult> {
+  const repoRoot = await findQbaseRoot(cwd);
+  const config = await loadConfig(repoRoot);
+  const index = await loadAssetIndex(repoRoot);
+  const scan = await scanRepositoryFiles(repoRoot, config.assets.blobsDir);
+  const fixedLinks: LinkRewrite[] = [];
+
+  if (options?.fix) {
+    for (const md of scan.markdownFiles) {
+      const { updatedContent, rewrites } = rewriteBrokenBlobLinks(
+        md.relPath,
+        md.content,
+        config.assets.blobsDir,
+      );
+      if (rewrites.length > 0) {
+        await writeFile(join(repoRoot, md.relPath), updatedContent, "utf8");
+        md.content = updatedContent;
+        fixedLinks.push(...rewrites);
+      }
+    }
+  }
+
+  const report = runPureCheck({
+    config,
+    index,
+    blobsOnDisk: scan.blobsOnDisk,
+    allFilesOnDisk: scan.allFilesOnDisk,
+    markdownFiles: scan.markdownFiles,
+  });
+
+  return { report, fixedLinks };
+}

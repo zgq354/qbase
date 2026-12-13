@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { runAssetAdd, runAssetIngest, runAssetPath, runCheck, runInit } from "./commands.js";
+
+test("end-to-end qbase init, read-only asset add, moved-file check --fix, and asset ingest", async () => {
+  const workDir = await mkdtemp(join(tmpdir(), "qbase-e2e-"));
+  try {
+    const initRes = await runInit(workDir, { name: "test-vault", skipGit: true });
+    assert.ok(initRes.createdFiles.includes(".qbase/config.yaml"));
+    assert.ok(initRes.createdFiles.includes("AGENTS.md"));
+    assert.ok(initRes.createdFiles.includes("CLAUDE.md"));
+
+    // 1. Add a binary asset and verify read-only permission (0o444) & idempotency
+    const sampleImg = join(workDir, "scratch-pic.png");
+    await writeFile(sampleImg, Buffer.from("fake-png-bytes-123456"));
+
+    const notePath = join(workDir, "daily/2026-12-13.md");
+    await writeFile(notePath, "# Today\n", "utf8");
+
+    const added = await runAssetAdd(workDir, sampleImg, { fromMarkdown: "daily/2026-12-13.md" });
+    assert.equal(added.created, true);
+    assert.ok(added.markdownPath.startsWith("../assets/blobs/"));
+
+    const blobStat = await stat(join(workDir, added.blobPath));
+    assert.equal(blobStat.mode & 0o222, 0, "blob file must be read-only");
+
+    const addedAgain = await runAssetAdd(workDir, sampleImg);
+    assert.equal(addedAgain.created, false);
+    assert.equal(addedAgain.assetId, added.assetId);
+
+    const resolvedFromDeep = await runAssetPath(workDir, added.assetId, {
+      fromMarkdown: "projects/demo/sub/doc.md",
+    });
+    assert.ok(resolvedFromDeep.startsWith("../../../assets/blobs/"));
+
+    // 2. Simulate moving markdown to a deeper folder -> check catches broken relative link -> check --fix repairs it
+    await mkdir(join(workDir, "projects/demo/sub"), { recursive: true });
+    const movedNote = join(workDir, "projects/demo/sub/moved.md");
+    await writeFile(movedNote, `Moved image: ![pic](${added.markdownPath})\n`, "utf8");
+
+    const brokenCheck = await runCheck(workDir);
+    assert.equal(brokenCheck.report.ok, false);
+    assert.equal(brokenCheck.report.brokenBlobLinks.length, 1);
+
+    const fixedCheck = await runCheck(workDir, { fix: true });
+    assert.equal(fixedCheck.fixedLinks.length, 1);
+    assert.equal(fixedCheck.report.ok, true);
+    const repairedText = await readFile(movedNote, "utf8");
+    assert.ok(repairedText.includes("../../../assets/blobs/"));
+
+    // 3. Simulate pasting an unmanaged image into Obsidian -> check flags it -> asset ingest normalizes it
+    const pastedImg = join(workDir, "daily/pasted.png");
+    await writeFile(pastedImg, Buffer.from("pasted-image-bytes-999"));
+    await writeFile(notePath, "Pasted: ![pasted](pasted.png)\n", "utf8");
+
+    const beforeIngest = await runCheck(workDir);
+    assert.equal(beforeIngest.report.ok, false);
+    assert.equal(beforeIngest.report.unmanagedAttachments.length, 1);
+
+    const dryRunRes = await runAssetIngest(workDir, { dryRun: true });
+    assert.equal(dryRunRes.ingestedCount, 1);
+
+    const ingestRes = await runAssetIngest(workDir);
+    assert.equal(ingestRes.ingestedCount, 1);
+
+    const afterIngest = await runCheck(workDir);
+    assert.equal(afterIngest.report.ok, true);
+    const updatedDaily = await readFile(notePath, "utf8");
+    assert.ok(updatedDaily.includes("../assets/blobs/"));
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});

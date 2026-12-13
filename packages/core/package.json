@@ -1,0 +1,19 @@
+{
+  "name": "@qbase/core",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    "./config": "./dist/config.js",
+    "./asset-model": "./dist/asset-model.js",
+    "./markdown-links": "./dist/markdown-links.js",
+    "./check": "./dist/check.js"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "node -e \"import('node:fs').then(fs => { for (const f of fs.readdirSync('src')) { const s = fs.readFileSync('src/' + f, 'utf8'); if (/from ['\\\"]node:/.test(s)) { console.error('Forbidden node: import in core:', f); process.exit(1); } } console.log('core runtime-agnostic boundary OK'); })\""
+  },
+  "dependencies": {
+    "yaml": "^2.8.0"
+  }
+}

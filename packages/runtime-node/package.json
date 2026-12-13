@@ -1,0 +1,16 @@
+{
+  "name": "@qbase/runtime-node",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "qbase": "./dist/cli.js"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "node --test dist/*.test.js"
+  },
+  "dependencies": {
+    "@qbase/core": "workspace:*"
+  }
+}
