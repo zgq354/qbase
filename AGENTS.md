@@ -11,7 +11,7 @@
 ## 2. 目录归属
 
 - `spec/` — 协议与方法论规范真源及标准模板。
-- `skills/qbase/` — 对外分发的标准 `SKILL.md` Agent Skill 包。
+- `skills/qbase-vault/` — 对外分发的标准 `SKILL.md` Agent Skill 包。
 - `examples/minimal-vault/` — 最小可跑示例仓，须保证在裸 Obsidian 中零插件开箱可读。
 - `site/` — 公开方法论展示与 Skill 分发站（`qbase.zgq.me`）。
 - `packages/` — 源码包（`core`、`runtime-node`、`ui`、`shell-tauri`）及 `plugins/obsidian`。

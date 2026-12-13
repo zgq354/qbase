@@ -91,5 +91,5 @@ my-qbase/
 - **共享 `qbase Core` 的两档运行态**：
   - **CLI（无常驻）**：`init`、`asset`、`workspace`、`check`、`rebuild`、`eject`。写操作前自动探测 `.qbase/local/daemon.sock`，Daemon 存活时转发给 Daemon 执行，未启动时回退本机文件锁就地执行。
   - **本机 Daemon（可选常驻）**：本机唯一写权威，默认监听 `0600` 权限 UDS / Named Pipe（0 TCP 端口，服务 CLI 与轻量桌面壳），并可按需开启带一次性 Bearer Token 与 `Origin` 白名单校验的 Loopback HTTP API（服务 Obsidian 插件与各类 AI 手搓工作台）。
-- **对外分发的 Agent Skill**：核心协作方法论与 CLI / Daemon 联动纪律封装在 `skills/qbase/SKILL.md`，用户仓库根只需保留极简单屏 `AGENTS.md`。
+- **对外分发的 Agent Skill**：核心协作方法论与 CLI / Daemon 联动纪律封装在 `skills/qbase-vault/SKILL.md`，用户仓库根只需保留极简单屏 `AGENTS.md`。
 - **核心底座开源**：协议 Spec、Core、CLI、本机 Daemon 与基础插件全部保持开源，以软件透明性与个人可控换取长期信任。

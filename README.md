@@ -32,7 +32,7 @@
 ## 4 步入门路径
 
 1. **纯人类先跑起来（10 分钟零依赖）**：复制 `examples/minimal-vault/`，或在 `.qbase/config.yaml` 中直接映射现有 Obsidian vault 的目录名（零搬迁接入），先确认不开 AI 也能顺畅使用。
-2. **接上任意 Agent + `qbase` Skill**：在常用 AI 客户端装入 `skills/qbase/SKILL.md`，让 Agent 一进仓即可感知项目进度、待处理事项与 `raw/` / `human-only` 禁写边界。
+2. **接上任意 Agent + `qbase-vault` Skill**：在常用 AI 客户端装入 `skills/qbase-vault/SKILL.md`，让 Agent 一进仓即可感知项目进度、待处理事项与 `raw/` / `human-only` 禁写边界。
 3. **按真实痛点渐进解锁**：长期事务变密时独立成 `domains/<slug>/`；截图/PDF 增多后用 `qbase asset` / `ingest` 收编进只读 `assets/blobs/`；写代码或高频改稿拆去外部 `workspace`，完成后毕业回流并归档。
 4. **长期安全感与同路人**：只备份 Git + `assets/blobs/`，不被任何平台锁定；欢迎前往 [0xFFFF](https://0xffff.one) 交流不同领域的组织实践。
 
@@ -46,7 +46,7 @@ qbase/
 │   ├── protocol-v0.md
 │   └── templates/         # config.yaml、schema.yaml、单屏 AGENTS.md
 ├── skills/
-│   └── qbase/             # 对外分发的标准 Agent Skill（SKILL.md）
+│   └── qbase-vault/       # 对外分发的标准 Agent Skill（SKILL.md）
 ├── examples/
 │   └── minimal-vault/     # 最小可跑示例仓（裸 Obsidian 开箱可读）
 ├── site/                  # 核心方法论展示与 Skill 分发站（qbase.zgq.me）
@@ -57,7 +57,7 @@ qbase/
 
 ## 当前状态
 
-处于 **v0（协议、Agent Skill 与最小示例仓）** 阶段。详见 [`spec/protocol-v0.md`](spec/protocol-v0.md) 与 [`skills/qbase/SKILL.md`](skills/qbase/SKILL.md)。
+处于 **v0（协议、Agent Skill 与最小示例仓）** 阶段。详见 [`spec/protocol-v0.md`](spec/protocol-v0.md) 与 [`skills/qbase-vault/SKILL.md`](skills/qbase-vault/SKILL.md)。
 
 ## 开源协议
 

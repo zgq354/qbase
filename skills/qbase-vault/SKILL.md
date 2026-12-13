@@ -1,12 +1,12 @@
 ---
-name: qbase
+name: qbase-vault
 description: >-
   在 qbase 仓库（本地优先 Obsidian vault + Git 仓库 + Agent 共享工作区）中高效协作。
   当进入包含 `.qbase/config.yaml` 的目录，或需要感知仓库现状与待处理事项、捕获与分流 inbox、
   推进 projects/domains/wiki、规整二进制素材、执行体检修复、或联动外部 workspace 时使用。
 ---
 
-# qbase Agent Skill
+# qbase-vault Agent Skill
 
 在任意 `qbase` 仓库中以统一方法论与确定性工具链开展协作，快速感知仓库现状与待处理事项，守住人类主权与可靠性边界。
 
