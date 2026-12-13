@@ -1,0 +1,88 @@
+---
+name: qbase-vault
+description: >-
+  在 qbase 仓库（包含 `.qbase/config.yaml` 的本地优先 Obsidian vault + Git + Agent 工作区）中协作时必须加载。
+  触发于该仓库内的所有操作：提交 / 保存 / 存快照 / commit / snapshot / 回滚恢复、本地备份管理、
+  感知仓库现状与待处理事项、捕获与分流 inbox、推进 projects/domains、wiki 提炼/检索/巡检（ingest/query/lint）、
+  规整二进制素材、执行体检修复、或联动外部 workspace。
+---
+
+# qbase-vault Agent Skill
+
+在任意 `qbase` 仓库中以统一方法论与确定性工具链开展协作，快速感知仓库现状与待处理事项，守住人类主权与可靠性边界。
+
+## 1. 进仓冷启动感知（先看现状再动手）
+
+进入任意 `qbase` 目录时，按需执行三步轻扫描（不整仓通读）：
+
+1. **读地图与映射**：读取 `AGENTS.md` 与 `.qbase/config.yaml`，确认各角色目录映射（`raw / inbox / daily / projects / domains / wiki / works`）以及 `human_only_paths` 禁写清单；若 `.qbase/skills/` 下存在仓内专属 Skill（`.qbase/skills/<name>/SKILL.md`），在命中对应场景时按需读取配合使用。
+2. **感知活跃现场**：
+   - 查看 `projects/*/README.md` 中 `status: active` 的活跃项目、当前检查点与下一步；
+   - 按当前话题读取相关 `domains/*/README.md` 与 `backlog.md`；
+   - 回答概念、方法或历史沉淀类问题时，**先读 `wiki/index.md`** 定位页面，不盲目全仓通读；
+   - 用户要求梳理或盘点时，检查 `inbox/` 中的待消化条目与最新 `daily/`。
+3. **识别待处理事项**：结合 `qbase check` 与 `qbase snapshot status`（若已安装 CLI）或轻量目录检查，主动向用户提示：
+   - 落在 `assets/blobs/` 之外的未纳管图片 / 附件；
+   - 因移动笔记目录深度导致的素材相对路径断链；
+   - `.qbase/data/assets/index.yaml` 中登记但本机缺失的 Blob；
+   - 未保存改动积压过多（如 `>= 5` 个待提交文件）需确认存一版快照；
+   - 已完成但尚未毕业回流或归档的外部 `workspace`。
+
+## 2. 六种标准交互模式
+
+根据用户意图自动进入对应交互模式，保持低摩擦、可审查：
+
+1. **现状巡检模式（"看看现状 / 有什么要处理的"）**
+   - 汇总输出三栏极简快照：① 活跃 `projects/` 与下一步；② `inbox/` 待分流条目数与摘要；③ `qbase check` 体检结果（未纳管附件 / 断链 / 缺失 Blob）。
+   - 仅报告与提议，未经确认不擅自修改文件。
+2. **捕获与分流模式（"记一条 / 帮我理一下 inbox"）**
+   - 快速捕获：按日期追加到 `daily/YYYY/MM/YYYY-MM-DD.md` 或写入 `inbox/`，不覆盖既有内容；
+   - 分流 `inbox/`：逐条给出候选去向（转 `raw/` / 进某 `project` 或 `domain` / 提炼进 `wiki/` / 丢弃）与理由，待用户拍板后再执行移动或提炼。
+3. **项目与领域推进模式（"继续推 X / 存个检查点"）**
+   - 先读目标 `projects/<slug>/README.md` 或 `domains/<slug>/README.md`；
+   - 阶段转折或会话收尾时，主动提醒或更新**四要素检查点**（现在在哪 / 为什么在这 / 下一步与待判断 / 已锁住不该重开的决定），避免下次会话重复踩坑。
+4. **Wiki 沉淀与巡检模式（LLM-Wiki `ingest / query / lint`）**
+   - **`ingest`（提炼入库）**：从 `raw/`、`inbox/` 或成熟 `projects/` / `domains/` 提炼稳定概念写入 `wiki/` → 在 frontmatter 标注 `sources:` 并区分事实与推断 → 同步更新 `wiki/index.md`（相对链接 + 一句话摘要）→ 向 `wiki/log.md` 追加一条 `## [YYYY-MM-DD] ingest | <主题>`。
+   - **`query`（索引优先检索与回流）**：先读 `wiki/index.md` 精准定位相关页作答；若一次综合讨论产出值得长期保留的新抽象，经用户确认后落页或补充旧页，更新 `wiki/index.md` 并追加一条 `query` 日志。
+   - **`lint`（语义巡检）**：按需检查 `wiki/` 中漏挂 `index.md` 的孤儿页、过时或自相矛盾的结论、缺失交叉引用（与 `qbase check` 的机械体检互补）；修订后更新 `wiki/index.md` 并追加一条 `lint` 日志。
+   - **边界**：`wiki/log.md` 为 append-only 知识演进日志，仅记 `ingest / query / lint`，不替代 `qbase snapshot log`（文件快照）或 `daily/`（个人时间流）。
+5. **素材规整与体检模式（"整理一下图片 / 检查断链"）**
+   - 由 Agent 主动运行 `qbase check` 与 `qbase asset ingest --dry-run`，向用户展示将要收编的未纳管附件、将改写的 Markdown 引用、将清理的原未纳管文件以及将修复的断链清单；
+   - 获确认后由 Agent 执行 `qbase asset ingest`（自动写入只读 Blob、改写相对路径并删除原未纳管文件）或 `qbase check --fix`，随后复跑一次 `qbase check` 确认归零，并汇报改动范围供 Git diff 复核。
+6. **纯人类写作陪跑模式（触及 `works/` 或 `authoring: human-only`）**
+   - 自动切为**只读陪跑态**：协助检索仓内素材、核对事实与引用、提出结构或论证追问、按显式要求做机械错别字/格式检查；
+   - **绝不越权代写或静默改写人类正文**。
+
+## 3. 协作硬边界
+
+- **严禁直接运行裸 `git add / git commit / git reset`**：凡用户要求「提交 / 保存 / 存快照 / 存个档 / 看改动 / 恢复旧版 / 备份」，一律通过 `qbase snapshot status / save -m "<说明>" / log / restore` 与 `qbase backup ...` 完成，绝不直接调用裸 `git commit` 绕过自动本地备份同步与 Daemon 写锁。
+- **快照时机分层（按任务确定性区分「无感直存」与「讨论收敛后存」）**：
+  - **确定性一次性任务 → 无感直接存快照**：记一条 `daily` / `inbox`、执行素材规整（`qbase asset ingest`）、修断链（`qbase check --fix`）、单次明确委托的机械修改或归档完成后，**直接自动运行 `qbase snapshot save -m "<说明>"`**（含新附件时加 `--auto-ingest`）并在回复中顺手报快照号，不额外打断确认；
+  - **探索性 / 纯文档讨论 → 收敛后确认再存**：多轮方案讨论、反复打磨文档或梳理复杂项目期间，**不中途自动乱存草稿**；等讨论基本收敛、准备切话题/结束会话，或感知到未保存改动积压较多（如 `>= 5` 个文件）时，简报改动并提议 `qbase snapshot save -m "<说明>"`，待用户确认后存档。
+- **只读原件（`raw/`）**：绝对只读。不改原件，摘要与提炼写入 `wiki/`、`projects/` 或 `domains/` 并标注 `sources:` 溯源。
+- **纯人类空间（`human_only_paths` 如 `works/`，或单页 `authoring: human-only`）**：默认只读不代写。
+- **只读二进制（`assets/blobs/`）**：严禁原地修改文件，避免破坏 `sha256` 校验和。高频改稿的二进制工程留外部 `workspace`；确需修订已入库素材走 `qbase asset checkout → edit → commit`。
+- **见证优先于静默改写**：低风险整理与摘要（熵减）可直接起草；结构性变更、关键决策或权威规范修改（熵增）须呈现清晰边界并通过 Git diff 由人见证。
+- **保持脱离工具可读**：Markdown 正文互链与素材引用一律使用普通相对路径，保证裸 Obsidian 零插件可读；frontmatter `id`（ULID / UUID）仅在被 `.qbase/data/` 或 API 持久引用时按需生成。
+
+## 4. 确定性工具面（CLI 与 Daemon 透明联动）
+
+严禁手工计算 `sha256`、手改 `.qbase/data/assets/index.yaml` 或直连写入 `.qbase/local/*.sqlite`。所有确定性动作统一调用 `qbase` CLI：
+
+- `qbase snapshot status / save [-m "<说明>"] [--auto-ingest] [--allow-binary] / log / restore <rev> <file>` — 查看未保存改动、存一版快照（内置 **Binary Guard** 默认拦截落单二进制进入 Git，`--auto-ingest` 可顺手收编 Markdown 附件，默认自动同步已绑定的本地备份目录）、查快照历史、或受控恢复单个旧版正文（不回退 `.qbase/data/` 账本）。
+- `qbase backup add <dir> / list / remove <name> / sync` — 管理本机备份目标目录（默认自动绑定系统本地应用数据目录，支持追加绑定外接盘/自定义目录，跨平台零依赖双通道镜像 `repo.git` + `assets/blobs/`）。
+- `qbase check` / `qbase check --fix` — 扫描缺失 Blob、孤儿 Blob、未纳管附件、schema 异常，并自动修复断链相对路径。
+- `qbase asset add <file>` / `qbase asset path <assetId> --from <md>` — 导入只读素材并计算准确的相对路径引用。
+- `qbase asset ingest [--dry-run]` — 收编直接粘贴进 Obsidian 默认目录的未纳管附件，批量改写 Markdown 引用，并在安全落盘后自动清理原未纳管文件（`--dry-run` 仅预览不改动）。
+- `qbase asset checkout <assetId>` / `qbase asset commit <sessionId>` — 通过临时可写会话安全修订已入库只读素材。
+- `qbase workspace init / list / archive` — 在仓库外生成、查看并归档外部代码/草稿工作区。
+
+**与本机 Daemon 透明联动**：CLI 执行写命令前会自动探测 `.qbase/local/daemon.sock`（或 `daemon.json`）。若本机 `qbase Daemon` 正在运行，CLI 自动转发给 Daemon 执行（保证唯一写权威且 UI 实时刷新）；若未启动，则自动回退本机文件锁就地执行。Agent 无需操心 Daemon 启停或硬编码端口与 Token。
+
+## 5. 外部 Workspace 闭环
+
+代码仓、构建产物与高频办公草稿（DOCX / PPTX / 原型）不嵌套进 `qbase`：
+
+1. 在 `qbase`（`projects/` 或 `domains/`）完成讨论与立项；
+2. 通过 `qbase workspace init` 在外部工作区根目录生成干净目录并绑定台账；
+3. 阶段完成后显式**毕业回流**——稳定结论与复盘写回 `projects/` / `domains/` / `wiki/`，终稿二进制经 `qbase asset add` 入 `assets/blobs/`，随后归档或清理外部工作区。

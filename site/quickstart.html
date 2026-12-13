@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>10 分钟上手 — qbase</title>
+  <meta name="description" content="10 分钟从零初始化一个 qbase 仓库，连接裸 Obsidian 与 AI Agent，跑通素材规整、快照与本地备份。" />
+  <link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 100 100" fill="none">
+            <rect x="34" y="10" width="32" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="14" y="40" width="32" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="54" y="40" width="32" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="4" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="37" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="70" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
+          </svg>
+        </span>
+        <span>qbase</span>
+        <span class="brand-tag">v0</span>
+      </a>
+      <nav class="nav" aria-label="主导航">
+        <a href="/">首页</a>
+        <a href="/methodology.html">核心方法论</a>
+        <a href="/quickstart.html" aria-current="page">10 分钟上手</a>
+        <a href="/skill.html">Agent Skill</a>
+        <a href="/spec/protocol-v0.md">协议原文</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <p class="eyebrow">QUICKSTART · 从零跑通第一轮闭环</p>
+    <h1>10 分钟快速上手</h1>
+    <p class="lead">
+      准备环境：Node.js 22+（推荐 24+）、Git 与任意本地 Markdown 编辑器（推荐裸 Obsidian，无需安装任何插件）。
+    </p>
+
+    <ol class="step-list">
+      <li>
+        <div class="step-title">准备 <code>qbase</code> CLI</div>
+        <p>早期预览阶段直接从仓库构建并链接到本机 PATH（待公开后提供独立安装包）：</p>
+        <pre><code>git clone https://github.com/zgq354/qbase.git
+cd qbase
+pnpm install && pnpm build
+ln -sf "$(pwd)/packages/runtime-node/dist/cli.js" ~/.local/bin/qbase
+qbase --help</code></pre>
+      </li>
+
+      <li>
+        <div class="step-title">初始化你的第一个 qbase 仓库</div>
+        <p>一行命令生成 7 区目录、<code>AGENTS.md</code>、<code>wiki/index.md</code> + <code>log.md</code>、初始 Git 快照，并自动在系统本地应用数据目录绑定一份默认备份镜像：</p>
+        <pre><code>qbase init ~/my-qbase --name my-qbase
+cd ~/my-qbase
+qbase backup list</code></pre>
+        <p>默认备份目录按系统自动定位：macOS 位于 <code>~/Library/Application Support/qbase/backups/</code>，Windows 位于 <code>%LOCALAPPDATA%\qbase\backups\</code>，Linux 位于 <code>~/.local/share/qbase/backups/</code>。有外接硬盘或网盘目录可随时追加：</p>
+        <pre><code>qbase backup add /Volumes/MyDrive/qbase-backup --name usb</code></pre>
+      </li>
+
+      <li>
+        <div class="step-title">用裸 Obsidian 打开（零插件）</div>
+        <p>在 Obsidian 中选择「打开本地仓库（Open folder as vault）」指向 <code>~/my-qbase</code>。<code>.obsidian/</code> 与 <code>.DS_Store</code> 默认已被忽略，不会污染你的快照历史。</p>
+      </li>
+
+      <li>
+        <div class="step-title">装入 <code>qbase-vault</code> Agent Skill</div>
+        <p>将标准 Skill 文件放到你的 Agent 客户端技能目录（如 Codex <code>~/.codex/skills/qbase-vault/SKILL.md</code> 或 Claude Code / WorkBuddy 对应目录），详细方式见 <a href="/skill.html">Agent Skill 入口页</a>。</p>
+        <pre><code>mkdir -p ~/.codex/skills/qbase-vault
+curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
+  -o ~/.codex/skills/qbase-vault/SKILL.md</code></pre>
+      </li>
+
+      <li>
+        <div class="step-title">跑通日常四步闭环</div>
+        <p>在 <code>~/my-qbase</code> 中打开你的 Agent，直接用自然语言协作，或手工调用以下命令体验完整闭环：</p>
+        <pre><code># 1. 在 Obsidian 随手记笔记、直接粘贴截图，然后让 Agent 或 CLI 预览并收编图片
+qbase asset ingest --dry-run
+qbase asset ingest
+
+# 2. 移动笔记目录后若图片断链，按 sha256 一键修复
+qbase check --fix
+
+# 3. 存一版快照（内置 Binary Guard 防大二进制误进 Git，并自动同步本地备份）
+qbase snapshot save -m "daily: 记一条并规整截图"
+
+# 4. 随时查看历史、恢复单文件，或无损导出脱离 qbase 的普通可读目录
+qbase snapshot log
+qbase eject ~/Desktop/my-qbase-readable</code></pre>
+      </li>
+    </ol>
+
+    <h2>日常常用命令速查</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>场景</th>
+          <th>命令</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>看未保存改动 / 存快照</td>
+          <td><code>qbase snapshot status</code> / <code>qbase snapshot save -m "说明"</code>（加 <code>--auto-ingest</code> 自动先收编附件）</td>
+        </tr>
+        <tr>
+          <td>查看历史 / 恢复单个旧版文件</td>
+          <td><code>qbase snapshot log</code> / <code>qbase snapshot restore &lt;rev&gt; &lt;file&gt;</code></td>
+        </tr>
+        <tr>
+          <td>收编粘贴图片 / 体检修断链</td>
+          <td><code>qbase asset ingest</code> / <code>qbase check --fix</code>（<code>--clean-junk</code> 清 <code>.DS_Store</code>）</td>
+        </tr>
+        <tr>
+          <td>安全修订只读素材</td>
+          <td><code>qbase asset checkout &lt;assetId&gt;</code> → 编辑 → <code>qbase asset commit &lt;sessionId&gt;</code></td>
+        </tr>
+        <tr>
+          <td>外部代码/草稿工作区</td>
+          <td><code>qbase workspace init &lt;slug&gt;</code> / <code>list</code> / <code>archive &lt;slug&gt;</code></td>
+        </tr>
+        <tr>
+          <td>本机备份管理</td>
+          <td><code>qbase backup list</code> / <code>add &lt;dir&gt; --name &lt;名&gt;</code> / <code>sync</code></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="actions" style="margin-top: 1.5rem;">
+      <a class="btn btn-primary" href="/skill.html">前往 Agent Skill 入口 →</a>
+      <a class="btn" href="/methodology.html">回顾核心方法论</a>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>qbase · 10 分钟上手（v0）</span>
+      <span><a href="/">首页</a> · <a href="/methodology.html">方法论</a> · <a href="/skill.html">Agent Skill</a></span>
+    </div>
+  </footer>
+</body>
+</html>

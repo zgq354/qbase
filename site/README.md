@@ -1,9 +1,16 @@
-# site（`qbase.zgq.me`）
+# qbase.zgq.me 静态站点
 
-`qbase` 核心对外门户：集方法论 Wiki 展示站、使用者入门导航与 `qbase` Agent Skill 分发入口于一体。
+面向使用者的 `qbase` 早期静态展示与分发站（托管于 Cloudflare Pages）：
 
-规划内容：
-- 核心方法论与 4 步渐进入门路径
-- `qbase` 目录协议 v0 规范查阅
-- `qbase` Agent Skill 与 CLI 一键安装指引
-- 生态导航：GitHub 开源仓（`zgq354/qbase`）、个人知识管理社群（`0xFFFF`）与底层长文溯源（`zgq.me`）
+- `index.html` — 核心入口与目录地图
+- `methodology.html` — 核心方法论（简明版）
+- `quickstart.html` — 10 分钟快速上手步骤
+- `skill.html` — `qbase-vault` Agent Skill 入口与安装说明
+- `skills/qbase-vault/SKILL.md` 与 `spec/protocol-v0.md` — 通过 `pnpm site:sync` 从仓内单源同步的原始 Markdown 端点（`_headers` 声明 UTF-8 与 CORS）。
+
+## 本地同步与部署
+
+```bash
+pnpm site:sync
+wrangler pages deploy site --project-name qbase --branch main
+```

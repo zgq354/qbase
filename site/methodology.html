@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>核心方法论 — qbase</title>
+  <meta name="description" content="qbase 核心方法论：按信息角色分工的目录结构、LLM-Wiki 闭环、四类数据面分层与人类主权边界。" />
+  <link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 100 100" fill="none">
+            <rect x="34" y="10" width="32" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="14" y="40" width="32" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="54" y="40" width="32" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="4" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="37" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="70" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
+          </svg>
+        </span>
+        <span>qbase</span>
+        <span class="brand-tag">v0</span>
+      </a>
+      <nav class="nav" aria-label="主导航">
+        <a href="/">首页</a>
+        <a href="/methodology.html" aria-current="page">核心方法论</a>
+        <a href="/quickstart.html">10 分钟上手</a>
+        <a href="/skill.html">Agent Skill</a>
+        <a href="/spec/protocol-v0.md">协议原文</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <p class="eyebrow">METHODOLOGY · 协议背后的工作方式</p>
+    <h1>核心方法论</h1>
+    <p class="lead">
+      qbase 不是又一款笔记 App，而是一套面向「人 + AI Agent 长期协作」的文件系统组织方法。
+      软件和模型都会换代，稳定留下来的是你自己的目录边界、选择记录与可迁移的知识资产。
+    </p>
+
+    <h2>1. 为什么先定方法论，再谈工具</h2>
+    <ul>
+      <li><strong>编辑界面不再是护城河</strong>：AI 可以瞬间生成内容，但无法替你承担价值取舍。真正稀缺的是把「做过什么选择、为什么这样选、哪些路已证伪」长期沉淀下来，让重要决策有迹可循。</li>
+      <li><strong>解耦视图层与存储内核</strong>：把 Obsidian、VS Code、Typora、任意 AI Agent 都退回可替换的视图与执行层，底层由普通 Markdown + Git + 只读素材库兜底，杜绝丢稿、同步静默覆盖与平台锁定。</li>
+      <li><strong>实事求是，不美化</strong>：<code>wiki/</code> 追求清晰准确，而 <code>projects/</code>、<code>domains/</code> 与 <code>daily/</code> 忠实记录现实状态、失败与约束——虚假的漂亮记录会直接毒化后续 Agent 推理。</li>
+    </ul>
+
+    <h2>2. 按信息角色分工（五区 + 可选两区）</h2>
+    <p>目录不是学科分类学，而是按「信息处于什么生命周期、谁可以写、怎么演进」划分角色：</p>
+    <table>
+      <thead>
+        <tr>
+          <th>目录</th>
+          <th>信息角色</th>
+          <th>写权限与演进方式</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>raw/</code></td>
+          <td>只读外部原件（文章快照、PDF、原始摘录）</td>
+          <td><strong>绝对只读</strong>。提炼内容写入其他区并用 <code>sources:</code> 溯源。</td>
+        </tr>
+        <tr>
+          <td><code>inbox/</code></td>
+          <td>纯人类待消化捕获队列（可选）</td>
+          <td>快速固定、延后推理；由人定期筛选分流或丢弃。</td>
+        </tr>
+        <tr>
+          <td><code>daily/</code></td>
+          <td>时间流随手记录（如 <code>YYYY/MM/YYYY-MM-DD.md</code>）</td>
+          <td>追加式捕获，不作长期组织主轴。</td>
+        </tr>
+        <tr>
+          <td><code>projects/</code></td>
+          <td>有始有终的行动载体（<code>projects/&lt;slug&gt;/</code>）</td>
+          <td>维护目标、当前检查点与退出条件；完成后归档并将稳定结论回流。</td>
+        </tr>
+        <tr>
+          <td><code>domains/</code></td>
+          <td>长期责任边界（<code>domains/&lt;slug&gt;/</code>）</td>
+          <td>起步只需单页 <code>README.md</code>，仅在维护密度升高时按需展开。</td>
+        </tr>
+        <tr>
+          <td><code>wiki/</code></td>
+          <td>跨项目、跨领域的稳定抽象与知识地图</td>
+          <td>采用 LLM-Wiki 轻量约定（见下节），由人与 Agent 持续提炼维护。</td>
+        </tr>
+        <tr>
+          <td><code>works/</code></td>
+          <td>纯人类作品与深度写作空间（可选）</td>
+          <td><strong>默认 <code>human-only</code></strong>。Agent 只读陪跑（核对事实、检索素材、提结构追问），绝不代笔。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>3. <code>wiki/</code> 的 LLM-Wiki 轻量闭环</h2>
+    <p>在 <code>wiki/</code> 下内置两个纯 Markdown 元文件，打通「阅读原件 → 提炼知识 → 精准检索 → 定期纠偏」：</p>
+    <ul>
+      <li><code>wiki/index.md</code>（内容导向目录）：按主题列出每页相对路径与一句话摘要，作为 Agent 回答概念/方法问题时的第一站，避免动辄全仓通读。</li>
+      <li><code>wiki/log.md</code>（append-only 知识演进日志）：固定前缀 <code>## [YYYY-MM-DD] &lt;ingest | query | lint&gt; | &lt;主题&gt;</code>，只记录知识演进，不替代 Git 快照或 <code>daily/</code>。</li>
+    </ul>
+    <ol>
+      <li><strong><code>ingest</code>（提炼入库）</strong>：从 <code>raw/</code>、<code>inbox/</code> 或成熟项目提炼进 <code>wiki/</code> → 标 <code>sources:</code> 区分事实与推断 → 更新 <code>index.md</code> → 追加一条 <code>ingest</code> 日志。</li>
+      <li><strong><code>query</code>（索引优先检索）</strong>：先读 <code>index.md</code> 定位页面作答；若一次讨论产出值得长期保留的新抽象，经人确认后落页并追加 <code>query</code> 日志。</li>
+      <li><strong><code>lint</code>（语义巡检）</strong>：排查漏挂 <code>index.md</code> 的孤儿页、过时/矛盾陈述与缺失互链，修订后追加 <code>lint</code> 日志。</li>
+    </ol>
+
+    <h2>4. 四类数据面分离</h2>
+    <ul>
+      <li><strong>纯文本正文与配置</strong>（进 Git）：Markdown、<code>.qbase/config.yaml</code>、<code>AGENTS.md</code>，保持小体积、可 diff、三方合并友好。</li>
+      <li><strong>结构化账本真源</strong>（进 Git）：<code>.qbase/data/&lt;module&gt;/</code> 下的规范 YAML / JSONL，主键用全局唯一 ID，避免多设备撞键。</li>
+      <li><strong>不可变二进制素材</strong>（出 Git）：统一内容寻址存放在默认只读的 <code>assets/blobs/&lt;前2位&gt;/&lt;sha256&gt;.&lt;ext&gt;</code>。<code>qbase snapshot save</code> 内置 <strong>Binary Guard</strong> 拦截落单二进制污染 Git，避免引入破坏裸 Obsidian 可读性的 LFS pointer 假文件。</li>
+      <li><strong>本机运行态</strong>（出 Git）：<code>.qbase/local/</code>、<code>.obsidian/</code>、<code>.DS_Store</code> 等机器私有状态永不进 Git，可随时重建或按需清理。</li>
+    </ul>
+
+    <h2>5. 外部 Workspace 闭环</h2>
+    <p>代码仓、构建产物与高频修改的办公草稿（DOCX / PPTX / 视频工程）不嵌套进知识库，而是通过 <code>qbase workspace init</code> 在仓库外部生成绑定作业区；阶段结束后把稳定结论写回 <code>projects/</code> / <code>wiki/</code>、终稿二进制入 <code>assets/blobs/</code>，再归档外部工作区。</p>
+
+    <div class="actions" style="margin-top: 2rem;">
+      <a class="btn btn-primary" href="/quickstart.html">下一步：10 分钟上手 →</a>
+      <a class="btn" href="/spec/protocol-v0.md">查看完整协议 Spec</a>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>qbase · 核心方法论（v0）</span>
+      <span><a href="/">首页</a> · <a href="/quickstart.html">上手</a> · <a href="/skill.html">Agent Skill</a></span>
+    </div>
+  </footer>
+</body>
+</html>

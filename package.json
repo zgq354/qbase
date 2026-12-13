@@ -9,6 +9,7 @@
     "typecheck": "pnpm -r typecheck",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
+    "site:sync": "node -e \"import('node:fs').then(fs => { fs.mkdirSync('site/skills/qbase-vault', { recursive: true }); fs.mkdirSync('site/spec', { recursive: true }); fs.copyFileSync('skills/qbase-vault/SKILL.md', 'site/skills/qbase-vault/SKILL.md'); fs.copyFileSync('spec/protocol-v0.md', 'site/spec/protocol-v0.md'); })\"",
     "verify": "pnpm build && pnpm typecheck && pnpm test"
   },
   "devDependencies": {

@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>qbase-vault Agent Skill — qbase</title>
+  <meta name="description" content="获取与安装 qbase-vault Agent Skill，让 Codex、Claude Code、WorkBuddy 等任意 Agent 按统一方法论与确定性 CLI 协作。" />
+  <link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 100 100" fill="none">
+            <rect x="34" y="10" width="32" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="14" y="40" width="32" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="54" y="40" width="32" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="4" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="37" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="70" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
+          </svg>
+        </span>
+        <span>qbase</span>
+        <span class="brand-tag">v0</span>
+      </a>
+      <nav class="nav" aria-label="主导航">
+        <a href="/">首页</a>
+        <a href="/methodology.html">核心方法论</a>
+        <a href="/quickstart.html">10 分钟上手</a>
+        <a href="/skill.html" aria-current="page">Agent Skill</a>
+        <a href="/spec/protocol-v0.md">协议原文</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <p class="eyebrow">AGENT SKILL · 统一协作方法论与 CLI 联动</p>
+    <h1><code>qbase-vault</code> Agent Skill</h1>
+    <p class="lead">
+      <code>qbase-vault</code> 是面向主流 AI 编码与桌面 Agent 的标准 Skill 包。装入后，任意 Agent 进入你的 qbase 仓库都会自动按同一套信息角色、只读红线、两档快照节奏与 <code>qbase</code> CLI 开展协作。
+    </p>
+
+    <h2>原始 Skill 地址（可直接供 Agent 读取或下载）</h2>
+    <pre><code>https://qbase.zgq.me/skills/qbase-vault/SKILL.md</code></pre>
+    <div class="actions">
+      <a class="btn btn-primary" href="/skills/qbase-vault/SKILL.md">打开 SKILL.md 原文</a>
+      <a class="btn" href="/spec/protocol-v0.md">打开协议 Spec 原文</a>
+    </div>
+
+    <h2>安装到常见 Agent 客户端</h2>
+    <p>选择你正在使用的客户端目录，拉取同一份 <code>SKILL.md</code> 即可（仓库内也可在 <code>.qbase/skills/</code> 追加私有扩展 Skill）：</p>
+    <pre><code># Codex
+mkdir -p ~/.codex/skills/qbase-vault
+curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
+  -o ~/.codex/skills/qbase-vault/SKILL.md
+
+# Claude Code
+mkdir -p ~/.claude/skills/qbase-vault
+curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
+  -o ~/.claude/skills/qbase-vault/SKILL.md
+
+# WorkBuddy
+mkdir -p ~/.workbuddy/skills/qbase-vault
+curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
+  -o ~/.workbuddy/skills/qbase-vault/SKILL.md</code></pre>
+
+    <h2>装入后 Agent 会如何与你协作</h2>
+    <div class="grid">
+      <article class="card">
+        <h3>冷启动轻感知</h3>
+        <p>进仓先读 <code>AGENTS.md</code> 与 <code>.qbase/config.yaml</code>，查概念先读 <code>wiki/index.md</code>，不盲目整仓通读。</p>
+      </article>
+      <article class="card">
+        <h3>六种标准交互模式</h3>
+        <p>现状巡检、inbox 捕获分流、项目推进与检查点、LLM-Wiki（<code>ingest/query/lint</code>）、素材规整体检、纯人类写作只读陪跑。</p>
+      </article>
+      <article class="card">
+        <h3>两档快照节奏</h3>
+        <p>确定性一次性任务（记一条、整理图片、修断链）做完无感直存 <code>qbase snapshot save</code>；多轮纯文档讨论收敛后再提醒确认存档。</p>
+      </article>
+      <article class="card">
+        <h3>守住硬边界</h3>
+        <p>严禁直接跑裸 <code>git commit</code> 绕过 Binary Guard 与本地备份；严禁修改 <code>raw/</code>、<code>assets/blobs/</code> 与 <code>works/</code>。</p>
+      </article>
+    </div>
+
+    <h2>试试这样对你的 Agent 说话</h2>
+    <ul>
+      <li>「看看仓库现在什么状态，有什么待处理的？」</li>
+      <li>「帮我在今天 daily 里记一条刚才的想法」</li>
+      <li>「把我刚在 Obsidian 里粘贴的截图整理一下」</li>
+      <li>「把 <code>raw/</code> 里这篇摘录提炼成一页 wiki，并更新目录和日志」</li>
+      <li>「刚才的方案差不多定下来了，帮我存个快照」</li>
+    </ul>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>qbase · qbase-vault Agent Skill（v0）</span>
+      <span><a href="/">首页</a> · <a href="/methodology.html">方法论</a> · <a href="/quickstart.html">10 分钟上手</a></span>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>qbase — 本地优先、Agent 友好的个人知识仓库协议</title>
+  <meta name="description" content="qbase 是一套本地优先、脱离工具可读、面向人类与 AI Agent 长期协作的个人知识仓库协议与方法论。" />
+  <link rel="stylesheet" href="/assets/style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 100 100" fill="none">
+            <rect x="34" y="10" width="32" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="14" y="40" width="32" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="54" y="40" width="32" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="4" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="37" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
+            <rect x="70" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
+          </svg>
+        </span>
+        <span>qbase</span>
+        <span class="brand-tag">v0</span>
+      </a>
+      <nav class="nav" aria-label="主导航">
+        <a href="/" aria-current="page">首页</a>
+        <a href="/methodology.html">核心方法论</a>
+        <a href="/quickstart.html">10 分钟上手</a>
+        <a href="/skill.html">Agent Skill</a>
+        <a href="/spec/protocol-v0.md">协议原文</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <p class="eyebrow">protocol: qbase/v0 · local-first · agent-ready</p>
+      <h1>把知识库还给本地文件系统，<br />让人类主权与 AI 协作共用同一套内核</h1>
+      <p class="lead">
+        在 AI 时代，单一「编辑界面」的优势正在消失；真正稀缺的是个体视角下长期、可追溯的选择与判断沉淀。
+        <strong>qbase</strong> 是一套基于普通 Markdown、Git 纯文本快照与内容寻址二进制目录的轻量协议——裸 Obsidian 零插件可读，任意 AI Agent 装入一份 Skill 即可协同工作。
+      </p>
+      <div class="actions">
+        <a class="btn btn-primary" href="/quickstart.html">10 分钟上手</a>
+        <a class="btn" href="/methodology.html">读核心方法论</a>
+        <a class="btn" href="/skill.html">获取 qbase-vault Skill</a>
+      </div>
+    </section>
+
+    <div class="callout">
+      <strong>两句核心立场：</strong>持久身份是地基（本地文件、零锁定、恒定资产地址、Git 纯文本快照与默认本地备份），选择主权是目的（Agent 负责搬运、体检与检索，深度思考与关键判断始终由人主导）。
+    </div>
+
+    <h2>三个入口</h2>
+    <div class="grid">
+      <article class="card">
+        <h3>1. 核心方法论</h3>
+        <p>五区 + 可选两区的信息角色分工、LLM-Wiki 的 <code>index.md</code> / <code>log.md</code> 闭环，以及为何把编辑界面与存储内核解耦。</p>
+        <a class="card-link" href="/methodology.html">阅读方法论 →</a>
+      </article>
+      <article class="card">
+        <h3>2. 10 分钟上手</h3>
+        <p>从 <code>qbase init</code> 初始化仓库、用裸 Obsidian 打开、接入 Codex / Claude Code / WorkBuddy，到跑通第一轮快照与本地备份。</p>
+        <a class="card-link" href="/quickstart.html">按步骤上手 →</a>
+      </article>
+      <article class="card">
+        <h3>3. qbase-vault Agent Skill</h3>
+        <p>把方法论、协作红线、两档快照节奏与 CLI 工具面封装为标准 <code>SKILL.md</code>，一行地址直接交给你的 Agent。</p>
+        <a class="card-link" href="/skill.html">查看安装与原文 →</a>
+      </article>
+    </div>
+
+    <h2>目录地图（一眼看懂）</h2>
+    <pre><code>my-qbase/
+├── AGENTS.md                 # 极简协作入口，指向 qbase-vault Skill
+├── .qbase/
+│   ├── config.yaml           # 协议版本、目录映射、human-only 与同步策略槽
+│   ├── data/                 # 结构化账本真源（YAML / JSONL，进 Git）
+│   └── local/                # 本机运行态（备份清单、设备 ID、缓存，出 Git）
+├── assets/blobs/&lt;2位&gt;/&lt;sha256&gt;.&lt;ext&gt;  # 默认只读的内容寻址素材（出 Git，裸 Obsidian 可渲染）
+├── raw/                      # 只读外部原件（严禁修改，提炼标注 sources）
+├── inbox/                    # [可选] 纯人类待消化队列
+├── daily/                    # 时间流随手捕获
+├── projects/                 # 有界行动载体（目标、状态、检查点、退出条件）
+├── domains/                  # 长期责任边界（按密度渐进展开）
+├── wiki/                     # 跨领域稳定沉淀（含 index.md 目录 + log.md 演进日志）
+└── works/                    # [可选] 纯人类深度写作空间（human-only，AI 只读不代笔）</code></pre>
+
+    <h2>四条硬保障</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>保障</th>
+          <th>做法</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>脱离工具可读</strong></td>
+          <td>正文全部为普通 Markdown 与相对路径，零专有数据库，裸 Obsidian 或任意文本编辑器开箱可读。</td>
+        </tr>
+        <tr>
+          <td><strong>Git 只做纯文本引擎</strong></td>
+          <td><code>qbase snapshot save</code> 内置 <strong>Binary Guard</strong>，默认拦截落单二进制进入 Git，配合 <code>--auto-ingest</code> 自动收编到只读 <code>assets/blobs/</code>。</td>
+        </tr>
+        <tr>
+          <td><strong>默认本地双通道备份</strong></td>
+          <td>初始化即自动绑定系统应用数据目录（macOS / Windows / Linux 跨平台零依赖），每次快照自动增量镜像 <code>repo.git</code> + <code>assets/blobs/</code>，支持追加外接硬盘。</td>
+        </tr>
+        <tr>
+          <td><strong>人类主权与可回退</strong></td>
+          <td><code>raw/</code> 与 <code>works/</code> 默认只读保护；所有重要变更经 Git diff 见证，并支持随时 <code>qbase eject</code> 无损导出普通目录。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>直接给 Agent 的 Skill 地址</h2>
+    <pre><code>https://qbase.zgq.me/skills/qbase-vault/SKILL.md</code></pre>
+    <p>完整协议规格：<a href="/spec/protocol-v0.md"><code>/spec/protocol-v0.md</code></a> · 示例与源码见 <a href="https://github.com/zgq354/qbase" rel="noopener">GitHub (zgq354/qbase)</a>（早期预览阶段）。</p>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>qbase · 开源个人知识仓库协议（v0 早期预览）</span>
+      <span><a href="https://zgq.me" rel="noopener">zgq.me</a> · <a href="/methodology.html">方法论</a> · <a href="/quickstart.html">上手</a> · <a href="/skill.html">Skill</a></span>
+    </div>
+  </footer>
+</body>
+</html>
