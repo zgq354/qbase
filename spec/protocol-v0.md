@@ -92,7 +92,9 @@ my-qbase/
   - Markdown 正文：Git 三方合并 + 真实段落冲突无损保留并提示人裁决；
   - `.qbase/local/`：永不跨设备同步，文本收敛后本地增量重建。
 - **统一产品编排与安全阀**：推送时先上传新 Blob 再推 Git（防破图）；拉取时先秒级拉齐 Git 文本与账本，再后台异步补齐缺失 Blob（桌面 `eager` 全量 / 手机 `on-demand` 按需）。遇到大版本迁移或极端分叉提供显式 **Normal / Full Sync** 单向覆盖安全阀，覆盖前自动为被覆盖侧保留本地只读快照，且不牵连 `assets/blobs/` 全量重传。
-- **传输拓扑解耦**：同一套合并与编排语义同时兼容自托管 Git + 共享盘（`git-and-blobs`）、Git + S3/R2（`git-and-s3`）、局域网/覆盖网 P2P（`p2p`）与商业托管同步服务（`managed`）。
+- **传输拓扑解耦与去系统依赖引擎约束**：
+  - 远端同步在运行时抽象为两个最小接口：**`GitEngine`**（`init / status / commit / log / showFile / fetch / merge / push`，管轻量文本与 `.qbase/data/`）与 **`BlobStore`**（`exists / put / get`，管不可变 `assets/blobs/`），同一套编排语义兼容自托管 Git + 共享文件系统（`git-and-blobs`）、Git + S3/R2/OSS/COS（`git-and-s3`）、局域网/覆盖网 P2P（`p2p`）与商业托管同步服务（`managed`）。
+  - **不强依赖宿主系统安装 `git`**：`GitEngine` 允许按运行环境插拔实现——面向无系统 `git` 的桌面/移动/一体化安装包默认可内置纯 JS（`isomorphic-git`，参考 Logseq 路线，因大体积二进制已剥离出 Git 从而避开大仓瓶颈）或 Rust/WASM（如 `gitoxide` / N-API）引擎；本机已安装原生 `git` 且走 SSH 等高阶场景时可切换 `SystemGitEngine`。
 
 ## 8. 两档运行态、Skill 分发与开源边界
 
