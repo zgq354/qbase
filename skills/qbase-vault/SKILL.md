@@ -14,7 +14,7 @@ description: >-
 
 进入任意 `qbase` 目录时，按需执行三步轻扫描（不整仓通读）：
 
-1. **读地图与映射**：读取 `AGENTS.md` 与 `.qbase/config.yaml`，确认各角色目录映射（`raw / inbox / daily / projects / domains / wiki / works`）以及 `human_only_paths` 禁写清单。
+1. **读地图与映射**：读取 `AGENTS.md` 与 `.qbase/config.yaml`，确认各角色目录映射（`raw / inbox / daily / projects / domains / wiki / works`）以及 `human_only_paths` 禁写清单；若 `.qbase/skills/` 下存在仓内专属 Skill（`.qbase/skills/<name>/SKILL.md`），在命中对应场景时按需读取配合使用。
 2. **感知活跃现场**：
    - 查看 `projects/*/README.md` 中 `status: active` 的活跃项目、当前检查点与下一步；
    - 按当前话题读取相关 `domains/*/README.md` 与 `backlog.md`；
