@@ -264,6 +264,47 @@ li {
   font-weight: 600;
 }
 
+.stance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 0.9rem;
+  margin: 1rem 0 1.8rem;
+}
+
+.stance-item {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--ink-faint);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  padding: 0.9rem 1.1rem;
+}
+
+.stance-item strong {
+  display: block;
+  font-size: 0.96rem;
+  margin-bottom: 0.25rem;
+}
+
+.stance-item p {
+  font-size: 0.89rem;
+  color: var(--ink-muted);
+  margin: 0;
+}
+
+.status-note {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.95rem 1.15rem;
+  font-size: 0.9rem;
+  color: var(--ink-muted);
+  margin: 1.6rem 0;
+}
+
+.status-note strong {
+  color: var(--ink);
+}
+
 .callout {
   background: var(--brand-soft);
   border-left: 3px solid var(--brand);
