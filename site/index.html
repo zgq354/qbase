@@ -6,6 +6,8 @@
   <title>qbase — 本地优先的个人知识仓库协议</title>
   <meta name="description" content="在本地文件系统上，以 Git 承载 Markdown 文本，以独立二进制素材库承载图片与附件；裸 Obsidian 零插件可读，不绑定特定 AI Agent。" />
   <link rel="stylesheet" href="/assets/style.css" />
+  <script>(function(){try{var t=localStorage.getItem("qbase-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+  <script src="/assets/theme.js" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -30,6 +32,7 @@
         <a href="/quickstart.html">快速上手</a>
         <a href="/skill.html">Agent Skill</a>
         <a href="/changelog.md">演进日志</a>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换配色模式">☾ 夜间</button>
       </nav>
     </div>
   </header>

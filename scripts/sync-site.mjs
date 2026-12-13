@@ -184,6 +184,8 @@ function renderDocPage({ slug, meta, bodyHtml, brandTag }) {
   <title>${escapeHtml(meta.title || slug)} — qbase</title>
   <meta name="description" content="${escapeHtml(meta.description || "")}" />
   <link rel="stylesheet" href="/assets/style.css" />
+  <script>(function(){try{var t=localStorage.getItem("qbase-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+  <script src="/assets/theme.js" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -204,6 +206,7 @@ function renderDocPage({ slug, meta, bodyHtml, brandTag }) {
       </a>
       <nav class="nav" aria-label="主导航">
 ${navHtml}
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换配色模式">☾ 夜间</button>
       </nav>
     </div>
   </header>
