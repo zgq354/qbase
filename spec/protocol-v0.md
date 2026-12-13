@@ -1,96 +1,95 @@
-# qbase Protocol & Methodology v0
+# qbase 协议与方法论 v0
 
-`qbase` defines an **agent-agnostic, local-first filesystem protocol and collaboration methodology**. One local directory acts simultaneously as an Obsidian vault, a Git repository, and a shared workspace for any AI agent.
+`qbase` 定义一套 **Agent 无关、本地优先的文件系统协议与协作方法论**。一个本地文件夹同时承担三重身份：Obsidian vault、Git 仓库与任意 AI Agent 的共享工作目录。
 
-While AI absorbs accidental complexity (editing UIs, boilerplate, mechanical organization) and formalizable search, it cannot substitute for **value-laden essential complexity**—the choices, trade-offs, and boundaries an individual owns and bears consequences for. `qbase` provides a stable kernel for persisting those individual choices and decision trails so they remain traceable and constrain every AI agent, rather than letting silent model defaults take over.
+AI 可以吸收偶然复杂性（编辑界面、样板代码、机械整理）以及目标可形式化的组合求解，但无法替代涉及主体担责的**语义 / 价值型本质复杂性**——个体必须亲自拍板并承受后果的选择、取舍与边界。`qbase` 提供一个稳定、透明的本地内核，把个体视角的选择与决策推导持久化沉淀下来，让重要判断有迹可循并约束每一个接入的 Agent，避免工作流被模型的统计默认值静默接管。
 
-## 1. Core Methodology
+## 1. 核心方法论
 
-1. **Source of truth lives in the repository, not in agent chat history**: Plans, states, decisions, and checkpoints are written to versioned files so any agent can resume cold without reading prior transcripts.
-2. **Five distinct information roles**:
-   - `raw/` — Immutable source material (articles, clips, PDFs). Never edited by agents.
-   - `daily/` — Time-based capture (journal, quick notes). Capture layer only, not the primary long-term axis.
-   - `projects/` — Bounded execution carriers with clear goals, states, and exit criteria. Archived when done.
-   - `domains/` — Long-lived responsibility boundaries (work, finance, research areas) that can recursively grow their own `README.md`, `backlog.md`, and `planning/` when dense.
-   - `wiki/` — Cross-project, cross-domain stable abstractions distilled over time.
-3. **Preserve a pure-human slow-thinking space**: Deep thinking and authoring are not outsourced to AI. Optional `inbox/` (pending queue) and `works/` (human-authored essays/outputs) support fast capture and delayed reasoning, protected by `human-only` guardrails. Turning off all AI tools leaves a 100% usable plain-file vault.
-4. **Reliability along the chain**: Keep `raw/` immutable, cite `sources:` on derived notes, separate facts from inferences, and gate high-entropy changes through human review of Git diffs.
+1. **真源留在仓库里，不留在 Agent 会话里**：计划、状态、决策与检查点全部落盘在版本化文件中，换任何模型或客户端打开目录即可冷启动接续，不依赖聊天历史或私有记忆服务。
+2. **五类清晰的信息角色**：
+   - `raw/` — 只读原件（外部文章、网页快照、PDF）。Agent 只读不改，保证溯源起点不被污染。
+   - `daily/` — 时间捕获层（日志、随手记）。只负责低摩擦捕获，不承担长期组织主轴。
+   - `projects/` — 有界行动载体，带明确目标、推进状态与退出条件，完成后归档。
+   - `domains/` — 长期责任边界（工作、财务、某个长期研究方向），密度升高时可按需递归长出自己的 `README.md`、`backlog.md` 与 `planning/`。
+   - `wiki/` — 跨项目、跨领域的稳定沉淀与抽象。
+3. **保留纯人类慢思考空间**：深度思考与长文写作不可外包给 AI。可选 `inbox/`（待消化收件箱）与 `works/`（纯人类作品与写作区）支持快速固定、延后推理，并受 `human-only` 规则保护；彻底关闭所有 AI 工具时，仅凭普通编辑器 / Obsidian 与 Git 仍可完整运转。
+4. **可靠性沿加工链传递**：守住 `raw/` 不可改、二次整理标注 `sources:` 溯源、区分事实与推断；低风险整理（熵减）可由 Agent 辅助起草，高风险决策与结构性改动（熵增）须经 Git diff 由人审查见证。
 
-## 2. Repository Layout & Four Data Planes
+## 2. 仓库结构与四类数据面
 
 ```text
 my-qbase/
-├── AGENTS.md                 # [Git] Single-screen agent entry map & boundaries
-├── CLAUDE.md                 # [Git, optional] 2-line cross-platform pointer to AGENTS.md
-├── .gitignore                # [Git] Core excludes: .qbase/local/ and assets/blobs/
+├── AGENTS.md                 # [进 Git] 单屏 Agent 通用入口（地图与协作边界）
+├── CLAUDE.md                 # [进 Git，可选] 2 行跨平台薄指针（指向 AGENTS.md，避开 Windows symlink 坑）
+├── .gitignore                # [进 Git] 核心仅排除两行：.qbase/local/ 与 assets/blobs/
 │
-├── .qbase/                   # Protocol & mechanical layer (avoids Obsidian's .base extension)
-│   ├── config.yaml           # [Git] Protocol version, directory role mapping, human-only paths
-│   ├── data/                 # [Git] Authoritative structured data (built-in + extensions)
-│   │   ├── assets/           # Built-in: schema.yaml + index.yaml
-│   │   ├── repos/            # Optional: long-lived external repositories
-│   │   ├── workspaces/       # Optional: bounded external workspaces
-│   │   └── <module>/         # Extension slot (e.g., memos, custom apps)
-│   ├── plugins/              # [Git] Reserved per-plugin config slot (<plugin-id>/config.yaml)
-│   ├── skills/               # [Git] Thin repo-local skills if needed
-│   └── local/                # [Git-ignored] Machine-local state: *.sqlite, device.yaml, daemon.sock/.json, locks
+├── .qbase/                   # 协议与机械层（显式避开 Obsidian 内置 Bases 的 .base 后缀）
+│   ├── config.yaml           # [进 Git] 协议版本、目录角色映射、human-only 路径声明
+│   ├── data/                 # [进 Git] 全部结构化数据真源（内置与扩展统一走此层）
+│   │   ├── assets/           # 内置核心：schema.yaml + index.yaml
+│   │   ├── repos/            # 可选：长期外部代码/项目仓台账
+│   │   ├── workspaces/       # 可选：有生命周期的外部作业区台账
+│   │   └── <module>/         # 扩展数据槽（如 memos、自定义应用模块）
+│   ├── plugins/              # [进 Git] 预留插件配置槽（<plugin-id>/config.yaml）
+│   ├── skills/               # [进 Git] 可选仓内薄技能入口
+│   └── local/                # [出 Git] 一切本机运行态：*.sqlite、device.yaml、daemon.sock/.json、锁
 │
 ├── assets/
-│   └── blobs/<2-hex>/<sha256>.<ext>  # [Git-ignored] Read-only immutable binary blobs
+│   └── blobs/<前2位>/<sha256>.<ext>  # [出 Git] 默认只读的内容寻址二进制字节
 │
-├── raw/                      # [Git] Immutable sources
-├── inbox/                    # [Git, optional] Pure-human pending queue
-├── daily/                    # [Git] Time capture
-├── projects/                 # [Git] Bounded execution
-├── domains/                  # [Git] Long-lived responsibility boundaries
-├── wiki/                     # [Git] Stable cross-domain knowledge
-└── works/                    # [Git, optional] Human-only writing & outputs
+├── raw/                      # [进 Git] 只读原件
+├── inbox/                    # [进 Git，可选] 纯人类待消化队列
+├── daily/                    # [进 Git] 时间流捕获
+├── projects/                 # [进 Git] 有界行动载体
+├── domains/                  # [进 Git] 长期责任边界
+├── wiki/                     # [进 Git] 跨领域稳定沉淀
+└── works/                    # [进 Git，可选] 纯人类作品与深度写作区（默认 human-only）
 ```
 
-**Data-plane rule**: Plain text and non-reconstructible metadata go into Git; large immutable binaries and rebuildable local runtime state stay out of Git.
+**数据面原则**：小体积文本真源与不可重建元数据进 Git；大体积不可变二进制与本机可重建运行态出 Git。
 
-**Full backup** = `Git repository` + `assets/blobs/`. Any SQLite database in `.qbase/local/` is rebuildable from `.qbase/data/`.
+**完整备份** = `Git 仓库` + `assets/blobs/`。`.qbase/local/` 中的任何 SQLite 数据库均可从 `.qbase/data/` 无损重建。
 
-## 3. Rigid Core vs. Flexible User Space
+## 3. 刚性内核与自由区边界
 
-- **Rigid core**: `.qbase/config.yaml` (`protocol: qbase/v0`), `.qbase/data/<module>/schema.yaml`, `assets/blobs/<2-hex>/<sha256>.<ext>`, and `.qbase/local/`.
-- **Flexible mapping**: Existing Obsidian vaults do not need to move or rename folders; map existing folders to roles inside `.qbase/config.yaml`.
-- **Frontmatter (zero mandatory fields)**: Any plain Markdown file is valid. Recommended fields: `id` (generated on demand as ULID/UUID when referenced by `.qbase/data/` or APIs so moving files never breaks structured references), `title`, `status`, `updated`, `sources`, `authoring: human-only`. Markdown-to-Markdown links remain standard relative paths for bare Obsidian compatibility.
+- **刚性内核**：`.qbase/config.yaml`（`protocol: qbase/v0`）、`.qbase/data/<module>/schema.yaml`、`assets/blobs/<前2位>/<sha256>.<ext>` 与 `.qbase/local/`。
+- **零强迁兼容**：既有 Obsidian vault 无需重命名或搬迁旧目录，直接在 `.qbase/config.yaml` 中将旧目录映射到对应角色即可。
+- **Frontmatter（零强制、按需生成 `id`）**：任意普通 Markdown 均合法。推荐保留字段为 `id`（被 `.qbase/data/` 或 API 持久引用时按需生成 ULID / UUID，移动或重组目录时内部结构化引用不断链）、`title`、`status`、`updated`、`sources`、`authoring: human-only`。Markdown 正文之间仍保持普通相对路径，保证裸 Obsidian 零插件可读。
 
-## 4. Binary Assets (`assets/blobs/`)
+## 4. 二进制素材约定（`assets/blobs/`）
 
-- **Why `assets/blobs/` in v0**: Conceptually, content-addressed blobs belong under `.qbase/` (like `.git/objects/`), but bare Obsidian ignores all dot-prefixed directories (except `.obsidian/`). Placing blobs in `assets/blobs/` is an explicit v0 compatibility compromise so images render out of the box with zero plugins; visual hiding in Obsidian is handled as a platform-specific projection (e.g., Excluded files / CSS).
-- **Read-only by default**: Files in `assets/blobs/` are immutable (`0444`). High-frequency editing of binary files (DOCX/PPTX/PSD/video) happens in external workspaces; revising an already-stored asset uses a `checkout → edit → commit` temporary session that writes a new immutable blob and appends a Representation in `.qbase/data/assets/index.yaml`.
-- **Normalization & repair**: `qbase asset ingest` normalizes unmanaged attachments pasted into Obsidian; `qbase check --fix` deterministically repairs relative paths after moving Markdown files across folder depths using the unique 64-char `<sha256>`; `qbase eject` exports a human-readable snapshot without altering the repository.
+- **为何 v0 置于 `assets/blobs/`**：理想形态下内容寻址字节应与 `.git/objects/` 同构归口于 `.qbase/` 下，但裸 Obsidian 在 vault adapter 层硬性忽略所有 `.` 开头的点目录（`.obsidian/` 例外）。v0 显式接受这一面向 Obsidian 的兼容妥协以换取零插件开箱渲染；在 Obsidian 内的隐藏/弱化展示归为平台特定投影（如 `Excluded files` / 侧边栏 CSS），同时通过 `protocol` 与 `schema_version` 保留后续演进空间。
+- **默认只读与受控编辑**：`assets/blobs/` 下文件默认设为只读（`0444`），严禁原地修改破坏 `sha256` 校验和。高频改稿的二进制工程文件（DOCX / PPTX / PSD / 视频工程）留在外部 `workspace`，到里程碑或定稿时冻结入库；修订已入库素材走 `checkout → edit → commit` 临时会话（复制可读副本编辑 → 生成新只读 Blob 与新 Representation → 预览更新旧 `head` 引用 → 清理临时副本）。
+- **规整、修复与导出**：`qbase asset ingest` 收编直接粘贴进 Obsidian 默认目录的未纳管附件；`qbase check --fix` 依托唯一 64 位 `<sha256>` 自动修复因移动笔记层级导致的相对路径断链；`qbase eject` 导出人类可读文件名与普通目录结构的只读快照而不改动原仓。
 
-## 5. Structured Data & Extension Slots
+## 5. 结构化数据与插件预留槽
 
-- Never commit `.sqlite`, `-wal`, `-shm`, or raw SQL `.dump` files into Git.
-- Each module under `.qbase/data/<module>/` contains a `schema.yaml` (`module`, `schema_version`, `format: jsonl | yaml`, `primary_key`).
-- Use globally unique IDs (ULID / UUID) instead of auto-increment integers; use monthly sharded JSONL for append-heavy streams and key-sorted YAML for entity catalogs.
-- `.qbase/plugins/<plugin-id>/config.yaml`, `.qbase/data/<plugin-id>/`, and `.qbase/local/plugins/<plugin-id>/` reserve clean plugin namespaces without premature hook/runtime complexity in v0.
+- 严禁将 `.sqlite`、`-wal`、`-shm` 或原始 SQL `.dump` 纳入 Git。
+- 每个 `.qbase/data/<module>/` 目录包含自描述 `schema.yaml`（`module`、`schema_version`、`format: jsonl | yaml`、`primary_key`）。
+- 实体主键统一采用全局唯一 ID（ULID / UUID），禁用自增整数；追加型流式数据采用按月分片 JSONL，低频目录/实体表采用按主键排序的规范 YAML。
+- v0 不提前设计动态插件框架与 Hook 列表，仅通过 `.qbase/plugins/<plugin-id>/config.yaml`、`.qbase/data/<plugin-id>/` 与 `.qbase/local/plugins/<plugin-id>/` 预留清晰命名空间隔离槽。
 
-## 6. External Workspaces (`repos` / `workspaces` / `device_id:~/path`)
+## 6. 外部作业面（`repos` / `workspaces` / `device_id:~/path`）
 
-- Keep code repositories, build artifacts, and high-frequency office drafts outside the `qbase` vault.
-- Separate long-lived `repos` (`.qbase/data/repos/`), bounded `workspaces` (`.qbase/data/workspaces/`), and physical device checkouts (`device_id:~/path`, with local identity declared in `.qbase/local/device.yaml`).
-- Lifecycle: `qbase` initiates & binds workspace → independent execution outside vault → explicit **graduation** (conclusions into `projects/`/`domains/`/`wiki/`, final binaries into `assets/blobs/`) → archive or clean up workspace.
+- 独立代码仓、构建产物与高频办公草稿不嵌套进 `qbase` 目录树。
+- 区分三层：长期仓 `repos`（`.qbase/data/repos/`）、有生命周期的活跃作业区 `workspaces`（`.qbase/data/workspaces/`）、设备物理落点 `device_id:~/path`（本机由 `.qbase/local/device.yaml` 声明 `device_id`）。
+- 完整生命周期：在 `qbase` 中讨论立项 → 生成并绑定外部工作区 → 外部独立执行 → 显式**毕业回流**（结论进 `projects/` / `domains/` / `wiki/`，终稿二进制进 `assets/blobs/`）→ 归档或清理工作区。
 
-## 7. Multi-Device Eventual Consistency (`qbase Sync`)
+## 7. 多设备同步与最终一致性（`qbase Sync`）
 
-- **Plane-specific merging**:
-  - `assets/blobs/`: content-addressed set union (**zero conflict**).
-  - `.qbase/data/`: deterministic record merger by `(primary_key, updated_at)`.
-  - Markdown: Git 3-way merge + lossless conflict surface for true same-paragraph offline edits.
-  - `.qbase/local/`: never synced; incrementally rebuilt locally.
-- **Unified product flow**: Push blobs before pushing Git refs (prevents dangling links); pull Git refs first and asynchronously fetch missing blobs (full on desktop, on-demand on mobile).
-- **Normal vs. Full Sync safety valve**: Provide an explicit one-way override fallback for severe divergence or major schema migrations, always taking a local read-only snapshot/backup branch of the overwritten side before applying.
-- **Transport-agnostic**: The same merge semantics work over LAN/P2P, self-hosted Git + S3/R2, or managed sync services.
+- **按四类数据面分治合并**：
+  - `assets/blobs/`：内容寻址集合并集复制（**天然零冲突**）；
+  - `.qbase/data/`：领域感知确定性合并器按 `(primary_key, updated_at)` 自动合流；
+  - Markdown 正文：Git 三方合并 + 真实段落冲突无损保留并提示人裁决；
+  - `.qbase/local/`：永不跨设备同步，文本收敛后本地增量重建。
+- **统一产品编排与安全阀**：推送时先上传新 Blob 再推 Git（防破图）；拉取时先秒级拉齐 Git 文本与账本，再后台异步补齐缺失 Blob（桌面全量 / 手机按需）。遇到大版本迁移或极端分叉提供显式 **Normal / Full Sync** 单向覆盖安全阀，覆盖前自动为被覆盖侧保留本地只读快照，且不牵连 `assets/blobs/` 全量重传。
+- **传输拓扑解耦**：同一套合并与编排语义同时兼容局域网 P2P、自托管 Git + S3/R2 与商业托管同步服务。
 
-## 8. Runtime Modes & Open-Source Boundary
+## 8. 两档运行态、Skill 分发与开源边界
 
-- **Shared `qbase Core` in two modes**:
-  - **CLI (stateless)**: `init`, `asset`, `workspace`, `check`, `rebuild`, `eject`. Automatically proxies writes to a running Daemon when `.qbase/local/daemon.sock` is alive, falling back to local file locks when stopped.
-  - **Local Daemon (optional)**: Single local writer exposing `0600` UDS / Named Pipe (0 TCP ports for CLI and desktop shell) and opt-in token + `Origin`-validated Loopback HTTP API for Obsidian plugins and AI-built local workbenches.
-- **Distributable Agent Skill**: Core methodology and CLI/Daemon discipline are packaged in `skills/qbase/SKILL.md`, keeping each user's repo `AGENTS.md` to a single screen.
-- **Open-source core**: Protocol spec, core library, CLI, local Daemon, and basic plugins remain open source for full transparency and user control.
+- **共享 `qbase Core` 的两档运行态**：
+  - **CLI（无常驻）**：`init`、`asset`、`workspace`、`check`、`rebuild`、`eject`。写操作前自动探测 `.qbase/local/daemon.sock`，Daemon 存活时转发给 Daemon 执行，未启动时回退本机文件锁就地执行。
+  - **本机 Daemon（可选常驻）**：本机唯一写权威，默认监听 `0600` 权限 UDS / Named Pipe（0 TCP 端口，服务 CLI 与轻量桌面壳），并可按需开启带一次性 Bearer Token 与 `Origin` 白名单校验的 Loopback HTTP API（服务 Obsidian 插件与各类 AI 手搓工作台）。
+- **对外分发的 Agent Skill**：核心协作方法论与 CLI / Daemon 联动纪律封装在 `skills/qbase/SKILL.md`，用户仓库根只需保留极简单屏 `AGENTS.md`。
+- **核心底座开源**：协议 Spec、Core、CLI、本机 Daemon 与基础插件全部保持开源，以软件透明性与个人可控换取长期信任。

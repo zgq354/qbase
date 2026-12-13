@@ -1,9 +1,9 @@
-# .qbase/config.yaml — qbase v0 repository configuration
+# .qbase/config.yaml — qbase v0 仓库配置
 protocol: qbase/v0
 name: my-qbase
 
-# Map logical roles to actual directories in your vault.
-# Existing Obsidian vaults can point these to their current folder names without migrating files.
+# 将逻辑角色映射到仓库内的实际目录名。
+# 已有 Obsidian vault 可直接指向旧目录名，无需搬迁存量笔记。
 roles:
   raw: raw
   inbox: inbox
@@ -17,11 +17,11 @@ assets:
   blobs_dir: assets/blobs
   index_module: assets
 
-# Paths protected for pure-human slow thinking & authoring.
-# Agents following the qbase Skill treat these paths as read-only unless explicitly asked.
+# 纯人类慢思考与写作写保护路径。
+# 遵循 qbase Skill 的 Agent 默认将这些路径视为只读，未经显式委托不代笔改写。
 human_only_paths:
   - works/
 
-# Optional external workspace root (device-relative using ~).
+# 可选外部工作区默认根目录（使用 ~ 相对家目录，跨设备兼容）。
 workspaces:
   default_root: ~/workspaces

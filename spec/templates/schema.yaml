@@ -1,7 +1,7 @@
-# .qbase/data/<module>/schema.yaml — self-describing structured data module
+# .qbase/data/<module>/schema.yaml — 自描述结构化数据模块声明
 module: assets
 schema_version: 1
 format: yaml          # yaml | jsonl
-primary_key: assetId  # globally unique ID (ULID / UUID / prefixed opaque ID), never auto-increment int
-sharding: none        # none | monthly (e.g., YYYY-MM.jsonl for append-heavy streams)
-description: Content-addressed binary asset registry paired with assets/blobs/
+primary_key: assetId  # 全局唯一 ID（ULID / UUID / 带前缀定长 ID），禁用自增整数
+sharding: none        # none | monthly（如追加型流式数据使用 YYYY-MM.jsonl）
+description: 与根目录 assets/blobs/ 配对的内容寻址二进制素材账本

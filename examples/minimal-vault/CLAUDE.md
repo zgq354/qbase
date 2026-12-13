@@ -1,1 +1,1 @@
-See `@AGENTS.md` in this directory for repository map and collaboration guardrails.
+请先阅读本目录下的 `@AGENTS.md` 获取仓库地图与协作红线。

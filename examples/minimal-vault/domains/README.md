@@ -1,3 +1,3 @@
 # domains
 
-Long-lived responsibility boundaries (`domains/<slug>/README.md`). Grow nested `backlog.md` and `planning/` only when maintenance density justifies it.
+长期责任边界（`domains/<slug>/README.md`）。仅在局部维护密度升高时按需递归长出 `backlog.md` 与 `planning/`。

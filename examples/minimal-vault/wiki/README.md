@@ -1,3 +1,3 @@
 # wiki
 
-Cross-project, cross-domain stable abstractions distilled over time. Cite `sources:` and keep facts separate from inferences.
+跨项目、跨领域的稳定沉淀与抽象。提炼自外部材料时标注 `sources:`，并区分事实与推断。

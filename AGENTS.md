@@ -1,24 +1,23 @@
 # AGENTS.md
 
-Development guidelines for the `qbase` open-source repository.
+`qbase` 开源仓库的协作与开发约定。
 
-## 1. Repository Role & Open-Source Hygiene
+## 1. 仓库定位与开源洁净红线
 
-- This repository is developed to **public open-source standards** from commit 1.
-- **Never commit** personal hostnames, private IP addresses, local home directory paths, credentials, tokens, or private notes.
-- Commit messages must be in English (`feat:`, `fix:`, `docs:`, `refactor:`, `chore:`).
+- 本仓库从首个提交起即按**公开开源标准**维护，文档默认**中文优先**（代码、API、CLI 命令、配置键名与必要专名保留英文）。
+- **严禁提交**任何个人主机名、内网 IP、本机家目录绝对路径、凭据、Token 或私人笔记内容。
+- Commit message 统一使用英文（`feat:`、`fix:`、`docs:`、`refactor:`、`chore:`）。
 
-## 2. Directory Ownership
+## 2. 目录归属
 
-- `spec/` — Canonical protocol & methodology specifications and templates.
-- `skills/qbase/` — Distributable standard `SKILL.md` package for AI agents.
-- `examples/minimal-vault/` — Minimal working vault verifiable in bare Obsidian with zero plugins.
-- `site/` — Public methodology wiki & skill distribution hub (`qbase.zgq.me`).
-- `packages/` — Source packages (`core`, `runtime-node`, `ui`, `shell-tauri`) and `plugins/obsidian`.
+- `spec/` — 协议与方法论规范真源及标准模板。
+- `skills/qbase/` — 对外分发的标准 `SKILL.md` Agent Skill 包。
+- `examples/minimal-vault/` — 最小可跑示例仓，须保证在裸 Obsidian 中零插件开箱可读。
+- `site/` — 公开方法论展示与 Skill 分发站（`qbase.zgq.me`）。
+- `packages/` — 源码包（`core`、`runtime-node`、`ui`、`shell-tauri`）及 `plugins/obsidian`。
 
-## 3. Change Workflow (Lightweight Spec-Driven Discipline)
+## 3. 轻量变更流纪律
 
-- `spec/` holds the current accepted truth.
-- For non-trivial protocol or CLI changes, draft a short delta note (`ADDED / MODIFIED / REMOVED` + testable acceptance scenarios) before modifying code, verify against those scenarios, and merge the verified change back into `spec/` with human review of the Git diff.
-- Do not silently rewrite authoritative `spec/` files without explicit human review.
-- Keep `packages/core` strictly runtime-agnostic (zero `node:*`, DOM, Electron, or Tauri imports).
+- `spec/` 持有当前已接受的权威规范。
+- 涉及非平凡的协议或 CLI 改动时，先起一份轻量 Delta 变更说明（`ADDED / MODIFIED / REMOVED` + 可测验收场景），代码与用例验证通过后，再经 Git diff 人工见证合回 `spec/`；禁止 Agent 无见证静默改写权威规范。
+- `packages/core` 严格保持零宿主依赖（不得引入 `node:*`、DOM、Electron 或 Tauri API）。
