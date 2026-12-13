@@ -123,16 +123,17 @@
     </table>
 
     <h2>5. <code>wiki/</code> 的 LLM-Wiki 轻量闭环</h2>
-    <p>在 <code>wiki/</code> 下内置两个纯 Markdown 元文件，形成「原件 → 提炼 → 检索 → 纠偏」闭环：</p>
+    <p>在 <code>wiki/</code> 下内置两个纯 Markdown 元文件，作为知识目录与演进记录：</p>
     <ul>
       <li><code>wiki/index.md</code>：内容导向目录（相对路径 + 一句话摘要），作为 Agent 回答概念/方法问题时的第一站，避免盲目整仓通读。</li>
       <li><code>wiki/log.md</code>：append-only 知识演进日志（<code>## [YYYY-MM-DD] &lt;ingest | query | lint&gt; | &lt;主题&gt;</code>），只记知识演进，不替代 Git 快照或 <code>daily/</code>。</li>
     </ul>
-    <ol>
-      <li><strong><code>ingest</code></strong>：从 <code>raw/</code>、<code>inbox/</code> 或成熟项目提炼进 <code>wiki/</code> → 标 <code>sources:</code> → 更新 <code>index.md</code> → 追加 <code>ingest</code> 日志。</li>
-      <li><strong><code>query</code></strong>：先读 <code>index.md</code> 精准定位作答；有长期价值的综合结论经人确认后落页并追加 <code>query</code> 日志。</li>
-      <li><strong><code>lint</code></strong>：巡检孤儿页、过时/矛盾陈述与缺失互链，修订后追加 <code>lint</code> 日志。</li>
-    </ol>
+    <p>依托这两个元文件，日常维护收敛为三类互补操作：</p>
+    <ul>
+      <li><strong><code>ingest</code>（提炼入库）</strong>：从 <code>raw/</code>、<code>inbox/</code> 或成熟项目提炼进 <code>wiki/</code> → 标 <code>sources:</code> → 更新 <code>index.md</code> → 追加 <code>ingest</code> 日志。</li>
+      <li><strong><code>query</code>（索引检索与回流）</strong>：先读 <code>index.md</code> 精准定位作答；有长期价值的综合结论经人确认后落页并追加 <code>query</code> 日志。</li>
+      <li><strong><code>lint</code>（语义巡检）</strong>：排查漏挂 <code>index.md</code> 的孤儿页、过时/矛盾陈述与缺失互链，修订后追加 <code>lint</code> 日志。</li>
+    </ul>
 
     <h2>6. 外部 Workspace 闭环</h2>
     <p>
