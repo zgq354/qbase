@@ -37,9 +37,11 @@ qbase backup list
 qbase backup add /Volumes/MyDrive/qbase-backup --name usb
 ```
 
-## 3. 用裸 Obsidian 打开（零插件）
+## 3. 用裸 Obsidian 打开（零插件，也可多编辑器混用）
 
 在 Obsidian 中选择「打开本地仓库（Open folder as vault）」指向 `~/my-qbase`。`.obsidian/` 与 `.DS_Store` 默认已被忽略，不会污染快照历史。
+
+需要沉浸式写长文时，也可以直接用 **Typora** 打开 `works/` 目录或单篇 Markdown（与 Obsidian 共享同一份磁盘文件，零导出）；Typora 粘贴图片设为复制到相对路径即可，写完后运行 `qbase snapshot save --auto-ingest` 自动收编进 `assets/blobs/`，Typora 与 Obsidian 均可继续直接渲染。
 
 ## 4. 装入 `qbase-vault` Agent Skill
 
