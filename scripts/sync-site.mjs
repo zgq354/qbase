@@ -88,7 +88,7 @@ function renderMarkdown(md) {
     }
 
     // Table
-    if (line.startsWith("|") && i + 1 < lines.length && /^\|[\s:-|]+\|$/.test(lines[i + 1].trim())) {
+    if (line.startsWith("|") && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1].trim())) {
       const parseRow = (row) =>
         row
           .trim()

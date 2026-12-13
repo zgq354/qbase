@@ -93,21 +93,14 @@ qbase eject ~/Desktop/my-qbase-readable</code></pre>
 
 <h2>日常命令速查</h2>
 
-<p>| 场景 | 命令 |</p>
-
-<p>|---|---|</p>
-
-<p>| 看未保存改动 / 存快照 | <code>qbase snapshot status</code> / <code>qbase snapshot save -m &quot;说明&quot;</code>（加 <code>--auto-ingest</code> 自动先收编附件） |</p>
-
-<p>| 查看历史 / 恢复单个旧版文件 | <code>qbase snapshot log</code> / <code>qbase snapshot restore &lt;rev&gt; &lt;file&gt;</code> |</p>
-
-<p>| 收编粘贴图片 / 体检修断链 | <code>qbase asset ingest</code> / <code>qbase check --fix</code>（<code>--clean-junk</code> 清 <code>.DS_Store</code>） |</p>
-
-<p>| 安全修订只读素材 | <code>qbase asset checkout &lt;assetId&gt;</code> → 编辑 → <code>qbase asset commit &lt;sessionId&gt;</code> |</p>
-
-<p>| 外部代码/草稿工作区 | <code>qbase workspace init &lt;slug&gt;</code> / <code>list</code> / <code>archive &lt;slug&gt;</code> |</p>
-
-<p>| 本机备份管理 | <code>qbase backup list</code> / <code>add &lt;dir&gt; --name &lt;名&gt;</code> / <code>sync</code> |</p>
+<table><thead><tr><th>场景</th><th>命令</th></tr></thead><tbody>
+<tr><td>看未保存改动 / 存快照</td><td><code>qbase snapshot status</code> / <code>qbase snapshot save -m &quot;说明&quot;</code>（加 <code>--auto-ingest</code> 自动先收编附件）</td></tr>
+<tr><td>查看历史 / 恢复单个旧版文件</td><td><code>qbase snapshot log</code> / <code>qbase snapshot restore &lt;rev&gt; &lt;file&gt;</code></td></tr>
+<tr><td>收编粘贴图片 / 体检修断链</td><td><code>qbase asset ingest</code> / <code>qbase check --fix</code>（<code>--clean-junk</code> 清 <code>.DS_Store</code>）</td></tr>
+<tr><td>安全修订只读素材</td><td><code>qbase asset checkout &lt;assetId&gt;</code> → 编辑 → <code>qbase asset commit &lt;sessionId&gt;</code></td></tr>
+<tr><td>外部代码/草稿工作区</td><td><code>qbase workspace init &lt;slug&gt;</code> / <code>list</code> / <code>archive &lt;slug&gt;</code></td></tr>
+<tr><td>本机备份管理</td><td><code>qbase backup list</code> / <code>add &lt;dir&gt; --name &lt;名&gt;</code> / <code>sync</code></td></tr>
+</tbody></table>
 
     <div class="actions" style="margin-top: 1.8rem;">
       <a class="btn btn-primary" href="/skill.html">前往 Agent Skill 入口 →</a>

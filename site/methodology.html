@@ -74,23 +74,15 @@
 
 <p>借鉴 P.A.R.A 的分工直觉但不做机械四分——不设松鼠病式的 Resource 囤积区，也不单设孤立 Archive 目录（完成项目直接改状态标记），而是按信息生命周期与写主权划分角色：</p>
 
-<p>| 目录 | 信息角色 | 定位与边界 |</p>
-
-<p>|---|---|---|</p>
-
-<p>| <code>raw/</code> | 只读外部原件 | 信任根。严禁修改；只收准备消化的材料，否则不如丢掉。 |</p>
-
-<p>| <code>daily/</code> | 时间流捕获 | 日常记录与信号捕获（<code>YYYY/MM/YYYY-MM-DD.md</code>），构成知识与行动的原料。 |</p>
-
-<p>| <code>projects/</code> | 有界行动载体 | 单次有始有终的目标与执行上下文（<code>projects/&lt;slug&gt;/</code>），记录状态、检查点与退出条件；完成后标为归档并回流结论。 |</p>
-
-<p>| <code>domains/</code> | 长期责任边界 | 体系升级的核心层：工作、开源与做饭、运动、理财等生活领域平等纳入，一面收束行动，一面沉淀长期方向与 roadmap；按密度渐进展开。 |</p>
-
-<p>| <code>wiki/</code> | 跨领域稳定沉淀 | 采用 LLM-Wiki 轻量约定（<code>index.md</code> + <code>log.md</code>），沉淀可复用的概念、方法与知识地图。 |</p>
-
-<p>| <code>inbox/</code> | 待消化捕获队列（可选） | <strong>纯人类空间</strong>：快速固定、延后推理，由人按自己的节奏筛选分流或丢弃。 |</p>
-
-<p>| <code>works/</code> | 深度写作与作品（可选） | <strong>纯人类空间（<code>human-only</code>）</strong>：写作本身是思考的锻炼，不可外包；AI 退居幕后做检索、核对与整理，不代笔正文。 |</p>
+<table><thead><tr><th>目录</th><th>信息角色</th><th>定位与边界</th></tr></thead><tbody>
+<tr><td><code>raw/</code></td><td>只读外部原件</td><td>信任根。严禁修改；只收准备消化的材料，否则不如丢掉。</td></tr>
+<tr><td><code>daily/</code></td><td>时间流捕获</td><td>日常记录与信号捕获（<code>YYYY/MM/YYYY-MM-DD.md</code>），构成知识与行动的原料。</td></tr>
+<tr><td><code>projects/</code></td><td>有界行动载体</td><td>单次有始有终的目标与执行上下文（<code>projects/&lt;slug&gt;/</code>），记录状态、检查点与退出条件；完成后标为归档并回流结论。</td></tr>
+<tr><td><code>domains/</code></td><td>长期责任边界</td><td>体系升级的核心层：工作、开源与做饭、运动、理财等生活领域平等纳入，一面收束行动，一面沉淀长期方向与 roadmap；按密度渐进展开。</td></tr>
+<tr><td><code>wiki/</code></td><td>跨领域稳定沉淀</td><td>采用 LLM-Wiki 轻量约定（<code>index.md</code> + <code>log.md</code>），沉淀可复用的概念、方法与知识地图。</td></tr>
+<tr><td><code>inbox/</code></td><td>待消化捕获队列（可选）</td><td><strong>纯人类空间</strong>：快速固定、延后推理，由人按自己的节奏筛选分流或丢弃。</td></tr>
+<tr><td><code>works/</code></td><td>深度写作与作品（可选）</td><td><strong>纯人类空间（<code>human-only</code>）</strong>：写作本身是思考的锻炼，不可外包；AI 退居幕后做检索、核对与整理，不代笔正文。</td></tr>
+</tbody></table>
 
 <h2>5. <code>wiki/</code> 的 LLM-Wiki 轻量闭环</h2>
 
