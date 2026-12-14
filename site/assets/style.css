@@ -352,47 +352,56 @@ li {
 
 .os-tablist {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  padding: 0.45rem 0.6rem 0;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.4rem 0.55rem;
   background: var(--surface-subtle);
   border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .os-tab {
   appearance: none;
-  border: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
   background: transparent;
   color: var(--ink-muted);
   font-family: inherit;
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   font-weight: 600;
-  padding: 0.5rem 0.85rem;
+  padding: 0.36rem 0.8rem;
   cursor: pointer;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
+  white-space: nowrap;
+  line-height: 1.4;
 }
 
 .os-tab:hover {
   color: var(--ink);
+  background: var(--brand-soft);
 }
 
 .os-tab[aria-selected="true"] {
+  background: var(--surface);
   color: var(--brand);
-  border-bottom-color: var(--brand);
+  border-color: var(--border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
 }
 
 .os-tabpanel {
-  padding: 1rem 1.15rem 0.35rem;
+  padding: 1rem 1.15rem;
 }
 
 .os-tabpanel[hidden] {
   display: none;
 }
 
-.os-tabpanel pre:last-child,
-.os-tabpanel p:last-child {
-  margin-bottom: 0.85rem;
+.os-tabpanel > :first-child {
+  margin-top: 0;
+}
+
+.os-tabpanel > :last-child {
+  margin-bottom: 0;
 }
 
 .callout {

@@ -187,7 +187,7 @@ function renderMarkdown(md) {
   return out.join("\n\n");
 }
 
-function renderDocPage({ slug, meta, bodyHtml, brandTag }) {
+function renderDocPage({ slug, meta, bodyHtml, brandTag, cssVersion, jsVersion }) {
   const navItems = [
     { href: "/", label: "首页", key: "home" },
     { href: "/methodology.html", label: "方法论", key: "methodology" },
@@ -217,9 +217,9 @@ function renderDocPage({ slug, meta, bodyHtml, brandTag }) {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(meta.title || slug)} — qbase</title>
   <meta name="description" content="${escapeHtml(meta.description || "")}" />
-  <link rel="stylesheet" href="/assets/style.css" />
+  <link rel="stylesheet" href="/assets/style.css?v=${cssVersion}" />
   <script>(function(){try{var t=localStorage.getItem("qbase-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
-  <script src="/assets/theme.js" defer></script>
+  <script src="/assets/theme.js?v=${jsVersion}" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -303,6 +303,9 @@ const brandTag = channel === "dev" ? "0.1-dev" : `v${skillVersion}`;
 const revision = resolveShortRevision();
 const buildId = channel === "dev" ? `${skillVersion}.${revision}` : skillVersion;
 
+const cssVersion = sha256File(resolve(siteDir, "assets/style.css")).slice(0, 8);
+const jsVersion = sha256File(resolve(siteDir, "assets/theme.js")).slice(0, 8);
+
 // Render docs/*.md -> site/*.html + raw site/docs/*.md
 for (const slug of ["methodology", "quickstart", "skill"]) {
   const srcPath = resolve(root, `docs/${slug}.md`);
@@ -310,7 +313,7 @@ for (const slug of ["methodology", "quickstart", "skill"]) {
   copyFileSync(srcPath, resolve(siteDir, `docs/${slug}.md`));
   const { meta, body } = parseFrontmatter(rawMd);
   const bodyHtml = renderMarkdown(body);
-  const html = renderDocPage({ slug, meta, bodyHtml, brandTag });
+  const html = renderDocPage({ slug, meta, bodyHtml, brandTag, cssVersion, jsVersion });
   writeFileSync(resolve(siteDir, `${slug}.html`), html, "utf8");
 }
 
