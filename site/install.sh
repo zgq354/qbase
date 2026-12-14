@@ -2,6 +2,10 @@
 set -eu
 umask 077
 
+step() {
+  printf '[qbase] %s\n' "$1"
+}
+
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) platform=linux-x64 ;;
   Darwin-arm64) platform=darwin-arm64 ;;
@@ -21,10 +25,15 @@ trap 'rm -f "$launcher"; if [ -n "$stage" ]; then rm -rf "$stage"; fi' EXIT
 trap 'exit 1' HUP INT TERM
 
 fetch() {
+  key=$1
+  dest=$2
+  show_progress=${3:-0}
   if [ -n "$source_dir" ]; then
-    cp "$source_dir/$1" "$2"
+    cp "$source_dir/$key" "$dest"
+  elif [ "$show_progress" = "1" ] && [ -t 2 ]; then
+    curl --proto '=https' -f --progress-bar --retry 2 --connect-timeout 15 -o "$dest" "https://dl-qbase.zgq.me/$key"
   else
-    curl --proto '=https' -fsS --retry 2 --connect-timeout 15 -o "$2" "https://dl-qbase.zgq.me/$1"
+    curl --proto '=https' -fsS --retry 2 --connect-timeout 15 -o "$dest" "https://dl-qbase.zgq.me/$key"
   fi
 }
 
@@ -32,25 +41,37 @@ sha() {
   if command -v sha256sum >/dev/null; then sha256sum < "$1"; else shasum -a 256 < "$1"; fi | cut -d ' ' -f 1
 }
 
+step "1/5 检测平台 ($platform) 并获取 preview 频道清单..."
 manifest="$stage/preview.json"
-fetch channels/preview.json "$manifest"
+fetch channels/preview.json "$manifest" 0
 grep -qx '  "schema_version": 1,' "$manifest"
 grep -qx '  "channel": "preview",' "$manifest"
+expected=$(sed -n 's/^  "version": "\([a-zA-Z0-9.-]*\)",$/\1/p' "$manifest")
+step "目标版本: qbase $expected"
+
+idx=1
 for part in node git cli; do
+  idx=$((idx + 1))
   hash=$(sed -n "s/^  \"$platform-$part\": \"\([0-9a-f]*\)\",\{0,1\}$/\1/p" "$manifest")
   case "$hash" in *[!0-9a-f]*) echo "Ambiguous preview digest: $part" >&2; exit 1 ;; esac
   [ "${#hash}" = 64 ] || { echo "Invalid preview digest: $part" >&2; exit 1; }
+  short_hash=$(printf '%s' "$hash" | cut -c 1-12)
   archive="$root/cache/$hash.tar.gz"
   if [ ! -f "$archive" ] || [ "$(sha "$archive")" != "$hash" ]; then
-    fetch "objects/$hash.tar.gz" "$stage/download"
+    step "$idx/5 下载组件 $part ($short_hash)..."
+    fetch "objects/$hash.tar.gz" "$stage/download" 1
     [ "$(sha "$stage/download")" = "$hash" ] || { echo "$part SHA-256 mismatch" >&2; exit 1; }
     mv "$stage/download" "$archive"
+    step "$idx/5 校验 $part SHA-256 通过，正在解压..."
+  else
+    step "$idx/5 命中本地缓存 $part ($short_hash)，正在解压..."
   fi
   tar -xzf "$archive" -C "$stage"
 done
+
+step "5/5 校验版本与离线初始化自检..."
 unset NODE_OPTIONS NODE_PATH
 actual=$("$stage/bin/node" "$stage/cli.mjs" --version)
-expected=$(sed -n 's/^  "version": "\([a-zA-Z0-9.-]*\)",$/\1/p' "$manifest")
 [ "$actual" = "qbase $expected" ] || { echo 'Version mismatch' >&2; exit 1; }
 QBASE_DATA_HOME="$stage/probe/data" "$stage/bin/node" "$stage/cli.mjs" init "$stage/probe/vault" --json >/dev/null
 rm -rf "$stage/probe"

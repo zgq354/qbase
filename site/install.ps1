@@ -1,4 +1,4 @@
-param([string]$SourceDir, [switch]$NoPath)
+﻿param([string]$SourceDir, [switch]$NoPath)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if (($env:PROCESSOR_ARCHITEW6432 + $env:PROCESSOR_ARCHITECTURE) -notmatch '^AMD64') {
@@ -13,6 +13,10 @@ $launcher = Join-Path $bin 'qbase.cmd'
 $pending = Join-Path $bin "$release.tmp"
 New-Item -ItemType Directory -Force -Path $stage,$bin,$cache | Out-Null
 
+function Write-Step($Message) {
+    Write-Host "[qbase] $Message"
+}
+
 function Get-PreviewFile($Key, $Destination) {
     if ($SourceDir) {
         Copy-Item -LiteralPath (Join-Path $SourceDir $Key) -Destination $Destination
@@ -23,22 +27,33 @@ function Get-PreviewFile($Key, $Destination) {
 
 $activated = $false
 try {
+    Write-Step '1/5 检测平台 (win32-x64) 并获取 preview 频道清单...'
     $index = Join-Path $stage 'preview.json'
     Get-PreviewFile 'channels/preview.json' $index
     $manifest = Get-Content -LiteralPath $index -Raw | ConvertFrom-Json
     if ($manifest.schema_version -ne 1 -or $manifest.channel -cne 'preview') { throw 'Invalid preview manifest' }
+    Write-Step "目标版本: qbase $($manifest.version)"
+
+    $idx = 1
     foreach ($part in 'node','git','cli') {
+        $idx++
         $hash = $manifest."win32-x64-$part"
         if ($hash -isnot [string] -or $hash -cnotmatch '^[a-f0-9]{64}$') { throw "Invalid digest: $part" }
+        $shortHash = $hash.Substring(0, 12)
         $archive = Join-Path $cache "$hash.zip"
         if (!(Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive).Hash -ne $hash) {
+            Write-Step "$idx/5 下载组件 $part ($shortHash)..."
             $temporary = Join-Path $stage 'download.zip'
             Get-PreviewFile "objects/$hash.zip" $temporary
             if ((Get-FileHash -LiteralPath $temporary).Hash -ne $hash) { throw "$part SHA-256 mismatch" }
             Move-Item -LiteralPath $temporary -Destination $archive -Force
+            Write-Step "$idx/5 校验 $part SHA-256 通过，正在解压..."
+        } else {
+            Write-Step "$idx/5 命中本地缓存 $part ($shortHash)，正在解压..."
         }
         Expand-Archive -LiteralPath $archive -DestinationPath $stage -Force
     }
+    Write-Step '5/5 校验版本与离线初始化自检...'
     $node = Join-Path $stage 'node.exe'
     $cli = Join-Path $stage 'cli.mjs'
     $actual = & $node $cli --version
