@@ -97,5 +97,5 @@ description: >-
 2. 若存在新版本，拉取 `https://qbase.zgq.me/changelog.md` 向用户简报：改了什么、为什么改、以及当前仓库的 `.gitignore` 或 `AGENTS.md` 是否建议顺手补齐。
 3. 获用户确认后：
    - 升级 CLI：直接运行 `qbase update`（仅增量下载变化组件、校验 SHA-256 并通过离线自检后原子切换，失败自动保留旧版）；
-   - 升级 Skill：运行 `qbase skill install --target <codex|claude|agy|pi|workbuddy>`（若客户端通过本地 git 仓软链安装，则提示拉取对应仓库更新）。
+   - 升级 Skill：运行 `qbase skill install --target <codex|claude|agy|pi|dsh|workbuddy>`（若客户端通过本地 git 仓软链安装，则提示拉取对应仓库更新）。
 4. 升级完成后，如涉及当前仓库模板微调，走 `qbase snapshot save` 留痕，确保全程可审查、可回退。

@@ -56,7 +56,7 @@ qbase --help
 
 ## 2. 装入 `qbase-vault` Agent Skill
 
-一行命令自动将 Skill 安装到你的 Agent 客户端（自动识别或指定 `--target codex|claude|agy|pi|workbuddy`，其他客户端可用 `--dir <skills-dir>`）：
+一行命令自动将 Skill 安装到你的 Agent 客户端（自动识别或指定 `--target codex|claude|agy|pi|dsh|workbuddy`，其他客户端可用 `--dir <skills-dir>`）：
 
 ```bash
 qbase skill install
@@ -75,7 +75,7 @@ qbase init ~/my-qbase --name my-qbase
 
 ## 4. 直接对你的 Agent 说话
 
-在 `~/my-qbase` 中打开已装好 Skill 的 Agent（Codex / Claude Code / agy / Pi / WorkBuddy），日常无需记忆底层命令，直接用自然语言协作即可：
+在 `~/my-qbase` 中打开已装好 Skill 的 Agent（Codex / Claude Code / agy / Pi / dsh / WorkBuddy），日常无需记忆底层命令，直接用自然语言协作即可：
 
 - **冷启动巡检**：「看看仓库现在什么状态，有什么待处理的？」
 - **日常记录**：「帮我在今天 daily 里记一条刚才的想法」

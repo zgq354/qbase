@@ -26,7 +26,7 @@ function printHelp(): void {
 
 Usage:
   qbase --version
-  qbase skill install [--target codex|claude|agy|pi|workbuddy | --dir <skills-dir>]
+  qbase skill install [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>]
   qbase update [--json]
   qbase update check [--json]
   qbase init [dir] [--name <name>] [--skip-git] [--skip-backup]

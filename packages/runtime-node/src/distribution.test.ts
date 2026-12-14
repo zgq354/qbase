@@ -17,6 +17,7 @@ test("Skill installs verify bytes, skip unchanged files and preserve local edits
     CLAUDE_CONFIG_DIR: join(root, "claude"),
     AGY_HOME: join(root, "agy"),
     PI_CODING_AGENT_DIR: join(root, "pi"),
+    DSH_HOME: join(root, "dsh"),
     WORKBUDDY_HOME: join(root, "workbuddy"),
   };
   context.after(async () => {
@@ -58,12 +59,14 @@ test("Skill installs verify bytes, skip unchanged files and preserve local edits
   await installSkill(["--dir", join(root, "claude", "skills")]);
   await installSkill(["--target", "agy"]);
   await installSkill(["--target", "pi"]);
+  await installSkill(["--target", "dsh"]);
   if (!process.stdin.isTTY) await assert.rejects(installSkill([]), /Specify/);
   const { components } = await checkUpdates();
   assert.equal(components.cli, "unknown");
   assert.equal(components["skill:claude"], "current");
   assert.equal(components["skill:agy"], "current");
   assert.equal(components["skill:pi"], "current");
+  assert.equal(components["skill:dsh"], "current");
   assert.equal(components["skill:codex"], "different");
   assert.equal(await readFile(file, "utf8"), "custom");
 });
@@ -79,6 +82,7 @@ test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and sw
     CLAUDE_CONFIG_DIR: join(root, "claude"),
     AGY_HOME: join(root, "agy"),
     PI_CODING_AGENT_DIR: join(root, "pi"),
+    DSH_HOME: join(root, "dsh"),
     WORKBUDDY_HOME: join(root, "workbuddy"),
   };
   context.after(async () => {

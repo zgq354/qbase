@@ -15,10 +15,10 @@ cta_secondary_href: "/manifest.json"
 
 ### 安装与更新 Skill
 
-推荐直接通过 CLI 安装并自动校验 SHA-256（支持 `codex`、`claude`、`agy`、`pi`、`workbuddy` 或任意 `--dir`；已有相同内容自动跳过，发现本地改动安全停止不覆盖）：
+推荐直接通过 CLI 安装并自动校验 SHA-256（支持 `codex`、`claude`、`agy`、`pi`、`dsh`、`workbuddy` 或任意 `--dir`；已有相同内容自动跳过，发现本地改动安全停止不覆盖）：
 
 ```bash
-qbase skill install --target codex   # 可选: codex | claude | agy | pi | workbuddy
+qbase skill install --target codex   # 可选: codex | claude | agy | pi | dsh | workbuddy
 ```
 
 如需手动拉取，原始地址如下：
