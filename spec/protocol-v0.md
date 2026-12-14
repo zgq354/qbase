@@ -72,6 +72,7 @@ my-qbase/
 - **外部应用状态与独立备份契约（存储引擎无关）**：承载 SQLite、DuckDB、LevelDB 或其他自定义状态引擎的应用不进 Git、也不强行绑死单一数据库驱动，而是通过极薄的**备份契约**接入 `qbase backup` 的独立通道（`<backup-target>/apps/<app>/`），支持两种接口：
   - **路径接口（`path`）**：声明静态文件或应用自行维护的导出目录，由 `qbase backup` 统一镜像；
   - **命令接口（`command`）**：声明一条确定性导出命令，接收临时目录 `$QBASE_BACKUP_STAGE` 并吐出一致性快照（如 SQLite `VACUUM INTO` 或应用自带 `export --out`），再由 `qbase backup` 镜像到所有在线目标（单应用失败独立报错，不阻塞主仓库快照）。为守住安全边界，可执行命令契约仅在 `.qbase/local/` 本机显式授权生效，仓库内共享配置不能静默授予命令执行权限。
+  - **跨设备应用同步边界（预留，v0 不定细节）**：单向备份与双向同步显式解耦；天然适合文本化的轻数据可放 `.qbase/data/<app>/` 直接委托 `qbase Sync` 合并，重状态应用的跨设备双向同步契约（由应用自持合并语义或走快照级 `Normal / Full Sync` 安全阀）留待首个真实多端应用出现后再定稿。
 - v0 不提前设计动态插件框架与 Hook 列表，仅通过 `.qbase/plugins/<plugin-id>/config.yaml`、`.qbase/data/<plugin-id>/` 与 `.qbase/local/plugins/<plugin-id>/` 预留清晰命名空间隔离槽。
 
 ## 6. 外部作业面（`repos` / `workspaces` / `device_id:~/path`）
