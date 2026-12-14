@@ -9,7 +9,15 @@ import { checkUpdates, installSkill } from "./distribution.js";
 test("Skill installs verify bytes, skip unchanged files and preserve local edits", async context => {
   const root = await mkdtemp(join(tmpdir(), "qbase-skill-"));
   const env = process.env;
-  process.env = { ...env, QBASE_DATA_HOME: root, CODEX_HOME: join(root, "codex"), CLAUDE_CONFIG_DIR: join(root, "claude") };
+  process.env = {
+    ...env,
+    QBASE_DATA_HOME: root,
+    CODEX_HOME: join(root, "codex"),
+    CLAUDE_CONFIG_DIR: join(root, "claude"),
+    AGY_HOME: join(root, "agy"),
+    PI_CODING_AGENT_DIR: join(root, "pi"),
+    WORKBUDDY_HOME: join(root, "workbuddy"),
+  };
   context.after(async () => {
     process.env = env;
     await rm(root, { recursive: true, force: true });
@@ -47,10 +55,14 @@ test("Skill installs verify bytes, skip unchanged files and preserve local edits
   await writeFile(file, "custom");
   await assert.rejects(installSkill([]), /Local changes/);
   await installSkill(["--dir", join(root, "claude", "skills")]);
+  await installSkill(["--target", "agy"]);
+  await installSkill(["--target", "pi"]);
   if (!process.stdin.isTTY) await assert.rejects(installSkill([]), /Specify/);
   const { components } = await checkUpdates();
   assert.equal(components.cli, "unknown");
   assert.equal(components["skill:claude"], "current");
+  assert.equal(components["skill:agy"], "current");
+  assert.equal(components["skill:pi"], "current");
   assert.equal(components["skill:codex"], "different");
   assert.equal(await readFile(file, "utf8"), "custom");
 });

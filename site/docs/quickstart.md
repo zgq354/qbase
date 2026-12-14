@@ -82,7 +82,7 @@ qbase backup add /Volumes/MyDrive/qbase-backup --name usb
 
 ## 4. 装入 `qbase-vault` Agent Skill
 
-运行以下命令安装或更新。只有一个已识别的客户端时自动选择；多个客户端可交互选择，或指定 `--target codex`、`--target claude`。其他客户端用 `--dir` 指向技能根目录，命令会在其中创建 `qbase-vault/SKILL.md`。
+运行以下命令安装或更新。只有一个已识别的客户端时自动选择；多个客户端可交互选择，或显式指定 `--target codex|claude|agy|pi|workbuddy`。其他客户端用 `--dir` 指向技能根目录，命令会在其中创建 `qbase-vault/SKILL.md`。
 
 ```bash
 qbase skill install

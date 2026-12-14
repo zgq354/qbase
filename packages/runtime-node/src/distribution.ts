@@ -53,6 +53,9 @@ function clients(): Record<string, string> {
   return {
     codex: process.env.CODEX_HOME || join(homedir(), ".codex"),
     claude: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+    agy: process.env.AGY_HOME || join(homedir(), ".gemini", "antigravity-cli"),
+    pi: process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"),
+    workbuddy: process.env.WORKBUDDY_HOME || join(homedir(), ".workbuddy"),
   };
 }
 
@@ -65,7 +68,7 @@ async function selectDirectory(args: string[]): Promise<string> {
     if (args[0] === "--dir") return resolve(args[1]);
     if (args[0] === "--target" && Object.hasOwn(clients(), args[1])) return resolve(clients()[args[1]]!, "skills");
   }
-  if (args.length) throw new Error("Usage: qbase skill install [--target codex|claude | --dir <skills-dir>]");
+  if (args.length) throw new Error("Usage: qbase skill install [--target codex|claude|agy|pi|workbuddy | --dir <skills-dir>]");
   const available = detected();
   if (available.length === 1) return resolve(available[0]![1], "skills");
   if (available.length > 1 && process.stdin.isTTY) {
@@ -77,7 +80,7 @@ async function selectDirectory(args: string[]): Promise<string> {
       terminal.close();
     }
   }
-  throw new Error("Specify --target codex|claude or --dir <skills-dir>");
+  throw new Error("Specify --target codex|claude|agy|pi|workbuddy or --dir <skills-dir>");
 }
 
 async function replaceFile(path: string, content: Buffer | string) {

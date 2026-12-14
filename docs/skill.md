@@ -19,7 +19,13 @@ Changelog: https://qbase.zgq.me/changelog.md
 
 ## 安装到常见 Agent 客户端
 
-选择正在使用的客户端目录拉取同一份 `SKILL.md`（仓库内也可在 `.qbase/skills/` 追加私有扩展 Skill）：
+已安装 `qbase` CLI 时，直接一行自动安装并校验 SHA-256（支持 `codex`、`claude`、`agy`、`pi`、`workbuddy` 或任意 `--dir`）：
+
+```bash
+qbase skill install --target codex   # 可选: codex | claude | agy | pi | workbuddy
+```
+
+也可以手动拉取同一份 `SKILL.md` 到对应客户端目录（仓库内可在 `.qbase/skills/` 追加私有扩展 Skill）：
 
 ```bash
 # Codex
@@ -31,6 +37,16 @@ curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
 mkdir -p ~/.claude/skills/qbase-vault
 curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
   -o ~/.claude/skills/qbase-vault/SKILL.md
+
+# Antigravity (agy)
+mkdir -p ~/.gemini/antigravity-cli/skills/qbase-vault
+curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
+  -o ~/.gemini/antigravity-cli/skills/qbase-vault/SKILL.md
+
+# Pi
+mkdir -p ~/.pi/agent/skills/qbase-vault
+curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
+  -o ~/.pi/agent/skills/qbase-vault/SKILL.md
 
 # WorkBuddy
 mkdir -p ~/.workbuddy/skills/qbase-vault
