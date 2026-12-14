@@ -219,11 +219,12 @@ function renderDocPage({ slug, meta, bodyHtml, brandTag, cssVersion, jsVersion }
     { href: "/quickstart.html", label: "快速上手", key: "quickstart" },
     { href: "/skill.html", label: "CLI & Skill", key: "skill" },
     { href: "/changelog.md", label: "演进日志", key: "changelog" },
+    { href: "https://github.com/zgq354/qbase", label: "GitHub", key: "github", external: true },
   ];
   const navHtml = navItems
     .map(
       (item) =>
-        `        <a href="${item.href}"${item.key === slug ? ' aria-current="page"' : ""}>${item.label}</a>`,
+        `        <a href="${item.href}"${item.key === slug ? ' aria-current="page"' : ""}${item.external ? ' target="_blank" rel="noopener"' : ""}>${item.label}</a>`,
     )
     .join("\n");
 
@@ -321,6 +322,7 @@ ${ctaHtml}
     <div class="footer-inner">
       <span>qbase · ${escapeHtml(meta.title || slug)}（<a href="/docs/${slug}.md">Markdown 原文</a>）</span>
       <span>
+        <a href="https://github.com/zgq354/qbase" target="_blank" rel="noopener">GitHub</a> ·
         <a href="https://zgq.me" rel="noopener">zgq.me</a> ·
         <a href="https://0xffff.one" rel="noopener">0xFFFF</a> ·
         <a href="/">首页</a> ·
