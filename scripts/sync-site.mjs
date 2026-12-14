@@ -372,6 +372,13 @@ const buildId = channel === "dev" ? `${skillVersion}.${revision}` : skillVersion
 const cssVersion = sha256File(resolve(siteDir, "assets/style.css")).slice(0, 8);
 const jsVersion = sha256File(resolve(siteDir, "assets/theme.js")).slice(0, 8);
 
+// Keep site/index.html asset query versions synced too
+const indexPath = resolve(siteDir, "index.html");
+const indexHtml = readFileSync(indexPath, "utf8")
+  .replace(/\/assets\/style\.css(?:\?v=[a-f0-9]+)?/g, `/assets/style.css?v=${cssVersion}`)
+  .replace(/\/assets\/theme\.js(?:\?v=[a-f0-9]+)?/g, `/assets/theme.js?v=${jsVersion}`);
+writeFileSync(indexPath, indexHtml, "utf8");
+
 // Render docs/*.md -> site/*.html + raw site/docs/*.md
 for (const slug of ["methodology", "quickstart", "skill"]) {
   const srcPath = resolve(root, `docs/${slug}.md`);
