@@ -112,7 +112,7 @@
 
 <h2>7. 预留扩展面：个人上下文的应用内核</h2>
 
-<p>当 AI 编程把「手搓个人小应用」（闪念、题库、阅读器、复盘工作台等）的门槛压低后，真正稀缺的不是应用本身，而是稳定、统一、可备份的个人上下文底座。qbase 在协议层预留了 <code>.qbase/data/&lt;module&gt;/</code>（带自描述 <code>schema.yaml</code> 的 YAML / JSONL 真源）与 <code>assets/blobs/</code> 统一素材引用，并规划了本机 Daemon Loopback API——让任意个人应用直接复用同一份上下文与备份链路，应用随时可重写、可废弃，数据不形成孤岛。</p>
+<p>当 AI 编程把「手搓个人小应用」（个人工作台、闪念流、题库、阅读器等）的门槛压低后，真正稀缺的不是应用本身，而是稳定、统一、可备份的个人上下文底座。qbase 在协议层预留了 <code>.qbase/data/&lt;module&gt;/</code>（带自描述 <code>schema.yaml</code> 的 YAML / JSONL 轻账本）、外部应用备份契约与 <code>assets/blobs/</code> 统一素材引用，并规划了本机 Daemon Loopback API——让任意个人应用直接复用同一份上下文与备份链路，应用随时可重写、可废弃，数据不形成孤岛。</p>
 
 <h2>延伸阅读</h2>
 
