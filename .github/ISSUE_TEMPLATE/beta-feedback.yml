@@ -1,0 +1,53 @@
+name: "内测反馈 / Beta Feedback"
+description: "反馈安装、CLI、Agent Skill、文档或日常使用中的卡点与建议"
+labels: ["beta-feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: "感谢参与 qbase 内测。不必填全每一项，写清你卡在哪一步或哪里觉得别扭即可。"
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: "反馈类型"
+      options:
+        - "安装 / 升级卡点（install / qbase update）"
+        - "Agent Skill 协作体验（onboarding / 日常对话）"
+        - "CLI 命令 / 备份 / 素材问题"
+        - "目录结构 / 方法论理解成本"
+        - "文档 / 官网错漏或建议"
+        - "其他想法"
+    validations:
+      required: true
+
+  - type: textarea
+    id: detail
+    attributes:
+      label: "发生了什么 / 哪里觉得别扭？"
+      placeholder: "描述你当时的操作、预期结果和实际现象（可直接粘贴报错或终端输出）"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: "操作系统"
+      options:
+        - "macOS (Apple Silicon)"
+        - "macOS (Intel)"
+        - "Linux (x64)"
+        - "Windows (x64)"
+        - "其他"
+
+  - type: input
+    id: agent
+    attributes:
+      label: "使用的 AI Agent / 编辑器（选填）"
+      placeholder: "例如：Codex / Claude Code / Antigravity / Pi / WorkBuddy / Obsidian / Typora"
+
+  - type: textarea
+    id: env
+    attributes:
+      label: "版本或诊断输出（选填）"
+      placeholder: "如方便，可贴一下 qbase --version 或 qbase update check --json 的输出（注意不要贴私人路径或敏感内容）"
+      render: text
