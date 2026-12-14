@@ -2,7 +2,7 @@
 title: 快速上手
 eyebrow: "QUICKSTART · 从零跑通第一轮闭环"
 description: "10 分钟从零初始化一个 qbase 仓库，连接裸 Obsidian 与 AI Agent，跑通素材规整、快照与本地备份。"
-lead: "内测试装包自带 Node 与 Git。编辑 Markdown 可使用裸 Obsidian，无需安装插件。"
+lead: "预览版安装包自带 Node 与 Git，无需预装开发环境。编辑 Markdown 可使用裸 Obsidian，无需安装插件。"
 cta_primary_label: "前往 Agent Skill 入口 →"
 cta_primary_href: "/skill.html"
 cta_secondary_label: "阅读核心方法论"

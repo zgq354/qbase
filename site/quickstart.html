@@ -40,15 +40,41 @@
   <main>
     <p class="eyebrow">QUICKSTART · 从零跑通第一轮闭环</p>
     <h1>快速上手</h1>
-    <p class="lead">准备环境：Node.js 22+（推荐 24+）、Git 与任意本地 Markdown 编辑器（推荐裸 Obsidian，无需安装任何插件）。</p>
+    <p class="lead">预览版安装包自带 Node 与 Git，无需预装开发环境。编辑 Markdown 可使用裸 Obsidian，无需安装插件。</p>
 
 <h2>1. 准备 <code>qbase</code> CLI</h2>
 
-<p>早期预览阶段直接从仓库构建并链接到本机 PATH（后续提供免 Node 单文件二进制安装脚本）：</p>
+<p>preview 仅供内测，组件版本与摘要见<a href="https://dl-qbase.zgq.me/channels/preview.json" rel="noopener">频道清单</a>，第三方源码与构建说明见<a href="/preview-sources.txt">组件索引</a>。macOS 版尚未完成签名公证。遇到系统签名拦截时停止安装并反馈。</p>
+
+<p>Linux x64 或 Apple 芯片 Mac 在终端运行：</p>
+
+<pre><code>curl -fsS https://qbase.zgq.me/install.sh -o qbase-install.sh &amp;&amp; sh qbase-install.sh
+export PATH=&quot;$HOME/.local/bin:$PATH&quot;</code></pre>
+
+<p>Windows x64 在允许运行脚本的 PowerShell 中执行，安装后重新打开终端：</p>
+
+<pre><code>Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qbase-install.ps1
+./qbase-install.ps1</code></pre>
+
+<p>策略不允许时，不用修改执行策略。以下命令下载便携版，校验后解压。后续在解压目录用 <code>./qbase.cmd</code> 代替 <code>qbase</code>。</p>
+
+<pre><code>$base = 'https://dl-qbase.zgq.me'
+$digest = (Invoke-RestMethod &quot;$base/channels/preview.json&quot;).'win32-x64-portable'
+if ($digest -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid digest' }
+Invoke-WebRequest -UseBasicParsing &quot;$base/objects/$digest.zip&quot; -OutFile qbase.zip -ErrorAction Stop
+if ((Get-FileHash qbase.zip -Algorithm SHA256).Hash -ne $digest) { throw 'Checksum mismatch' }
+Expand-Archive qbase.zip -DestinationPath qbase-preview -ErrorAction Stop
+./qbase-preview/qbase.cmd --version</code></pre>
+
+<p>安装后运行 <code>qbase --version</code> 确认版本。<code>qbase update check</code> 仅联网检查 preview 频道和 Skill，不自动更新；频道尚未开放或离线时，检查失败不影响本地快照。重跑安装器可更新 CLI 与运行时。</p>
+
+<p>源码开发另需仓库访问权限、Node.js 24、pnpm 和 Git：</p>
 
 <pre><code>git clone https://github.com/zgq354/qbase.git
 cd qbase
 pnpm install &amp;&amp; pnpm build
+mkdir -p ~/.local/bin
+chmod +x packages/runtime-node/dist/cli.js
 ln -sf &quot;$(pwd)/packages/runtime-node/dist/cli.js&quot; ~/.local/bin/qbase
 qbase --help</code></pre>
 
@@ -74,11 +100,11 @@ qbase backup list</code></pre>
 
 <h2>4. 装入 <code>qbase-vault</code> Agent Skill</h2>
 
-<p>将标准 Skill 文件放到你的 Agent 客户端技能目录（如 Codex <code>~/.codex/skills/qbase-vault/SKILL.md</code>，或 Claude Code / WorkBuddy 对应目录），详见 <a href="/skill.html">Agent Skill 入口页</a>：</p>
+<p>运行以下命令安装或更新。只有一个已识别的客户端时自动选择；多个客户端可交互选择，或指定 <code>--target codex</code>、<code>--target claude</code>。其他客户端用 <code>--dir</code> 指向技能根目录，命令会在其中创建 <code>qbase-vault/SKILL.md</code>。</p>
 
-<pre><code>mkdir -p ~/.codex/skills/qbase-vault
-curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
-  -o ~/.codex/skills/qbase-vault/SKILL.md</code></pre>
+<pre><code>qbase skill install</code></pre>
+
+<p>安装器按官网清单核对 SHA-256。已有内容相同则跳过，遇到本地改动会停止，保留原文件。手动安装详见 <a href="/skill.html">Agent Skill 入口页</a>。</p>
 
 <h2>5. 跑通日常四步闭环</h2>
 
