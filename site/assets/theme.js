@@ -64,5 +64,83 @@
         if (winIdx >= 0) activate(winIdx);
       }
     });
+
+    // Clipboard copy helper (for agent prompt cards and code blocks)
+    function copyText(text) {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        return navigator.clipboard.writeText(text);
+      }
+      return new Promise(function (resolve, reject) {
+        try {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+          resolve();
+        } catch (err) {
+          reject(err);
+        }
+      });
+    }
+
+    function bindCopyButton(button, getText, defaultLabel) {
+      var timer = null;
+      button.addEventListener("click", function () {
+        var value = getText();
+        if (!value) return;
+        copyText(value).then(
+          function () {
+            button.textContent = "已复制 ✓";
+            button.setAttribute("data-copied", "true");
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(function () {
+              button.textContent = defaultLabel;
+              button.removeAttribute("data-copied");
+            }, 1800);
+          },
+          function () {
+            button.textContent = "复制失败";
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(function () {
+              button.textContent = defaultLabel;
+            }, 1800);
+          },
+        );
+      });
+    }
+
+    document.querySelectorAll("[data-copy-button]").forEach(function (button) {
+      var defaultLabel = button.textContent.trim() || "复制";
+      bindCopyButton(
+        button,
+        function () {
+          return button.getAttribute("data-copy-text") || "";
+        },
+        defaultLabel,
+      );
+    });
+
+    document.querySelectorAll("pre").forEach(function (pre) {
+      var code = pre.querySelector("code");
+      if (!code || pre.querySelector(".code-copy-btn")) return;
+      var copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "code-copy-btn";
+      copyBtn.textContent = "复制";
+      copyBtn.setAttribute("aria-label", "复制代码");
+      bindCopyButton(
+        copyBtn,
+        function () {
+          return (code.textContent || "").trim();
+        },
+        "复制",
+      );
+      pre.appendChild(copyBtn);
+    });
   });
 })();

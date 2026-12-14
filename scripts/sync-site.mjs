@@ -65,6 +65,30 @@ function renderMarkdown(md) {
       continue;
     }
 
+    // Copyable agent prompt card (:::prompt [label] ... :::endprompt)
+    const promptHeader = line.match(/^:::prompt(?:\s+(.+))?$/);
+    if (promptHeader) {
+      const label = (promptHeader[1] || "发送给你的 Agent").trim();
+      i += 1;
+      const promptLines = [];
+      while (i < lines.length && lines[i].trim() !== ":::endprompt") {
+        promptLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length && lines[i].trim() === ":::endprompt") i += 1;
+      const promptText = promptLines.join("\n").trim();
+      out.push(
+        `<div class="agent-prompt">\n` +
+          `  <div class="agent-prompt-head">\n` +
+          `    <span class="agent-prompt-label">${escapeHtml(label)}</span>\n` +
+          `    <button type="button" class="copy-btn" data-copy-button data-copy-text="${escapeHtml(promptText)}" aria-label="复制 Agent 引导指令">复制指令</button>\n` +
+          `  </div>\n` +
+          `  <p class="agent-prompt-text">${escapeHtml(promptText)}</p>\n` +
+          `</div>`,
+      );
+      continue;
+    }
+
     // Tab group (:::tabs ... :::tab <label> ... :::endtabs)
     if (line.trim() === ":::tabs") {
       i += 1;
@@ -173,6 +197,7 @@ function renderMarkdown(md) {
       i < lines.length &&
       lines[i].trim() !== "" &&
       !lines[i].startsWith("```") &&
+      !lines[i].startsWith(":::") &&
       !lines[i].startsWith("#") &&
       !lines[i].startsWith("|") &&
       !/^-\s+/.test(lines[i]) &&
