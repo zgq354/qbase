@@ -67,8 +67,11 @@ my-qbase/
 ## 5. 结构化数据与插件预留槽
 
 - 严禁将 `.sqlite`、`-wal`、`-shm` 或原始 SQL `.dump` 纳入 Git。
-- 每个 `.qbase/data/<module>/` 目录包含自描述 `schema.yaml`（`module`、`schema_version`、`format: jsonl | yaml`、`primary_key`）。
+- 每个 `.qbase/data/<module>/` 目录包含自描述 `schema.yaml`（`module`、`schema_version`、`format: jsonl | yaml`、`primary_key`），**仅用于天然适合文本化的小型核心账本**（如 `assets`、`workspaces`、`repos`），不强迫外部应用数据库做双向文本序列化。
 - 实体主键统一采用全局唯一 ID（ULID / UUID），禁用自增整数；追加型流式数据采用按月分片 JSONL，低频目录/实体表采用按主键排序的规范 YAML。
+- **外部应用状态与独立备份契约（存储引擎无关）**：承载 SQLite、DuckDB、LevelDB 或其他自定义状态引擎的应用不进 Git、也不强行绑死单一数据库驱动，而是通过极薄的**备份契约**接入 `qbase backup` 的独立通道（`<backup-target>/apps/<app>/`），支持两种接口：
+  - **路径接口（`path`）**：声明静态文件或应用自行维护的导出目录，由 `qbase backup` 统一镜像；
+  - **命令接口（`command`）**：声明一条确定性导出命令，接收临时目录 `$QBASE_BACKUP_STAGE` 并吐出一致性快照（如 SQLite `VACUUM INTO` 或应用自带 `export --out`），再由 `qbase backup` 镜像到所有在线目标（单应用失败独立报错，不阻塞主仓库快照）。为守住安全边界，可执行命令契约仅在 `.qbase/local/` 本机显式授权生效，仓库内共享配置不能静默授予命令执行权限。
 - v0 不提前设计动态插件框架与 Hook 列表，仅通过 `.qbase/plugins/<plugin-id>/config.yaml`、`.qbase/data/<plugin-id>/` 与 `.qbase/local/plugins/<plugin-id>/` 预留清晰命名空间隔离槽。
 
 ## 6. 外部作业面（`repos` / `workspaces` / `device_id:~/path`）
