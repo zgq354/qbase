@@ -54,7 +54,7 @@ qbase --help
 ```
 :::endtabs
 
-安装后运行 `qbase --version` 确认版本。`qbase update check` 仅联网检查 preview 频道和 Skill，不自动更新；频道尚未开放或离线时，检查失败不影响本地快照。重跑安装器可更新 CLI 与运行时。
+安装后运行 `qbase --version` 确认版本。后续随时运行 `qbase update check` 检查更新，或直接运行 **`qbase update`** 原地自主升级（仅下载发生变化的组件，校验 SHA-256 并通过离线自检后原子切换，升级失败自动保留旧版）。
 
 ## 2. 初始化第一个 qbase 仓库
 

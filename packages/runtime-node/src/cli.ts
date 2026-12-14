@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { checkUpdates, installSkill, version } from "./distribution.js";
+import { checkUpdates, installSkill, runSelfUpdate, version } from "./distribution.js";
 import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync, type BackupSyncTargetResult } from "./backup.js";
 import {
   runAssetAdd,
@@ -27,6 +27,7 @@ function printHelp(): void {
 Usage:
   qbase --version
   qbase skill install [--target codex|claude|agy|pi|workbuddy | --dir <skills-dir>]
+  qbase update [--json]
   qbase update check [--json]
   qbase init [dir] [--name <name>] [--skip-git] [--skip-backup]
   qbase asset add <file> [--from <markdown>] [--json]
@@ -99,12 +100,34 @@ async function main(): Promise<void> {
 
   if (cmd === "--version") return console.log(`qbase ${version}`);
   if (cmd === "skill" && argv[1] === "install") return console.log(await installSkill(argv.slice(2)));
-  if (cmd === "update" && argv[1] === "check") {
-    if (argv.slice(2).some(arg => arg !== "--json")) throw new Error("Usage: qbase update check [--json]");
-    const result = await checkUpdates();
-    if (argv.includes("--json")) return console.log(JSON.stringify(result, null, 2));
-    console.log(`qbase ${version} (preview: ${result.available})`);
-    for (const [name, status] of Object.entries(result.components)) console.log(`${name}: ${status}`);
+  if (cmd === "update") {
+    if (argv[1] === "check") {
+      if (argv.slice(2).some(arg => arg !== "--json")) throw new Error("Usage: qbase update check [--json]");
+      const result = await checkUpdates();
+      if (argv.includes("--json")) return console.log(JSON.stringify(result, null, 2));
+      console.log(`qbase ${version} (preview: ${result.available})`);
+      for (const [name, status] of Object.entries(result.components)) console.log(`${name}: ${status}`);
+      return;
+    }
+    const rest = argv.slice(1);
+    if (rest.some(arg => arg !== "--json")) throw new Error("Usage: qbase update [--json] | qbase update check [--json]");
+    const json = rest.includes("--json");
+    const result = await runSelfUpdate(
+      json ? undefined : { onStep: (msg) => console.log(`[qbase] ${msg}`) },
+    );
+    if (json) return console.log(JSON.stringify(result, null, 2));
+    if (!result.updated) {
+      console.log(`Already up to date: qbase ${result.toVersion}`);
+    } else {
+      console.log(
+        `Updated qbase ${result.fromVersion} -> ${result.toVersion} (downloaded=${result.downloaded.join(",") || "none"}, cached=${result.cached.join(",") || "none"})`,
+      );
+    }
+    if (result.outdatedSkills.length > 0) {
+      console.log(
+        `Skill updates available for: ${result.outdatedSkills.join(", ")}. Run \`qbase skill install --target <name>\` to sync.`,
+      );
+    }
     return;
   }
 

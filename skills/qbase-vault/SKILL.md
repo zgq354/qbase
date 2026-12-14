@@ -95,5 +95,5 @@ description: >-
 
 1. 读取发布清单 `https://qbase.zgq.me/manifest.json`，**优先比对本机 `SKILL.md` 的实际 `sha256` 与远端 `skill.sha256`**（同时展示 `skill.build_id` 与 `channel`；处于 `-dev` 高频迭代通道时，不手动递增版本号也能精准发现每一次最新改动）。
 2. 若存在新版本，拉取 `https://qbase.zgq.me/changelog.md` 并向用户简报：新增/调整了哪些能力、为什么改、以及当前仓库的 `.gitignore` 或 `AGENTS.md` 是否建议同步补齐。
-3. 获用户确认后，将 `manifest.json` 指向的最新 `skill.url` 写入当前客户端的 `qbase-vault/SKILL.md` 路径（若客户端通过本地 git 仓软链安装，则提示拉取对应仓库更新），并按需提示 CLI 升级方式。
+3. 获用户确认后，可通过 `qbase skill install --target <codex|claude|agy|pi|workbuddy>` 更新本机 Skill（若客户端通过本地 git 仓软链安装，则提示拉取对应仓库更新）；CLI 自主升级可直接运行 `qbase update`（只读检查用 `qbase update check`）。
 4. 升级完成后，如涉及当前仓库模板微调，走 `qbase snapshot save` 留痕，确保全程可审查、可回退。
