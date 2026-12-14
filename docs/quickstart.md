@@ -11,10 +11,10 @@ cta_secondary_href: "/methodology.html"
 
 ## 最快方式：直接交给你的 Agent 上手
 
-复制下面这句话发给你的 AI Agent（Codex / Claude Code / Antigravity / Pi / DSH / WorkBuddy 等），让它直接帮你完成 CLI 安装、Skill 装入与仓库初始化：
+复制下面这句话发给你的 AI Agent（Codex / Claude Code / Antigravity / Pi / DSH / WorkBuddy 等），它会先向你介绍 qbase，再一步步交互式引导你完成安装、Skill 装入与仓库初始化：
 
 :::prompt 发送给你的 Agent
-请阅读 https://qbase.zgq.me/docs/quickstart.md 和 https://qbase.zgq.me/skills/qbase-vault/SKILL.md，按指引帮我安装 qbase CLI 与 qbase-vault Skill，并引导我在指定目录初始化（或接入）一个 qbase 个人知识库。
+请阅读 https://qbase.zgq.me/onboarding.md，向我介绍一下 qbase，并一步步引导我完成安装和初始化。
 :::endprompt
 
 如果你想自己一步步在终端执行，按下方 4 步即可。

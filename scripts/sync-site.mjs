@@ -347,6 +347,7 @@ function resolveShortRevision() {
 
 const skillSrc = resolve(root, "skills/qbase-vault/SKILL.md");
 const specSrc = resolve(root, "docs/spec/protocol-v0.md");
+const onboardingSrc = resolve(root, "docs/onboarding.md");
 const changelogSrc = resolve(root, "CHANGELOG.md");
 const cliPkgPath = resolve(root, "packages/runtime-node/package.json");
 
@@ -356,6 +357,7 @@ mkdirSync(resolve(siteDir, "docs"), { recursive: true });
 
 copyFileSync(skillSrc, resolve(siteDir, "skills/qbase-vault/SKILL.md"));
 copyFileSync(specSrc, resolve(siteDir, "spec/protocol-v0.md"));
+copyFileSync(onboardingSrc, resolve(siteDir, "onboarding.md"));
 copyFileSync(changelogSrc, resolve(siteDir, "changelog.md"));
 
 const { meta: skillMeta } = parseFrontmatter(readFileSync(skillSrc, "utf8"));
@@ -392,6 +394,7 @@ const manifest = {
   build_id: buildId,
   updated_at: new Date().toISOString(),
   site_url: baseUrl,
+  onboarding_url: `${baseUrl}/onboarding.md`,
   changelog_url: `${baseUrl}/changelog.md`,
   docs: {
     methodology: `${baseUrl}/docs/methodology.md`,
@@ -456,6 +459,7 @@ const llmsTxt = `# qbase
 
 ## Core Documentation (Markdown)
 
+- [Agent 交互式上手指南 (onboarding.md)](${baseUrl}/onboarding.md): 面向 AI Agent 的一站式引导脚本——向用户介绍 qbase，探测环境，交互式完成 CLI 安装、Skill 装入与首次初始化。
 - [核心方法论](${baseUrl}/docs/methodology.md): 从自我管理体系走向个人数字基建：个体有限性下的三个聚焦、Page 粒度、五区 + 纯人类空间与 LLM-Wiki 轻量闭环。
 - [快速上手](${baseUrl}/docs/quickstart.md): 安装 qbase CLI 与 qbase-vault Skill，初始化目录并跑通人 + Agent 协作闭环。
 - [CLI & Skill 参考](${baseUrl}/docs/skill.md): qbase-vault Agent Skill 交互模式、Skill 驱动的自更新闭环，以及全部确定性 CLI 命令。
