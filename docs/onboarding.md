@@ -15,7 +15,9 @@
   - **不绑定编辑器或 AI Agent**：用裸 **Obsidian**（零插件）或 **Typora** 随时开箱读写，同时装入 `qbase-vault` Skill 后，Codex、Claude Code、Antigravity (`agy`)、Pi、DSH、WorkBuddy 等任意 Agent 都能直接接手协作——模型按月换代，你的个人上下文按年沉淀。
   - **目录分工清晰**：`daily/`（时间流记录）、`projects/`（推进中的事项）、`domains/`（长期领域）、`wiki/`（提炼后的稳定知识）、`raw/`（只读外部原件）、`inbox/`（待消化）与 `works/`（纯人类慢思考与长文写作区）。
 
-讲完后，询问用户是否准备开始安装与配置。
+> **如果用户在引导过程中继续追问核心逻辑**（例如：「这套方案的底层逻辑是什么？」「为什么这样分目录？」「和直接用 Obsidian / Notion / 传统笔记软件的本质区别？」「AI 在里面怎么站位、为什么要留纯人类写作区？」），**请直接拉取阅读核心方法论 [`https://qbase.zgq.me/docs/methodology.md`](https://qbase.zgq.me/docs/methodology.md)**（涉及具体配置字段、Binary Guard、备份或外部应用契约时拉取 [`https://qbase.zgq.me/spec/protocol-v0.md`](https://qbase.zgq.me/spec/protocol-v0.md)），基于原文准确作答，不要只凭上面的简短摘要泛泛发挥。
+
+讲完后，可以顺手附一句「如果想先了解背后的设计逻辑，可以直接问我，也可以看[核心方法论](https://qbase.zgq.me/methodology.html)」，然后询问用户是否准备开始安装与配置。
 
 ---
 
