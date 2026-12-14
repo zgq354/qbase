@@ -164,7 +164,7 @@ function renderMarkdown(md) {
       const trs = rows
         .map((r) => `<tr>${r.map((c) => `<td>${renderInline(c)}</td>`).join("")}</tr>`)
         .join("\n");
-      out.push(`<table><thead><tr>${th}</tr></thead><tbody>\n${trs}\n</tbody></table>`);
+      out.push(`<div class="table-wrap"><table><thead><tr>${th}</tr></thead><tbody>\n${trs}\n</tbody></table></div>`);
       continue;
     }
 

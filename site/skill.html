@@ -24,7 +24,7 @@
   <meta name="twitter:description" content="qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、六种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。" />
   <meta name="twitter:image" content="https://qbase.zgq.me/assets/og-image.png" />
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"CLI & Skill","description":"qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、六种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。","url":"https://qbase.zgq.me/skill.html","inLanguage":"zh-CN","isPartOf":{"@type":"WebSite","name":"qbase","url":"https://qbase.zgq.me/"}}</script>
-  <link rel="stylesheet" href="/assets/style.css?v=e0aeafb1" />
+  <link rel="stylesheet" href="/assets/style.css?v=871910c2" />
   <script>(function(){try{var t=localStorage.getItem("qbase-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
   <script src="/assets/theme.js?v=b34e7991" defer></script>
 </head>
@@ -101,7 +101,7 @@ Changelog: https://qbase.zgq.me/changelog.md</code></pre>
 
 <p>CLI 内置隔离的私有 Node 与精简原生 Git，不依赖用户系统 Git 配置或密钥。所有确定性动作均可通过 CLI 直接执行：</p>
 
-<table><thead><tr><th>分类</th><th>命令</th><th>说明</th></tr></thead><tbody>
+<div class="table-wrap"><table><thead><tr><th>分类</th><th>命令</th><th>说明</th></tr></thead><tbody>
 <tr><td><strong>初始化</strong></td><td><code>qbase init [dir] [--name &lt;名&gt;]</code></td><td>生成 7 区目录、LLM-Wiki 骨架、初始快照与默认系统本地备份</td></tr>
 <tr><td><strong>快照</strong></td><td><code>qbase snapshot status</code></td><td>查看未保存改动</td></tr>
 <tr><td><strong>快照</strong></td><td><code>qbase snapshot save -m &quot;&lt;说明&gt;&quot; [--auto-ingest]</code></td><td>存快照（内置 Binary Guard 拦截落单二进制，<code>--auto-ingest</code> 自动先收编附件）并同步本地备份</td></tr>
@@ -114,7 +114,7 @@ Changelog: https://qbase.zgq.me/changelog.md</code></pre>
 <tr><td><strong>工作区</strong></td><td><code>qbase workspace init &lt;slug&gt;</code> / <code>list</code> / <code>archive &lt;slug&gt;</code></td><td>在仓库外生成、登记并归档代码/草稿工作区</td></tr>
 <tr><td><strong>导出</strong></td><td><code>qbase eject &lt;out-dir&gt;</code></td><td>无损导出人类可读文件名与普通目录结构的脱离 qbase 快照</td></tr>
 <tr><td><strong>Skill 与升级</strong></td><td><code>qbase skill install</code> / <code>qbase update [check]</code></td><td>安装或更新 Skill，检查或原地原子升级 CLI</td></tr>
-</tbody></table>
+</tbody></table></div>
 
 <h2>4. 面向未来的演进分层</h2>
 

@@ -535,11 +535,22 @@ pre code {
   font-size: inherit;
 }
 
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 1rem 0 1.5rem;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
   margin: 1rem 0 1.5rem;
   font-size: 0.92rem;
+}
+
+.table-wrap > table {
+  margin: 0;
 }
 
 th,
@@ -554,6 +565,12 @@ th {
   font-weight: 600;
   color: var(--ink);
   background: var(--surface-subtle);
+  white-space: nowrap;
+}
+
+th:first-child,
+td:first-child {
+  min-width: 7.5rem;
 }
 
 .step-list {
@@ -645,5 +662,19 @@ th {
     letter-spacing: 0;
     white-space: nowrap;
     overflow-x: auto;
+  }
+  table {
+    font-size: 0.86rem;
+  }
+  th,
+  td {
+    padding: 0.55rem 0.65rem;
+  }
+  th:first-child,
+  td:first-child {
+    min-width: 6.5rem;
+  }
+  .table-wrap > table:has(th:nth-child(3)) {
+    min-width: 540px;
   }
 }
