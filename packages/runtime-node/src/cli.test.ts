@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
@@ -199,7 +199,7 @@ test("local snapshots isolate identity, signing, hooks, environment and transpor
 });
 
 test("failed mirror pushes report failure without losing the local snapshot, then retry", async (context) => {
-  const sandbox = await mkdtemp(join(tmpdir(), "qbase-push-"));
+  const sandbox = await mkdtemp(join(await realpath(tmpdir()), "qbase-push-"));
   context.after(() => rm(sandbox, { recursive: true, force: true }));
   const vault = join(sandbox, "vault");
   await mkdir(vault);
@@ -216,6 +216,7 @@ test("failed mirror pushes report failure without losing the local snapshot, the
   const init = cli("init", "--json");
   assert.equal(init.status, 1, init.stdout);
   const initialized = JSON.parse(init.stdout);
+  assert.equal(join(initialized.defaultBackupDir, "repo.git"), mirror);
   assert.equal(initialized.backups[0].status, "failed");
   assert.ok(initialized.initialCommit);
   await writeFile(join(vault, "note.md"), "saved locally");
