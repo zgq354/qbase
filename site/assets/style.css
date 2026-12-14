@@ -553,6 +553,34 @@ table {
   margin: 0;
 }
 
+.diagram-card {
+  margin: 1.25rem 0 1.5rem;
+  padding: 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.diagram-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.diagram-wrap svg {
+  width: 100%;
+  height: auto;
+  min-width: 640px;
+  display: block;
+}
+
+.diagram-caption {
+  margin-top: 0.65rem;
+  font-size: 0.82rem;
+  color: var(--ink-faint);
+  text-align: center;
+}
+
 th,
 td {
   text-align: left;

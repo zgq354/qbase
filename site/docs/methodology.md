@@ -50,6 +50,45 @@ AI 可以轻松生成「逻辑自洽的胡说八道」，仅靠行文自洽已�
 | `inbox/` | 待消化捕获队列（可选） | **纯人类空间**：快速固定、延后推理，由人按自己的节奏筛选分流或丢弃。 |
 | `works/` | 深度写作与作品（可选） | **纯人类空间（`human-only`）**：写作本身是思考的锻炼，不可外包；AI 退居幕后做检索、核对与整理，不代笔正文。 |
 
+主干信息流向如下：
+
+```mermaid
+flowchart LR
+  subgraph S1["捕获与信任根"]
+    daily["daily/<br/>时间流记录"]
+    inbox["inbox/<br/>待消化（可选）"]
+    raw["raw/<br/>只读原件"]
+  end
+
+  subgraph S2["经营与执行"]
+    domains["domains/<br/>长期责任域"]
+    projects["projects/<br/>有界行动载体"]
+  end
+
+  subgraph S3["沉淀与输出"]
+    works["works/<br/>纯人类作品（可选）"]
+    wiki["wiki/<br/>跨领域稳定沉淀"]
+  end
+
+  inbox -->|分流| daily
+  inbox -->|留档| raw
+  daily -->|触发| domains
+  daily -->|立项| projects
+  raw -->|ingest 溯源| wiki
+
+  domains -->|立项| projects
+  projects -->|复盘回流| domains
+  domains -->|抽象沉淀| wiki
+  wiki -->|指导执行| projects
+
+  wiki -->|提供素材| works
+  domains -->|长期输出| works
+```
+
+- **入口与信任根**：`inbox/` 负责低摩擦暂存，筛选后外部原件入只读 `raw/`、个人信号入 `daily/`，避免囤积。
+- **两条核心闭环**：`domains/` 拆出有界的 `projects/`，项目收口时必须把经验**复盘回流**；`raw/` 与 `domains/` 提炼进 `wiki/`（标注 `sources:`），再反向**指导执行**。
+- **纯人类输出**：`works/` 只消费上游已沉淀的材料，保持 `human-only` 不反客为主。
+
 ## 5. `wiki/` 的 LLM-Wiki 轻量闭环
 
 受 Andrej Karpathy 的 [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) 启发，在 `wiki/` 下内置两个纯 Markdown 元文件，作为知识目录与演进记录：

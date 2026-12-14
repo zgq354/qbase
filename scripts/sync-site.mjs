@@ -123,8 +123,9 @@ function renderMarkdown(md) {
       continue;
     }
 
-    // Fenced code block
+    // Fenced code block (render mermaid info-flow diagram as responsive inline SVG)
     if (line.startsWith("```")) {
+      const lang = line.slice(3).trim().toLowerCase();
       const codeLines = [];
       i += 1;
       while (i < lines.length && !lines[i].startsWith("```")) {
@@ -132,7 +133,11 @@ function renderMarkdown(md) {
         i += 1;
       }
       i += 1;
-      out.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+      if (lang === "mermaid" && codeLines.join("\n").includes("捕获与信任根")) {
+        out.push(renderInfoFlowDiagram());
+      } else {
+        out.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+      }
       continue;
     }
 
@@ -210,6 +215,104 @@ function renderMarkdown(md) {
   }
 
   return out.join("\n\n");
+}
+
+function renderInfoFlowDiagram() {
+  return `<figure class="diagram-card">
+  <div class="diagram-wrap">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 332" role="img" aria-label="qbase 信息流向图：捕获与信任根（daily、inbox、raw）流向经营与执行（domains、projects），沉淀到跨领域知识（wiki）与纯人类作品（works）" fill="none">
+      <defs>
+        <marker id="qarr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+          <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--brand)" />
+        </marker>
+        <marker id="qarr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+          <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="var(--ink-faint)" />
+        </marker>
+      </defs>
+
+      <!-- Groups -->
+      <rect x="12" y="12" width="212" height="308" rx="10" fill="var(--surface-subtle)" stroke="var(--border)" stroke-width="1.2" />
+      <text x="118" y="34" text-anchor="middle" fill="var(--ink-muted)" font-size="12.5" font-weight="700">捕获与信任根</text>
+
+      <rect x="312" y="12" width="212" height="224" rx="10" fill="var(--surface-subtle)" stroke="var(--border)" stroke-width="1.2" />
+      <text x="418" y="34" text-anchor="middle" fill="var(--ink-muted)" font-size="12.5" font-weight="700">经营与执行</text>
+
+      <rect x="616" y="12" width="212" height="308" rx="10" fill="var(--surface-subtle)" stroke="var(--border)" stroke-width="1.2" />
+      <text x="722" y="34" text-anchor="middle" fill="var(--ink-muted)" font-size="12.5" font-weight="700">沉淀与输出</text>
+
+      <!-- Col 1 nodes -->
+      <rect x="32" y="52" width="172" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.3" />
+      <text x="118" y="74" text-anchor="middle" fill="var(--ink)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">daily/</text>
+      <text x="118" y="94" text-anchor="middle" fill="var(--ink-muted)" font-size="12">时间流记录</text>
+
+      <rect x="32" y="148" width="172" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.3" stroke-dasharray="4 3" />
+      <text x="118" y="170" text-anchor="middle" fill="var(--ink)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">inbox/</text>
+      <text x="118" y="190" text-anchor="middle" fill="var(--ink-muted)" font-size="12">待消化（可选）</text>
+
+      <rect x="32" y="244" width="172" height="54" rx="8" fill="var(--surface)" stroke="var(--brand)" stroke-width="1.4" />
+      <text x="118" y="266" text-anchor="middle" fill="var(--ink)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">raw/</text>
+      <text x="118" y="286" text-anchor="middle" fill="var(--brand)" font-size="12">只读原件（信任根）</text>
+
+      <!-- Col 2 nodes -->
+      <rect x="332" y="52" width="172" height="54" rx="8" fill="var(--surface)" stroke="var(--brand)" stroke-width="1.4" />
+      <text x="418" y="74" text-anchor="middle" fill="var(--ink)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">domains/</text>
+      <text x="418" y="94" text-anchor="middle" fill="var(--ink-muted)" font-size="12">长期责任域</text>
+
+      <rect x="332" y="162" width="172" height="54" rx="8" fill="var(--surface)" stroke="var(--brand)" stroke-width="1.4" />
+      <text x="418" y="184" text-anchor="middle" fill="var(--ink)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">projects/</text>
+      <text x="418" y="204" text-anchor="middle" fill="var(--ink-muted)" font-size="12">有界行动载体</text>
+
+      <!-- Col 3 nodes -->
+      <rect x="636" y="52" width="172" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.3" stroke-dasharray="4 3" />
+      <text x="722" y="74" text-anchor="middle" fill="var(--ink)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">works/</text>
+      <text x="722" y="94" text-anchor="middle" fill="var(--ink-muted)" font-size="12">纯人类作品（可选）</text>
+
+      <rect x="636" y="244" width="172" height="54" rx="8" fill="var(--brand-soft)" stroke="var(--brand)" stroke-width="1.6" />
+      <text x="722" y="266" text-anchor="middle" fill="var(--ink)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">wiki/</text>
+      <text x="722" y="286" text-anchor="middle" fill="var(--brand)" font-size="12">跨领域稳定沉淀</text>
+
+      <!-- Intra-group edges -->
+      <line x1="118" y1="148" x2="118" y2="110" stroke="var(--ink-faint)" stroke-width="1.4" marker-end="url(#qarr-muted)" />
+      <text x="128" y="133" fill="var(--ink-muted)" font-size="11.5">分流</text>
+
+      <line x1="118" y1="202" x2="118" y2="240" stroke="var(--ink-faint)" stroke-width="1.4" marker-end="url(#qarr-muted)" />
+      <text x="128" y="225" fill="var(--ink-muted)" font-size="11.5">留档</text>
+
+      <line x1="390" y1="106" x2="390" y2="158" stroke="var(--brand)" stroke-width="1.5" marker-end="url(#qarr)" />
+      <text x="382" y="137" text-anchor="end" fill="var(--brand)" font-size="11.5" font-weight="600">立项</text>
+
+      <line x1="446" y1="162" x2="446" y2="110" stroke="var(--brand)" stroke-width="1.5" marker-end="url(#qarr)" />
+      <text x="454" y="137" fill="var(--brand)" font-size="11.5" font-weight="600">复盘回流</text>
+
+      <line x1="722" y1="244" x2="722" y2="110" stroke="var(--ink-faint)" stroke-width="1.4" marker-end="url(#qarr-muted)" />
+      <text x="732" y="180" fill="var(--ink-muted)" font-size="11.5">提供素材</text>
+
+      <!-- Cross-group edges -->
+      <line x1="204" y1="79" x2="328" y2="79" stroke="var(--brand)" stroke-width="1.5" marker-end="url(#qarr)" />
+      <text x="266" y="71" text-anchor="middle" fill="var(--ink-muted)" font-size="11.5">触发</text>
+
+      <path d="M 204 94 C 266 94, 266 189, 328 189" stroke="var(--ink-faint)" stroke-width="1.4" marker-end="url(#qarr-muted)" />
+      <rect x="248" y="134" width="36" height="19" rx="4" fill="var(--surface)" />
+      <text x="266" y="148" text-anchor="middle" fill="var(--ink-muted)" font-size="11.5">立项</text>
+
+      <line x1="204" y1="271" x2="632" y2="271" stroke="var(--brand)" stroke-width="1.5" marker-end="url(#qarr)" />
+      <rect x="364" y="259" width="108" height="22" rx="4" fill="var(--surface)" />
+      <text x="418" y="274" text-anchor="middle" fill="var(--brand)" font-size="11.5" font-weight="600">ingest 溯源</text>
+
+      <line x1="504" y1="79" x2="632" y2="79" stroke="var(--ink-faint)" stroke-width="1.4" marker-end="url(#qarr-muted)" />
+      <text x="568" y="71" text-anchor="middle" fill="var(--ink-muted)" font-size="11.5">长期输出</text>
+
+      <path d="M 504 94 C 594 94, 594 252, 632 252" stroke="var(--brand)" stroke-width="1.5" marker-end="url(#qarr)" />
+      <rect x="556" y="136" width="60" height="20" rx="4" fill="var(--surface)" />
+      <text x="586" y="150" text-anchor="middle" fill="var(--brand)" font-size="11.5" font-weight="600">抽象沉淀</text>
+
+      <path d="M 636 266 C 556 266, 556 196, 508 196" stroke="var(--brand)" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#qarr)" />
+      <rect x="524" y="216" width="60" height="20" rx="4" fill="var(--surface)" />
+      <text x="554" y="230" text-anchor="middle" fill="var(--brand)" font-size="11.5" font-weight="600">指导执行</text>
+    </svg>
+  </div>
+  <figcaption class="diagram-caption">qbase 信息流向：实线表示常规流转，虚线箭头表示知识反向指导执行，虚线框为可选纯人类空间。</figcaption>
+</figure>`;
 }
 
 function renderDocPage({ slug, meta, bodyHtml, brandTag, cssVersion, jsVersion }) {
