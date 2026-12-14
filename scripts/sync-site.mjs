@@ -65,6 +65,40 @@ function renderMarkdown(md) {
       continue;
     }
 
+    // Tab group (:::tabs ... :::tab <label> ... :::endtabs)
+    if (line.trim() === ":::tabs") {
+      i += 1;
+      const tabs = [];
+      let current = null;
+      while (i < lines.length && lines[i].trim() !== ":::endtabs") {
+        const tabHeader = lines[i].match(/^:::tab\s+(.+)$/);
+        if (tabHeader) {
+          current = { label: tabHeader[1].trim(), lines: [] };
+          tabs.push(current);
+        } else if (current) {
+          current.lines.push(lines[i]);
+        }
+        i += 1;
+      }
+      if (i < lines.length && lines[i].trim() === ":::endtabs") i += 1;
+
+      const buttons = tabs
+        .map((t, idx) => {
+          const key = /win/i.test(t.label) ? "windows" : /mac|linux/i.test(t.label) ? "unix" : `tab-${idx}`;
+          const active = idx === 0;
+          return `<button type="button" class="os-tab" role="tab" data-tab-index="${idx}" data-os-hint="${key}" aria-selected="${active ? "true" : "false"}">${escapeHtml(t.label)}</button>`;
+        })
+        .join("");
+      const panels = tabs
+        .map((t, idx) => {
+          const innerHtml = renderMarkdown(t.lines.join("\n"));
+          return `<div class="os-tabpanel" role="tabpanel" data-tab-panel="${idx}"${idx === 0 ? "" : " hidden"}>\n${innerHtml}\n</div>`;
+        })
+        .join("\n");
+      out.push(`<div class="os-tabs" data-tabs>\n<div class="os-tablist" role="tablist">${buttons}</div>\n${panels}\n</div>`);
+      continue;
+    }
+
     // Fenced code block
     if (line.startsWith("```")) {
       const codeLines = [];

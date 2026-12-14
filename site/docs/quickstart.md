@@ -11,15 +11,17 @@ cta_secondary_href: "/methodology.html"
 
 ## 1. 准备 `qbase` CLI
 
-preview 仅供内测，组件版本与摘要见[频道清单](https://dl-qbase.zgq.me/channels/preview.json)，第三方源码与构建说明见[组件索引](/preview-sources.txt)。macOS 版尚未完成签名公证。遇到系统签名拦截时停止安装并反馈。
+preview 仅供内测，组件版本与摘要见[频道清单](https://dl-qbase.zgq.me/channels/preview.json)，第三方源码与构建说明见[组件索引](/preview-sources.txt)。macOS 版尚未完成签名公证，遇到系统签名拦截时请停止安装并反馈。
 
-Linux x64 或 Apple 芯片 Mac 在终端运行：
+:::tabs
+:::tab macOS / Linux
+Apple 芯片 Mac 或 Linux x64 在终端运行：
 
 ```bash
 curl -fsS https://qbase.zgq.me/install.sh -o qbase-install.sh && sh qbase-install.sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
-
+:::tab Windows
 Windows x64 在允许运行脚本的 PowerShell 中执行，安装后重新打开终端：
 
 ```powershell
@@ -27,7 +29,7 @@ Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qba
 ./qbase-install.ps1
 ```
 
-策略不允许时，不用修改执行策略。以下命令下载便携版，校验后解压。后续在解压目录用 `./qbase.cmd` 代替 `qbase`。
+如果 PowerShell 执行策略受限，无需修改策略，直接下载便携 ZIP 校验后解压（后续用 `./qbase.cmd` 代替 `qbase`）：
 
 ```powershell
 $base = 'https://dl-qbase.zgq.me'
@@ -38,10 +40,8 @@ if ((Get-FileHash qbase.zip -Algorithm SHA256).Hash -ne $digest) { throw 'Checks
 Expand-Archive qbase.zip -DestinationPath qbase-preview -ErrorAction Stop
 ./qbase-preview/qbase.cmd --version
 ```
-
-安装后运行 `qbase --version` 确认版本。`qbase update check` 仅联网检查 preview 频道和 Skill，不自动更新；频道尚未开放或离线时，检查失败不影响本地快照。重跑安装器可更新 CLI 与运行时。
-
-源码开发另需仓库访问权限、Node.js 24、pnpm 和 Git：
+:::tab 源码开发
+另需仓库访问权限、Node.js 24、pnpm 和 Git：
 
 ```bash
 git clone https://github.com/zgq354/qbase.git
@@ -52,6 +52,9 @@ chmod +x packages/runtime-node/dist/cli.js
 ln -sf "$(pwd)/packages/runtime-node/dist/cli.js" ~/.local/bin/qbase
 qbase --help
 ```
+:::endtabs
+
+安装后运行 `qbase --version` 确认版本。`qbase update check` 仅联网检查 preview 频道和 Skill，不自动更新；频道尚未开放或离线时，检查失败不影响本地快照。重跑安装器可更新 CLI 与运行时。
 
 ## 2. 初始化第一个 qbase 仓库
 

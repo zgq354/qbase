@@ -34,5 +34,35 @@
     mq.addEventListener("change", function () {
       syncButton(btn);
     });
+
+    // OS / platform tab switchers
+    var isWindows = /Windows/i.test(navigator.userAgent || "");
+    document.querySelectorAll("[data-tabs]").forEach(function (group) {
+      var tabs = Array.prototype.slice.call(group.querySelectorAll("[data-tab-index]"));
+      var panels = Array.prototype.slice.call(group.querySelectorAll("[data-tab-panel]"));
+      function activate(index) {
+        tabs.forEach(function (t, idx) {
+          t.setAttribute("aria-selected", idx === index ? "true" : "false");
+        });
+        panels.forEach(function (p, idx) {
+          if (idx === index) {
+            p.removeAttribute("hidden");
+          } else {
+            p.setAttribute("hidden", "");
+          }
+        });
+      }
+      tabs.forEach(function (t, idx) {
+        t.addEventListener("click", function () {
+          activate(idx);
+        });
+      });
+      if (isWindows) {
+        var winIdx = tabs.findIndex(function (t) {
+          return t.getAttribute("data-os-hint") === "windows";
+        });
+        if (winIdx >= 0) activate(winIdx);
+      }
+    });
   });
 })();

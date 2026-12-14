@@ -342,6 +342,59 @@ li {
   color: var(--ink);
 }
 
+.os-tabs {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin: 1rem 0 1.4rem;
+  overflow: hidden;
+}
+
+.os-tablist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0.45rem 0.6rem 0;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+}
+
+.os-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  padding: 0.5rem 0.85rem;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.os-tab:hover {
+  color: var(--ink);
+}
+
+.os-tab[aria-selected="true"] {
+  color: var(--brand);
+  border-bottom-color: var(--brand);
+}
+
+.os-tabpanel {
+  padding: 1rem 1.15rem 0.35rem;
+}
+
+.os-tabpanel[hidden] {
+  display: none;
+}
+
+.os-tabpanel pre:last-child,
+.os-tabpanel p:last-child {
+  margin-bottom: 0.85rem;
+}
+
 .callout {
   background: var(--brand-soft);
   border-left: 3px solid var(--brand);
