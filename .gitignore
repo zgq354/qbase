@@ -4,6 +4,7 @@ dist/
 build/
 .turbo/
 .vite/
+.wrangler/
 target/
 
 # OS & editor junk

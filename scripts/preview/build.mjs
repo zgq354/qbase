@@ -7,11 +7,11 @@ import metadata from "../packages/runtime-node/package.json" with { type: "json"
 
 const input = resolve("build/preview-input");
 const fullMac = process.argv[2] === "--mac-full-git";
-if (process.argv.length > (fullMac ? 3 : 2)) throw new Error("Usage: node scripts/build-preview.mjs [--mac-full-git]");
+if (process.argv.length > (fullMac ? 3 : 2)) throw new Error("Usage: node scripts/preview/build.mjs [--mac-full-git]");
 const output = resolve(fullMac ? "build/preview-mac-full" : "build/preview");
 const objects = join(output, "objects");
 const revision = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
-const dirty = execFileSync("git", ["status", "--porcelain", "--", "packages", "scripts/build-preview.mjs", "pnpm-lock.yaml"]).length > 0;
+const dirty = execFileSync("git", ["status", "--porcelain", "--", "packages", "scripts/preview/build.mjs", "pnpm-lock.yaml"]).length > 0;
 const version = `${metadata.version}-preview.${revision}${fullMac ? ".full.local" : dirty ? ".local" : ""}`;
 const manifest = { schema_version: 1, channel: "preview", version };
 const sha = path => createHash("sha256").update(readFileSync(path)).digest("hex");

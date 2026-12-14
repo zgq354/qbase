@@ -8,7 +8,7 @@ import metadata from "../packages/runtime-node/package.json" with { type: "json"
 
 const mode = process.argv[2];
 if (!["--dry-run", "--publish"].includes(mode ?? "")) {
-  throw new Error("Usage: node scripts/publish-preview-cli.mjs <--dry-run|--publish>");
+  throw new Error("Usage: node scripts/preview/publish-cli.mjs <--dry-run|--publish>");
 }
 const publish = mode === "--publish";
 const baseUrl = "https://dl-qbase.zgq.me";
@@ -37,7 +37,7 @@ if (currentManifest.schema_version !== 1 || currentManifest.channel !== "preview
 
 const work = mkdtempSync(join(tmpdir(), "qbase-preview-cli-"));
 try {
-  // 1. Bundle CLI with esbuild (matching build-preview.mjs)
+  // 1. Bundle CLI with esbuild (matching scripts/preview/build.mjs)
   const cliFile = join(work, "cli.mjs");
   await build({
     entryPoints: ["packages/runtime-node/dist/cli.js"],

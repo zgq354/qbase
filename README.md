@@ -1,14 +1,15 @@
 # qbase
 
-**一套 Agent 无关、本地优先的个人数字基建文件系统协议与协作方法论。**
+**本地优先的个人知识内核与协作协议。**
 
-`qbase` 不是又一款封闭的笔记软件，而是**笔记方案与个人数字基建的一统内核**。在 AI 时代，单一「编辑界面」的壁垒已基本消失，但各类笔记软件仍频发丢笔记、同步覆盖与换工具破图；真正稀缺的是以个体视角为核心的整合内核——让 Obsidian、VS Code、Typora、AI 手搓工作台与任意 Agent 都退回可替换视图层，底层由一个持久、透明的本地目录统一承载：
+`qbase` 不是又一款封闭的笔记软件，而是一套面向个人数字基建的开放目录规范、CLI 工具与 Agent 协作方法论。在文件系统上，以 Git 承载 Markdown 文本，以独立二进制素材库承载图片与附件；专注沉淀个人上下文、判断与积累，让 Obsidian、VS Code、Typora、自建个人工作台与任意 Agent 都退回可替换视图层：
 
-- **Obsidian Vault**：纯 Markdown + 普通相对路径素材，脱离任何插件开箱可读；
-- **Git 仓库**：文本真源与结构化账本版本化、可审 diff、绝不静默丢稿；
-- **任意 Agent 共享工作区**：通过标准 `AGENTS.md` 与可安装的 `qbase` Agent Skill，兼容 Claude Code、Codex、WorkBuddy、Pi、OpenClaw、Cursor 等任意客户端，换模型、换平台零迁移成本。
+- **Obsidian 零插件可读**：纯 Markdown 与普通相对路径素材，脱离任何插件与特定软件开箱可读；
+- **Git 文本快照 + 二进制隔离**：内置 Binary Guard 阻止未受管大文件污染 Git，素材按 `sha256` 落只读 `assets/blobs/`；
+- **不绑定模型与 Agent**：通过标准 `AGENTS.md` 与 `qbase-vault` Agent Skill，兼容 Codex、Claude Code、Antigravity (`agy`)、Pi、DSH、WorkBuddy 等客户端，随时切换最新最强 Agent 协同工作；
+- **个人上下文应用内核**：支持在个人工作台与自建小应用中消费同一套目录上下文，外部应用持久化数据可通过 `path` / `command` 契约接入统一备份。
 
-> 展示与方法论导航站：`https://qbase.zgq.me`（规划中）  
+> 官网与文档：[qbase.zgq.me](https://qbase.zgq.me)（[核心方法论](https://qbase.zgq.me/methodology.html) · [快速上手](https://qbase.zgq.me/quickstart.html) · [CLI & Skill](https://qbase.zgq.me/skill.html)）  
 > 个人知识管理社群：[0xFFFF](https://0xffff.one)  
 > 发起人长文溯源：[zgq.me](https://zgq.me)
 
@@ -16,25 +17,50 @@
 
 ## 核心理念
 
-1. **在稳定内核下沉淀个体选择**：AI 可以吸收编辑界面、样板搬运与可形式化的组合求解，但无法替代涉及主体担责的价值裁决。`qbase` 让重要的选择、决策推导与边界有迹可循，防止工作流被模型的统计默认值静默接管。
-2. **协议与方法论合一**：清晰区分只读原件（`raw/`）、时间捕获（`daily/`）、有界行动（`projects/`）、长期责任边界（`domains/`）与跨领域稳定沉淀（`wiki/`）。
-3. **保留纯人类慢思考空间**：深度思考与长文写作不可外包。可选 `inbox/`（待消化队列）与 `works/`（纯人类写作区）受 `human-only` 边界保护；即使彻底关闭所有 AI，纯编辑器 / Obsidian + Git 仍可独立运转。
-4. **四类清晰数据面，备份极简**：
-   - **文本与协议配置**（`AGENTS.md`、Markdown、`.qbase/config.yaml`）→ 进 Git
-   - **结构化数据真源**（`.qbase/data/<module>/`，YAML / 按月分片 JSONL，全局唯一 ID）→ 进 Git
+1. **只管内核，不绑定工具**：模型按月换代，上下文按年沉淀。将个人判断、决策推导与长期经验留在开放目录中，避免被单一软件或模型默认值锁定。
+2. **协议与方法论合一**：清晰区分只读原件（`raw/`）、时间捕获（`daily/`）、有界行动（`projects/`）、长期责任边界（`domains/`）与跨领域稳定沉淀（`wiki/`），并内置 LLM-Wiki 轻量闭环（`wiki/index.md` + `wiki/log.md`）。
+3. **保留纯人类慢思考空间**：可选 `inbox/`（待消化队列）与 `works/`（纯人类写作区）受 `human-only` 边界保护；即使彻底关闭所有 AI，纯编辑器 / Obsidian / Typora + Git 仍可独立运转。
+4. **清晰数据面，备份极简**：
+   - **文本与协议配置**（`AGENTS.md`、Markdown、`.qbase/config.yaml`、轻量文本账本 `.qbase/data/`）→ 进 Git
    - **不可变二进制素材**（`assets/blobs/<前2位>/<sha256>.<ext>`，默认只读）→ 出 Git，内容寻址去重
-   - **本机运行态与缓存**（`.qbase/local/`，SQLite 索引与物化库、锁、设备标识）→ 出 Git，可随时无损重建
+   - **本机运行态与缓存**（`.qbase/local/`，索引、锁、本机备份目标与外部应用备份契约）→ 出 Git，可随时重建
 
-完整备份只需两样：**Git 仓库 + `assets/blobs/`**。
+完整备份只需两样：**Git 仓库 + `assets/blobs/`**（以及可选的外部应用备份产物）。
 
 ---
 
-## 4 步入门路径
+## 快速上手
 
-1. **纯人类先跑起来（10 分钟零依赖）**：复制 `examples/minimal-vault/`，或在 `.qbase/config.yaml` 中直接映射现有 Obsidian vault 的目录名（零搬迁接入），先确认不开 AI 也能顺畅使用。
-2. **接上任意 Agent + `qbase-vault` Skill**：在常用 AI 客户端装入 `skills/qbase-vault/SKILL.md`，让 Agent 一进仓即可感知项目进度、待处理事项与 `raw/` / `human-only` 禁写边界。
-3. **按真实痛点渐进解锁**：长期事务变密时独立成 `domains/<slug>/`；截图/PDF 增多后用 `qbase asset` / `ingest` 收编进只读 `assets/blobs/`；写代码或高频改稿拆去外部 `workspace`，完成后毕业回流并归档。
-4. **长期安全感与同路人**：只备份 Git + `assets/blobs/`，不被任何平台锁定；欢迎前往 [0xFFFF](https://0xffff.one) 交流不同领域的组织实践。
+以 **Skill + CLI** 最小闭环起步（自带私有 Node 与精简 Git 运行时，无需预装开发环境）：
+
+**macOS / Linux：**
+
+```bash
+curl -fsSL https://qbase.zgq.me/install.sh | sh
+```
+
+**Windows (PowerShell)：**
+
+```powershell
+irm https://qbase.zgq.me/install.ps1 | iex
+```
+
+安装后即可装入 Skill、初始化目录并开始协作：
+
+```bash
+# 1. 装入 Agent Skill（支持 codex / claude / agy / pi / dsh / workbuddy 或 --dir）
+qbase skill install
+
+# 2. 初始化个人知识库目录（或直接映射已有 Obsidian Vault）
+mkdir ~/my-vault && cd ~/my-vault
+qbase init
+
+# 3. 后续按需自更新 CLI 与 Skill
+qbase update
+qbase skill install
+```
+
+完整上手步骤见 [`docs/quickstart.md`](docs/quickstart.md)，CLI 命令与 Skill 协作契约见 [`docs/skill.md`](docs/skill.md)。
 
 ---
 
@@ -42,22 +68,44 @@
 
 ```text
 qbase/
-├── spec/                  # 协议与方法论 v0 规范及标准模板
+├── spec/                  # 协议与方法论 v0 权威规范、模板及 Delta 变更记录
 │   ├── protocol-v0.md
-│   └── templates/         # config.yaml、schema.yaml、单屏 AGENTS.md
+│   ├── templates/         # config.yaml、schema.yaml、单屏 AGENTS.md
+│   └── changes/           # 轻量 Delta 变更记录
+├── docs/                  # 官网与用户文档单源 Markdown（methodology / quickstart / skill）
 ├── skills/
 │   └── qbase-vault/       # 对外分发的标准 Agent Skill（SKILL.md）
+├── packages/              # 开源源码包（当前包含 core 与 runtime-node）
+│   ├── core/              # @qbase/core：零宿主依赖的纯 TypeScript 协议内核
+│   └── runtime-node/      # @qbase/runtime-node：Node 24 CLI 与私有 Git 封装
 ├── examples/
-│   └── minimal-vault/     # 最小可跑示例仓（裸 Obsidian 开箱可读）
-├── site/                  # 核心方法论展示与 Skill 分发站（qbase.zgq.me）
-└── packages/              # 开源内核、Node 24 CLI/Daemon、Web UI 与轻量桌面壳（后续阶段）
+│   └── minimal-vault/     # 最小可跑示例仓（裸 Obsidian 零插件可读）
+├── site/                  # qbase.zgq.me 静态站（由 scripts/sync-site.mjs 同步并经 Pages 部署）
+├── scripts/               # 站点同步（sync-site.mjs）与 preview 打包发布脚本（preview/）
+├── .github/workflows/     # CI：验证并自动发布 preview CLI 至 dl-qbase.zgq.me
+└── CHANGELOG.md           # 变更日志（同步发布至 qbase.zgq.me/changelog.md）
 ```
 
 ---
 
 ## 当前状态
 
-处于 **v0（协议、Agent Skill 与最小示例仓）** 阶段。详见 [`spec/protocol-v0.md`](spec/protocol-v0.md) 与 [`skills/qbase-vault/SKILL.md`](skills/qbase-vault/SKILL.md)。
+处于 **`v0.1-dev`（CLI + Agent Skill + 官网最小闭环）** 阶段：
+
+- **已可用**：`@qbase/core` 零依赖内核、`qbase` CLI（`init / snapshot / asset / check / backup / workspace / eject / skill install / update`）、`qbase-vault` Agent Skill、[`qbase.zgq.me`](https://qbase.zgq.me) 文档与 Skill 分发站、`dl-qbase.zgq.me` preview 安装与自更新通道。
+- **后续演进**：跨设备同步协议（含应用结构化状态同步边界）、可选本地常驻 Daemon 与轻量桌面 / Web 视图。
+
+详见 [`spec/protocol-v0.md`](spec/protocol-v0.md)、[`docs/skill.md`](docs/skill.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。
+
+## 本地开发
+
+需要 Node.js 24+ 与 pnpm：
+
+```bash
+pnpm install
+pnpm verify       # 构建、类型检查与全部测试
+pnpm site:sync    # 从单源 Markdown 同步生成 site/ 静态页面与清单
+```
 
 ## 开源协议
 
