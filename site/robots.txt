@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://qbase.zgq.me/sitemap.xml

@@ -1,0 +1,28 @@
+# qbase
+
+> 本地优先的个人知识内核与协作协议：在文件系统上以 Git 承载 Markdown 文本，以独立二进制素材库承载图片与附件。不绑定编辑器或 AI Agent，裸 Obsidian 零插件可读，装入 Skill 即可随时切换最新最强 Agent 协同工作。
+
+## Core Documentation (Markdown)
+
+- [核心方法论](https://qbase.zgq.me/docs/methodology.md): 从自我管理体系走向个人数字基建：个体有限性下的三个聚焦、Page 粒度、五区 + 纯人类空间与 LLM-Wiki 轻量闭环。
+- [快速上手](https://qbase.zgq.me/docs/quickstart.md): 安装 qbase CLI 与 qbase-vault Skill，初始化目录并跑通人 + Agent 协作闭环。
+- [CLI & Skill 参考](https://qbase.zgq.me/docs/skill.md): qbase-vault Agent Skill 交互模式、Skill 驱动的自更新闭环，以及全部确定性 CLI 命令。
+
+## Protocol & Agent Skill
+
+- [qbase-vault Agent Skill](https://qbase.zgq.me/skills/qbase-vault/SKILL.md): 可直接装入 Codex、Claude Code、Antigravity (agy)、Pi、DSH、WorkBuddy 的标准 Skill 正文。
+- [Protocol v0 规范原文](https://qbase.zgq.me/spec/protocol-v0.md): qbase/v0 目录协议、数据面边界、Binary Guard、备份与外部应用契约。
+
+## Machine-Readable & Install
+
+- [版本与校验清单 (manifest.json)](https://qbase.zgq.me/manifest.json): 当前版本、build_id、Skill 与协议的 SHA-256 摘要及端点索引。
+- [演进日志 (changelog.md)](https://qbase.zgq.me/changelog.md): 最新功能与协议变更记录。
+- [macOS / Linux 安装脚本](https://qbase.zgq.me/install.sh): 预置 Node 与精简 Git 运行时的 preview 安装引导脚本。
+- [Windows 安装脚本](https://qbase.zgq.me/install.ps1): Windows PowerShell preview 安装引导脚本。
+- [Preview 频道清单](https://dl-qbase.zgq.me/channels/preview.json): 三端运行时与 CLI 组件的 SHA-256 分发清单。
+
+## Optional
+
+- [主页 (HTML)](https://qbase.zgq.me/): qbase 官网入口与目录地图。
+- [GitHub 仓库](https://github.com/zgq354/qbase): 源码、协议规范与模板。
+- [0xFFFF 社群](https://0xffff.one): 个人知识管理与实践交流社群。

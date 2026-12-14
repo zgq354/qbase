@@ -210,14 +210,50 @@ function renderDocPage({ slug, meta, bodyHtml, brandTag, cssVersion, jsVersion }
     </div>`
       : "";
 
+  const pageTitle = `${meta.title || slug} — qbase`;
+  const pageDesc = meta.description || "";
+  const canonicalUrl = `${baseUrl}/${slug}.html`;
+  const ogImageUrl = `${baseUrl}/assets/og-image.png`;
+  const jsonLd = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    headline: meta.title || slug,
+    description: pageDesc,
+    url: canonicalUrl,
+    inLanguage: "zh-CN",
+    isPartOf: {
+      "@type": "WebSite",
+      name: "qbase",
+      url: `${baseUrl}/`,
+    },
+  });
+
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${escapeHtml(meta.title || slug)} — qbase</title>
-  <meta name="description" content="${escapeHtml(meta.description || "")}" />
+  <title>${escapeHtml(pageTitle)}</title>
+  <meta name="description" content="${escapeHtml(pageDesc)}" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#159A91" />
+  <link rel="canonical" href="${canonicalUrl}" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="qbase" />
+  <meta property="og:locale" content="zh_CN" />
+  <meta property="og:title" content="${escapeHtml(pageTitle)}" />
+  <meta property="og:description" content="${escapeHtml(pageDesc)}" />
+  <meta property="og:url" content="${canonicalUrl}" />
+  <meta property="og:image" content="${ogImageUrl}" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="${escapeHtml(pageTitle)}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${escapeHtml(pageTitle)}" />
+  <meta name="twitter:description" content="${escapeHtml(pageDesc)}" />
+  <meta name="twitter:image" content="${ogImageUrl}" />
+  <script type="application/ld+json">${jsonLd}</script>
   <link rel="stylesheet" href="/assets/style.css?v=${cssVersion}" />
   <script>(function(){try{var t=localStorage.getItem("qbase-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
   <script src="/assets/theme.js?v=${jsVersion}" defer></script>
@@ -363,4 +399,60 @@ const manifest = {
 };
 
 writeFileSync(resolve(siteDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
+
+// Generate sitemap.xml
+const today = new Date().toISOString().slice(0, 10);
+const sitemapEntries = [
+  { loc: `${baseUrl}/`, priority: "1.0", changefreq: "weekly" },
+  { loc: `${baseUrl}/methodology.html`, priority: "0.9", changefreq: "weekly" },
+  { loc: `${baseUrl}/quickstart.html`, priority: "0.9", changefreq: "weekly" },
+  { loc: `${baseUrl}/skill.html`, priority: "0.8", changefreq: "weekly" },
+];
+const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${sitemapEntries
+  .map(
+    (entry) => `  <url>
+    <loc>${entry.loc}</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>${entry.changefreq}</changefreq>
+    <priority>${entry.priority}</priority>
+  </url>`,
+  )
+  .join("\n")}
+</urlset>
+`;
+writeFileSync(resolve(siteDir, "sitemap.xml"), sitemapXml, "utf8");
+
+// Generate llms.txt (https://llmstxt.org/)
+const llmsTxt = `# qbase
+
+> 本地优先的个人知识内核与协作协议：在文件系统上以 Git 承载 Markdown 文本，以独立二进制素材库承载图片与附件。不绑定编辑器或 AI Agent，裸 Obsidian 零插件可读，装入 Skill 即可随时切换最新最强 Agent 协同工作。
+
+## Core Documentation (Markdown)
+
+- [核心方法论](${baseUrl}/docs/methodology.md): 从自我管理体系走向个人数字基建：个体有限性下的三个聚焦、Page 粒度、五区 + 纯人类空间与 LLM-Wiki 轻量闭环。
+- [快速上手](${baseUrl}/docs/quickstart.md): 安装 qbase CLI 与 qbase-vault Skill，初始化目录并跑通人 + Agent 协作闭环。
+- [CLI & Skill 参考](${baseUrl}/docs/skill.md): qbase-vault Agent Skill 交互模式、Skill 驱动的自更新闭环，以及全部确定性 CLI 命令。
+
+## Protocol & Agent Skill
+
+- [qbase-vault Agent Skill](${baseUrl}/skills/qbase-vault/SKILL.md): 可直接装入 Codex、Claude Code、Antigravity (agy)、Pi、DSH、WorkBuddy 的标准 Skill 正文。
+- [Protocol v0 规范原文](${baseUrl}/spec/protocol-v0.md): qbase/v0 目录协议、数据面边界、Binary Guard、备份与外部应用契约。
+
+## Machine-Readable & Install
+
+- [版本与校验清单 (manifest.json)](${baseUrl}/manifest.json): 当前版本、build_id、Skill 与协议的 SHA-256 摘要及端点索引。
+- [演进日志 (changelog.md)](${baseUrl}/changelog.md): 最新功能与协议变更记录。
+- [macOS / Linux 安装脚本](${baseUrl}/install.sh): 预置 Node 与精简 Git 运行时的 preview 安装引导脚本。
+- [Windows 安装脚本](${baseUrl}/install.ps1): Windows PowerShell preview 安装引导脚本。
+- [Preview 频道清单](https://dl-qbase.zgq.me/channels/preview.json): 三端运行时与 CLI 组件的 SHA-256 分发清单。
+
+## Optional
+
+- [主页 (HTML)](${baseUrl}/): qbase 官网入口与目录地图。
+- [GitHub 仓库](https://github.com/zgq354/qbase): 源码、协议规范与模板。
+- [0xFFFF 社群](https://0xffff.one): 个人知识管理与实践交流社群。
+`;
+writeFileSync(resolve(siteDir, "llms.txt"), llmsTxt, "utf8");
 console.log(`Synced docs, rendered HTML pages & generated site/manifest.json (build_id=${manifest.build_id})`);
