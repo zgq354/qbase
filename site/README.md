@@ -6,8 +6,9 @@
 - `methodology.html` — 核心方法论（单源：`docs/methodology.md`）
 - `quickstart.html` — 快速上手步骤（单源：`docs/quickstart.md`）
 - `skill.html` — CLI & Skill 使用参考（单源：`docs/skill.md`）
+- `favicon.svg` — 站点 SVG 图标（与导航栏品牌标识一致）
 - `install.sh` / `install.ps1` — macOS / Linux 与 Windows preview 安装引导脚本
-- `manifest.json`、`changelog.md`、`docs/*.md`、`skills/qbase-vault/SKILL.md`、`spec/protocol-v0.md` — 由 `pnpm site:sync` 从仓内单源同步的原始文本与版本清单端点（`_headers` 声明 UTF-8 与 CORS）。
+- `manifest.json`、`changelog.md`、`docs/*.md`、`skills/qbase-vault/SKILL.md`、`spec/protocol-v0.md`（单源：`docs/spec/protocol-v0.md`）— 由 `pnpm site:sync` 从仓内单源同步的原始文本与版本清单端点（`_headers` 声明 UTF-8 与 CORS）。
 
 ## 自动部署与本地同步
 

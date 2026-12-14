@@ -68,11 +68,14 @@ qbase skill install
 
 ```text
 qbase/
-├── spec/                  # 协议与方法论 v0 权威规范、模板及 Delta 变更记录
-│   ├── protocol-v0.md
-│   ├── templates/         # config.yaml、schema.yaml、单屏 AGENTS.md
-│   └── changes/           # 轻量 Delta 变更记录
-├── docs/                  # 官网与用户文档单源 Markdown（methodology / quickstart / skill）
+├── docs/                  # 文档与协议真源
+│   ├── methodology.md     # 核心方法论（官网单源）
+│   ├── quickstart.md      # 快速上手指南（官网单源）
+│   ├── skill.md           # CLI & Skill 使用参考（官网单源）
+│   └── spec/              # 协议与方法论 v0 权威规范、模板及 Delta 变更记录
+│       ├── protocol-v0.md
+│       ├── templates/     # config.yaml、schema.yaml、单屏 AGENTS.md
+│       └── changes/       # 轻量 Delta 变更记录
 ├── skills/
 │   └── qbase-vault/       # 对外分发的标准 Agent Skill（SKILL.md）
 ├── packages/              # 开源源码包（当前包含 core 与 runtime-node）
@@ -95,7 +98,7 @@ qbase/
 - **已可用**：`@qbase/core` 零依赖内核、`qbase` CLI（`init / snapshot / asset / check / backup / workspace / eject / skill install / update`）、`qbase-vault` Agent Skill、[`qbase.zgq.me`](https://qbase.zgq.me) 文档与 Skill 分发站、`dl-qbase.zgq.me` preview 安装与自更新通道。
 - **后续演进**：跨设备同步协议（含应用结构化状态同步边界）、可选本地常驻 Daemon 与轻量桌面 / Web 视图。
 
-详见 [`spec/protocol-v0.md`](spec/protocol-v0.md)、[`docs/skill.md`](docs/skill.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。
+详见 [`docs/spec/protocol-v0.md`](docs/spec/protocol-v0.md)、[`docs/skill.md`](docs/skill.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## 本地开发
 

@@ -217,6 +217,7 @@ function renderDocPage({ slug, meta, bodyHtml, brandTag, cssVersion, jsVersion }
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(meta.title || slug)} — qbase</title>
   <meta name="description" content="${escapeHtml(meta.description || "")}" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/assets/style.css?v=${cssVersion}" />
   <script>(function(){try{var t=localStorage.getItem("qbase-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
   <script src="/assets/theme.js?v=${jsVersion}" defer></script>
@@ -284,7 +285,7 @@ function resolveShortRevision() {
 }
 
 const skillSrc = resolve(root, "skills/qbase-vault/SKILL.md");
-const specSrc = resolve(root, "spec/protocol-v0.md");
+const specSrc = resolve(root, "docs/spec/protocol-v0.md");
 const changelogSrc = resolve(root, "CHANGELOG.md");
 const cliPkgPath = resolve(root, "packages/runtime-node/package.json");
 
