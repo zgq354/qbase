@@ -51,7 +51,7 @@ Expand-Archive qbase.zip -DestinationPath qbase-preview -ErrorAction Stop
 ./qbase-preview/qbase.cmd --version
 ```
 :::tab 源码开发
-另需仓库访问权限、Node.js 24、pnpm 和 Git：
+另需 Node.js 24、pnpm 和 Git：
 
 ```bash
 git clone https://github.com/zgq354/qbase.git
