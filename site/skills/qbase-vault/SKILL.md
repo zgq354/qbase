@@ -99,3 +99,12 @@ description: >-
    - 升级 CLI：直接运行 `qbase update`（仅增量下载变化组件、校验 SHA-256 并通过离线自检后原子切换，失败自动保留旧版）；
    - 升级 Skill：运行 `qbase skill install --target <codex|claude|agy|pi|dsh|workbuddy>`（若客户端通过本地 git 仓软链安装，则提示拉取对应仓库更新）。
 4. 升级完成后，如涉及当前仓库模板微调，走 `qbase snapshot save` 留痕，确保全程可审查、可回退。
+
+## 7. 延伸参考（按需读取，勿默认全量加载）
+
+日常协作仅靠本文件即可自足，**不要在冷启动时默认拉取外部文档**；仅在命中以下场景时按需读取对应 Markdown 真源：
+
+- **解释设计理念 / 目录边界取舍 / LLM-Wiki 原则**：`https://qbase.zgq.me/docs/methodology.md`
+- **查阅完整 `.qbase/config.yaml` 字段、schema 或外部应用备份契约**：`https://qbase.zgq.me/spec/protocol-v0.md`
+- **查阅全部 CLI 选项与手动安装方式**：`https://qbase.zgq.me/docs/skill.md`
+- **为全新环境引导人类用户从零安装与初始化**：`https://qbase.zgq.me/onboarding.md`
