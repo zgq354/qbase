@@ -59,7 +59,7 @@
 <ul>
 <li><strong>非结构化文本 + 结构化 Metadata（Markdown + Frontmatter）</strong>：以文档 Page 为基本单位，兼顾人类阅读、AI 理解与机器解析，无需强制维护重型双链。</li>
 <li><strong>不可变二进制 Blob + Metadata（<code>assets/blobs/</code>）</strong>：图片、PDF 等大文件与文本分离存放，内容寻址且默认只读，不污染 Git 历史，同时裸 Obsidian 开箱渲染。</li>
-<li><strong>结构化关系数据（<code>.qbase/data/</code>）</strong>：规范 YAML / JSONL 存真源（进 Git），本机 SQLite 缓存可随时无损重建（出 Git）。</li>
+<li><strong>结构化数据与元数据（<code>.qbase/data/</code> 与应用状态）</strong>：<code>qbase</code> 自身的核心轻账本以规范 YAML / JSONL 随仓存放；外部应用的关系数据库或结构化状态不强行绑定 Git 文本序列化，按需通过统一备份与扩展契约接入。</li>
 </ul>
 
 <p>更重要的是将<strong>易变的模型与 Agent 算力层</strong>和<strong>持久的个人上下文层</strong>彻底解耦：大模型和 Agent 的领先地位几乎按月更替，而个人上下文与判断沉淀是按年累积的资产。qbase 只专注把开放目录上的上下文底座与标准 Skill 做好，不绑定任何模型或客户端——换工具不搬家，始终直接吃上最新最强模型的能力红利。</p>
