@@ -1,22 +1,18 @@
-name: Verify & Deploy qbase (Pages + Preview R2)
+name: Verify & Publish Preview CLI (dl-qbase R2)
 
 on:
   push:
     branches:
       - main
+    paths:
+      - "packages/**"
+      - "scripts/publish-preview-cli.mjs"
+      - "pnpm-lock.yaml"
+      - "LICENSE"
   workflow_dispatch:
-    inputs:
-      publish_site:
-        description: "Deploy qbase.zgq.me (Cloudflare Pages)"
-        type: boolean
-        default: true
-      publish_preview_cli:
-        description: "Publish CLI bundle to dl-qbase.zgq.me preview channel (R2)"
-        type: boolean
-        default: true
 
 concurrency:
-  group: release-main
+  group: release-preview-cli
   cancel-in-progress: false
 
 jobs:
@@ -43,34 +39,8 @@ jobs:
       - name: Verify build, typecheck, and tests
         run: pnpm verify
 
-  deploy-site:
-    needs: verify
-    if: github.event_name == 'push' || inputs.publish_site == true
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      - name: Sync site docs, skill, spec, and manifest
-        env:
-          CF_PAGES_COMMIT_SHA: ${{ github.sha }}
-        run: node scripts/sync-site.mjs
-
-      - name: Deploy qbase.zgq.me to Cloudflare Pages
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy site --project-name=qbase --branch=main
-
   deploy-preview-cli:
     needs: verify
-    if: github.event_name == 'push' || inputs.publish_preview_cli == true
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
