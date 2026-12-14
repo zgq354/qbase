@@ -192,7 +192,7 @@ function renderDocPage({ slug, meta, bodyHtml, brandTag, cssVersion, jsVersion }
     { href: "/", label: "首页", key: "home" },
     { href: "/methodology.html", label: "方法论", key: "methodology" },
     { href: "/quickstart.html", label: "快速上手", key: "quickstart" },
-    { href: "/skill.html", label: "Agent Skill", key: "skill" },
+    { href: "/skill.html", label: "CLI & Skill", key: "skill" },
     { href: "/changelog.md", label: "演进日志", key: "changelog" },
   ];
   const navHtml = navItems

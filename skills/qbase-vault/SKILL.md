@@ -89,11 +89,13 @@ description: >-
 2. 通过 `qbase workspace init` 在外部工作区根目录生成干净目录并绑定台账；
 3. 阶段完成后显式**毕业回流**——稳定结论与复盘写回 `projects/` / `domains/` / `wiki/`，终稿二进制经 `qbase asset add` 入 `assets/blobs/`，随后归档或清理外部工作区。
 
-## 6. 持续更新闭环（与 `qbase.zgq.me` 交互）
+## 6. 持续更新闭环（Skill + CLI 与 `qbase.zgq.me` 交互）
 
-当用户要求「检查 qbase 有没有更新 / 升级 qbase skill / 看看最近改了什么」时，按以下 4 步完成安全升级：
+当用户要求「检查 qbase 有没有更新 / 升级 qbase / 看看最近改了什么」时，按以下 4 步完成安全升级：
 
-1. 读取发布清单 `https://qbase.zgq.me/manifest.json`，**优先比对本机 `SKILL.md` 的实际 `sha256` 与远端 `skill.sha256`**（同时展示 `skill.build_id` 与 `channel`；处于 `-dev` 高频迭代通道时，不手动递增版本号也能精准发现每一次最新改动）。
-2. 若存在新版本，拉取 `https://qbase.zgq.me/changelog.md` 并向用户简报：新增/调整了哪些能力、为什么改、以及当前仓库的 `.gitignore` 或 `AGENTS.md` 是否建议同步补齐。
-3. 获用户确认后，可通过 `qbase skill install --target <codex|claude|agy|pi|workbuddy>` 更新本机 Skill（若客户端通过本地 git 仓软链安装，则提示拉取对应仓库更新）；CLI 自主升级可直接运行 `qbase update`（只读检查用 `qbase update check`）。
+1. 优先运行 `qbase update check`（若未装 CLI 则直接读取 `https://qbase.zgq.me/manifest.json` 比对本机 `SKILL.md` 的实际 `sha256`），一次看清 CLI 组件与各客户端 `SKILL.md` 是否有新版本（处于 `-dev` / `preview` 通道时按 `sha256` 与 `build_id` 精准识别）。
+2. 若存在新版本，拉取 `https://qbase.zgq.me/changelog.md` 向用户简报：改了什么、为什么改、以及当前仓库的 `.gitignore` 或 `AGENTS.md` 是否建议顺手补齐。
+3. 获用户确认后：
+   - 升级 CLI：直接运行 `qbase update`（仅增量下载变化组件、校验 SHA-256 并通过离线自检后原子切换，失败自动保留旧版）；
+   - 升级 Skill：运行 `qbase skill install --target <codex|claude|agy|pi|workbuddy>`（若客户端通过本地 git 仓软链安装，则提示拉取对应仓库更新）。
 4. 升级完成后，如涉及当前仓库模板微调，走 `qbase snapshot save` 留痕，确保全程可审查、可回退。

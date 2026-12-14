@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>qbase-vault Agent Skill — qbase</title>
-  <meta name="description" content="获取与安装 qbase-vault Agent Skill，让 Codex、Claude Code、WorkBuddy 等任意 Agent 按统一方法论与确定性 CLI 协作。" />
+  <title>CLI &amp; Skill — qbase</title>
+  <meta name="description" content="qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、六种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。" />
   <link rel="stylesheet" href="/assets/style.css?v=9127b325" />
   <script>(function(){try{var t=localStorage.getItem("qbase-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
   <script src="/assets/theme.js?v=fa719df0" defer></script>
@@ -30,7 +30,7 @@
         <a href="/">首页</a>
         <a href="/methodology.html">方法论</a>
         <a href="/quickstart.html">快速上手</a>
-        <a href="/skill.html" aria-current="page">Agent Skill</a>
+        <a href="/skill.html" aria-current="page">CLI & Skill</a>
         <a href="/changelog.md">演进日志</a>
       </nav>
       <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换配色模式">☾ 夜间</button>
@@ -38,67 +38,67 @@
   </header>
 
   <main>
-    <p class="eyebrow">AGENT SKILL · 统一协作方法论与 CLI 联动</p>
-    <h1>qbase-vault Agent Skill</h1>
-    <p class="lead">qbase-vault 是面向主流 AI 编码与桌面 Agent 的标准 Skill 包。装入后，任意 Agent 进入 qbase 仓库都会按同一套信息角色、只读红线、两档快照节奏与 qbase CLI 开展协作。</p>
+    <p class="eyebrow">CLI &amp; SKILL · 确定性工具面与 Agent 协作入口</p>
+    <h1>CLI &amp; Skill</h1>
+    <p class="lead">Skill 负责方法论与协作节奏，CLI 负责确定性操作与安全底线。两者合在一起构成完整的日常与升级闭环，并为未来的本机 Daemon 与桌面 GUI 预留透明接入层。</p>
 
-<h2>原始 Skill 与发布清单地址</h2>
+<h2>1. <code>qbase-vault</code> Agent Skill</h2>
+
+<p><code>qbase-vault</code> 是面向主流 AI 编码与桌面 Agent 的标准 Skill 包。装入后，任意 Agent 进入 qbase 仓库都会按同一套信息角色、只读红线、两档快照节奏与 <code>qbase</code> CLI 开展协作。</p>
+
+<h3>安装与更新 Skill</h3>
+
+<p>推荐直接通过 CLI 安装并自动校验 SHA-256（支持 <code>codex</code>、<code>claude</code>、<code>agy</code>、<code>pi</code>、<code>workbuddy</code> 或任意 <code>--dir</code>；已有相同内容自动跳过，发现本地改动安全停止不覆盖）：</p>
+
+<pre><code>qbase skill install --target codex   # 可选: codex | claude | agy | pi | workbuddy</code></pre>
+
+<p>如需手动拉取，原始地址如下：</p>
 
 <pre><code>Skill:     https://qbase.zgq.me/skills/qbase-vault/SKILL.md
 Manifest:  https://qbase.zgq.me/manifest.json
 Changelog: https://qbase.zgq.me/changelog.md</code></pre>
 
-<h2>安装到常见 Agent 客户端</h2>
-
-<p>已安装 <code>qbase</code> CLI 时，直接一行自动安装并校验 SHA-256（支持 <code>codex</code>、<code>claude</code>、<code>agy</code>、<code>pi</code>、<code>workbuddy</code> 或任意 <code>--dir</code>）：</p>
-
-<pre><code>qbase skill install --target codex   # 可选: codex | claude | agy | pi | workbuddy</code></pre>
-
-<p>也可以手动拉取同一份 <code>SKILL.md</code> 到对应客户端目录（仓库内可在 <code>.qbase/skills/</code> 追加私有扩展 Skill）：</p>
-
-<pre><code># Codex
-mkdir -p ~/.codex/skills/qbase-vault
-curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
-  -o ~/.codex/skills/qbase-vault/SKILL.md
-
-# Claude Code
-mkdir -p ~/.claude/skills/qbase-vault
-curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
-  -o ~/.claude/skills/qbase-vault/SKILL.md
-
-# Antigravity (agy)
-mkdir -p ~/.gemini/antigravity-cli/skills/qbase-vault
-curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
-  -o ~/.gemini/antigravity-cli/skills/qbase-vault/SKILL.md
-
-# Pi
-mkdir -p ~/.pi/agent/skills/qbase-vault
-curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
-  -o ~/.pi/agent/skills/qbase-vault/SKILL.md
-
-# WorkBuddy
-mkdir -p ~/.workbuddy/skills/qbase-vault
-curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
-  -o ~/.workbuddy/skills/qbase-vault/SKILL.md</code></pre>
-
-<h2>装入后 Agent 的协作边界</h2>
+<h3>装入后的协作能力</h3>
 
 <ul>
 <li><strong>冷启动轻感知</strong>：进仓先读 <code>AGENTS.md</code> 与 <code>.qbase/config.yaml</code>，查概念先读 <code>wiki/index.md</code>，不盲目整仓通读。</li>
 <li><strong>六种标准交互模式</strong>：现状巡检、inbox 捕获分流、项目推进与检查点、LLM-Wiki（<code>ingest / query / lint</code>）、素材规整体检、纯人类写作只读陪跑。</li>
 <li><strong>两档快照节奏</strong>：确定性一次性任务（记一条、整理图片、修断链）完成后无感直存 <code>qbase snapshot save</code>；多轮纯文档讨论收敛后再提醒确认存档。</li>
-<li><strong>硬边界与持续更新</strong>：严禁直接跑裸 <code>git commit</code> 绕过 Binary Guard 与本地备份；严禁修改 <code>raw/</code>、<code>assets/blobs/</code> 与 <code>works/</code>；随时可通过 <code>manifest.json</code>（<code>sha256</code> + <code>build_id</code>）向站点检查并同步最新 <code>-dev</code> 改动。</li>
+<li><strong>协作硬边界</strong>：严禁直接跑裸 <code>git commit</code> 绕过 Binary Guard 与本地备份；严禁修改 <code>raw/</code>、<code>assets/blobs/</code> 与 <code>works/</code>。</li>
 </ul>
 
-<h2>常见对话示例</h2>
+<h2>2. Skill + CLI 自主更新闭环</h2>
 
-<ul>
-<li>「看看仓库现在什么状态，有什么待处理的？」</li>
-<li>「帮我在今天 daily 里记一条刚才的想法」</li>
-<li>「把我刚在 Obsidian 里粘贴的截图整理一下」</li>
-<li>「把 <code>raw/</code> 里这篇摘录提炼成一页 wiki，并更新目录和日志」</li>
-<li>「检查一下 qbase 有没有更新，顺便看看最新 changelog 写了什么」</li>
-</ul>
+<p>当对 Agent 说「检查 qbase 有没有更新 / 升级 qbase」时，Skill 会驱动 CLI 完成整套检查与安全升级：</p>
+
+<ol>
+<li>运行 <code>qbase update check</code> 同时比对远端 <code>preview</code> CLI 与本机各客户端 <code>SKILL.md</code> 的 SHA-256；</li>
+<li>拉取 <code>/changelog.md</code> 简报本次改动内容与原因；</li>
+<li>获确认后执行 <code>qbase update</code>（仅下载变化的组件，默认复用本机已缓存的 Node 与 Git，校验 SHA-256 并通过离线自检后原子切换，失败自动保旧版）与 <code>qbase skill install</code> 同步最新 Skill。</li>
+</ol>
+
+<h2>3. <code>qbase</code> CLI 命令参考</h2>
+
+<p>CLI 内置隔离的私有 Node 与精简原生 Git，不依赖用户系统 Git 配置或密钥。所有确定性动作均可通过 CLI 直接执行：</p>
+
+<table><thead><tr><th>分类</th><th>命令</th><th>说明</th></tr></thead><tbody>
+<tr><td><strong>初始化</strong></td><td><code>qbase init [dir] [--name &lt;名&gt;]</code></td><td>生成 7 区目录、LLM-Wiki 骨架、初始快照与默认系统本地备份</td></tr>
+<tr><td><strong>快照</strong></td><td><code>qbase snapshot status</code></td><td>查看未保存改动</td></tr>
+<tr><td><strong>快照</strong></td><td><code>qbase snapshot save -m &quot;&lt;说明&gt;&quot; [--auto-ingest]</code></td><td>存快照（内置 Binary Guard 拦截落单二进制，<code>--auto-ingest</code> 自动先收编附件）并同步本地备份</td></tr>
+<tr><td><strong>快照</strong></td><td><code>qbase snapshot log</code> / <code>restore &lt;rev&gt; &lt;file&gt;</code></td><td>查快照历史或安全恢复单个旧版正文（不回退结构化账本）</td></tr>
+<tr><td><strong>素材</strong></td><td><code>qbase asset add &lt;file&gt;</code> / <code>path &lt;id&gt; --from &lt;md&gt;</code></td><td>导入只读 Blob 并计算相对路径引用</td></tr>
+<tr><td><strong>素材</strong></td><td><code>qbase asset ingest [--dry-run]</code></td><td>收编未纳管图片/附件到 <code>assets/blobs/</code>、改写引用并清理原文件</td></tr>
+<tr><td><strong>素材</strong></td><td><code>qbase asset checkout &lt;id&gt;</code> / <code>commit &lt;sid&gt;</code></td><td>通过临时可写会话安全修订已入库只读素材并更新引用</td></tr>
+<tr><td><strong>体检</strong></td><td><code>qbase check [--fix] [--clean-junk]</code></td><td>查缺失/孤儿 Blob、修断链，<code>--clean-junk</code> 按需清理 <code>.DS_Store</code> / <code>Thumbs.db</code></td></tr>
+<tr><td><strong>备份</strong></td><td><code>qbase backup list</code> / <code>add &lt;dir&gt; --name &lt;名&gt;</code> / <code>sync</code></td><td>管理本机备份目标；失败返回退出码 1 但保留本地快照，排除故障后重跑 <code>sync</code> 即可</td></tr>
+<tr><td><strong>工作区</strong></td><td><code>qbase workspace init &lt;slug&gt;</code> / <code>list</code> / <code>archive &lt;slug&gt;</code></td><td>在仓库外生成、登记并归档代码/草稿工作区</td></tr>
+<tr><td><strong>导出</strong></td><td><code>qbase eject &lt;out-dir&gt;</code></td><td>无损导出人类可读文件名与普通目录结构的脱离 qbase 快照</td></tr>
+<tr><td><strong>Skill 与升级</strong></td><td><code>qbase skill install</code> / <code>qbase update [check]</code></td><td>安装或更新 Skill，检查或原地原子升级 CLI</td></tr>
+</tbody></table>
+
+<h2>4. 面向未来的演进分层</h2>
+
+<p>当前起步只需 <strong>CLI + Skill</strong> 两层即可完整运转；未来引入可选的<strong>本机常驻 Daemon 与轻量图形界面（GUI）</strong>时，CLI 写操作会自动探测 <code>.qbase/local/daemon.sock</code> 透明转发，现有仓库结构、Skill 习惯与命令面无需迁移。</p>
 
     <div class="actions" style="margin-top: 1.8rem;">
       <a class="btn btn-primary" href="/skills/qbase-vault/SKILL.md">打开 SKILL.md 原文</a>
@@ -108,7 +108,7 @@ curl -fsSL https://qbase.zgq.me/skills/qbase-vault/SKILL.md \
 
   <footer class="site-footer">
     <div class="footer-inner">
-      <span>qbase · qbase-vault Agent Skill（<a href="/docs/skill.md">Markdown 原文</a>）</span>
+      <span>qbase · CLI &amp; Skill（<a href="/docs/skill.md">Markdown 原文</a>）</span>
       <span>
         <a href="https://zgq.me" rel="noopener">zgq.me</a> ·
         <a href="https://0xffff.one" rel="noopener">0xFFFF</a> ·
