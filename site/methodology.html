@@ -103,7 +103,7 @@
 <tr><td><code>raw/</code></td><td>只读外部原件</td><td>信任根。严禁修改；只收准备消化的材料，否则不如丢掉。</td></tr>
 <tr><td><code>daily/</code></td><td>时间流捕获</td><td>日常记录与信号捕获（<code>YYYY/MM/YYYY-MM-DD.md</code>），构成知识与行动的原料。</td></tr>
 <tr><td><code>projects/</code></td><td>有界行动载体</td><td>单次有始有终的目标与执行上下文（<code>projects/&lt;slug&gt;/</code>），记录状态、检查点与退出条件；完成后标为归档并回流结论。</td></tr>
-<tr><td><code>domains/</code></td><td>长期责任边界</td><td>体系升级的核心层：工作、开源与做饭、运动、理财等生活领域平等纳入，一面收束行动，一面沉淀长期方向与 roadmap；按密度渐进展开。</td></tr>
+<tr><td><code>domains/</code></td><td>长期责任边界</td><td>体系升级的核心层：工作、开源与做饭、运动、理财等生活领域平等纳入，一面收束行动，一面沉淀长期方向与 roadmap；<strong>支持按密度渐进展开与按需递归嵌套子域</strong>（如 <code>domains/personal/finance/</code>、<code>domains/homelab/ops/</code>）。</td></tr>
 <tr><td><code>wiki/</code></td><td>跨领域稳定沉淀</td><td>采用 LLM-Wiki 轻量约定（<code>index.md</code> + <code>log.md</code>），沉淀可复用的概念、方法与知识地图。</td></tr>
 <tr><td><code>inbox/</code></td><td>待消化捕获队列（可选）</td><td><strong>纯人类空间</strong>：快速固定、延后推理，由人按自己的节奏筛选分流或丢弃。</td></tr>
 <tr><td><code>works/</code></td><td>深度写作与作品（可选）</td><td><strong>纯人类空间（<code>human-only</code>）</strong>：写作本身是思考的锻炼，不可外包；AI 退居幕后做检索、核对与整理，不代笔正文。</td></tr>
@@ -248,10 +248,10 @@
 
 <h2>6. 外部 Workspace 闭环</h2>
 
-<p>代码仓、构建产物与高频修改的办公草稿不嵌套进知识库，按任务生命周期与重量留在仓库外部作业，并在阶段完成后显式<strong>毕业回流</strong>（稳定结论写回 <code>projects/</code> / <code>domains/</code> / <code>wiki/</code>，终稿二进制入 <code>assets/blobs/</code>）：</p>
+<p>代码仓、构建产物与高频修改的办公草稿不嵌套进知识库，按任务生命周期与重量留在仓库外部作业，并在阶段完成后显式<strong>毕业回流</strong>（稳定结论写回 <code>projects/</code> / <code>domains/</code> / <code>wiki/</code>；需要随知识库长期引用的终稿二进制可按需入 <code>assets/blobs/</code>，其余历史工程产物也可由用户自行归档到外部盘或直接清理，不强迫全部进入素材库）：</p>
 
 <ul>
-<li><strong>临时作业区（推荐 <code>~/Desktop/</code> 桌面临时目录）</strong>：改单个文档/PPT、临时整理附件等用完即走的小活，贴合桌面原本的临时工作台直觉，<strong>无需登记台账</strong>，完成后回流终稿并直接清理即可（注意：带 <code>node_modules/</code>、构建产物或 GB 级大工程不要放开启了 iCloud / OneDrive 同步的桌面）。</li>
+<li><strong>临时作业区（推荐 <code>~/Desktop/</code> 桌面临时目录）</strong>：改单个文档/PPT、临时整理附件等用完即走的小活，贴合桌面原本的临时工作台直觉，<strong>无需登记台账</strong>，完成后按需回流结论或终稿并直接清理即可（注意：带 <code>node_modules/</code>、构建产物或 GB 级大工程不要放开启了 iCloud / OneDrive 同步的桌面）。</li>
 <li><strong>长期或较大规模作业区（推荐 <code>~/workspaces/&lt;slug&gt;</code>）</strong>：跨周推进、多文件协作或需要持续跟进的工程与办公目录，可通过 <code>qbase workspace init</code> 登记进 <code>.qbase/data/workspaces/</code>，让 Agent 协助跟踪未毕业工作区并在收尾后归档。</li>
 <li><strong>独立代码仓（推荐 <code>~/repos/&lt;name&gt;</code>）</strong>：拥有独立 Git 历史与发布周期的代码项目，只在知识库中保留链接、决策与复盘。</li>
 </ul>

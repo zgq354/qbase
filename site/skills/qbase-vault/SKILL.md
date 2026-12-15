@@ -41,7 +41,7 @@ description: >-
    - 快速捕获：按日期追加到 `daily/YYYY/MM/YYYY-MM-DD.md` 或写入 `inbox/`，不覆盖既有内容；
    - 分流 `inbox/`：逐条给出候选去向（转 `raw/` / 进某 `project` 或 `domain` / 提炼进 `wiki/` / 丢弃）与理由，待用户拍板后再执行移动或提炼。
 3. **项目与领域推进模式（"继续推 X / 存个检查点"）**
-   - **按行动重量选最轻载体**：零散或单步待办记入 `domains/<slug>/backlog.md`（跨领域记 `domains/backlog.md`）；需要方案与内部 todo 的单主题留在 `domains/<slug>/planning/<topic>.md`；仅跨多轮协调、需独立目标与检查点的专项才建 `projects/<slug>/`；
+   - **按行动重量选最轻载体**：零散或单步待办记入所属域的 `backlog.md`（跨领域记 `domains/backlog.md`）；需要方案与内部 todo 的单主题留在所属域的 `planning/<topic>.md`；仅跨多轮协调、需独立目标与检查点的专项才建 `projects/<slug>/`（`domains/` 支持按需递归嵌套子域，如 `domains/personal/finance/`，不强迫全平铺也不预先空建深层空壳）；
    - 先读目标 `projects/<slug>/README.md` 或 `domains/<slug>/README.md`；
    - 阶段转折或会话收尾时，主动提醒或更新**四要素检查点**（现在在哪 / 为什么在这 / 下一步与待判断 / 已锁住不该重开的决定），避免下次会话重复踩坑。
 4. **Wiki 沉淀与巡检模式（LLM-Wiki `ingest / query / lint`）**
@@ -86,11 +86,11 @@ description: >-
 
 代码仓、构建产物与高频办公草稿（DOCX / PPTX / 原型）不嵌套进 `qbase`，按任务重量选择落点（**不强绑固定父目录，尊重用户习惯的任意路径**）：
 
-- **临时一次性修改**（改单个文件、整理一批临时附件）：直接建议在 `~/Desktop/` 等桌面临时目录操作，**不强求登记台账**；改完后终稿入 `assets/blobs/`、结论写回 `daily/` 或 `projects/`，原临时目录直接删除即可（提示用户勿把带 `node_modules/` 或大体积工程放进开启了 iCloud / OneDrive 同步的桌面）。
+- **临时一次性修改**（改单个文件、整理一批临时附件）：直接建议在 `~/Desktop/` 等桌面临时目录操作，**不强求登记台账**；改完后按需把结论写回 `daily/` 或 `projects/`、需随仓引用的终稿再入 `assets/blobs/`（也可由用户自行外部归档），原临时目录直接删除即可（提示用户勿把带 `node_modules/` 或大体积工程放进开启了 iCloud / OneDrive 同步的桌面）。
 - **中长期 / 较大规模作业区**：默认推荐 `~/workspaces/<slug>`，也完全支持用户指定的其他目录；按以下四步推进：
   1. 在 `qbase`（`projects/` 或 `domains/`）完成讨论与立项；
   2. 通过 `qbase workspace init` 生成或绑定外部工作区并登记台账；
-  3. 阶段完成后显式**毕业回流**——稳定结论与复盘写回 `projects/` / `domains/` / `wiki/`，终稿二进制经 `qbase asset add` 入 `assets/blobs/`，随后归档或清理外部工作区；
+  3. 阶段完成后显式**毕业回流**——稳定结论与复盘写回 `projects/` / `domains/` / `wiki/`；需要随知识库引用的终稿二进制按需经 `qbase asset add` 入 `assets/blobs/`，其余产物可由用户自行外部归档，随后归档或清理工作区；
   4. **跨设备命名引导**：当首次在多台设备间登记或查看外部路径、且 `.qbase/local/device.yaml` 尚未配置可读设备名时，主动询问用户起一个顺手的 `device_id` 短名（如 `mba`、`home-pc`），避免直接照搬 `DESKTOP-XXXX` 这类杂乱默认主机名。
 
 ## 6. 持续更新闭环（Skill + CLI 与 `qbase.zgq.me` 交互）

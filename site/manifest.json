@@ -4,9 +4,9 @@
   "protocol": "qbase/v0",
   "channel": "dev",
   "version": "0.1.0-dev",
-  "revision": "9a39846",
-  "build_id": "0.1.0-dev.9a39846",
-  "updated_at": "2026-12-15T01:25:02.936Z",
+  "revision": "5e11a17",
+  "build_id": "0.1.0-dev.5e11a17",
+  "updated_at": "2026-12-15T01:29:12.783Z",
   "site_url": "https://qbase.zgq.me",
   "onboarding_url": "https://qbase.zgq.me/onboarding.md",
   "changelog_url": "https://qbase.zgq.me/changelog.md",
@@ -18,15 +18,15 @@
   "spec": {
     "version": "v0",
     "url": "https://qbase.zgq.me/spec/protocol-v0.md",
-    "sha256": "bd291437a3394e6bbac317c6cc80bc02538d05e01d6712d0f1cf0f7589ab58c3"
+    "sha256": "d95a194ceb057a454763b16b5c3fce6090024eae96ced86298207782e6874153"
   },
   "skill": {
     "name": "qbase-vault",
     "channel": "dev",
     "version": "0.1.0-dev",
-    "build_id": "0.1.0-dev.9a39846",
+    "build_id": "0.1.0-dev.5e11a17",
     "url": "https://qbase.zgq.me/skills/qbase-vault/SKILL.md",
-    "sha256": "15871a1122554afa997479a5c6dbe24f24cdfa90bfac1dd8f0fd915166570774"
+    "sha256": "d72f048bb1a71a7aea573bab9ca9ad873b3afbd8c050d17f9c7ea9f775f1d9b1"
   },
   "cli": {
     "version": "0.1.0",
