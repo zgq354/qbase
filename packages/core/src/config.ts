@@ -33,6 +33,7 @@ export interface QbaseSyncConfig {
 
 export interface QbaseConfig {
   protocol: string;
+  vaultId?: string;
   name: string;
   roles: QbaseRoleMap;
   assets: QbaseAssetsConfig;
@@ -41,9 +42,24 @@ export interface QbaseConfig {
   sync: QbaseSyncConfig;
 }
 
-export function createDefaultConfig(name: string): QbaseConfig {
+const VAULT_ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
+
+export function formatVaultIdFromBytes(bytes: Uint8Array): string {
+  if (bytes.length < 24) {
+    throw new Error("formatVaultIdFromBytes requires at least 24 random bytes");
+  }
+  let suffix = "";
+  for (let i = 0; i < 24; i += 1) {
+    const byte = bytes[i] ?? 0;
+    suffix += VAULT_ID_ALPHABET[byte % 36];
+  }
+  return `v_${suffix}`;
+}
+
+export function createDefaultConfig(name: string, vaultId?: string): QbaseConfig {
   return {
     protocol: "qbase/v0",
+    ...(vaultId ? { vaultId } : {}),
     name,
     roles: {
       raw: "raw",
@@ -73,6 +89,7 @@ export function createDefaultConfig(name: string): QbaseConfig {
 
 interface RawConfigWire {
   protocol?: unknown;
+  vault_id?: unknown;
   name?: unknown;
   roles?: Record<string, unknown>;
   assets?: {
@@ -115,8 +132,11 @@ export function parseConfigYaml(source: string): QbaseConfig {
     ? raw.human_only_paths.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
     : defaults.humanOnlyPaths;
 
+  const vaultId = asNonEmptyString(raw.vault_id, "");
+
   return {
     protocol,
+    ...(vaultId ? { vaultId } : {}),
     name: defaults.name,
     roles: {
       raw: asNonEmptyString(roles.raw, defaults.roles.raw),
@@ -155,6 +175,7 @@ export function parseConfigYaml(source: string): QbaseConfig {
 export function serializeConfigYaml(config: QbaseConfig): string {
   const wire = {
     protocol: config.protocol,
+    ...(config.vaultId ? { vault_id: config.vaultId } : {}),
     name: config.name,
     roles: config.roles,
     assets: {

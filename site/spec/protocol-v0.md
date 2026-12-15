@@ -90,12 +90,12 @@ my-qbase/
 
 - **单机本地备份（`.qbase/local/backup.yaml`，已实现）**：本机私有绑定，支持系统本地应用数据目录默认镜像与任意外接盘/自定义目录，由 `qbase snapshot save` 自动触发或 `qbase backup sync` 手动触发，走 bare `repo.git` + 只增不改 `assets/blobs/`。
 - **跨设备同步协议槽位（`.qbase/config.yaml` + `.qbase/local/sync.yaml` + `.qbase/local/device.yaml`）**：
-  - 跨设备共享的**同步策略**落在 `.qbase/config.yaml` 的 `sync:` 节（`mode: manual | on-snapshot | daemon`、`transport: none | git-and-blobs | git-and-s3 | p2p | managed`、`conflict_policy: keep-both | manual`、`blobs_pull: eager | on-demand`），**不含任何凭据或设备绝对路径**；
-  - 本机特定的**远端端点与对端绑定**落在 `.qbase/local/sync.yaml`（出 Git），设备身份落在 `.qbase/local/device.yaml`（出 Git），密钥/Token 一律留 OS 凭据库或 XDG operator 配置；
-  - 既有未声明 `sync:` 的 v0 仓库自动按 `transport: none` 兼容解析，零强迁成本。
+  - 跨设备共享的**逻辑仓库标识与同步策略**落在 `.qbase/config.yaml` 的可选 `vault_id` 与 `sync:` 节（`mode: manual | on-snapshot | daemon`、`transport: none | git-and-blobs | git-and-s3 | p2p | managed`、`conflict_policy: keep-both | manual`、`blobs_pull: eager | on-demand`），**不含任何凭据或设备绝对路径**；
+  - 本机特定的**远端端点、覆盖策略、对象可用性记录与对端绑定**落在 `.qbase/local/`（出 Git），设备身份落在 `.qbase/local/device.yaml`（出 Git），密钥/Token 一律留 OS 凭据库或 XDG operator 配置；
+  - 既有未声明 `vault_id` 或 `sync:` 的 v0 仓库自动按 `transport: none` 兼容解析，零强迁成本。
 - **按四类数据面分治合并**：
-  - `assets/blobs/`：内容寻址集合并集复制（**天然零冲突**）；
-  - `.qbase/data/`：领域感知确定性合并器按 `(primary_key, updated_at)` 自动合流；
+  - `assets/blobs/`：按 `(sha256, ext)` 内容寻址集合并集复制（**天然零冲突**）；轻端 `on-demand` 缺失对象由 `.qbase/local/` 可用性状态（`present / deferred / pending / missing / corrupt / unknown`）显式追踪，不以 `on-demand` 笼统豁免体检或备份完整性；
+  - `.qbase/data/`：领域感知确定性合并器基于 Git 共同祖先（`merge-base`）执行**字段级三方合并**——独立字段修改自动合流，同字段并发修改与「删除 + 并发编辑」显式保留冲突不静默覆盖，`updatedAt` 仅作展示与审计辅助；
   - Markdown 正文：Git 三方合并 + 真实段落冲突无损保留并提示人裁决；
   - `.qbase/local/`：永不跨设备同步，文本收敛后本地增量重建。
 - **统一产品编排与安全阀**：推送时先上传新 Blob 再推 Git（防破图）；拉取时先秒级拉齐 Git 文本与账本，再后台异步补齐缺失 Blob（桌面 `eager` 全量 / 手机 `on-demand` 按需）。遇到大版本迁移或极端分叉提供显式 **Normal / Full Sync** 单向覆盖安全阀，覆盖前自动为被覆盖侧保留本地只读快照，且不牵连 `assets/blobs/` 全量重传。

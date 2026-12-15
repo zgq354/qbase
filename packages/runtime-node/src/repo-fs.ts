@@ -8,8 +8,9 @@ import {
   toPosixPath,
   type AssetIndex,
 } from "@qbase/core/asset-model";
-import { parseConfigYaml, type QbaseConfig } from "@qbase/core/config";
+import { formatVaultIdFromBytes, parseConfigYaml, type QbaseConfig } from "@qbase/core/config";
 import type { MarkdownFileSnapshot } from "@qbase/core/check";
+import { formatWorkspaceIdFromBytes } from "@qbase/core/sync";
 
 export const QBASE_CONFIG_REL = ".qbase/config.yaml";
 export const QBASE_ASSETS_INDEX_REL = ".qbase/data/assets/index.yaml";
@@ -63,6 +64,14 @@ export async function hashFileSha256(filePath: string): Promise<{ sha256: string
 
 export function generateAssetId(): string {
   return formatAssetIdFromBytes(randomBytes(24));
+}
+
+export function generateVaultId(): string {
+  return formatVaultIdFromBytes(randomBytes(24));
+}
+
+export function generateWorkspaceId(): string {
+  return formatWorkspaceIdFromBytes(randomBytes(16));
 }
 
 export async function writeReadOnlyBlob(repoRoot: string, blobRelPath: string, bytes: Buffer): Promise<void> {

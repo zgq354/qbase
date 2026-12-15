@@ -1,5 +1,10 @@
 import { parse, stringify } from "yaml";
 
+export interface AssetBlobKey {
+  sha256: string;
+  ext: string;
+}
+
 export interface AssetRepresentation {
   sha256: string;
   ext: string;
@@ -12,8 +17,19 @@ export interface AssetRecord {
   originalName: string;
   head: string;
   status: "active" | "deleted";
-  representations: AssetRepresentation[];
+  updatedAt?: string;
+  deletedAt?: string;
   summary?: string;
+  representations: AssetRepresentation[];
+}
+
+export function formatBlobKey(key: AssetBlobKey): string {
+  const cleanSha = key.sha256.trim().toLowerCase();
+  const cleanExt = normalizeExtension(key.ext);
+  if (!/^[a-f0-9]{64}$/.test(cleanSha)) {
+    throw new Error(`Invalid sha256 digest: ${key.sha256}`);
+  }
+  return `${cleanSha}.${cleanExt}`;
 }
 
 export interface AssetIndex {
@@ -80,6 +96,136 @@ export function computeRelativePath(fromFileRelPath: string, toFileRelPath: stri
   return parts.join("/");
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function canonicalizeRepresentation(rep: AssetRepresentation): AssetRepresentation {
+  return {
+    sha256: rep.sha256.toLowerCase(),
+    ext: normalizeExtension(rep.ext),
+    sizeBytes: rep.sizeBytes,
+    createdAt: rep.createdAt,
+  };
+}
+
+export function sortRepresentationsCanonical(reps: readonly AssetRepresentation[]): AssetRepresentation[] {
+  return reps.map(canonicalizeRepresentation).sort((a, b) => {
+    const byTime = a.createdAt.localeCompare(b.createdAt);
+    if (byTime !== 0) return byTime;
+    const bySha = a.sha256.localeCompare(b.sha256);
+    if (bySha !== 0) return bySha;
+    return a.ext.localeCompare(b.ext);
+  });
+}
+
+function canonicalizeAssetRecord(record: AssetRecord): AssetRecord {
+  return {
+    assetId: record.assetId,
+    originalName: record.originalName,
+    head: record.head.toLowerCase(),
+    status: record.status,
+    ...(record.updatedAt !== undefined ? { updatedAt: record.updatedAt } : {}),
+    ...(record.deletedAt !== undefined ? { deletedAt: record.deletedAt } : {}),
+    ...(record.summary !== undefined ? { summary: record.summary } : {}),
+    representations: sortRepresentationsCanonical(record.representations),
+  };
+}
+
+export function parseAssetIndexYamlStrict(source: string): AssetIndex {
+  const trimmed = source.trim();
+  if (trimmed.length === 0) {
+    return { assets: {} };
+  }
+  const raw = parse(source) as unknown;
+  if (!isPlainRecord(raw)) {
+    throw new Error("Invalid asset index YAML: expected top-level mapping");
+  }
+  if (raw.assets === undefined || raw.assets === null) {
+    throw new Error("Invalid asset index YAML: missing 'assets' mapping");
+  }
+  if (!isPlainRecord(raw.assets)) {
+    throw new Error("Invalid asset index YAML: 'assets' must be a mapping");
+  }
+
+  const assets: Record<string, AssetRecord> = {};
+  for (const [key, value] of Object.entries(raw.assets)) {
+    if (!isPlainRecord(value)) {
+      throw new Error(`Invalid asset record "${key}": expected mapping`);
+    }
+    if (typeof value.assetId !== "string" || value.assetId.trim().length === 0) {
+      throw new Error(`Invalid asset record "${key}": missing assetId`);
+    }
+    if (value.assetId !== key) {
+      throw new Error(`Invalid asset record "${key}": assetId "${value.assetId}" does not match key`);
+    }
+    if (typeof value.originalName !== "string" || value.originalName.trim().length === 0) {
+      throw new Error(`Invalid asset record "${key}": missing originalName`);
+    }
+    if (typeof value.head !== "string" || !/^[a-f0-9]{64}$/i.test(value.head)) {
+      throw new Error(`Invalid asset record "${key}": invalid head sha256`);
+    }
+    if (value.status !== "active" && value.status !== "deleted") {
+      throw new Error(`Invalid asset record "${key}": invalid status "${String(value.status)}"`);
+    }
+    if (value.updatedAt !== undefined && typeof value.updatedAt !== "string") {
+      throw new Error(`Invalid asset record "${key}": updatedAt must be a string`);
+    }
+    if (value.deletedAt !== undefined && typeof value.deletedAt !== "string") {
+      throw new Error(`Invalid asset record "${key}": deletedAt must be a string`);
+    }
+    if (value.summary !== undefined && typeof value.summary !== "string") {
+      throw new Error(`Invalid asset record "${key}": summary must be a string`);
+    }
+    if (!Array.isArray(value.representations) || value.representations.length === 0) {
+      throw new Error(`Invalid asset record "${key}": representations must be a non-empty array`);
+    }
+
+    const reps: AssetRepresentation[] = [];
+    for (const [idx, item] of value.representations.entries()) {
+      if (!isPlainRecord(item)) {
+        throw new Error(`Invalid asset record "${key}": representations[${idx}] must be a mapping`);
+      }
+      if (typeof item.sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(item.sha256)) {
+        throw new Error(`Invalid asset record "${key}": representations[${idx}].sha256 is invalid`);
+      }
+      if (typeof item.ext !== "string" || item.ext.trim().length === 0) {
+        throw new Error(`Invalid asset record "${key}": representations[${idx}].ext is invalid`);
+      }
+      if (typeof item.sizeBytes !== "number" || !Number.isFinite(item.sizeBytes) || item.sizeBytes < 0) {
+        throw new Error(`Invalid asset record "${key}": representations[${idx}].sizeBytes is invalid`);
+      }
+      if (typeof item.createdAt !== "string" || item.createdAt.trim().length === 0) {
+        throw new Error(`Invalid asset record "${key}": representations[${idx}].createdAt is invalid`);
+      }
+      reps.push({
+        sha256: item.sha256.toLowerCase(),
+        ext: normalizeExtension(item.ext),
+        sizeBytes: item.sizeBytes,
+        createdAt: item.createdAt,
+      });
+    }
+
+    const headLower = value.head.toLowerCase();
+    if (!reps.some((r) => r.sha256 === headLower)) {
+      throw new Error(`Invalid asset record "${key}": head "${headLower}" not found in representations`);
+    }
+
+    assets[key] = canonicalizeAssetRecord({
+      assetId: value.assetId,
+      originalName: value.originalName,
+      head: headLower,
+      status: value.status,
+      ...(value.updatedAt !== undefined ? { updatedAt: value.updatedAt } : {}),
+      ...(value.deletedAt !== undefined ? { deletedAt: value.deletedAt } : {}),
+      ...(value.summary !== undefined ? { summary: value.summary } : {}),
+      representations: reps,
+    });
+  }
+
+  return { assets };
+}
+
 export function parseAssetIndexYaml(source: string): AssetIndex {
   const raw = parse(source) as { assets?: Record<string, AssetRecord> } | null;
   if (!raw || typeof raw !== "object" || !raw.assets || typeof raw.assets !== "object") {
@@ -94,7 +240,7 @@ export function serializeAssetIndexYaml(index: AssetIndex): string {
   for (const id of sortedIds) {
     const rec = index.assets[id];
     if (rec) {
-      ordered[id] = rec;
+      ordered[id] = canonicalizeAssetRecord(rec);
     }
   }
   const header = "# Managed by `qbase asset`. Do not hand-edit hashes.\n";
@@ -142,6 +288,7 @@ export function upsertAssetBySha256(
     originalName: input.originalName,
     head: cleanSha,
     status: "active",
+    updatedAt: input.nowIso,
     representations: [
       {
         sha256: cleanSha,

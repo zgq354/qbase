@@ -11,7 +11,14 @@ import {
 } from "@qbase/core/asset-model";
 import { extractLocalLinks, parseBlobLink } from "@qbase/core/markdown-links";
 import {
+  normalizeWorkspaceDevicePaths,
+  parseWorkspaceIndexYamlStrict,
+  serializeWorkspaceIndexYaml,
+  type WorkspaceRecord,
+} from "@qbase/core/sync";
+import {
   findQbaseRoot,
+  generateWorkspaceId,
   hashFileSha256,
   isIgnoredSystemFile,
   loadAssetIndex,
@@ -20,6 +27,8 @@ import {
   scanRepositoryFiles,
   writeReadOnlyBlob,
 } from "./repo-fs.js";
+
+export type { WorkspaceRecord };
 
 const CHECKOUT_DIR_REL = ".qbase/local/checkout";
 const DEVICE_FILE_REL = ".qbase/local/device.yaml";
@@ -52,16 +61,6 @@ export interface AssetCommitResult {
   newSha256: string;
   newBlobRelPath: string;
   updatedMarkdownFiles: string[];
-}
-
-export interface WorkspaceRecord {
-  workspaceId: string;
-  slug: string;
-  status: "active" | "archived";
-  devicePath: string;
-  createdAt: string;
-  updatedAt: string;
-  project?: string;
 }
 
 export interface WorkspaceInitResult {
@@ -128,11 +127,7 @@ async function loadWorkspacesIndex(repoRoot: string): Promise<Record<string, Wor
   const absFile = join(repoRoot, WORKSPACES_INDEX_REL);
   try {
     const raw = await readFile(absFile, "utf8");
-    const parsed = parse(raw) as { workspaces?: Record<string, WorkspaceRecord> } | null;
-    if (!parsed || typeof parsed !== "object" || !parsed.workspaces || typeof parsed.workspaces !== "object") {
-      return {};
-    }
-    return parsed.workspaces;
+    return parseWorkspaceIndexYamlStrict(raw).workspaces;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       return {};
@@ -150,13 +145,7 @@ async function saveWorkspacesIndex(repoRoot: string, workspaces: Record<string, 
   } catch {
     await writeFile(absSchema, DEFAULT_WORKSPACES_SCHEMA, "utf8");
   }
-  const ordered: Record<string, WorkspaceRecord> = {};
-  for (const key of Object.keys(workspaces).sort()) {
-    const rec = workspaces[key];
-    if (rec) ordered[key] = rec;
-  }
-  const header = "# Managed by `qbase workspace`.\n";
-  await writeFile(absIndex, header + stringify({ workspaces: ordered }), "utf8");
+  await writeFile(absIndex, serializeWorkspaceIndexYaml({ workspaces }), "utf8");
 }
 
 function replaceBlobLinksInMarkdown(
@@ -258,15 +247,17 @@ export async function runAssetCommit(startDir: string, sessionId: string): Promi
 
   await writeReadOnlyBlob(repoRoot, newBlobRelPath, bytes);
 
+  const nowIso = new Date().toISOString();
   if (!record.representations.some((r) => r.sha256.toLowerCase() === sha256.toLowerCase())) {
     record.representations.push({
       sha256: sha256.toLowerCase(),
       ext: session.ext,
       sizeBytes,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     });
   }
   record.head = sha256.toLowerCase();
+  record.updatedAt = nowIso;
   await saveAssetIndex(repoRoot, index);
 
   const scan = await scanRepositoryFiles(repoRoot, config.assets.blobsDir);
@@ -328,16 +319,27 @@ export async function runWorkspaceInit(
   }
 
   const deviceId = await resolveOrCreateDeviceId(repoRoot);
-  const devicePath = `${deviceId}:${formatPortablePath(absPath)}`;
+  const portablePath = formatPortablePath(absPath);
+  const devicePath = `${deviceId}:${portablePath}`;
   const workspaces = await loadWorkspacesIndex(repoRoot);
-  const workspaceId = `ws_${cleanSlug}`;
+  const legacyKey = `ws_${cleanSlug}`;
+  const existing =
+    workspaces[legacyKey] ??
+    Object.values(workspaces).find((rec) => rec.slug === cleanSlug && rec.status === "active") ??
+    Object.values(workspaces).find((rec) => rec.slug === cleanSlug);
+  const workspaceId = existing?.workspaceId ?? generateWorkspaceId();
+  const existingPaths = existing ? normalizeWorkspaceDevicePaths(existing) : {};
+  const devicePaths: Record<string, string> = {
+    ...existingPaths,
+    [deviceId]: portablePath,
+  };
   const now = new Date().toISOString();
-  const existing = workspaces[workspaceId];
   const record: WorkspaceRecord = {
     workspaceId,
     slug: cleanSlug,
     status: "active",
     devicePath,
+    devicePaths,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
     ...(options?.project ? { project: options.project } : existing?.project ? { project: existing.project } : {}),
@@ -357,8 +359,13 @@ export async function runWorkspaceList(startDir: string): Promise<WorkspaceRecor
 export async function runWorkspaceArchive(startDir: string, slugOrId: string): Promise<WorkspaceRecord> {
   const repoRoot = await findQbaseRoot(startDir);
   const workspaces = await loadWorkspacesIndex(repoRoot);
-  const key = slugOrId.startsWith("ws_") ? slugOrId : `ws_${slugOrId.trim().toLowerCase()}`;
-  const record = workspaces[key];
+  const trimmed = slugOrId.trim();
+  const lower = trimmed.toLowerCase();
+  const record =
+    workspaces[trimmed] ??
+    workspaces[`ws_${lower}`] ??
+    Object.values(workspaces).find((rec) => rec.slug === lower && rec.status === "active") ??
+    Object.values(workspaces).find((rec) => rec.slug === lower);
   if (!record) {
     throw new Error(`Workspace not found: ${slugOrId}`);
   }

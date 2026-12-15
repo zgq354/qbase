@@ -6,7 +6,8 @@
     "./config": "./dist/config.js",
     "./asset-model": "./dist/asset-model.js",
     "./markdown-links": "./dist/markdown-links.js",
-    "./check": "./dist/check.js"
+    "./check": "./dist/check.js",
+    "./sync": "./dist/sync.js"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

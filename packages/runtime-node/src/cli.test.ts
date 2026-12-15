@@ -354,11 +354,20 @@ test("asset checkout/commit, workspace lifecycle, and human-readable eject", asy
     const newBlobStat = await stat(join(vaultDir, committed.newBlobRelPath));
     assert.equal(newBlobStat.mode & 0o222, 0);
 
-    // 2. External workspace init -> list -> archive
+    // 2. External workspace init -> multi-device re-init preserves other devices -> list -> archive
     const ws = await runWorkspaceInit(vaultDir, "demo-app", { rootDir: wsRoot, project: "projects/demo" });
     assert.equal(ws.createdDir, true);
     assert.equal(ws.record.status, "active");
+    assert.match(ws.record.workspaceId, /^ws_[0-9a-z]{16}$/);
     await stat(ws.absPath);
+
+    // Simulate a second device binding the same workspace slug without losing the first device's path
+    await writeFile(join(vaultDir, ".qbase/local/device.yaml"), "device_id: second-machine\n", "utf8");
+    const wsRoot2 = join(sandbox, "workspaces-alt");
+    const wsSecond = await runWorkspaceInit(vaultDir, "demo-app", { rootDir: wsRoot2 });
+    assert.equal(wsSecond.record.workspaceId, ws.record.workspaceId);
+    assert.equal(Object.keys(wsSecond.record.devicePaths ?? {}).length, 2);
+    assert.ok(wsSecond.record.devicePaths?.["second-machine"]);
 
     const listed = await runWorkspaceList(vaultDir);
     assert.equal(listed.length, 1);

@@ -28,6 +28,7 @@ import {
 import {
   findQbaseRoot,
   generateAssetId,
+  generateVaultId,
   getBaseName,
   hashFileSha256,
   loadAssetIndex,
@@ -186,7 +187,7 @@ export async function runInit(
   const absRoot = resolve(targetDir);
   await mkdir(absRoot, { recursive: true });
   const name = options?.name ?? basename(absRoot);
-  const config = createDefaultConfig(name);
+  const config = createDefaultConfig(name, generateVaultId());
 
   const createdFiles: string[] = [];
   const dirs = [
