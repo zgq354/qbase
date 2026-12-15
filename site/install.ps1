@@ -65,11 +65,26 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Git smoke test failed' }
     } finally { $env:QBASE_DATA_HOME = $oldData }
     Remove-Item -LiteralPath (Join-Path $stage 'probe') -Recurse -Force
+    $installMeta = (@{ schema_version = 1; install_kind = 'managed'; install_root = $root } | ConvertTo-Json) + "`n"
+    [IO.File]::WriteAllText((Join-Path $stage 'install.json'), $installMeta, [Text.UTF8Encoding]::new($false))
     Set-Content -LiteralPath $pending -Encoding Ascii -Value "@`"%~dp0..\$release\node.exe`" `"%~dp0..\$release\cli.mjs`" %*"
-    if (Test-Path -LiteralPath $launcher) {
-        if ((Get-Content -LiteralPath $launcher -Raw) -notlike '@"%~dp0..\release.*') { throw 'Unmanaged qbase.cmd' }
-        [IO.File]::Replace($pending, $launcher, (Join-Path $stage 'previous.cmd'))
-    } else { [IO.File]::Move($pending, $launcher) }
+    $swapped = $false
+    for ($attempt = 1; $attempt -le 8; $attempt++) {
+        try {
+            if (Test-Path -LiteralPath $launcher) {
+                if ((Get-Content -LiteralPath $launcher -Raw) -notlike '@"%~dp0..\release.*') { throw 'Unmanaged qbase.cmd' }
+                [IO.File]::Replace($pending, $launcher, (Join-Path $stage 'previous.cmd'))
+            } else {
+                [IO.File]::Move($pending, $launcher)
+            }
+            $swapped = $true
+            break
+        } catch [IO.IOException], [UnauthorizedAccessException] {
+            if ($attempt -eq 8) { throw }
+            Start-Sleep -Milliseconds ([Math]::Min(50 * $attempt, 400))
+        }
+    }
+    if (!$swapped) { throw 'Failed to replace qbase.cmd' }
     $activated = $true
     if (!$NoPath) {
         $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')

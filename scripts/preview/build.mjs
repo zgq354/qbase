@@ -105,8 +105,9 @@ try {
     writeFileSync(join(work, "preview.json"), JSON.stringify(manifest, null, 2) + "\n");
     const portable = join(work, "win32-x64");
     for (const name of ["cli.mjs", "LICENSE", "yaml.LICENSE", "preview.json"]) copyFileSync(join(work, name), join(portable, name));
+    writeFileSync(join(portable, "install.json"), JSON.stringify({ schema_version: 1, install_kind: "portable" }, null, 2) + "\n");
     writeFileSync(join(portable, "qbase.cmd"), '@"%~dp0node.exe" "%~dp0cli.mjs" %*\r\n');
-    archive("win32-x64", "portable", portable, ["node.exe", "node.LICENSE", "git", "cli.mjs", "LICENSE", "yaml.LICENSE", "preview.json", "qbase.cmd"]);
+    archive("win32-x64", "portable", portable, ["node.exe", "node.LICENSE", "git", "cli.mjs", "LICENSE", "yaml.LICENSE", "preview.json", "install.json", "qbase.cmd"]);
   }
   writeFileSync(join(work, "preview.json"), JSON.stringify(manifest, null, 2) + "\n");
   renameSync(join(work, "preview.json"), join(output, "channels/preview.json"));

@@ -75,6 +75,7 @@ actual=$("$stage/bin/node" "$stage/cli.mjs" --version)
 [ "$actual" = "qbase $expected" ] || { echo 'Version mismatch' >&2; exit 1; }
 QBASE_DATA_HOME="$stage/probe/data" "$stage/bin/node" "$stage/cli.mjs" init "$stage/probe/vault" --json >/dev/null
 rm -rf "$stage/probe"
+"$stage/bin/node" -e 'process.stdout.write(JSON.stringify({schema_version:1,install_kind:"managed",install_root:process.argv[1]},null,2)+"\n")' "$root" > "$stage/install.json"
 cat > "$launcher" <<EOF
 #!/bin/sh
 # qbase-preview

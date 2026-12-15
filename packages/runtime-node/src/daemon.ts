@@ -1,8 +1,7 @@
 import { spawn } from "node:child_process";
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
-import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync } from "./backup.js";
 import {
@@ -15,7 +14,7 @@ import {
   runSnapshotSave,
   runSnapshotStatus,
 } from "./commands.js";
-import { version as CLI_VERSION } from "./distribution.js";
+import { computeInstallId, version as CLI_VERSION } from "./install-identity.js";
 import {
   runAssetCheckout,
   runAssetCommit,
@@ -126,11 +125,6 @@ interface IpcEnvelopeResponse {
   error?: string | undefined;
   data?: unknown;
   exitCode?: number | undefined;
-}
-
-function computeInstallId(): string {
-  const entrypoint = process.argv[1] || process.execPath;
-  return createHash("sha256").update(dirname(entrypoint)).digest("hex").slice(0, 12);
 }
 
 function tokenEquals(expected: string, actual: string): boolean {
@@ -775,28 +769,43 @@ export async function stopDaemon(
   return { stopped: false, wasRunning: true, drained };
 }
 
-export async function startDaemonBackground(cliEntryPath?: string): Promise<DaemonInfo> {
+export interface StartDaemonBackgroundOptions {
+  nodePath?: string;
+  cliEntryPath?: string;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+}
+
+export async function startDaemonBackground(
+  cliEntryPathOrOptions?: string | StartDaemonBackgroundOptions,
+): Promise<DaemonInfo> {
+  const opts: StartDaemonBackgroundOptions =
+    typeof cliEntryPathOrOptions === "string"
+      ? { cliEntryPath: cliEntryPathOrOptions }
+      : (cliEntryPathOrOptions ?? {});
+
   const existing = await getDaemonStatus();
   if (existing.running && existing.info) {
     return existing.info;
   }
 
-  const entry = cliEntryPath ?? process.argv[1];
+  const nodePath = opts.nodePath ?? process.execPath;
+  const entry = opts.cliEntryPath ?? process.argv[1];
   if (!entry) {
     throw new Error("Cannot determine CLI entrypoint to spawn qbase daemon");
   }
 
-  const child = spawn(process.execPath, [entry, "daemon", "start", "--foreground"], {
+  const child = spawn(nodePath, [entry, "daemon", "start", "--foreground"], {
     detached: true,
     windowsHide: true,
     stdio: "ignore",
-    env: process.env,
+    env: opts.env ?? process.env,
   });
   let spawnError: Error | undefined;
   child.once("error", (err) => { spawnError = err; });
   child.unref();
 
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + (opts.timeoutMs ?? 5000);
   while (Date.now() < deadline) {
     if (spawnError) throw spawnError;
     const status = await getDaemonStatus();

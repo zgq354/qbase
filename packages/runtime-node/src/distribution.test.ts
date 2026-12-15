@@ -1,11 +1,25 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkUpdates, installSkill, runSelfUpdate } from "./distribution.js";
+import type { DaemonInfo, StartDaemonBackgroundOptions } from "./daemon.js";
+import {
+  acquireUpdateLock,
+  checkUpdates,
+  DaemonDrainFailedError,
+  installSkill,
+  PortableInstallUnsupportedError,
+  renameWithRetry,
+  runSelfUpdate,
+  SelfUpdateRollbackError,
+  UpdateLockBusyError,
+  type UpdateTransactionState,
+} from "./distribution.js";
+import { formatInstallMetadata, resolveInstallIdentity } from "./install-identity.js";
 
 test("Skill installs verify bytes, skip unchanged files and preserve local edits", async context => {
   const root = await mkdtemp(join(tmpdir(), "qbase-skill-"));
@@ -186,4 +200,353 @@ test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and sw
   const nextLauncher = await readFile(launcherPath, "utf8");
   assert.ok(nextLauncher.includes("# qbase-preview"));
   assert.ok(!nextLauncher.includes(oldRelease));
+  assert.ok(existsSync(oldRelease), "previous known-good release directory must be retained");
+});
+
+test("D1c install identity distinguishes managed, portable (explicit & legacy), and source installs", async context => {
+  const root = await mkdtemp(join(tmpdir(), "qbase-install-id-"));
+  context.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  // 1. Source checkout (no preview.json, no install.json)
+  const sourceDir = join(root, "source");
+  await mkdir(sourceDir, { recursive: true });
+  assert.equal(resolveInstallIdentity(sourceDir).kind, "source");
+
+  // 2. Explicit portable install.json
+  const portableExplicit = join(root, "portable-explicit");
+  await mkdir(portableExplicit, { recursive: true });
+  await writeFile(join(portableExplicit, "preview.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
+  await writeFile(join(portableExplicit, "install.json"), formatInstallMetadata("portable"));
+  assert.equal(resolveInstallIdentity(portableExplicit).kind, "portable");
+  await assert.rejects(
+    runSelfUpdate({ installDir: portableExplicit, launcherPath: join(root, "unused-launcher") }),
+    (err: unknown) => err instanceof PortableInstallUnsupportedError && err.code === "PORTABLE_INSTALL_UNSUPPORTED",
+  );
+  // Must not pollute parent directory with cache/ or release.*
+  const parentEntries = await readdir(root);
+  assert.ok(!parentEntries.includes("cache"), "portable rejection must not create cache/ in parent");
+  assert.ok(!parentEntries.some((entry) => entry.startsWith("release.")), "portable rejection must not create release.* in parent");
+
+  // 3. Legacy Windows portable ZIP (preview.json + qbase.cmd in same dir, no install.json)
+  const portableLegacy = join(root, "release.misnamed-portable");
+  await mkdir(portableLegacy, { recursive: true });
+  await writeFile(join(portableLegacy, "preview.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
+  await writeFile(join(portableLegacy, "qbase.cmd"), '@"%~dp0node.exe" "%~dp0cli.mjs" %*\r\n');
+  assert.equal(resolveInstallIdentity(portableLegacy).kind, "portable");
+  await assert.rejects(
+    runSelfUpdate({ installDir: portableLegacy, launcherPath: join(root, "unused-launcher") }),
+    (err: unknown) => err instanceof PortableInstallUnsupportedError && err.code === "PORTABLE_INSTALL_UNSUPPORTED",
+  );
+
+  // 4. Legacy portable directory without release.* naming
+  const portableDirName = join(root, "qbase-win-portable");
+  await mkdir(portableDirName, { recursive: true });
+  await writeFile(join(portableDirName, "preview.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
+  assert.equal(resolveInstallIdentity(portableDirName).kind, "portable");
+
+  // 5. Managed installs (legacy & explicit with UTF-8 BOM) share one installId across consecutive releases
+  const previewRoot = join(root, "managed-preview");
+  const relA = join(previewRoot, "release.aaa111222333");
+  const relB = join(previewRoot, "release.bbb444555666");
+  await mkdir(relA, { recursive: true });
+  await mkdir(relB, { recursive: true });
+  await writeFile(join(relA, "preview.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
+  await writeFile(join(relB, "preview.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.1" }));
+  await writeFile(join(relB, "install.json"), `\uFEFF${formatInstallMetadata("managed", previewRoot)}`);
+
+  const idA = resolveInstallIdentity(relA);
+  const idB = resolveInstallIdentity(relB);
+  assert.equal(idA.kind, "managed");
+  assert.equal(idB.kind, "managed");
+  assert.equal(idA.installId, idB.installId);
+  assert.notEqual(idA.legacyInstallId, idB.legacyInstallId);
+});
+
+test("D1c install-level update lock serializes concurrent updates and renameWithRetry tolerates transient EBUSY", async context => {
+  const root = await mkdtemp(join(tmpdir(), "qbase-update-lock-"));
+  context.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  // 1. OS-released SQLite update lock rejects concurrent acquisition
+  const lock1 = await acquireUpdateLock(root);
+  await assert.rejects(
+    acquireUpdateLock(root),
+    (err: unknown) => err instanceof UpdateLockBusyError && err.code === "UPDATE_LOCK_BUSY",
+  );
+  lock1.release();
+
+  const lock2 = await acquireUpdateLock(root);
+  lock2.release();
+
+  // 2. renameWithRetry retries transient EBUSY / EPERM / EACCES and succeeds
+  const src = join(root, "launcher.tmp");
+  const dst = join(root, "qbase.cmd");
+  await writeFile(dst, "old-launcher");
+  await writeFile(src, "new-launcher");
+
+  let attempts = 0;
+  const transientCodes = ["EBUSY", "EPERM", "EACCES"];
+  await renameWithRetry(src, dst, {
+    retryDelayMs: 5,
+    maxAttempts: 6,
+    renameFile: async (from, to) => {
+      attempts += 1;
+      if (attempts <= transientCodes.length) {
+        const err = new Error(`locked ${attempts}`) as NodeJS.ErrnoException;
+        err.code = transientCodes[attempts - 1];
+        throw err;
+      }
+      const { rename } = await import("node:fs/promises");
+      await rename(from, to);
+    },
+  });
+  assert.equal(attempts, 4);
+  assert.equal(await readFile(dst, "utf8"), "new-launcher");
+
+  // 3. Exhausted EBUSY keeps old launcher untouched
+  const src2 = join(root, "launcher2.tmp");
+  await writeFile(src2, "never-applied");
+  await assert.rejects(
+    renameWithRetry(src2, dst, {
+      retryDelayMs: 2,
+      maxAttempts: 3,
+      renameFile: async () => {
+        const err = new Error("still busy") as NodeJS.ErrnoException;
+        err.code = "EBUSY";
+        throw err;
+      },
+    }),
+    /still busy/,
+  );
+  assert.equal(await readFile(dst, "utf8"), "new-launcher");
+});
+
+test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, and post-swap rollback", async context => {
+  if (process.platform === "win32") return; // tar-based fixture runs on Unix
+  const root = await mkdtemp(join(tmpdir(), "qbase-d1c-state-"));
+  const prevEnv = process.env;
+  process.env = {
+    ...prevEnv,
+    QBASE_DATA_HOME: join(root, "data"),
+    CODEX_HOME: join(root, "codex"),
+    CLAUDE_CONFIG_DIR: join(root, "claude"),
+    AGY_HOME: join(root, "agy"),
+    PI_CODING_AGENT_DIR: join(root, "pi"),
+    DSH_HOME: join(root, "dsh"),
+    WORKBUDDY_HOME: join(root, "workbuddy"),
+  };
+  context.after(async () => {
+    process.env = prevEnv;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const platform = `${process.platform}-${process.arch}`;
+  const previewRoot = join(root, "preview");
+  const oldRelease = join(previewRoot, "release.old111222333");
+  const cacheDir = join(previewRoot, "cache");
+  const binDir = join(root, "bin");
+  const launcherPath = join(binDir, "qbase");
+  await mkdir(oldRelease, { recursive: true });
+  await mkdir(cacheDir, { recursive: true });
+  await mkdir(binDir, { recursive: true });
+
+  const packTar = async (files: Record<string, { content: string; mode?: number }>) => {
+    const dir = await mkdtemp(join(root, "pack-"));
+    for (const [rel, spec] of Object.entries(files)) {
+      const target = join(dir, rel);
+      await mkdir(join(target, ".."), { recursive: true });
+      await writeFile(target, spec.content, "utf8");
+      if (spec.mode) await chmod(target, spec.mode);
+    }
+    const tarFile = join(root, `arc-${Math.random().toString(16).slice(2)}.tar.gz`);
+    execFileSync("tar", ["-czf", tarFile, "."], { cwd: dir });
+    const bytes = await readFile(tarFile);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    return { bytes, sha };
+  };
+
+  const fakeNodeScript = `#!/bin/sh\nif [ "$2" = "--version" ]; then echo "qbase 0.2.0-preview.newsha2"; exit 0; fi\nif [ "$2" = "init" ]; then echo '{"ok":true}'; exit 0; fi\nexit 1\n`;
+  const nodeArc = await packTar({ "bin/node": { content: fakeNodeScript, mode: 0o755 } });
+  const gitArc = await packTar({ "git/COPYING": { content: "GPL-2\n" } });
+  const cliArc = await packTar({ "cli.mjs": { content: "// updated cli v2\n" } });
+
+  await writeFile(join(cacheDir, `${nodeArc.sha}.tar.gz`), nodeArc.bytes);
+  await writeFile(join(cacheDir, `${gitArc.sha}.tar.gz`), gitArc.bytes);
+
+  const oldManifest = {
+    schema_version: 1,
+    channel: "preview",
+    version: "0.2.0-preview.oldsha1",
+    [`${platform}-node`]: nodeArc.sha,
+    [`${platform}-git`]: gitArc.sha,
+    [`${platform}-cli`]: "1".repeat(64),
+  };
+  const newManifest = {
+    schema_version: 1,
+    channel: "preview",
+    version: "0.2.0-preview.newsha2",
+    [`${platform}-node`]: nodeArc.sha,
+    [`${platform}-git`]: gitArc.sha,
+    [`${platform}-cli`]: cliArc.sha,
+  };
+  await writeFile(join(oldRelease, "preview.json"), JSON.stringify(oldManifest));
+  await writeFile(join(oldRelease, "install.json"), formatInstallMetadata("managed", previewRoot));
+  const oldLauncherText = `#!/bin/sh\n# qbase-preview\ndir="${oldRelease}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`;
+  await writeFile(launcherPath, oldLauncherText, { mode: 0o755 });
+
+  const identity = resolveInstallIdentity(oldRelease);
+
+  context.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url === "https://dl-qbase.zgq.me/channels/preview.json") return Response.json(newManifest);
+    if (url === `https://dl-qbase.zgq.me/objects/${cliArc.sha}.tar.gz`) return new Response(cliArc.bytes);
+    if (url === "https://qbase.zgq.me/manifest.json") {
+      return Response.json({ schema_version: 1, skill: { name: "qbase-vault", url: "https://qbase.zgq.me/skills/qbase-vault/SKILL.md", sha256: "a".repeat(64) } });
+    }
+    return new Response("not found", { status: 404 });
+  });
+
+  const makeDaemonInfo = (overrides: Partial<DaemonInfo>): DaemonInfo => ({
+    pid: 99999,
+    instance_id: "inst-1",
+    install_id: identity.installId,
+    daemon_version: "0.2.0-preview.oldsha1",
+    ipc_protocol_version: 1,
+    capabilities: [],
+    ipc_path: "/tmp/fake.sock",
+    token: "tok",
+    started_at: new Date().toISOString(),
+    ...overrides,
+  });
+
+  // Scenario A: Concurrent update blocked by install-level update lock
+  const heldLock = await acquireUpdateLock(previewRoot);
+  await assert.rejects(
+    runSelfUpdate({ installDir: oldRelease, launcherPath }),
+    (err: unknown) => err instanceof UpdateLockBusyError && err.code === "UPDATE_LOCK_BUSY",
+  );
+  heldLock.release();
+
+  // Scenario B: Owned daemon fails to drain -> aborts cleanly without swapping launcher
+  let stopCalls = 0;
+  let startCalls: StartDaemonBackgroundOptions[] = [];
+  await assert.rejects(
+    runSelfUpdate({
+      installDir: oldRelease,
+      launcherPath,
+      getDaemonStatus: async () => ({ running: true, info: makeDaemonInfo({}) }),
+      stopDaemon: async () => {
+        stopCalls += 1;
+        return { stopped: false, wasRunning: true, drained: false };
+      },
+      startDaemon: async (opts) => {
+        startCalls.push(opts);
+        return makeDaemonInfo({ daemon_version: newManifest.version });
+      },
+    }),
+    (err: unknown) => err instanceof DaemonDrainFailedError && err.code === "DAEMON_DRAIN_FAILED",
+  );
+  assert.equal(stopCalls, 1);
+  assert.equal(startCalls.length, 0);
+  assert.equal(await readFile(launcherPath, "utf8"), oldLauncherText);
+  const dirsAfterDrainFail = (await readdir(previewRoot)).filter((d) => d.startsWith("release."));
+  assert.deepEqual(dirsAfterDrainFail, ["release.old111222333"]);
+
+  // Scenario C: Post-swap new daemon health check failure -> rolls back launcher & restarts old daemon
+  stopCalls = 0;
+  startCalls = [];
+  let runningInfo: DaemonInfo | undefined = makeDaemonInfo({ install_id: identity.legacyInstallId });
+  await assert.rejects(
+    runSelfUpdate({
+      installDir: oldRelease,
+      launcherPath,
+      getDaemonStatus: async () => (runningInfo ? { running: true, info: runningInfo } : { running: false }),
+      stopDaemon: async () => {
+        stopCalls += 1;
+        runningInfo = undefined;
+        return { stopped: true, wasRunning: true, drained: true };
+      },
+      startDaemon: async (opts) => {
+        startCalls.push(opts);
+        if (opts.cliEntryPath?.includes("release.old111222333")) {
+          runningInfo = makeDaemonInfo({ daemon_version: oldManifest.version });
+          return runningInfo;
+        }
+        throw new Error("new daemon crashed on startup");
+      },
+    }),
+    (err: unknown) =>
+      err instanceof SelfUpdateRollbackError &&
+      err.code === "UPDATE_ROLLED_BACK" &&
+      err.oldDaemonRestored === true,
+  );
+  assert.equal(stopCalls, 1);
+  assert.equal(startCalls.length, 2, "should attempt new daemon then restart old daemon");
+  assert.ok(!startCalls[0]!.cliEntryPath?.includes("release.old111222333"));
+  assert.ok(startCalls[1]!.cliEntryPath?.includes("release.old111222333"));
+  assert.equal(await readFile(launcherPath, "utf8"), oldLauncherText, "launcher must be restored verbatim");
+  const rolledBackState = JSON.parse(await readFile(join(previewRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
+  assert.equal(rolledBackState.state, "rolled_back");
+  assert.match(rolledBackState.error ?? "", /new daemon crashed on startup/);
+  const dirsAfterRollback = (await readdir(previewRoot)).filter((d) => d.startsWith("release."));
+  assert.deepEqual(dirsAfterRollback, ["release.old111222333"], "failed stageDir must be cleaned up");
+
+  // Scenario D: Foreign daemon (different install_id) is NOT stopped or hijacked
+  stopCalls = 0;
+  startCalls = [];
+  const foreignRes = await runSelfUpdate({
+    installDir: oldRelease,
+    launcherPath,
+    getDaemonStatus: async () => ({
+      running: true,
+      info: makeDaemonInfo({ install_id: "ffffffffffff" }),
+    }),
+    stopDaemon: async () => {
+      stopCalls += 1;
+      return { stopped: true, wasRunning: true, drained: true };
+    },
+    startDaemon: async (opts) => {
+      startCalls.push(opts);
+      return makeDaemonInfo({ daemon_version: newManifest.version });
+    },
+  });
+  assert.equal(foreignRes.updated, true);
+  assert.equal(foreignRes.daemonRestarted, undefined);
+  assert.equal(stopCalls, 0, "foreign daemon must never be stopped");
+  assert.equal(startCalls.length, 0, "foreign daemon must never be restarted");
+
+  // Reset launcher back to oldRelease for Scenario E
+  await writeFile(launcherPath, oldLauncherText, { mode: 0o755 });
+
+  // Scenario E: Owned daemon happy path -> drained, swapped, restarted & verified, committed
+  stopCalls = 0;
+  startCalls = [];
+  runningInfo = makeDaemonInfo({ install_id: identity.installId });
+  const okRes = await runSelfUpdate({
+    installDir: oldRelease,
+    launcherPath,
+    getDaemonStatus: async () => (runningInfo ? { running: true, info: runningInfo } : { running: false }),
+    stopDaemon: async () => {
+      stopCalls += 1;
+      runningInfo = undefined;
+      return { stopped: true, wasRunning: true, drained: true };
+    },
+    startDaemon: async (opts) => {
+      startCalls.push(opts);
+      runningInfo = makeDaemonInfo({ daemon_version: newManifest.version, install_id: identity.installId });
+      return runningInfo;
+    },
+  });
+  assert.equal(okRes.updated, true);
+  assert.equal(okRes.daemonRestarted, true);
+  assert.equal(stopCalls, 1);
+  assert.equal(startCalls.length, 1);
+  const committedState = JSON.parse(await readFile(join(previewRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
+  assert.equal(committedState.state, "committed");
+  assert.ok(existsSync(join(committedState.to_release, "install.json")));
+  assert.equal(resolveInstallIdentity(committedState.to_release).kind, "managed");
+  assert.equal(resolveInstallIdentity(committedState.to_release).installId, identity.installId);
+  assert.ok(existsSync(oldRelease), "previous known-good release directory must be retained");
 });

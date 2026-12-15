@@ -3,21 +3,92 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import metadata from "../package.json" with { type: "json" };
 import { resolveLocalDataHome } from "./backup.js";
+import {
+  getDaemonStatus,
+  startDaemonBackground,
+  stopDaemon,
+  type DaemonInfo,
+  type StartDaemonBackgroundOptions,
+} from "./daemon.js";
+import {
+  formatInstallMetadata,
+  resolveInstallIdentity,
+  version,
+} from "./install-identity.js";
+
+export { version } from "./install-identity.js";
 
 const execFileAsync = promisify(execFile);
 
-declare const QBASE_VERSION: string;
-export const version = typeof QBASE_VERSION === "undefined" ? metadata.version : QBASE_VERSION;
 const site = "https://qbase.zgq.me";
 const previewBase = "https://dl-qbase.zgq.me";
 const preview = `${previewBase}/channels/preview.json`;
 const skillUrl = `${site}/skills/qbase-vault/SKILL.md`;
 const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
+
+const RETRYABLE_RENAME_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
+
+export class PortableInstallUnsupportedError extends Error {
+  readonly code = "PORTABLE_INSTALL_UNSUPPORTED";
+
+  constructor(installDir: string) {
+    super(
+      `Self-update is not supported for portable installs (${installDir}). Download the latest portable archive from ${site}/ or switch to the managed installer.`,
+    );
+    this.name = "PortableInstallUnsupportedError";
+  }
+}
+
+export class UpdateLockBusyError extends Error {
+  readonly code = "UPDATE_LOCK_BUSY";
+
+  constructor(installRoot: string) {
+    super(`Another qbase update is already in progress for ${installRoot}. Wait for it to finish and retry.`);
+    this.name = "UpdateLockBusyError";
+  }
+}
+
+export class DaemonDrainFailedError extends Error {
+  readonly code = "DAEMON_DRAIN_FAILED";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "DaemonDrainFailedError";
+  }
+}
+
+export class SelfUpdateRollbackError extends Error {
+  readonly code = "UPDATE_ROLLED_BACK";
+  readonly oldDaemonRestored: boolean;
+
+  constructor(causeMessage: string, oldDaemonRestored: boolean) {
+    super(
+      `New qbase daemon failed post-update verification (${causeMessage}). Launcher rolled back to previous release${oldDaemonRestored ? " and previous daemon was restarted" : " (previous daemon could not be restarted automatically; run `qbase daemon start`)"}.`,
+    );
+    this.name = "SelfUpdateRollbackError";
+    this.oldDaemonRestored = oldDaemonRestored;
+  }
+}
+
+export interface UpdateTransactionState {
+  schema_version: 1;
+  transaction_id: string;
+  state: "swapping" | "verifying" | "committed" | "rolled_back";
+  from_version: string;
+  to_version: string;
+  from_release: string;
+  to_release: string;
+  launcher_path: string;
+  daemon_was_running: boolean;
+  started_at: string;
+  finished_at?: string;
+  error?: string;
+}
 
 async function download(url: string, maxBytes = 2 ** 20, timeoutMs = 15000): Promise<Buffer> {
   const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
@@ -156,6 +227,21 @@ export interface SelfUpdateResult {
   cached: string[];
   launcherPath: string;
   outdatedSkills: string[];
+  daemonRestarted?: boolean;
+}
+
+export interface SelfUpdateOptions {
+  installDir?: string;
+  launcherPath?: string;
+  onStep?: (message: string) => void;
+  drainTimeoutMs?: number;
+  startTimeoutMs?: number;
+  retryDelayMs?: number;
+  maxRenameAttempts?: number;
+  getDaemonStatus?: typeof getDaemonStatus;
+  stopDaemon?: typeof stopDaemon;
+  startDaemon?: (opts: StartDaemonBackgroundOptions) => Promise<DaemonInfo>;
+  renameFile?: (from: string, to: string) => Promise<void>;
 }
 
 function supportedPreviewPlatform(): string {
@@ -178,17 +264,111 @@ async function extractArchive(archivePath: string, destinationDir: string, windo
   }
 }
 
-export async function runSelfUpdate(options?: {
-  installDir?: string;
-  launcherPath?: string;
-  onStep?: (message: string) => void;
-}): Promise<SelfUpdateResult> {
+export async function acquireUpdateLock(installRoot: string): Promise<{ release: () => void }> {
+  await mkdir(installRoot, { recursive: true });
+  const lockPath = join(installRoot, "update.lock.sqlite");
+  const db = new DatabaseSync(lockPath);
+  try {
+    db.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE;");
+  } catch (err) {
+    db.close();
+    const errCode = (err as { code?: string; errcode?: number }).code;
+    const sqliteCode = (err as { errcode?: number }).errcode;
+    if (errCode === "ERR_SQLITE_ERROR" && (sqliteCode === 5 || sqliteCode === 6 || /locked|busy/i.test(String(err)))) {
+      throw new UpdateLockBusyError(installRoot);
+    }
+    throw err;
+  }
+
+  let released = false;
+  return {
+    release: () => {
+      if (released) return;
+      released = true;
+      try {
+        db.exec("ROLLBACK;");
+      } catch {
+        // Ignore rollback errors on shutdown
+      }
+      db.close();
+    },
+  };
+}
+
+export async function renameWithRetry(
+  fromPath: string,
+  toPath: string,
+  options?: {
+    renameFile?: (from: string, to: string) => Promise<void>;
+    maxAttempts?: number;
+    retryDelayMs?: number;
+  },
+): Promise<void> {
+  const renameFn = options?.renameFile ?? rename;
+  const maxAttempts = Math.max(1, options?.maxAttempts ?? 8);
+  const baseDelayMs = Math.max(0, options?.retryDelayMs ?? 50);
+
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await renameFn(fromPath, toPath);
+      return;
+    } catch (err) {
+      lastError = err;
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (!code || !RETRYABLE_RENAME_CODES.has(code) || attempt === maxAttempts) {
+        throw err;
+      }
+      const delayMs = Math.min(baseDelayMs * attempt, 400);
+      if (delayMs > 0) {
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+    }
+  }
+  throw lastError;
+}
+
+async function atomicWriteAndSwapLauncher(
+  launcherPath: string,
+  content: Buffer | string,
+  windows: boolean,
+  renameOptions?: {
+    renameFile?: (from: string, to: string) => Promise<void>;
+    maxAttempts?: number;
+    retryDelayMs?: number;
+  },
+): Promise<void> {
+  const pendingLauncher = `${launcherPath}.${randomUUID().slice(0, 8)}.tmp`;
+  try {
+    await writeFile(pendingLauncher, content, { flag: "wx", mode: windows ? 0o644 : 0o755 });
+    if (!windows) await chmod(pendingLauncher, 0o755);
+    await renameWithRetry(pendingLauncher, launcherPath, renameOptions);
+  } finally {
+    await rm(pendingLauncher, { force: true }).catch(() => {});
+  }
+}
+
+async function writeUpdateState(previewRoot: string, state: UpdateTransactionState): Promise<void> {
+  await replaceFile(join(previewRoot, "update-state.json"), `${JSON.stringify(state, null, 2)}\n`);
+}
+
+export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUpdateResult> {
   const step = options?.onStep ?? (() => {});
   const platform = supportedPreviewPlatform();
   const windows = platform === "win32-x64";
   const ext = windows ? "zip" : "tar.gz";
 
-  const installDir = resolve(options?.installDir ?? import.meta.dirname);
+  const identity = resolveInstallIdentity(options?.installDir ?? import.meta.dirname);
+  if (identity.kind === "portable") {
+    throw new PortableInstallUnsupportedError(identity.installDir);
+  }
+  if (identity.kind === "source") {
+    throw new Error(
+      "Self-update is only available for managed preview installs (missing preview.json); in a source checkout, run `git pull && pnpm build`.",
+    );
+  }
+
+  const installDir = identity.installDir;
   const receiptRaw = await readOptional(join(installDir, "preview.json"));
   if (!receiptRaw) {
     throw new Error(
@@ -198,141 +378,294 @@ export async function runSelfUpdate(options?: {
   const installed = JSON.parse(receiptRaw.toString("utf8")) as Record<string, unknown>;
   const fromVersion = typeof installed.version === "string" ? installed.version : version;
 
-  const previewRoot = dirname(installDir);
+  const previewRoot = identity.installRoot;
   const cacheDir = join(previewRoot, "cache");
   const launcherPath = resolve(
     options?.launcherPath ??
       (windows ? join(previewRoot, "bin", "qbase.cmd") : join(homedir(), ".local", "bin", "qbase")),
   );
 
-  step(`1/5 检查 ${platform} preview 频道更新...`);
-  const manifestBytes = await download(preview);
-  const manifest = JSON.parse(manifestBytes.toString("utf8")) as Record<string, unknown>;
-  if (manifest.schema_version !== 1 || manifest.channel !== "preview" || typeof manifest.version !== "string") {
-    throw new Error("Invalid preview manifest");
-  }
-  const toVersion = manifest.version;
-
-  let outdatedSkills: string[] = [];
-  try {
-    const expectedSkill = await skillDigest();
-    for (const [name, directory] of detected()) {
-      const bytes = await readOptional(join(directory, "skills", "qbase-vault", "SKILL.md"));
-      if (bytes && digest(bytes) !== expectedSkill) outdatedSkills.push(name);
-    }
-  } catch {
-    // Non-fatal: skill manifest check should not block CLI update
-  }
-
-  const parts = ["node", "git", "cli"] as const;
-  const hashes: Record<(typeof parts)[number], string> = {
-    node: checksum(manifest[`${platform}-node`]),
-    git: checksum(manifest[`${platform}-git`]),
-    cli: checksum(manifest[`${platform}-cli`]),
+  const getDaemonStatusFn = options?.getDaemonStatus ?? getDaemonStatus;
+  const stopDaemonFn = options?.stopDaemon ?? stopDaemon;
+  const startDaemonFn = options?.startDaemon ?? ((opts: StartDaemonBackgroundOptions) => startDaemonBackground(opts));
+  const renameOptions = {
+    ...(options?.renameFile ? { renameFile: options.renameFile } : {}),
+    ...(options?.maxRenameAttempts !== undefined ? { maxAttempts: options.maxRenameAttempts } : {}),
+    ...(options?.retryDelayMs !== undefined ? { retryDelayMs: options.retryDelayMs } : {}),
   };
+  const drainTimeoutMs = options?.drainTimeoutMs ?? 5000;
+  const startTimeoutMs = options?.startTimeoutMs ?? 5000;
 
-  const allSame =
-    fromVersion === toVersion &&
-    parts.every((part) => installed[`${platform}-${part}`] === hashes[part]);
-  if (allSame) {
-    return {
-      updated: false,
-      fromVersion,
-      toVersion,
-      downloaded: [],
-      cached: [...parts],
-      launcherPath,
-      outdatedSkills,
-    };
-  }
-
-  // Verify launcher is managed before downloading or staging
-  const existingLauncher = await readOptional(launcherPath);
-  if (existingLauncher) {
-    const text = existingLauncher.toString("utf8");
-    const managed = windows ? text.startsWith('@"%~dp0..\\release.') : text.includes("# qbase-preview");
-    if (!managed) {
-      throw new Error(`Refusing to replace unmanaged launcher: ${launcherPath}`);
-    }
-  }
-
-  await mkdir(cacheDir, { recursive: true });
-  await mkdir(dirname(launcherPath), { recursive: true });
-
-  const releaseName = `release.${randomUUID().replace(/-/g, "").slice(0, 12)}`;
-  const stageDir = join(previewRoot, releaseName);
-  await mkdir(stageDir, { recursive: true });
-
-  const downloaded: string[] = [];
-  const cached: string[] = [];
-  let activated = false;
-
+  // Step 1: Acquire install-level update lock & verify launcher ownership
+  const updateLock = await acquireUpdateLock(previewRoot);
   try {
-    let idx = 1;
-    for (const part of parts) {
-      idx += 1;
-      const hash = hashes[part];
-      const shortHash = hash.slice(0, 12);
-      const archivePath = join(cacheDir, `${hash}.${ext}`);
-      const existingArchive = await readOptional(archivePath);
-      if (existingArchive && digest(existingArchive) === hash) {
-        step(`${idx}/5 命中本地缓存 ${part} (${shortHash})，正在解压...`);
-        cached.push(part);
-      } else {
-        step(`${idx}/5 下载组件 ${part} (${shortHash})...`);
-        const bytes = await download(`${previewBase}/objects/${hash}.${ext}`, 96 * 1024 * 1024, 180000);
-        if (digest(bytes) !== hash) {
-          throw new Error(`${part} SHA-256 mismatch`);
-        }
-        await replaceFile(archivePath, bytes);
-        step(`${idx}/5 校验 ${part} SHA-256 通过，正在解压...`);
-        downloaded.push(part);
+    step(`1/7 检查 ${platform} preview 频道更新...`);
+    const manifestBytes = await download(preview);
+    const manifest = JSON.parse(manifestBytes.toString("utf8")) as Record<string, unknown>;
+    if (manifest.schema_version !== 1 || manifest.channel !== "preview" || typeof manifest.version !== "string") {
+      throw new Error("Invalid preview manifest");
+    }
+    const toVersion = manifest.version;
+
+    let outdatedSkills: string[] = [];
+    try {
+      const expectedSkill = await skillDigest();
+      for (const [name, directory] of detected()) {
+        const bytes = await readOptional(join(directory, "skills", "qbase-vault", "SKILL.md"));
+        if (bytes && digest(bytes) !== expectedSkill) outdatedSkills.push(name);
       }
-      await extractArchive(archivePath, stageDir, windows);
+    } catch {
+      // Non-fatal: skill manifest check should not block CLI update
     }
 
-    await writeFile(join(stageDir, "preview.json"), manifestBytes);
+    const parts = ["node", "git", "cli"] as const;
+    const hashes: Record<(typeof parts)[number], string> = {
+      node: checksum(manifest[`${platform}-node`]),
+      git: checksum(manifest[`${platform}-git`]),
+      cli: checksum(manifest[`${platform}-cli`]),
+    };
 
-    step("5/5 校验新版本与离线初始化自检...");
-    const stagedNode = join(stageDir, windows ? "node.exe" : join("bin", "node"));
-    const stagedCli = join(stageDir, "cli.mjs");
+    const allSame =
+      fromVersion === toVersion &&
+      parts.every((part) => installed[`${platform}-${part}`] === hashes[part]);
+    if (allSame) {
+      return {
+        updated: false,
+        fromVersion,
+        toVersion,
+        downloaded: [],
+        cached: [...parts],
+        launcherPath,
+        outdatedSkills,
+      };
+    }
+
+    // Verify launcher is managed before downloading or staging
+    const existingLauncher = await readOptional(launcherPath);
+    if (existingLauncher) {
+      const text = existingLauncher.toString("utf8");
+      const managed = windows ? text.startsWith('@"%~dp0..\\release.') : text.includes("# qbase-preview");
+      if (!managed) {
+        throw new Error(`Refusing to replace unmanaged launcher: ${launcherPath}`);
+      }
+    }
+
+    await mkdir(cacheDir, { recursive: true });
+    await mkdir(dirname(launcherPath), { recursive: true });
+
+    const releaseName = `release.${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const stageDir = join(previewRoot, releaseName);
+    await mkdir(stageDir, { recursive: true });
+
+    const downloaded: string[] = [];
+    const cached: string[] = [];
+    let keepStageDir = false;
+
     const cleanEnv = { ...process.env };
     delete cleanEnv.NODE_OPTIONS;
     delete cleanEnv.NODE_PATH;
 
-    const { stdout: verOut } = await execFileAsync(stagedNode, [stagedCli, "--version"], { env: cleanEnv });
-    if (verOut.trim() !== `qbase ${toVersion}`) {
-      throw new Error(`Version mismatch after staging: got "${verOut.trim()}", expected "qbase ${toVersion}"`);
+    try {
+      // Step 2: Download, verify SHA-256, stage, and run offline self-test BEFORE touching daemon
+      for (const part of parts) {
+        const hash = hashes[part];
+        const shortHash = hash.slice(0, 12);
+        const archivePath = join(cacheDir, `${hash}.${ext}`);
+        const existingArchive = await readOptional(archivePath);
+        if (existingArchive && digest(existingArchive) === hash) {
+          step(`2/7 命中本地缓存 ${part} (${shortHash})，正在解压...`);
+          cached.push(part);
+        } else {
+          step(`2/7 下载组件 ${part} (${shortHash})...`);
+          const bytes = await download(`${previewBase}/objects/${hash}.${ext}`, 96 * 1024 * 1024, 180000);
+          if (digest(bytes) !== hash) {
+            throw new Error(`${part} SHA-256 mismatch`);
+          }
+          await replaceFile(archivePath, bytes);
+          step(`2/7 校验 ${part} SHA-256 通过，正在解压...`);
+          downloaded.push(part);
+        }
+        await extractArchive(archivePath, stageDir, windows);
+      }
+
+      await writeFile(join(stageDir, "preview.json"), manifestBytes);
+      await writeFile(join(stageDir, "install.json"), formatInstallMetadata("managed", previewRoot), "utf8");
+
+      step("3/7 校验新版本与离线初始化自检...");
+      const stagedNode = join(stageDir, windows ? "node.exe" : join("bin", "node"));
+      const stagedCli = join(stageDir, "cli.mjs");
+
+      const { stdout: verOut } = await execFileAsync(stagedNode, [stagedCli, "--version"], { env: cleanEnv });
+      if (verOut.trim() !== `qbase ${toVersion}`) {
+        throw new Error(`Version mismatch after staging: got "${verOut.trim()}", expected "qbase ${toVersion}"`);
+      }
+
+      const probeDir = join(stageDir, "probe");
+      await execFileAsync(stagedNode, [stagedCli, "init", join(probeDir, "vault"), "--json"], {
+        env: { ...cleanEnv, QBASE_DATA_HOME: join(probeDir, "data") },
+      });
+      await rm(probeDir, { recursive: true, force: true });
+
+      // Step 3: Check running daemon & verify installation ownership (do not hijack foreign daemons)
+      const ownedInstallIds = new Set([identity.installId, identity.legacyInstallId]);
+      const daemonStatus = await getDaemonStatusFn();
+      const ownedDaemon =
+        daemonStatus.running && daemonStatus.info && ownedInstallIds.has(daemonStatus.info.install_id)
+          ? daemonStatus.info
+          : undefined;
+      const hadOwnedDaemon = Boolean(ownedDaemon);
+
+      // Step 4: Drain & stop owned daemon before launcher swap
+      if (hadOwnedDaemon) {
+        step("4/7 正在排空并停止当前安装归属的本机 Daemon...");
+        const stopRes = await stopDaemonFn(drainTimeoutMs);
+        if (!stopRes.stopped) {
+          throw new DaemonDrainFailedError(
+            "Running qbase daemon did not finish draining in-flight operations before timeout; update aborted cleanly without changing launcher.",
+          );
+        }
+      } else {
+        step("4/7 未检测到当前安装归属的运行中 Daemon，跳过停服...");
+      }
+
+      // Step 5: Persist update transaction record & atomically swap launcher with bounded retry
+      step("5/7 保存更新事务并原子切换启动器...");
+      const txId = randomUUID();
+      const startedAt = new Date().toISOString();
+      const baseTx: UpdateTransactionState = {
+        schema_version: 1,
+        transaction_id: txId,
+        state: "swapping",
+        from_version: fromVersion,
+        to_version: toVersion,
+        from_release: installDir,
+        to_release: stageDir,
+        launcher_path: launcherPath,
+        daemon_was_running: hadOwnedDaemon,
+        started_at: startedAt,
+      };
+      const oldNode = join(installDir, windows ? "node.exe" : join("bin", "node"));
+      const oldCli = join(installDir, "cli.mjs");
+
+      const launcherContent = windows
+        ? `@"%~dp0..\\${releaseName}\\node.exe" "%~dp0..\\${releaseName}\\cli.mjs" %*\r\n`
+        : `#!/bin/sh\n# qbase-preview\ndir="${previewRoot}/${releaseName}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`;
+
+      try {
+        await writeUpdateState(previewRoot, baseTx);
+        await atomicWriteAndSwapLauncher(launcherPath, launcherContent, windows, renameOptions);
+        keepStageDir = true;
+      } catch (swapErr) {
+        if (hadOwnedDaemon) {
+          try {
+            await startDaemonFn({ nodePath: oldNode, cliEntryPath: oldCli, env: cleanEnv, timeoutMs: startTimeoutMs });
+          } catch {
+            // Best-effort restore of previous daemon when swap failed before activation
+          }
+          await writeUpdateState(previewRoot, {
+            ...baseTx,
+            state: "rolled_back",
+            finished_at: new Date().toISOString(),
+            error: swapErr instanceof Error ? swapErr.message : String(swapErr),
+          }).catch(() => {});
+        }
+        throw swapErr;
+      }
+
+      // Step 6: Restart new daemon & verify IPC health handshake; rollback on failure
+      let daemonRestarted = false;
+      if (hadOwnedDaemon) {
+        step("6/7 启动新版 Daemon 并校验 IPC 健康握手...");
+        await writeUpdateState(previewRoot, { ...baseTx, state: "verifying" });
+        try {
+          const newInfo = await startDaemonFn({
+            nodePath: stagedNode,
+            cliEntryPath: stagedCli,
+            env: cleanEnv,
+            timeoutMs: startTimeoutMs,
+          });
+          if (newInfo.daemon_version !== toVersion) {
+            throw new Error(
+              `Restarted daemon reported version "${newInfo.daemon_version}", expected "${toVersion}"`,
+            );
+          }
+          if (!ownedInstallIds.has(newInfo.install_id)) {
+            throw new Error(
+              `Restarted daemon install_id "${newInfo.install_id}" does not match current installation "${identity.installId}"`,
+            );
+          }
+          daemonRestarted = true;
+        } catch (verifyErr) {
+          // Rollback: stop any partially started new daemon, restore launcher, restart old daemon
+          const causeMessage = verifyErr instanceof Error ? verifyErr.message : String(verifyErr);
+          try {
+            const postStatus = await getDaemonStatusFn();
+            if (postStatus.running && postStatus.info && ownedInstallIds.has(postStatus.info.install_id)) {
+              await stopDaemonFn(drainTimeoutMs);
+            }
+          } catch {
+            // Best-effort stop of failed new daemon
+          }
+
+          if (existingLauncher !== undefined) {
+            await atomicWriteAndSwapLauncher(launcherPath, existingLauncher, windows, renameOptions);
+          } else {
+            await rm(launcherPath, { force: true });
+          }
+          // Safe to remove stageDir only after launcher no longer points to it.
+          keepStageDir = false;
+
+          let oldDaemonRestored = false;
+          try {
+            const restored = await startDaemonFn({
+              nodePath: oldNode,
+              cliEntryPath: oldCli,
+              env: cleanEnv,
+              timeoutMs: startTimeoutMs,
+            });
+            oldDaemonRestored = Boolean(restored);
+          } catch {
+            oldDaemonRestored = false;
+          }
+
+          await writeUpdateState(previewRoot, {
+            ...baseTx,
+            state: "rolled_back",
+            finished_at: new Date().toISOString(),
+            error: causeMessage,
+          }).catch(() => {});
+
+          throw new SelfUpdateRollbackError(causeMessage, oldDaemonRestored);
+        }
+      } else {
+        step("6/7 无需重启 Daemon，跳过健康握手...");
+      }
+
+      // Step 7: Commit transaction & keep previous known-good release directory intact
+      step("7/7 确认升级完成并保留上一可用版本...");
+      await writeUpdateState(previewRoot, {
+        ...baseTx,
+        state: "committed",
+        finished_at: new Date().toISOString(),
+      });
+      keepStageDir = true;
+
+      return {
+        updated: true,
+        fromVersion,
+        toVersion,
+        downloaded,
+        cached,
+        launcherPath,
+        outdatedSkills,
+        ...(daemonRestarted ? { daemonRestarted: true } : {}),
+      };
+    } finally {
+      if (!keepStageDir) {
+        await rm(stageDir, { recursive: true, force: true });
+      }
     }
-
-    const probeDir = join(stageDir, "probe");
-    await execFileAsync(stagedNode, [stagedCli, "init", join(probeDir, "vault"), "--json"], {
-      env: { ...cleanEnv, QBASE_DATA_HOME: join(probeDir, "data") },
-    });
-    await rm(probeDir, { recursive: true, force: true });
-
-    const launcherContent = windows
-      ? `@"%~dp0..\\${releaseName}\\node.exe" "%~dp0..\\${releaseName}\\cli.mjs" %*\r\n`
-      : `#!/bin/sh\n# qbase-preview\ndir="${previewRoot}/${releaseName}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`;
-
-    const pendingLauncher = `${launcherPath}.${randomUUID().slice(0, 8)}.tmp`;
-    await writeFile(pendingLauncher, launcherContent, { mode: windows ? 0o644 : 0o755 });
-    if (!windows) await chmod(pendingLauncher, 0o755);
-    await rename(pendingLauncher, launcherPath);
-    activated = true;
-
-    return {
-      updated: true,
-      fromVersion,
-      toVersion,
-      downloaded,
-      cached,
-      launcherPath,
-      outdatedSkills,
-    };
   } finally {
-    if (!activated) {
-      await rm(stageDir, { recursive: true, force: true });
-    }
+    updateLock.release();
   }
 }
