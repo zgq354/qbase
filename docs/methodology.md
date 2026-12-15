@@ -74,10 +74,12 @@ flowchart LR
   inbox -->|留档| raw
   daily -->|触发| domains
   daily -->|立项| projects
+  daily -->|提炼沉淀| wiki
   raw -->|ingest 溯源| wiki
 
   domains -->|立项| projects
   projects -->|复盘回流| domains
+  projects -->|记录进展| daily
   domains -->|抽象沉淀| wiki
   wiki -->|指导执行| projects
 
