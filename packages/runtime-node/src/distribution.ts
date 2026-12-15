@@ -576,8 +576,8 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
       let daemonRestarted = false;
       if (hadOwnedDaemon) {
         step("6/7 启动新版 Daemon 并校验 IPC 健康握手...");
-        await writeUpdateState(previewRoot, { ...baseTx, state: "verifying" });
         try {
+          await writeUpdateState(previewRoot, { ...baseTx, state: "verifying" });
           const newInfo = await startDaemonFn({
             nodePath: stagedNode,
             cliEntryPath: stagedCli,
@@ -598,13 +598,17 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
         } catch (verifyErr) {
           // Rollback: stop any partially started new daemon, restore launcher, restart old daemon
           const causeMessage = verifyErr instanceof Error ? verifyErr.message : String(verifyErr);
+          let newDaemonStopped = true;
           try {
             const postStatus = await getDaemonStatusFn();
             if (postStatus.running && postStatus.info && ownedInstallIds.has(postStatus.info.install_id)) {
-              await stopDaemonFn(drainTimeoutMs);
+              const stopNewRes = await stopDaemonFn(drainTimeoutMs);
+              if (!stopNewRes.stopped) {
+                newDaemonStopped = false;
+              }
             }
           } catch {
-            // Best-effort stop of failed new daemon
+            newDaemonStopped = false;
           }
 
           if (existingLauncher !== undefined) {
@@ -612,27 +616,34 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
           } else {
             await rm(launcherPath, { force: true });
           }
-          // Safe to remove stageDir only after launcher no longer points to it.
-          keepStageDir = false;
+          // Safe to remove stageDir only after launcher no longer points to it AND no new daemon is still running from it.
+          if (newDaemonStopped) {
+            keepStageDir = false;
+          }
 
           let oldDaemonRestored = false;
-          try {
-            const restored = await startDaemonFn({
-              nodePath: oldNode,
-              cliEntryPath: oldCli,
-              env: cleanEnv,
-              timeoutMs: startTimeoutMs,
-            });
-            oldDaemonRestored = Boolean(restored);
-          } catch {
-            oldDaemonRestored = false;
+          if (newDaemonStopped) {
+            try {
+              const restored = await startDaemonFn({
+                nodePath: oldNode,
+                cliEntryPath: oldCli,
+                env: cleanEnv,
+                timeoutMs: startTimeoutMs,
+              });
+              oldDaemonRestored =
+                restored.daemon_version === fromVersion && ownedInstallIds.has(restored.install_id);
+            } catch {
+              oldDaemonRestored = false;
+            }
           }
 
           await writeUpdateState(previewRoot, {
             ...baseTx,
             state: "rolled_back",
             finished_at: new Date().toISOString(),
-            error: causeMessage,
+            error: newDaemonStopped
+              ? causeMessage
+              : `${causeMessage} (failed to stop new daemon before rollback; staged release preserved)`,
           }).catch(() => {});
 
           throw new SelfUpdateRollbackError(causeMessage, oldDaemonRestored);

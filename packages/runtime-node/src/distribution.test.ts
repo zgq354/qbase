@@ -493,6 +493,48 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   const dirsAfterRollback = (await readdir(previewRoot)).filter((d) => d.startsWith("release."));
   assert.deepEqual(dirsAfterRollback, ["release.old111222333"], "failed stageDir must be cleaned up");
 
+  // Scenario C2: Rollback when partially started new daemon refuses to stop -> preserves stageDir & reports oldDaemonRestored=false
+  stopCalls = 0;
+  startCalls = [];
+  runningInfo = makeDaemonInfo({ install_id: identity.installId });
+  await assert.rejects(
+    runSelfUpdate({
+      installDir: oldRelease,
+      launcherPath,
+      getDaemonStatus: async () => (runningInfo ? { running: true, info: runningInfo } : { running: false }),
+      stopDaemon: async () => {
+        stopCalls += 1;
+        if (stopCalls === 1) {
+          runningInfo = undefined;
+          return { stopped: true, wasRunning: true, drained: true };
+        }
+        // Second stop (trying to stop failed new daemon) fails to drain
+        return { stopped: false, wasRunning: true, drained: false };
+      },
+      startDaemon: async (opts) => {
+        startCalls.push(opts);
+        // Simulate new daemon starting with wrong version so verification fails while process stays alive
+        runningInfo = makeDaemonInfo({ daemon_version: "0.2.0-preview.wrong", install_id: identity.installId });
+        return runningInfo;
+      },
+    }),
+    (err: unknown) =>
+      err instanceof SelfUpdateRollbackError &&
+      err.code === "UPDATE_ROLLED_BACK" &&
+      err.oldDaemonRestored === false,
+  );
+  assert.equal(stopCalls, 2);
+  assert.equal(startCalls.length, 1, "must not start old daemon while new daemon is still alive");
+  assert.equal(await readFile(launcherPath, "utf8"), oldLauncherText, "launcher must still be restored");
+  const dirsAfterStuckNewDaemon = (await readdir(previewRoot)).filter((d) => d.startsWith("release."));
+  assert.equal(dirsAfterStuckNewDaemon.length, 2, "stageDir must be preserved while its daemon is still alive");
+  // Clean up the preserved failed stageDir before continuing to Scenario D
+  for (const dir of dirsAfterStuckNewDaemon) {
+    if (dir !== "release.old111222333") {
+      await rm(join(previewRoot, dir), { recursive: true, force: true });
+    }
+  }
+
   // Scenario D: Foreign daemon (different install_id) is NOT stopped or hijacked
   stopCalls = 0;
   startCalls = [];
