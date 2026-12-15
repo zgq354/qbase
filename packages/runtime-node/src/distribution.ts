@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { resolveLocalDataHome } from "./backup.js";
 import {
   getDaemonStatus,
+  isProcessAlive,
   startDaemonBackground,
   stopDaemon,
   type DaemonInfo,
@@ -598,7 +599,8 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
         } catch (verifyErr) {
           // Rollback: stop any partially started new daemon, restore launcher, restart old daemon
           const causeMessage = verifyErr instanceof Error ? verifyErr.message : String(verifyErr);
-          let newDaemonStopped = true;
+          const spawnedStillAlive = (verifyErr as { childExited?: boolean } | null)?.childExited === false;
+          let newDaemonStopped = !spawnedStillAlive;
           try {
             const postStatus = await getDaemonStatusFn();
             if (postStatus.running && postStatus.info && ownedInstallIds.has(postStatus.info.install_id)) {
@@ -606,6 +608,14 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
               if (!stopNewRes.stopped) {
                 newDaemonStopped = false;
               }
+            } else if (
+              !postStatus.running &&
+              postStatus.info &&
+              ownedInstallIds.has(postStatus.info.install_id) &&
+              isProcessAlive(postStatus.info.pid) !== "dead"
+            ) {
+              // Daemon failed health check but its OS process is still alive; refuse to remove stageDir or claim rollback restored.
+              newDaemonStopped = false;
             }
           } catch {
             newDaemonStopped = false;

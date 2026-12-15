@@ -134,7 +134,7 @@ function tokenEquals(expected: string, actual: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-function isProcessAlive(pid: number): "alive" | "dead" | "unknown" {
+export function isProcessAlive(pid: number): "alive" | "dead" | "unknown" {
   try {
     process.kill(pid, 0);
     return "alive";
@@ -802,7 +802,14 @@ export async function startDaemonBackground(
     env: opts.env ?? process.env,
   });
   let spawnError: Error | undefined;
-  child.once("error", (err) => { spawnError = err; });
+  let childExited = false;
+  child.once("error", (err) => {
+    spawnError = err;
+    childExited = true;
+  });
+  child.once("exit", () => {
+    childExited = true;
+  });
   child.unref();
 
   const deadline = Date.now() + (opts.timeoutMs ?? 5000);
@@ -812,9 +819,35 @@ export async function startDaemonBackground(
     if (status.running && status.info) {
       return status.info;
     }
+    if (childExited) {
+      throw new Error("Spawned qbase daemon exited before becoming ready");
+    }
     await new Promise((r) => setTimeout(r, 50));
   }
-  throw new Error("Timed out waiting for qbase daemon to become ready");
+
+  let confirmedExited = childExited;
+  if (!confirmedExited && child.pid) {
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // Ignore if already exited or inaccessible
+    }
+    const exitDeadline = Date.now() + 1500;
+    while (Date.now() < exitDeadline) {
+      if (childExited || isProcessAlive(child.pid) === "dead") {
+        confirmedExited = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    }
+  }
+  const timeoutErr = new Error("Timed out waiting for qbase daemon to become ready") as Error & {
+    childExited?: boolean;
+    childPid?: number;
+  };
+  timeoutErr.childExited = confirmedExited;
+  if (child.pid) timeoutErr.childPid = child.pid;
+  throw timeoutErr;
 }
 
 export async function tryForwardToDaemon(

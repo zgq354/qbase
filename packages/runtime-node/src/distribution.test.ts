@@ -528,8 +528,44 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   assert.equal(await readFile(launcherPath, "utf8"), oldLauncherText, "launcher must still be restored");
   const dirsAfterStuckNewDaemon = (await readdir(previewRoot)).filter((d) => d.startsWith("release."));
   assert.equal(dirsAfterStuckNewDaemon.length, 2, "stageDir must be preserved while its daemon is still alive");
-  // Clean up the preserved failed stageDir before continuing to Scenario D
+  // Clean up the preserved failed stageDir before continuing to Scenario C3
   for (const dir of dirsAfterStuckNewDaemon) {
+    if (dir !== "release.old111222333") {
+      await rm(join(previewRoot, dir), { recursive: true, force: true });
+    }
+  }
+
+  // Scenario C3: Spawned new daemon times out without confirming exit (childExited=false) -> preserves stageDir & reports oldDaemonRestored=false
+  stopCalls = 0;
+  startCalls = [];
+  runningInfo = makeDaemonInfo({ install_id: identity.installId });
+  await assert.rejects(
+    runSelfUpdate({
+      installDir: oldRelease,
+      launcherPath,
+      getDaemonStatus: async () => (runningInfo ? { running: true, info: runningInfo } : { running: false }),
+      stopDaemon: async () => {
+        stopCalls += 1;
+        runningInfo = undefined;
+        return { stopped: true, wasRunning: true, drained: true };
+      },
+      startDaemon: async (opts) => {
+        startCalls.push(opts);
+        const err = new Error("Timed out waiting for qbase daemon to become ready") as Error & { childExited?: boolean };
+        err.childExited = false;
+        throw err;
+      },
+    }),
+    (err: unknown) =>
+      err instanceof SelfUpdateRollbackError &&
+      err.code === "UPDATE_ROLLED_BACK" &&
+      err.oldDaemonRestored === false,
+  );
+  assert.equal(startCalls.length, 1, "must not start old daemon while spawned child exit is unconfirmed");
+  assert.equal(await readFile(launcherPath, "utf8"), oldLauncherText, "launcher must still be restored");
+  const dirsAfterUnconfirmedExit = (await readdir(previewRoot)).filter((d) => d.startsWith("release."));
+  assert.equal(dirsAfterUnconfirmedExit.length, 2, "stageDir must be preserved when spawned child exit is unconfirmed");
+  for (const dir of dirsAfterUnconfirmedExit) {
     if (dir !== "release.old111222333") {
       await rm(join(previewRoot, dir), { recursive: true, force: true });
     }
