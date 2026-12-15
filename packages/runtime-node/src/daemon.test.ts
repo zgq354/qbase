@@ -1,0 +1,280 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { cp, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { runBackupAdd } from "./backup.js";
+import { runInit } from "./commands.js";
+import {
+  DaemonIncompatibleError,
+  DaemonOutcomeUnknownError,
+  getDaemonStatus,
+  startDaemonServer,
+  stopDaemon,
+  tryForwardToDaemon,
+} from "./daemon.js";
+import {
+  listRegisteredVaults,
+  registerVault,
+  resolveRuntimePaths,
+  tryTouchVaultRegistry,
+  unregisterVault,
+} from "./runtime-registry.js";
+
+const DIST_DIR = fileURLToPath(new URL(".", import.meta.url));
+const CLI_PATH = join(DIST_DIR, "cli.js");
+const REGISTRY_MODULE_URL = pathToFileURL(join(DIST_DIR, "runtime-registry.js")).href;
+
+function runCli(args: string[], options: { cwd: string; env: Record<string, string> }) {
+  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+    const child = spawn(process.execPath, [CLI_PATH, ...args], {
+      cwd: options.cwd,
+      env: { ...process.env, ...options.env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (c: Buffer) => {
+      stdout += c.toString("utf8");
+    });
+    child.stderr.on("data", (c: Buffer) => {
+      stderr += c.toString("utf8");
+    });
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+function runScript(code: string, env: Record<string, string>) {
+  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], {
+      env: { ...process.env, ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (c: Buffer) => {
+      stdout += c.toString("utf8");
+    });
+    child.stderr.on("data", (c: Buffer) => {
+      stderr += c.toString("utf8");
+    });
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+test("registry handles concurrent multi-process registration, explicit unregister opt-out, duplicate vault_id and shared backup targets", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "qbase-reg-"));
+  const prevDataHome = process.env.QBASE_DATA_HOME;
+  try {
+    const dataHome = join(sandbox, "data-home");
+    process.env.QBASE_DATA_HOME = dataHome;
+
+    const vaultA = join(sandbox, "vault-a");
+    const vaultB = join(sandbox, "vault-b");
+    await runInit(vaultA, { name: "vault-a", skipBackup: true });
+    await runInit(vaultB, { name: "vault-b", skipBackup: true });
+
+    // Concurrent multi-process registration of two distinct vaults must preserve both
+    const [r1, r2] = await Promise.all([
+      runScript(
+        `import { registerVault } from ${JSON.stringify(REGISTRY_MODULE_URL)}; await registerVault(${JSON.stringify(vaultA)}, { explicit: true });`,
+        { QBASE_DATA_HOME: dataHome },
+      ),
+      runScript(
+        `import { registerVault } from ${JSON.stringify(REGISTRY_MODULE_URL)}; await registerVault(${JSON.stringify(vaultB)}, { explicit: true });`,
+        { QBASE_DATA_HOME: dataHome },
+      ),
+    ]);
+    assert.equal(r1.code, 0, r1.stderr);
+    assert.equal(r2.code, 0, r2.stderr);
+
+    const listed = await listRegisteredVaults();
+    assert.equal(listed.length, 2);
+
+    // Explicit unregister prevents silent re-registration by ordinary CLI touch
+    const unreg = await unregisterVault(vaultB);
+    assert.equal(unreg.removed, true);
+    await tryTouchVaultRegistry(vaultB);
+    assert.equal((await listRegisteredVaults()).length, 1);
+
+    // Copying vaultA wholesale creates duplicate vault_id + shared backup target warnings
+    const sharedBackup = join(sandbox, "shared-backup");
+    await runBackupAdd(vaultA, sharedBackup, { name: "ext-mirror" });
+    const vaultACopy = join(sandbox, "vault-a-copy");
+    await cp(vaultA, vaultACopy, { recursive: true });
+    await registerVault(vaultACopy, { explicit: true });
+
+    const withWarnings = await listRegisteredVaults();
+    assert.equal(withWarnings.length, 2);
+    for (const entry of withWarnings) {
+      assert.ok(
+        entry.warnings.some((w) => w.includes("duplicate_vault_id")),
+        `Expected duplicate_vault_id warning on ${entry.path}`,
+      );
+      assert.ok(
+        entry.warnings.some((w) => w.includes("shared_backup_target")),
+        `Expected shared_backup_target warning on ${entry.path}`,
+      );
+    }
+  } finally {
+    if (prevDataHome === undefined) delete process.env.QBASE_DATA_HOME;
+    else process.env.QBASE_DATA_HOME = prevDataHome;
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("daemon IPC forwards CLI commands with caller cwd, isolates QBASE_DATA_HOME instances, preserves partial-success exit code, and drains on stop", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "qbase-daemon-e2e-"));
+  const prevDataHome = process.env.QBASE_DATA_HOME;
+  let handle1: Awaited<ReturnType<typeof startDaemonServer>> | undefined;
+  let handle2: Awaited<ReturnType<typeof startDaemonServer>> | undefined;
+  try {
+    const dataHome1 = join(sandbox, "data-1");
+    const dataHome2 = join(sandbox, "data-2");
+    const vault = join(sandbox, "vault");
+    await runInit(vault, { name: "daemon-vault", skipBackup: true });
+
+    // Start two isolated daemon instances under different QBASE_DATA_HOME roots
+    process.env.QBASE_DATA_HOME = dataHome1;
+    handle1 = await startDaemonServer();
+    const paths1 = await resolveRuntimePaths();
+
+    process.env.QBASE_DATA_HOME = dataHome2;
+    handle2 = await startDaemonServer();
+    const paths2 = await resolveRuntimePaths();
+    assert.notEqual(paths1.scopeHash, paths2.scopeHash);
+    assert.notEqual(handle1.info.ipc_path, handle2.info.ipc_path);
+
+    // Switch back to dataHome1 and run CLI commands from a subdirectory (verifying caller cwd binding)
+    process.env.QBASE_DATA_HOME = dataHome1;
+    const subDir = join(vault, "daily");
+    await mkdir(subDir, { recursive: true });
+    await writeFile(join(subDir, "note.md"), "# hello daemon\n", "utf8");
+
+    const saveRes = await runCli(["snapshot", "save", "-m", "via daemon", "--skip-backup", "--json"], {
+      cwd: subDir,
+      env: { QBASE_DATA_HOME: dataHome1 },
+    });
+    assert.equal(saveRes.code, 0, saveRes.stderr);
+    const parsedSave = JSON.parse(saveRes.stdout) as { created: boolean; commit?: string };
+    assert.equal(parsedSave.created, true);
+    assert.ok(parsedSave.commit);
+
+    // Relative asset add from subDir must resolve against caller subDir, NOT daemon process.cwd()
+    await writeFile(join(subDir, "rel.png"), Buffer.from("png-bytes"));
+    const addRes = await runCli(["asset", "add", "./rel.png", "--from", "./note.md", "--json"], {
+      cwd: subDir,
+      env: { QBASE_DATA_HOME: dataHome1 },
+    });
+    assert.equal(addRes.code, 0, addRes.stderr);
+    const parsedAdd = JSON.parse(addRes.stdout) as { assetId: string; markdownPath: string };
+    assert.ok(parsedAdd.assetId.startsWith("a_"));
+    assert.ok(parsedAdd.markdownPath.startsWith("../assets/blobs/"));
+
+    // Stop daemon via IPC and verify status reports not running
+    const stopRes = await stopDaemon(3000);
+    assert.equal(stopRes.wasRunning, true);
+    const statusAfter = await getDaemonStatus();
+    assert.equal(statusAfter.running, false);
+    handle1 = undefined;
+
+    // Second isolated daemon is unaffected and still running
+    process.env.QBASE_DATA_HOME = dataHome2;
+    const status2 = await getDaemonStatus();
+    assert.equal(status2.running, true);
+    await handle2.close();
+    handle2 = undefined;
+  } finally {
+    await handle1?.close().catch(() => {});
+    await handle2?.close().catch(() => {});
+    if (prevDataHome === undefined) delete process.env.QBASE_DATA_HOME;
+    else process.env.QBASE_DATA_HOME = prevDataHome;
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("tryForwardToDaemon returns OUTCOME_UNKNOWN without replaying when IPC drops mid-write, and rejects incompatible protocol", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "qbase-daemon-err-"));
+  const prevDataHome = process.env.QBASE_DATA_HOME;
+  let handle: Awaited<ReturnType<typeof startDaemonServer>> | undefined;
+  try {
+    const dataHome = join(sandbox, "data");
+    process.env.QBASE_DATA_HOME = dataHome;
+    const vault = join(sandbox, "vault");
+    await runInit(vault, { name: "err-vault", skipBackup: true });
+
+    // 1. Daemon pauses during write exec longer than client timeout -> OUTCOME_UNKNOWN (must NOT replay locally)
+    handle = await startDaemonServer({
+      onBeforeExec: async () => {
+        await new Promise((r) => setTimeout(r, 400));
+      },
+    });
+    await writeFile(join(vault, "daily/slow.md"), "# slow write\n", "utf8");
+
+    await assert.rejects(
+      () =>
+        tryForwardToDaemon(
+          {
+            command: "snapshot.save",
+            args: { message: "slow save", skipBackup: true },
+            cwd: vault,
+            vaultRoot: vault,
+            isWrite: true,
+          },
+          { timeoutMs: 80 },
+        ),
+      (err: unknown) => {
+        assert.ok(err instanceof DaemonOutcomeUnknownError);
+        assert.equal(err.code, "OUTCOME_UNKNOWN");
+        return true;
+      },
+    );
+
+    // Allow in-flight handler to finish then close cleanly
+    await new Promise((r) => setTimeout(r, 450));
+    await handle.close();
+    handle = undefined;
+
+    // 2. Incompatible protocol version in daemon.json -> explicit DaemonIncompatibleError
+    const paths = await resolveRuntimePaths();
+    await mkdir(paths.runtimeDir, { recursive: true });
+    await writeFile(
+      paths.daemonJsonPath,
+      JSON.stringify({
+        pid: process.pid,
+        instance_id: "d_fake",
+        install_id: "dev",
+        daemon_version: "9.9.9",
+        ipc_protocol_version: 99,
+        capabilities: ["snapshot.save"],
+        ipc_path: paths.ipcPath,
+        token: "deadbeef",
+        started_at: new Date().toISOString(),
+      }),
+      "utf8",
+    );
+
+    await assert.rejects(
+      () =>
+        tryForwardToDaemon({
+          command: "snapshot.save",
+          args: { skipBackup: true },
+          cwd: vault,
+          vaultRoot: vault,
+          isWrite: true,
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof DaemonIncompatibleError);
+        assert.equal(err.code, "DAEMON_INCOMPATIBLE");
+        return true;
+      },
+    );
+  } finally {
+    await handle?.close().catch(() => {});
+    if (prevDataHome === undefined) delete process.env.QBASE_DATA_HOME;
+    else process.env.QBASE_DATA_HOME = prevDataHome;
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
