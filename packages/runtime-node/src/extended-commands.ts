@@ -27,6 +27,7 @@ import {
   scanRepositoryFiles,
   writeReadOnlyBlob,
 } from "./repo-fs.js";
+import { resolveFromCwd, withVaultWriteLock } from "./vault-lock.js";
 
 export type { WorkspaceRecord };
 
@@ -179,6 +180,7 @@ function replaceBlobLinksInMarkdown(
 
 export async function runAssetCheckout(startDir: string, assetId: string): Promise<AssetCheckoutSession> {
   const repoRoot = await findQbaseRoot(startDir);
+  return withVaultWriteLock(repoRoot, { command: "asset checkout", cwd: startDir }, async () => {
   const config = await loadConfig(repoRoot);
   const index = await loadAssetIndex(repoRoot);
   const record = index.assets[assetId];
@@ -214,10 +216,12 @@ export async function runAssetCheckout(startDir: string, assetId: string): Promi
   };
   await writeFile(join(sessionDir, "session.json"), JSON.stringify(session, null, 2) + "\n", "utf8");
   return session;
+  });
 }
 
 export async function runAssetCommit(startDir: string, sessionId: string): Promise<AssetCommitResult> {
   const repoRoot = await findQbaseRoot(startDir);
+  return withVaultWriteLock(repoRoot, { command: "asset commit", cwd: startDir }, async () => {
   const config = await loadConfig(repoRoot);
   const sessionDir = join(repoRoot, CHECKOUT_DIR_REL, sessionId);
   const sessionRaw = await readFile(join(sessionDir, "session.json"), "utf8");
@@ -287,6 +291,7 @@ export async function runAssetCommit(startDir: string, sessionId: string): Promi
     newBlobRelPath,
     updatedMarkdownFiles,
   };
+  });
 }
 
 export async function runWorkspaceInit(
@@ -300,8 +305,9 @@ export async function runWorkspaceInit(
   }
 
   const repoRoot = await findQbaseRoot(startDir);
+  return withVaultWriteLock(repoRoot, { command: "workspace init", cwd: startDir }, async () => {
   const config = await loadConfig(repoRoot);
-  const baseRoot = resolve(expandHomeDir(options?.rootDir ?? config.workspaces.defaultRoot));
+  const baseRoot = resolveFromCwd(startDir, expandHomeDir(options?.rootDir ?? config.workspaces.defaultRoot));
   const absPath = join(baseRoot, cleanSlug);
 
   // Never allow external workspace inside the vault itself.
@@ -348,6 +354,7 @@ export async function runWorkspaceInit(
   await saveWorkspacesIndex(repoRoot, workspaces);
 
   return { record, absPath, createdDir };
+  });
 }
 
 export async function runWorkspaceList(startDir: string): Promise<WorkspaceRecord[]> {
@@ -358,6 +365,7 @@ export async function runWorkspaceList(startDir: string): Promise<WorkspaceRecor
 
 export async function runWorkspaceArchive(startDir: string, slugOrId: string): Promise<WorkspaceRecord> {
   const repoRoot = await findQbaseRoot(startDir);
+  return withVaultWriteLock(repoRoot, { command: "workspace archive", cwd: startDir }, async () => {
   const workspaces = await loadWorkspacesIndex(repoRoot);
   const trimmed = slugOrId.trim();
   const lower = trimmed.toLowerCase();
@@ -373,6 +381,7 @@ export async function runWorkspaceArchive(startDir: string, slugOrId: string): P
   record.updatedAt = new Date().toISOString();
   await saveWorkspacesIndex(repoRoot, workspaces);
   return record;
+  });
 }
 
 const EJECT_EXCLUDED_TOP_DIRS = new Set([".git", ".qbase", ".obsidian", ".workbuddy", "node_modules"]);
@@ -380,7 +389,7 @@ const EJECT_EXCLUDED_TOP_DIRS = new Set([".git", ".qbase", ".obsidian", ".workbu
 export async function runEject(startDir: string, outDirInput: string): Promise<EjectResult> {
   const repoRoot = await findQbaseRoot(startDir);
   const config = await loadConfig(repoRoot);
-  const outDir = resolve(outDirInput);
+  const outDir = resolveFromCwd(startDir, outDirInput);
 
   const relFromVault = relative(repoRoot, outDir);
   if (
