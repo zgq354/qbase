@@ -72,6 +72,7 @@ qbase/
 │   ├── methodology.md     # 核心方法论（官网单源）
 │   ├── quickstart.md      # 快速上手指南（官网单源）
 │   ├── skill.md           # CLI & Skill 使用参考（官网单源）
+│   ├── roadmap.md         # 对外演进路线图
 │   └── spec/              # 协议与方法论 v0 权威规范、模板及 Delta 变更记录
 │       ├── protocol-v0.md
 │       ├── templates/     # config.yaml、schema.yaml、单屏 AGENTS.md
@@ -96,13 +97,13 @@ qbase/
 处于 **`v0.1-dev`（CLI + Agent Skill + 官网最小闭环）** 阶段：
 
 - **已可用**：`@qbase/core` 零依赖内核、`qbase` CLI（`init / snapshot / asset / check / backup / workspace / eject / skill install / update`）、`qbase-vault` Agent Skill、[`qbase.zgq.me`](https://qbase.zgq.me) 文档与 Skill 分发站、`dl-qbase.zgq.me` preview 安装与自更新通道。
-- **后续演进**：跨设备同步协议（含应用结构化状态同步边界）、可选本地常驻 Daemon 与轻量桌面 / Web 视图。
+- **后续演进**：用户级本机 Daemon + Loopback Web UI、跨设备同步协议（`qbase Sync`）、极薄桌面壳与 Obsidian 薄视图插件，详见 [`docs/roadmap.md`](docs/roadmap.md)。
 
-详见 [`docs/spec/protocol-v0.md`](docs/spec/protocol-v0.md)、[`docs/skill.md`](docs/skill.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。
+详见 [`docs/spec/protocol-v0.md`](docs/spec/protocol-v0.md)、[`docs/skill.md`](docs/skill.md)、[`docs/roadmap.md`](docs/roadmap.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。
 
-## 本地开发
+## 本地开发与贡献
 
-需要 Node.js 24+ 与 pnpm：
+需要 Node.js 24+ 与 pnpm（分支保护、PR Squash 规范与 Spec-Driven 轻量变更流见 [`AGENTS.md`](AGENTS.md)）：
 
 ```bash
 pnpm install
