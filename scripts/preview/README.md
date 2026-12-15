@@ -45,6 +45,6 @@ HOME="$trial" "$trial/.local/bin/qbase" --version
 
 `dl-qbase` 绑定匿名可读域名。`preview` 是频道名，不是访问控制。匿名试装授权仅覆盖 preview。发布前复核 Delta、许可和对应源码材料，分别验证目标平台。macOS 终端内测与带隔离标记的下载分开验收，前者不以等待开发者会员为前提，也不代表签名、公证已通过。Windows 另验标准用户会话。单独的 SHA-256 不能替代发布者身份验证。
 
-通过审核后，使用仅限该桶的发布身份运行 `node scripts/preview/stage.mjs --publish-reviewed-preview`（仅变更 CLI 代码时，`.github/workflows/release-preview.yml` 会在推送 `main` 后自动执行 `node scripts/preview/publish-cli.mjs --publish` 更新 CLI 包与频道清单）。工具将不可变组件写到 `objects/<sha256>.tar.gz` 或 `objects/<sha256>.zip`，逐件经下载域名校验，全部成功后再写 `channels/preview.json`。频道采用两空格缩进、每行一项、LF 的 JSON，Unix 引导脚本无需 `jq`。发布前保留旧清单，回滚时复核旧对象再恢复清单。工具不写 stable。
+通过审核后，使用仅限该桶的发布身份运行 `node scripts/preview/stage.mjs --publish-reviewed-preview`（仅变更 CLI 代码时，`.github/workflows/release-preview.yml` 会在推送 `main` 后自动执行 `node scripts/preview/publish-cli.mjs --publish` 更新 CLI 包与频道清单；macOS 原生精简 Git 的自动签名与公证由独立工作流 `.github/workflows/release-macos-native.yml` 经受保护的 `macos-signing` Environment 在 GitHub 官方托管 `macos-15` runner 上执行 `node scripts/preview/sign-macos-git.mjs`，默认 `publish=false` 仅产待验收 Artifact，物理 Mac 保留 `com.apple.quarantine` 实测通过后再以 `publish=true` 更新 `channels/preview.json`）。工具将不可变组件写到 `objects/<sha256>.tar.gz` 或 `objects/<sha256>.zip`，逐件经下载域名校验，全部成功后再写 `channels/preview.json`。频道采用两空格缩进、每行一项、LF 的 JSON，Unix 引导脚本无需 `jq`。发布前保留旧清单，回滚时复核旧对象再恢复清单。工具不写 stable。
 
 安装脚本由 Pages 原生 Git 集成随主线合入发布，不手动覆盖站点。确认 `/install.sh` 和 `/install.ps1` 返回脚本而非 HTML 后，再在对应平台省略本地目录参数试装，核对 `qbase update check --json` 的三个组件均为 `current`。Skill 独立读取官网清单，不随 CLI 包发布。
