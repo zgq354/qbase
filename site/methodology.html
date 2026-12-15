@@ -78,7 +78,7 @@
 
 <ul>
 <li><strong>非结构化文本 + 结构化 Metadata（Markdown + Frontmatter）</strong>：以文档 Page 为基本单位，兼顾人类阅读、AI 理解与机器解析，无需强制维护重型双链。</li>
-<li><strong>不可变二进制 Blob + Metadata（<code>assets/blobs/</code>）</strong>：图片、PDF 等大文件与文本分离存放，内容寻址且默认只读，不污染 Git 历史，同时裸 Obsidian 开箱渲染。</li>
+<li><strong>不可变二进制 Blob + Metadata（<code>assets/blobs/</code>）</strong>：图片、PDF 等大文件与文本分离存放，内容寻址且默认只读，不污染 Git 历史，同时 Obsidian 开箱渲染。</li>
 <li><strong>结构化数据与元数据（<code>.qbase/data/</code> 与应用状态）</strong>：<code>qbase</code> 自身的核心轻账本以规范 YAML / JSONL 随仓存放；外部应用的关系数据库或结构化状态不强行绑定 Git 文本序列化，按需通过统一备份与扩展契约接入。</li>
 </ul>
 

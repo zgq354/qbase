@@ -1,7 +1,7 @@
 ---
 title: 快速上手
 eyebrow: "QUICKSTART · 10 分钟跑通人 + Agent 协作闭环"
-description: "安装 qbase CLI 与 qbase-vault Skill，初始化仓库并用裸 Obsidian 与任意 Agent 跑通第一轮协作。"
+description: "安装 qbase CLI 与 qbase-vault Skill，初始化仓库并用 Obsidian 与任意 Agent 跑通第一轮协作。"
 lead: "预览版安装包自带 Node 与 Git，无需预装开发环境。装好 CLI 与 Skill 后，日常操作直接交由 Agent 驱动即可。"
 cta_primary_label: "查看 CLI & Skill 参考 →"
 cta_primary_href: "/skill.html"
@@ -80,7 +80,7 @@ qbase skill install
 qbase init ~/my-qbase --name my-qbase
 ```
 
-- **全仓浏览与日常记录**：用裸 **Obsidian** 选择「打开本地仓库（Open folder as vault）」指向 `~/my-qbase`（零插件可读，`.obsidian/` 与 `.DS_Store` 默认忽略）。
+- **全仓浏览与日常记录**：用 **Obsidian** 选择「打开本地仓库（Open folder as vault）」指向 `~/my-qbase`（`.obsidian/` 与 `.DS_Store` 默认忽略）。
 - **沉浸式长文写作**：也可以直接用 **Typora** 打开 `works/` 目录或单篇 Markdown，共享同一份磁盘文件，零导出。
 
 ## 4. 直接对你的 Agent 说话
