@@ -33,7 +33,7 @@ my-qbase/
 │   │   └── <module>/         # 扩展数据槽（如 memos、自定义应用模块）
 │   ├── plugins/              # [进 Git] 预留插件配置槽（<plugin-id>/config.yaml）
 │   ├── skills/               # [进 Git] 可选仓内薄技能入口
-│   └── local/                # [出 Git] 单仓本机运行态：*.sqlite、device.yaml、backup.yaml、sync.yaml、write.lock
+│   └── local/                # [出 Git] 单仓本机运行态：*.sqlite、device.yaml、backup.yaml、sync.yaml、write.lock.sqlite（OS 释放型写锁）与 write.lock.info.json（诊断）
 │
 ├── assets/
 │   └── blobs/<前2位>/<sha256>.<ext>  # [出 Git] 默认只读的内容寻址二进制字节
@@ -106,8 +106,8 @@ my-qbase/
 ## 8. 两档运行态、Skill 分发与开源边界
 
 - **共享 `qbase Core` 的两档运行态与本机用户级登记**：
-  - **本机全局运行态（不进 Git，纯发现与调度缓存）**：位于 OS 标准本地应用数据目录（macOS `~/Library/Application Support/qbase/`、Windows `%LOCALAPPDATA%\qbase\`、Linux `$XDG_DATA_HOME/qbase/`，与默认本地备份同根），存放全机唯一的 `daemon.sock` / `daemon.json` 与轻量多仓发现登记簿 `registry.yaml`（记录本机已知仓库的 `vault_id`、当前物理路径与活跃状态）。删除全局目录不丢失任何仓库数据；业务真源、配置与写锁（`<vault>/.qbase/local/write.lock`）始终按单仓自治保留。
-  - **CLI（无常驻）**：`init`、`asset`、`workspace`、`check`、`rebuild`、`eject`。写操作前自动探测用户级全局 `daemon.sock`（或 `daemon.json`）：Daemon 存活时携带当前 `vault_root` 转发执行并自动刷新 `registry.yaml`；未启动时回退当前仓库的 `.qbase/local/write.lock` 就地执行。
-  - **本机 Daemon（可选常驻，全机单实例管理多仓）**：单进程统一托管本机已登记的多个仓库，内部按单仓写锁隔离并发写入（不跨仓阻塞）；默认监听 `0600` 权限 UDS / Named Pipe（0 TCP 端口，服务 CLI 与轻量桌面壳），并可按需开启带一次性 Bearer Token 与 `Origin` 白名单校验的 Loopback HTTP API（按仓库路由，服务 Obsidian 插件与各类 AI 手搓工作台）。
+  - **本机全局运行态（不进 Git，纯发现与调度缓存）**：位于 OS 标准本地应用数据目录（macOS `~/Library/Application Support/qbase/`、Windows `%LOCALAPPDATA%\qbase\`、Linux `$XDG_DATA_HOME/qbase/`，与默认本地备份同根），存放全机唯一的 `daemon.sock` / `daemon.json` 与轻量多仓发现登记簿 `registry.yaml`（记录本机已知仓库的 `vault_id`、当前物理路径与活跃状态）。删除全局目录中的运行态缓存不丢失任何仓库数据；业务真源、配置与 OS 释放型单仓写锁（`<vault>/.qbase/local/write.lock.sqlite`，配套只读诊断 `<vault>/.qbase/local/write.lock.info.json`）始终按单仓自治保留。
+  - **CLI（无常驻）**：`init`、`asset`、`workspace`、`check`、`rebuild`、`eject`。写操作在最外层统一命令边界获取一次单仓互斥权（内部嵌套写调用经执行上下文复用锁防自死锁，超时返回 `LOCK_BUSY`），并自动探测用户级全局 `daemon.sock`（或 `daemon.json`）：Daemon 存活时携带当前 `vault_root` 与调用者 `cwd` 转发执行并自动刷新 `registry.yaml`；未启动时回退当前仓库的 `.qbase/local/write.lock.sqlite` 就地执行。
+  - **本机 Daemon（可选常驻，全机单实例管理多仓）**：单进程统一托管本机已登记的多个仓库，内部按单仓队列与 `.qbase/local/write.lock.sqlite` 隔离并发写入（不跨仓阻塞）；默认监听 `0600` 权限 UDS / Named Pipe（0 TCP 端口，服务 CLI 与轻量桌面壳），并可按需开启带一次性 Bearer Token 与 `Origin` 白名单校验的 Loopback HTTP API（按仓库路由，服务 Obsidian 插件与各类 AI 手搓工作台）。
 - **对外分发的 Agent Skill**：核心协作方法论与 CLI / Daemon 联动纪律封装在 `skills/qbase-vault/SKILL.md`，用户仓库根只需保留极简单屏 `AGENTS.md`。
 - **核心底座开源**：协议 Spec、Core、CLI、本机 Daemon 与基础插件全部保持开源，以软件透明性与个人可控换取长期信任。

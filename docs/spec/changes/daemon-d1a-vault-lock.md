@@ -1,6 +1,6 @@
 # Delta: Daemon D1a — Unified Command Context & Per-Vault Write Lock
 
-- **Status**: Proposed → Implementing (`D1a` only; no daemon IPC server, HTTP API, or GUI)
+- **Status**: Verified & reconciled into `docs/spec/protocol-v0.md` (`D1a` only; no daemon IPC server, HTTP API, or GUI)
 - **Date**: 2026-12-15
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 

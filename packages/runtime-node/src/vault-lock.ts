@@ -62,8 +62,13 @@ export class VaultLockBusyError extends Error {
   }
 }
 
+interface InProcessQueueState {
+  active: boolean;
+  waiters: Array<() => void>;
+}
+
 const activeLockStorage = new AsyncLocalStorage<CommandExecutionContext>();
-const inProcessQueues = new Map<string, Promise<void>>();
+const inProcessQueues = new Map<string, InProcessQueueState>();
 
 export function getActiveCommandContext(): CommandExecutionContext | undefined {
   return activeLockStorage.getStore();
@@ -117,24 +122,64 @@ async function sleep(ms: number): Promise<void> {
   await new Promise((r) => setTimeout(r, ms));
 }
 
-async function runInProcessQueue<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const prev = inProcessQueues.get(key) ?? Promise.resolve();
-  let releaseNext!: () => void;
-  const next = new Promise<void>((r) => {
-    releaseNext = r;
-  });
-  const chained = prev.then(() => next);
-  inProcessQueues.set(key, chained);
+async function acquireInProcessSlot(
+  key: string,
+  deadline: number,
+  onTimeout: () => Promise<VaultLockBusyError>,
+): Promise<() => void> {
+  let state = inProcessQueues.get(key);
+  if (!state) {
+    state = { active: false, waiters: [] };
+    inProcessQueues.set(key, state);
+  }
 
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    releaseNext();
-    if (inProcessQueues.get(key) === chained) {
+  const release = (): void => {
+    const current = inProcessQueues.get(key);
+    if (!current) return;
+    const next = current.waiters.shift();
+    if (next) {
+      next();
+    } else {
+      current.active = false;
       inProcessQueues.delete(key);
     }
+  };
+
+  if (!state.active) {
+    state.active = true;
+    return release;
   }
+
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    throw await onTimeout();
+  }
+
+  await new Promise<void>((resolveWait, rejectWait) => {
+    let settled = false;
+    const onGranted = (): void => {
+      if (settled) {
+        release();
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolveWait();
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      const idx = state!.waiters.indexOf(onGranted);
+      if (idx >= 0) {
+        state!.waiters.splice(idx, 1);
+      }
+      onTimeout().then(rejectWait, rejectWait);
+    }, remaining);
+
+    state!.waiters.push(onGranted);
+  });
+
+  return release;
 }
 
 /**
@@ -168,13 +213,25 @@ export async function withVaultWriteLock<T>(
   const holder: LockHolderKind = options.holder ?? "cli";
   const requestId = options.requestId ?? randomUUID();
   const cwd = options.cwd ?? canonicalRoot;
+  const deadline = Date.now() + timeoutMs;
 
-  return runInProcessQueue(canonicalRoot, async () => {
-    const lockDbPath = join(canonicalRoot, VAULT_WRITE_LOCK_REL);
-    const infoPath = join(canonicalRoot, VAULT_WRITE_LOCK_INFO_REL);
+  const lockDbPath = join(canonicalRoot, VAULT_WRITE_LOCK_REL);
+  const infoPath = join(canonicalRoot, VAULT_WRITE_LOCK_INFO_REL);
+
+  const makeBusyError = async (): Promise<VaultLockBusyError> => {
+    const activeHolder = await readDiagnosticInfo(infoPath);
+    return new VaultLockBusyError({
+      repoRoot: canonicalRoot,
+      command: options.command,
+      timeoutMs,
+      activeHolder,
+    });
+  };
+
+  const releaseSlot = await acquireInProcessSlot(canonicalRoot, deadline, makeBusyError);
+  try {
     await mkdir(dirname(lockDbPath), { recursive: true });
 
-    const deadline = Date.now() + timeoutMs;
     let db: DatabaseSync | undefined;
 
     while (true) {
@@ -195,13 +252,7 @@ export async function withVaultWriteLock<T>(
           throw err;
         }
         if (Date.now() >= deadline) {
-          const activeHolder = await readDiagnosticInfo(infoPath);
-          throw new VaultLockBusyError({
-            repoRoot: canonicalRoot,
-            command: options.command,
-            timeoutMs,
-            activeHolder,
-          });
+          throw await makeBusyError();
         }
         const remaining = deadline - Date.now();
         await sleep(Math.min(pollIntervalMs, Math.max(5, remaining)));
@@ -249,5 +300,7 @@ export async function withVaultWriteLock<T>(
         // ignore close error
       }
     }
-  });
+  } finally {
+    releaseSlot();
+  }
 }

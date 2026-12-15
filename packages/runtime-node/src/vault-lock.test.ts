@@ -194,3 +194,55 @@ test("concurrent multi-process snapshot save --auto-ingest serializes safely and
     await rm(sandbox, { recursive: true, force: true });
   }
 });
+
+test("in-process concurrent waiters honor timeoutMs, emit LOCK_BUSY, and keep FIFO queue intact", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "qbase-lock-inproc-"));
+  try {
+    const vault = join(sandbox, "vault");
+    await runInit(vault, { name: "inproc-vault", skipBackup: true });
+
+    let signalAcquired!: () => void;
+    const acquired = new Promise<void>((r) => {
+      signalAcquired = r;
+    });
+
+    const holderPromise = withVaultWriteLock(
+      vault,
+      { command: "in-proc-holder", holder: "daemon", timeoutMs: 2000 },
+      async () => {
+        signalAcquired();
+        await new Promise((r) => setTimeout(r, 300));
+        return "holder-done";
+      },
+    );
+
+    await acquired;
+
+    // Second in-process caller with short timeout must fail fast with LOCK_BUSY
+    const waitStart = Date.now();
+    await assert.rejects(
+      () =>
+        withVaultWriteLock(vault, { command: "in-proc-short-waiter", timeoutMs: 40 }, async () => {
+          return "unreachable";
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof VaultLockBusyError);
+        assert.equal(err.code, "LOCK_BUSY");
+        assert.equal(err.activeHolder?.command, "in-proc-holder");
+        return true;
+      },
+    );
+    const waitElapsed = Date.now() - waitStart;
+    assert.ok(waitElapsed < 220, `Expected short waiter to time out promptly (took ${waitElapsed}ms)`);
+
+    // Third caller with ample timeout still acquires cleanly once holder finishes
+    const thirdPromise = withVaultWriteLock(vault, { command: "in-proc-third", timeoutMs: 2000 }, async () => {
+      return "third-done";
+    });
+
+    assert.equal(await holderPromise, "holder-done");
+    assert.equal(await thirdPromise, "third-done");
+  } finally {
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
