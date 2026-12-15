@@ -17,7 +17,7 @@ description: >-
 
 进入任意 `qbase` 目录时，按需执行三步轻扫描（不整仓通读）：
 
-1. **读地图与映射**：读取 `AGENTS.md` 与 `.qbase/config.yaml`，确认各角色目录映射（`raw / inbox / daily / projects / domains / wiki / works`）以及 `human_only_paths` 禁写清单；若 `.qbase/skills/` 下存在仓内专属 Skill（`.qbase/skills/<name>/SKILL.md`），在命中对应场景时按需读取配合使用。
+1. **读地图与映射**：读取 `AGENTS.md` 与 `.qbase/config.yaml`，确认各角色目录映射（`raw / inbox / daily / projects / domains / wiki / works`）以及 `human_only_paths` 禁写清单；若 `AGENTS.md` 指向了仓内 `docs/` 下的自定义规则/SOP 或 `.qbase/skills/<name>/SKILL.md`，在命中对应场景时按需读取配合使用。**优先级**：本仓 `AGENTS.md` 与 `docs/` 中的自定义信息流、模板和约定**优先于**本 Skill 的默认方法论；底层机械与安全红线（不裸跑 `git commit`、不动只读 `raw/` 与 `assets/blobs/`、守住 `human_only_paths`）仍默认兜底，除非 `AGENTS.md` 显式声明例外。
 2. **感知活跃现场**：
    - 查看 `projects/*/README.md` 中 `status: active` 的活跃项目、当前检查点与下一步；
    - 按当前话题读取相关 `domains/*/README.md` 与 `backlog.md`；
@@ -30,7 +30,7 @@ description: >-
    - 未保存改动积压过多（如 `>= 5` 个待提交文件）需确认存一版快照；
    - 已完成但尚未毕业回流或归档的外部 `workspace`。
 
-## 2. 六种标准交互模式
+## 2. 七种标准交互模式
 
 根据用户意图自动进入对应交互模式，保持低摩擦、可审查：
 
@@ -55,6 +55,10 @@ description: >-
 6. **纯人类写作陪跑模式（触及 `works/` 或 `authoring: human-only`）**
    - 自动切为**只读陪跑态**：协助检索仓内素材、核对事实与引用、提出结构或论证追问、按显式要求做机械错别字/格式检查；
    - **绝不越权代写或静默改写人类正文**。
+7. **个人体系定制与演进模式（"改一下我的信息流 / 加条自己的规矩 / 沉淀工作流"）**
+   - 鼓励用户基于默认方法论因地制宜沉淀自己的体系：**简短个人习惯**直接追加到仓库根 `AGENTS.md` 的「我的自定义规则」；**成体系的目录裁剪、常用模板、SOP 或结构演进决策**按需建在仓内 `docs/`（如 `docs/workflow.md`、`docs/decisions/`、`docs/runbooks/`），并在 `AGENTS.md` 留一条单行指针，保持 `AGENTS.md` 一屏可读；
+   - 当某套个人 SOP 足够稳定且需要按触发词独立加载时，再升格到 `.qbase/skills/<name>/SKILL.md`；
+   - **绝不通过修改全局安装的 `qbase-vault` `SKILL.md` 来存放个人规则**，以免后续升级被覆盖。
 
 ## 3. 协作硬边界
 
@@ -102,7 +106,7 @@ description: >-
 3. 获用户确认后：
    - 升级 CLI：直接运行 `qbase update`（仅增量下载变化组件、校验 SHA-256 并通过离线自检后原子切换，失败自动保留旧版）；
    - 升级 Skill：运行 `qbase skill install --target <codex|claude|agy|pi|dsh|workbuddy>`（若客户端通过本地 git 仓软链安装，则提示拉取对应仓库更新）。
-4. 升级完成后，如涉及当前仓库模板微调，走 `qbase snapshot save` 留痕，确保全程可审查、可回退。
+4. 升级完成后，如涉及当前仓库模板微调，走 `qbase snapshot save` 留痕，确保全程可审查、可回退。`qbase update` 与 `qbase skill install` 只更新 CLI 与通用 Skill，**绝不覆盖用户仓库内的 `AGENTS.md` 与 `docs/`**。
 
 ## 7. 延伸参考（按需读取，勿默认全量加载）
 

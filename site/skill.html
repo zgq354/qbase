@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>CLI &amp; Skill — qbase</title>
-  <meta name="description" content="qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、六种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。" />
+  <meta name="description" content="qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、七种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。" />
   <meta name="robots" content="index, follow" />
   <meta name="theme-color" content="#159A91" />
   <link rel="canonical" href="https://qbase.zgq.me/skill.html" />
@@ -13,7 +13,7 @@
   <meta property="og:site_name" content="qbase" />
   <meta property="og:locale" content="zh_CN" />
   <meta property="og:title" content="CLI &amp; Skill — qbase" />
-  <meta property="og:description" content="qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、六种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。" />
+  <meta property="og:description" content="qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、七种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。" />
   <meta property="og:url" content="https://qbase.zgq.me/skill.html" />
   <meta property="og:image" content="https://qbase.zgq.me/assets/og-image.png" />
   <meta property="og:image:width" content="1200" />
@@ -21,9 +21,9 @@
   <meta property="og:image:alt" content="CLI &amp; Skill — qbase" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="CLI &amp; Skill — qbase" />
-  <meta name="twitter:description" content="qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、六种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。" />
+  <meta name="twitter:description" content="qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、七种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。" />
   <meta name="twitter:image" content="https://qbase.zgq.me/assets/og-image.png" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"CLI & Skill","description":"qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、六种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。","url":"https://qbase.zgq.me/skill.html","inLanguage":"zh-CN","isPartOf":{"@type":"WebSite","name":"qbase","url":"https://qbase.zgq.me/"}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"CLI & Skill","description":"qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、七种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。","url":"https://qbase.zgq.me/skill.html","inLanguage":"zh-CN","isPartOf":{"@type":"WebSite","name":"qbase","url":"https://qbase.zgq.me/"}}</script>
   <link rel="stylesheet" href="/assets/style.css?v=be918e83" />
   <script>(function(){try{var t=localStorage.getItem("qbase-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
   <script src="/assets/theme.js?v=b34e7991" defer></script>
@@ -82,7 +82,7 @@ Changelog: https://qbase.zgq.me/changelog.md</code></pre>
 
 <ul>
 <li><strong>冷启动轻感知</strong>：进仓先读 <code>AGENTS.md</code> 与 <code>.qbase/config.yaml</code>，查概念先读 <code>wiki/index.md</code>，不盲目整仓通读。</li>
-<li><strong>六种标准交互模式</strong>：现状巡检、inbox 捕获分流、项目推进与检查点、LLM-Wiki（<code>ingest / query / lint</code>）、素材规整体检、纯人类写作只读陪跑。</li>
+<li><strong>七种标准交互模式</strong>：现状巡检、inbox 捕获分流、项目推进与检查点、LLM-Wiki（<code>ingest / query / lint</code>）、素材规整体检、纯人类写作只读陪跑、以及个人体系定制与演进（在仓内 <code>AGENTS.md</code> + 可选 <code>docs/</code> 沉淀自定义信息流与规则，不覆盖升级）。</li>
 <li><strong>两档快照节奏</strong>：确定性一次性任务（记一条、整理图片、修断链）完成后无感直存 <code>qbase snapshot save</code>；多轮纯文档讨论收敛后再提醒确认存档。</li>
 <li><strong>协作硬边界</strong>：严禁直接跑裸 <code>git commit</code> 绕过 Binary Guard 与本地备份；严禁修改 <code>raw/</code>、<code>assets/blobs/</code> 与 <code>works/</code>。</li>
 </ul>

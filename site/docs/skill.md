@@ -1,7 +1,7 @@
 ---
 title: CLI & Skill
 eyebrow: "CLI & SKILL · 确定性工具面与 Agent 协作入口"
-description: "qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、六种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。"
+description: "qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、七种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。"
 lead: "Skill 负责方法论与协作节奏，CLI 负责确定性操作与安全底线。两者合在一起构成完整的日常与升级闭环，并为未来的本机 Daemon 与桌面 GUI 预留透明接入层。"
 cta_primary_label: "打开 SKILL.md 原文"
 cta_primary_href: "/skills/qbase-vault/SKILL.md"
@@ -32,7 +32,7 @@ Changelog: https://qbase.zgq.me/changelog.md
 ### 装入后的协作能力
 
 - **冷启动轻感知**：进仓先读 `AGENTS.md` 与 `.qbase/config.yaml`，查概念先读 `wiki/index.md`，不盲目整仓通读。
-- **六种标准交互模式**：现状巡检、inbox 捕获分流、项目推进与检查点、LLM-Wiki（`ingest / query / lint`）、素材规整体检、纯人类写作只读陪跑。
+- **七种标准交互模式**：现状巡检、inbox 捕获分流、项目推进与检查点、LLM-Wiki（`ingest / query / lint`）、素材规整体检、纯人类写作只读陪跑、以及个人体系定制与演进（在仓内 `AGENTS.md` + 可选 `docs/` 沉淀自定义信息流与规则，不覆盖升级）。
 - **两档快照节奏**：确定性一次性任务（记一条、整理图片、修断链）完成后无感直存 `qbase snapshot save`；多轮纯文档讨论收敛后再提醒确认存档。
 - **协作硬边界**：严禁直接跑裸 `git commit` 绕过 Binary Guard 与本地备份；严禁修改 `raw/`、`assets/blobs/` 与 `works/`。
 

@@ -97,6 +97,10 @@ flowchart LR
 - **单主题规划（`planning/`）**：需要展开方案与内部 todo、但无需多线协调的中等事项，留在 `domains/<slug>/planning/<topic>.md`。
 - **有界项目（`projects/<slug>/`）**：跨多轮推进、需要独立目标、检查点与内部任务清单的专项，完成后标为归档并把经验回流给 `domains/` 或 `wiki/`。
 
+**默认方法论是起点，而非教条（`AGENTS.md` + 可选 `docs/`）：**
+
+每个人的工作与生活节奏不同，五区结构只提供开箱可用的起点。当你在使用中长出自己的信息流裁剪、常用模板、复盘 SOP 或结构调整决策时，简短规则直接写进仓库根 `AGENTS.md` 的「我的自定义规则」，成体系的约定按需新建仓内 `docs/` 沉淀并在 `AGENTS.md` 留一条指针链接——这些仓内约定**优先于**通用 `qbase-vault` Skill 的默认方法论，且永不随 `qbase` 升级被覆盖，换任何 Agent 打开目录都能按你自己的体系继续协作。
+
 ## 5. `wiki/` 的 LLM-Wiki 轻量闭环
 
 受 Andrej Karpathy 的 [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) 启发，在 `wiki/` 下内置两个纯 Markdown 元文件，作为知识目录与演进记录：
