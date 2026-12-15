@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse, stringify } from "yaml";
 import { findQbaseRoot, loadConfig } from "./repo-fs.js";
+import { withVaultWriteLock } from "./vault-lock.js";
 
 export const QBASE_BACKUP_CONFIG_REL = ".qbase/local/backup.yaml";
 
@@ -122,6 +123,7 @@ export async function runBackupAdd(
   options?: { name?: string; autoOnSnapshot?: boolean; isDefault?: boolean },
 ): Promise<BackupTarget> {
   const repoRoot = await findQbaseRoot(cwd);
+  return withVaultWriteLock(repoRoot, { command: "backup add", cwd }, async () => {
   const absTarget = resolve(cwd, targetDir);
   checkBackupTarget(repoRoot, absTarget);
 
@@ -144,10 +146,12 @@ export async function runBackupAdd(
   filtered.push(nextTarget);
   await saveBackupConfig(repoRoot, { targets: filtered });
   return nextTarget;
+  });
 }
 
 export async function runBackupRemove(cwd: string, name: string): Promise<boolean> {
   const repoRoot = await findQbaseRoot(cwd);
+  return withVaultWriteLock(repoRoot, { command: "backup remove", cwd }, async () => {
   const config = await loadBackupConfig(repoRoot);
   const next = config.targets.filter((t) => t.name !== name);
   if (next.length === config.targets.length) {
@@ -155,6 +159,7 @@ export async function runBackupRemove(cwd: string, name: string): Promise<boolea
   }
   await saveBackupConfig(repoRoot, { targets: next });
   return true;
+  });
 }
 
 export interface BackupListItem extends BackupTarget {
@@ -294,6 +299,7 @@ export async function runBackupSync(
   options?: { targetName?: string; autoOnly?: boolean },
 ): Promise<BackupSyncTargetResult[]> {
   const repoRoot = await findQbaseRoot(cwd);
+  return withVaultWriteLock(repoRoot, { command: "backup sync", cwd }, async () => {
   const qbaseConfig = await loadConfig(repoRoot);
   const backupConfig = await loadBackupConfig(repoRoot);
 
@@ -309,4 +315,5 @@ export async function runBackupSync(
   }
 
   return results;
+  });
 }

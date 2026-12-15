@@ -25,6 +25,7 @@ import {
   runBackupSync,
   type BackupSyncTargetResult,
 } from "./backup.js";
+import { withVaultWriteLock } from "./vault-lock.js";
 import {
   findQbaseRoot,
   generateAssetId,
@@ -185,7 +186,8 @@ export async function runInit(
   options?: { name?: string; skipGit?: boolean; skipBackup?: boolean },
 ): Promise<InitResult> {
   const absRoot = resolve(targetDir);
-  await mkdir(absRoot, { recursive: true });
+  await mkdir(join(absRoot, ".qbase/local"), { recursive: true });
+  return withVaultWriteLock(absRoot, { command: "init", cwd: absRoot }, async () => {
   const name = options?.name ?? basename(absRoot);
   const config = createDefaultConfig(name, generateVaultId());
 
@@ -238,6 +240,7 @@ export async function runInit(
 
     if (!(await hasGitHead(absRoot))) {
       await git(absRoot, ["add", "-A"]);
+      await git(absRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"]);
       await git(absRoot, ["commit", "-m", "qbase: initial vault snapshot"]);
       const { stdout } = await git(absRoot, ["rev-parse", "--short", "HEAD"]);
       initialCommit = stdout.trim();
@@ -264,6 +267,7 @@ export async function runInit(
     ...(defaultBackupDir ? { defaultBackupDir } : {}),
     ...(backups ? { backups } : {}),
   };
+  });
 }
 
 export interface AssetAddResult {
@@ -280,6 +284,7 @@ export async function runAssetAdd(
   options?: { fromMarkdown?: string },
 ): Promise<AssetAddResult> {
   const repoRoot = await findQbaseRoot(cwd);
+  return withVaultWriteLock(repoRoot, { command: "asset add", cwd }, async () => {
   const config = await loadConfig(repoRoot);
   const index = await loadAssetIndex(repoRoot);
 
@@ -316,6 +321,7 @@ export async function runAssetAdd(
     markdownPath,
     created,
   };
+  });
 }
 
 export async function runAssetPath(
@@ -356,6 +362,7 @@ export interface AssetIngestResult {
 export async function runAssetIngest(cwd: string, options?: { dryRun?: boolean }): Promise<AssetIngestResult> {
   const dryRun = options?.dryRun ?? false;
   const repoRoot = await findQbaseRoot(cwd);
+  const execute = async (): Promise<AssetIngestResult> => {
   const config = await loadConfig(repoRoot);
   let index = await loadAssetIndex(repoRoot);
   const scan = await scanRepositoryFiles(repoRoot, config.assets.blobsDir);
@@ -440,6 +447,11 @@ export async function runAssetIngest(cwd: string, options?: { dryRun?: boolean }
   }
 
   return { dryRun, ingestedCount: changes.length, changes, removedSourceFiles };
+  };
+  if (dryRun) {
+    return execute();
+  }
+  return withVaultWriteLock(repoRoot, { command: "asset ingest", cwd }, execute);
 }
 
 export interface CheckCommandResult {
@@ -454,6 +466,7 @@ export async function runCheck(
   options?: { fix?: boolean; cleanJunk?: boolean },
 ): Promise<CheckCommandResult> {
   const repoRoot = await findQbaseRoot(cwd);
+  const execute = async (): Promise<CheckCommandResult> => {
   const config = await loadConfig(repoRoot);
   const index = await loadAssetIndex(repoRoot);
   const scan = await scanRepositoryFiles(repoRoot, config.assets.blobsDir);
@@ -493,6 +506,11 @@ export async function runCheck(
   });
 
   return { report, fixedLinks, systemJunkFiles: remainingJunk, cleanedJunkFiles };
+  };
+  if (options?.fix || options?.cleanJunk) {
+    return withVaultWriteLock(repoRoot, { command: "check", cwd }, execute);
+  }
+  return execute();
 }
 
 export interface SnapshotStatusEntry {
@@ -514,7 +532,8 @@ export async function runSnapshotStatus(cwd: string): Promise<SnapshotStatusResu
     .map((line) => ({
       status: line.slice(0, 2).trim(),
       path: line.slice(3).trim().replace(/^"|"$/g, ""),
-    }));
+    }))
+    .filter((entry) => entry.path !== ".qbase/local" && !entry.path.startsWith(".qbase/local/"));
   return { clean: entries.length === 0, entries };
 }
 
@@ -574,6 +593,7 @@ export async function runSnapshotSave(
   options?: { message?: string; skipBackup?: boolean; autoIngest?: boolean; allowBinary?: boolean },
 ): Promise<SnapshotSaveResult> {
   const repoRoot = await findQbaseRoot(cwd);
+  return withVaultWriteLock(repoRoot, { command: "snapshot save", cwd }, async () => {
   let ingestedAttachments = 0;
   if (options?.autoIngest) {
     const ingestRes = await runAssetIngest(repoRoot);
@@ -601,6 +621,7 @@ export async function runSnapshotSave(
   }
 
   await git(repoRoot, ["add", "-A"]);
+  await git(repoRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"]);
   await git(repoRoot, ["commit", "-m", message]);
   const { stdout } = await git(repoRoot, ["rev-parse", "--short", "HEAD"]);
   const backups = options?.skipBackup ? [] : await runBackupSync(repoRoot, { autoOnly: true });
@@ -613,6 +634,7 @@ export async function runSnapshotSave(
     ingestedAttachments,
     backups,
   };
+  });
 }
 
 export interface SnapshotLogEntry {
@@ -648,6 +670,7 @@ export async function runSnapshotRestore(
   targetFile: string,
 ): Promise<SnapshotRestoreResult> {
   const repoRoot = await findQbaseRoot(cwd);
+  return withVaultWriteLock(repoRoot, { command: "snapshot restore", cwd }, async () => {
   const relPath = toRepoRelativePath(repoRoot, resolve(cwd, targetFile));
   if (relPath === QBASE_ASSETS_INDEX_REL || relPath.startsWith(".qbase/data/")) {
     throw new Error(
@@ -657,4 +680,5 @@ export async function runSnapshotRestore(
   if (revision.startsWith("-")) throw new Error("Invalid revision");
   await git(repoRoot, ["checkout", revision, "--", relPath]);
   return { revision, file: relPath };
+  });
 }
