@@ -292,15 +292,16 @@ test("daemon preserves split multibyte UTF-8 chunks, serializes concurrent start
 
     // 1. Concurrent startup in the same scope: exactly one succeeds, the other fails cleanly
     let pauseSlowWrite = false;
+    let signalSlowEntered: (() => void) | undefined;
+    const sharedOnBeforeExec = async (): Promise<void> => {
+      if (pauseSlowWrite) {
+        signalSlowEntered?.();
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    };
     const [s1, s2] = await Promise.allSettled([
-      startDaemonServer({
-        onBeforeExec: async () => {
-          if (pauseSlowWrite) {
-            await new Promise((r) => setTimeout(r, 350));
-          }
-        },
-      }),
-      startDaemonServer(),
+      startDaemonServer({ onBeforeExec: sharedOnBeforeExec }),
+      startDaemonServer({ onBeforeExec: sharedOnBeforeExec }),
     ]);
     const fulfilled = [s1, s2].filter((r) => r.status === "fulfilled");
     const rejected = [s1, s2].filter((r) => r.status === "rejected");
@@ -357,6 +358,9 @@ test("daemon preserves split multibyte UTF-8 chunks, serializes concurrent start
 
     // 3. Shutdown while an in-flight write exceeds drainTimeoutMs returns drained=false without IPC timeout
     pauseSlowWrite = true;
+    const slowEntered = new Promise<void>((r) => {
+      signalSlowEntered = r;
+    });
     await writeFile(join(vault, "daily/slow2.md"), "# slow2\n", "utf8");
     const slowExecPromise = tryForwardToDaemon({
       command: "snapshot.save",
@@ -365,7 +369,7 @@ test("daemon preserves split multibyte UTF-8 chunks, serializes concurrent start
       vaultRoot: vault,
       isWrite: true,
     });
-    await new Promise((r) => setTimeout(r, 40));
+    await slowEntered;
 
     const stopRes = await stopDaemon(80);
     assert.equal(stopRes.stopped, true);
