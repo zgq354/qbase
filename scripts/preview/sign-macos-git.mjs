@@ -304,10 +304,6 @@ async function main() {
     const archiveBytes = readFileSync(archivePath).length;
     console.log(`[macos-git] Packed deterministic darwin-arm64-git (${archiveBytes} bytes, sha256=${archiveSha}).`);
 
-    const nextManifest = buildNextManifest(currentManifest, archiveSha);
-    const manifestFile = join(work, "preview.json");
-    writeFileSync(manifestFile, JSON.stringify(nextManifest, null, 2) + "\n", "utf8");
-
     if (outDir) {
       mkdirSync(outDir, { recursive: true });
       const outArchive = join(outDir, `${archiveSha}.tar.gz`);
@@ -340,44 +336,55 @@ async function main() {
       return;
     }
 
-    const uploads = [
-      {
-        key: `objects/${archiveSha}.tar.gz`,
-        file: archivePath,
-        contentType: "application/octet-stream",
-        cache: "public, max-age=31536000, immutable",
-      },
-      {
-        key: CHANNEL_KEY,
-        file: manifestFile,
-        contentType: "application/json",
-        cache: "no-store",
-      },
-    ];
+    const objectKey = `objects/${archiveSha}.tar.gz`;
+    console.log(`[macos-git] Uploading ${objectKey}...`);
+    execFileSync(
+      "wrangler",
+      [
+        "r2",
+        "object",
+        "put",
+        `dl-qbase/${objectKey}`,
+        "--remote",
+        "--file",
+        archivePath,
+        "--content-type",
+        "application/octet-stream",
+        "--cache-control",
+        "public, max-age=31536000, immutable",
+      ],
+      { stdio: "inherit" },
+    );
+    await fetchVerified(`${BASE_URL}/${objectKey}`, archiveSha);
+    console.log(`[macos-git] Verified HTTPS readback: ${BASE_URL}/${objectKey}`);
 
-    for (const u of uploads) {
-      console.log(`[macos-git] Uploading ${u.key}...`);
-      execFileSync(
-        "wrangler",
-        [
-          "r2",
-          "object",
-          "put",
-          `dl-qbase/${u.key}`,
-          "--remote",
-          "--file",
-          u.file,
-          "--content-type",
-          u.contentType,
-          "--cache-control",
-          u.cache,
-        ],
-        { stdio: "inherit" },
-      );
-      const expected = shaFile(u.file);
-      await fetchVerified(`${BASE_URL}/${u.key}`, expected);
-      console.log(`[macos-git] Verified HTTPS readback: ${BASE_URL}/${u.key}`);
-    }
+    // Re-read the latest channel manifest immediately before updating to avoid stale writes after notarization
+    console.log(`[macos-git] Refreshing latest channel manifest from ${BASE_URL}/${CHANNEL_KEY}...`);
+    const latestManifest = JSON.parse((await fetchVerified(`${BASE_URL}/${CHANNEL_KEY}`)).toString("utf8"));
+    const nextManifest = buildNextManifest(latestManifest, archiveSha);
+    const manifestFile = join(work, "preview.json");
+    writeFileSync(manifestFile, JSON.stringify(nextManifest, null, 2) + "\n", "utf8");
+
+    console.log(`[macos-git] Uploading ${CHANNEL_KEY}...`);
+    execFileSync(
+      "wrangler",
+      [
+        "r2",
+        "object",
+        "put",
+        `dl-qbase/${CHANNEL_KEY}`,
+        "--remote",
+        "--file",
+        manifestFile,
+        "--content-type",
+        "application/json",
+        "--cache-control",
+        "no-store",
+      ],
+      { stdio: "inherit" },
+    );
+    await fetchVerified(`${BASE_URL}/${CHANNEL_KEY}`, shaFile(manifestFile));
+    console.log(`[macos-git] Verified HTTPS readback: ${BASE_URL}/${CHANNEL_KEY}`);
     console.log(`[macos-git] Published signed darwin-arm64-git (${archiveSha}) to ${BASE_URL}/${CHANNEL_KEY}`);
   } finally {
     rmSync(work, { recursive: true, force: true });

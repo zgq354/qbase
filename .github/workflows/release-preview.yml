@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: release-preview-cli
+  group: dl-qbase-preview-channel
   cancel-in-progress: false
 
 jobs:

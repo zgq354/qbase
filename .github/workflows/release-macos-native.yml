@@ -10,7 +10,7 @@ on:
         default: false
 
 concurrency:
-  group: release-macos-native
+  group: ${{ inputs.publish && 'dl-qbase-preview-channel' || 'release-macos-native-dry-run' }}
   cancel-in-progress: false
 
 permissions:
