@@ -601,7 +601,7 @@ const llmsTxt = `# qbase
 
 - [主页 (HTML)](${baseUrl}/): qbase 官网入口与目录地图。
 - [GitHub 仓库](https://github.com/zgq354/qbase): 源码、协议规范与模板。
-- [0xFFFF 社群](https://0xffff.one): 个人知识管理与实践交流社群。
+- [0xFFFF 社区](https://0xffff.one): 技术与实践交流社区。
 `;
 writeFileSync(resolve(siteDir, "llms.txt"), llmsTxt, "utf8");
 console.log(`Synced docs, rendered HTML pages & generated site/manifest.json (build_id=${manifest.build_id})`);
