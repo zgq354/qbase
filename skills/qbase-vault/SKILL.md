@@ -84,11 +84,14 @@ description: >-
 
 ## 5. 外部 Workspace 闭环
 
-代码仓、构建产物与高频办公草稿（DOCX / PPTX / 原型）不嵌套进 `qbase`：
+代码仓、构建产物与高频办公草稿（DOCX / PPTX / 原型）不嵌套进 `qbase`，按任务重量选择落点（**不强绑固定父目录，尊重用户习惯的任意路径**）：
 
-1. 在 `qbase`（`projects/` 或 `domains/`）完成讨论与立项；
-2. 通过 `qbase workspace init` 在外部工作区根目录生成干净目录并绑定台账；
-3. 阶段完成后显式**毕业回流**——稳定结论与复盘写回 `projects/` / `domains/` / `wiki/`，终稿二进制经 `qbase asset add` 入 `assets/blobs/`，随后归档或清理外部工作区。
+- **临时一次性修改**（改单个文件、整理一批临时附件）：直接建议在 `~/Desktop/` 等桌面临时目录操作，**不强求登记台账**；改完后终稿入 `assets/blobs/`、结论写回 `daily/` 或 `projects/`，原临时目录直接删除即可（提示用户勿把带 `node_modules/` 或大体积工程放进开启了 iCloud / OneDrive 同步的桌面）。
+- **中长期 / 较大规模作业区**：默认推荐 `~/workspaces/<slug>`，也完全支持用户指定的其他目录；按以下四步推进：
+  1. 在 `qbase`（`projects/` 或 `domains/`）完成讨论与立项；
+  2. 通过 `qbase workspace init` 生成或绑定外部工作区并登记台账；
+  3. 阶段完成后显式**毕业回流**——稳定结论与复盘写回 `projects/` / `domains/` / `wiki/`，终稿二进制经 `qbase asset add` 入 `assets/blobs/`，随后归档或清理外部工作区；
+  4. **跨设备命名引导**：当首次在多台设备间登记或查看外部路径、且 `.qbase/local/device.yaml` 尚未配置可读设备名时，主动询问用户起一个顺手的 `device_id` 短名（如 `mba`、`home-pc`），避免直接照搬 `DESKTOP-XXXX` 这类杂乱默认主机名。
 
 ## 6. 持续更新闭环（Skill + CLI 与 `qbase.zgq.me` 交互）
 

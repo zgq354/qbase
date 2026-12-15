@@ -78,8 +78,9 @@ my-qbase/
 ## 6. 外部作业面（`repos` / `workspaces` / `device_id:~/path`）
 
 - 独立代码仓、构建产物与高频办公草稿不嵌套进 `qbase` 目录树。
-- 区分三层：长期仓 `repos`（`.qbase/data/repos/`）、有生命周期的活跃作业区 `workspaces`（`.qbase/data/workspaces/`）、设备物理落点 `device_id:~/path`（本机由 `.qbase/local/device.yaml` 声明 `device_id`）。
-- 完整生命周期：在 `qbase` 中讨论立项 → 生成并绑定外部工作区 → 外部独立执行 → 显式**毕业回流**（结论进 `projects/` / `domains/` / `wiki/`，终稿二进制进 `assets/blobs/`）→ 归档或清理工作区。
+- **按生命周期分层且不写死父目录**：临时一次性修改（如桌面临时目录）默认无需登记台账；中长期或大体积作业区登记进 `.qbase/data/workspaces/`，独立代码仓登记进 `.qbase/data/repos/`。`~/Desktop/`、`~/workspaces/`、`~/repos/` 仅为推荐惯例，内核与台账包容用户本机任意物理路径（含外接盘或自定义目录）。
+- **跨设备寻址与设备命名解耦**：工作区台账记录逻辑实体及按 `device_id` 索引的多设备物理路径映射（`device_id → path`），不把单机绝对路径硬编码为全局唯一真源；本机 `.qbase/local/device.yaml`（出 Git）声明当前设备的 `device_id` 与可选显示别名，允许用户保留可读起名空间（如 `mba`、`office-pc`），不强绑定易变或杂乱的 OS 默认主机名。
+- 完整生命周期：在 `qbase` 中讨论立项 → 按需在外部创建或绑定工作区 → 外部独立执行 → 显式**毕业回流**（结论进 `projects/` / `domains/` / `wiki/`，终稿二进制进 `assets/blobs/`）→ 归档或清理工作区。
 
 ## 7. 本地备份与跨设备仓库同步（`qbase Backup` / `qbase Sync`）
 

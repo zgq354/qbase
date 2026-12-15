@@ -248,7 +248,15 @@
 
 <h2>6. 外部 Workspace 闭环</h2>
 
-<p>代码仓、构建产物与高频修改的办公草稿不嵌套进知识库，通过 <code>qbase workspace init</code> 在仓库外部生成绑定作业区；阶段完成后将稳定结论写回 <code>projects/</code> / <code>domains/</code> / <code>wiki/</code>、终稿二进制入 <code>assets/blobs/</code>，再归档外部工作区。</p>
+<p>代码仓、构建产物与高频修改的办公草稿不嵌套进知识库，按任务生命周期与重量留在仓库外部作业，并在阶段完成后显式<strong>毕业回流</strong>（稳定结论写回 <code>projects/</code> / <code>domains/</code> / <code>wiki/</code>，终稿二进制入 <code>assets/blobs/</code>）：</p>
+
+<ul>
+<li><strong>临时作业区（推荐 <code>~/Desktop/</code> 桌面临时目录）</strong>：改单个文档/PPT、临时整理附件等用完即走的小活，贴合桌面原本的临时工作台直觉，<strong>无需登记台账</strong>，完成后回流终稿并直接清理即可（注意：带 <code>node_modules/</code>、构建产物或 GB 级大工程不要放开启了 iCloud / OneDrive 同步的桌面）。</li>
+<li><strong>长期或较大规模作业区（推荐 <code>~/workspaces/&lt;slug&gt;</code>）</strong>：跨周推进、多文件协作或需要持续跟进的工程与办公目录，可通过 <code>qbase workspace init</code> 登记进 <code>.qbase/data/workspaces/</code>，让 Agent 协助跟踪未毕业工作区并在收尾后归档。</li>
+<li><strong>独立代码仓（推荐 <code>~/repos/&lt;name&gt;</code>）</strong>：拥有独立 Git 历史与发布周期的代码项目，只在知识库中保留链接、决策与复盘。</li>
+</ul>
+
+<p>上述目录仅为推荐惯例，<strong>内核不限制外部作业区必须落在固定父目录</strong>，可按个人习惯指向任意物理路径；跨设备场景下通过 <code>device_id + 物理路径</code> 绑定记录多机落点，避免不同机器的目录习惯互相冲突。</p>
 
 <h2>7. 预留扩展面：个人上下文的应用内核</h2>
 
