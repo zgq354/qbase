@@ -41,6 +41,7 @@ description: >-
    - 快速捕获：按日期追加到 `daily/YYYY/MM/YYYY-MM-DD.md` 或写入 `inbox/`，不覆盖既有内容；
    - 分流 `inbox/`：逐条给出候选去向（转 `raw/` / 进某 `project` 或 `domain` / 提炼进 `wiki/` / 丢弃）与理由，待用户拍板后再执行移动或提炼。
 3. **项目与领域推进模式（"继续推 X / 存个检查点"）**
+   - **按行动重量选最轻载体**：零散或单步待办记入 `domains/<slug>/backlog.md`（跨领域记 `domains/backlog.md`）；需要方案与内部 todo 的单主题留在 `domains/<slug>/planning/<topic>.md`；仅跨多轮协调、需独立目标与检查点的专项才建 `projects/<slug>/`；
    - 先读目标 `projects/<slug>/README.md` 或 `domains/<slug>/README.md`；
    - 阶段转折或会话收尾时，主动提醒或更新**四要素检查点**（现在在哪 / 为什么在这 / 下一步与待判断 / 已锁住不该重开的决定），避免下次会话重复踩坑。
 4. **Wiki 沉淀与巡检模式（LLM-Wiki `ingest / query / lint`）**

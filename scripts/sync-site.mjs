@@ -256,11 +256,11 @@ function renderInfoFlowDiagram() {
       <!-- Col 2 nodes -->
       <rect x="332" y="52" width="172" height="54" rx="8" fill="var(--surface)" stroke="var(--brand)" stroke-width="1.4" />
       <text x="418" y="74" text-anchor="middle" fill="var(--ink)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">domains/</text>
-      <text x="418" y="94" text-anchor="middle" fill="var(--ink-muted)" font-size="12">长期责任域</text>
+      <text x="418" y="94" text-anchor="middle" fill="var(--ink-muted)" font-size="11.2">长期域 · backlog / planning</text>
 
       <rect x="332" y="160" width="172" height="54" rx="8" fill="var(--surface)" stroke="var(--brand)" stroke-width="1.4" />
       <text x="418" y="182" text-anchor="middle" fill="var(--ink)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">projects/</text>
-      <text x="418" y="202" text-anchor="middle" fill="var(--ink-muted)" font-size="12">有界行动载体</text>
+      <text x="418" y="202" text-anchor="middle" fill="var(--ink-muted)" font-size="11.5">有界项目 · 内部 todo</text>
 
       <!-- Col 3 nodes -->
       <rect x="636" y="52" width="172" height="54" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.3" stroke-dasharray="4 3" />

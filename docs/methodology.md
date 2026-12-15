@@ -61,8 +61,8 @@ flowchart LR
   end
 
   subgraph S2["经营与执行"]
-    domains["domains/<br/>长期责任域"]
-    projects["projects/<br/>有界行动载体"]
+    domains["domains/<br/>长期域 · backlog / planning"]
+    projects["projects/<br/>有界项目 · 内部 todo"]
   end
 
   subgraph S3["沉淀与输出"]
@@ -90,6 +90,12 @@ flowchart LR
 - **入口与信任根**：`inbox/` 负责低摩擦暂存，筛选后外部原件入只读 `raw/`、个人信号入 `daily/`，避免囤积。
 - **两条核心闭环**：`domains/` 拆出有界的 `projects/`，项目收口时必须把经验**复盘回流**；`raw/` 与 `domains/` 提炼进 `wiki/`（标注 `sources:`），再反向**指导执行**。
 - **纯人类输出**：`works/` 只消费上游已沉淀的材料，保持 `human-only` 不反客为主。
+
+**行动载体按粒度分级（按重量选最轻容器，不把所有小事都建成项目）：**
+
+- **轻量待办（`backlog.md` / todo）**：零散或单步事项，直接记在所属 `domains/<slug>/backlog.md`（跨领域或暂未归类的记在 `domains/backlog.md`），随做随勾。
+- **单主题规划（`planning/`）**：需要展开方案与内部 todo、但无需多线协调的中等事项，留在 `domains/<slug>/planning/<topic>.md`。
+- **有界项目（`projects/<slug>/`）**：跨多轮推进、需要独立目标、检查点与内部任务清单的专项，完成后标为归档并把经验回流给 `domains/` 或 `wiki/`。
 
 ## 5. `wiki/` 的 LLM-Wiki 轻量闭环
 
