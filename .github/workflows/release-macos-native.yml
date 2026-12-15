@@ -23,10 +23,10 @@ jobs:
     environment: macos-signing
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
 
@@ -106,7 +106,7 @@ jobs:
           node scripts/preview/sign-macos-git.mjs "$MODE" --out-dir build/macos-signed
 
       - name: Upload signed artifact for Mac quarantine verification
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: darwin-arm64-git-signed
           path: build/macos-signed/
