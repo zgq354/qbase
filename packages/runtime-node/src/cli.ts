@@ -13,6 +13,15 @@ import {
   runSnapshotStatus,
 } from "./commands.js";
 import {
+  DaemonOutcomeUnknownError,
+  getDaemonStatus,
+  startDaemonBackground,
+  startDaemonServer,
+  stopDaemon,
+  tryForwardToDaemon,
+  type DaemonCommandName,
+} from "./daemon.js";
+import {
   runAssetCheckout,
   runAssetCommit,
   runEject,
@@ -20,6 +29,28 @@ import {
   runWorkspaceInit,
   runWorkspaceList,
 } from "./extended-commands.js";
+import { findQbaseRoot } from "./repo-fs.js";
+import { listRegisteredVaults, registerVault, tryTouchVaultRegistry, unregisterVault } from "./runtime-registry.js";
+
+async function runViaDaemonOrLocal<T>(
+  cwd: string,
+  command: DaemonCommandName,
+  args: Record<string, unknown>,
+  isWrite: boolean,
+  localFn: () => Promise<T>,
+): Promise<T> {
+  const vaultRoot = await findQbaseRoot(cwd);
+  const fwd = await tryForwardToDaemon({ command, args, cwd, vaultRoot, isWrite });
+  if (fwd.forwarded) {
+    if (fwd.result.exitCode !== 0) {
+      process.exitCode = fwd.result.exitCode;
+    }
+    return fwd.result.data as T;
+  }
+  const result = await localFn();
+  await tryTouchVaultRegistry(vaultRoot);
+  return result;
+}
 
 function printHelp(): void {
   console.log(`qbase v0 CLI
@@ -48,6 +79,12 @@ Usage:
   qbase backup sync [--target <name>] [--json]
   qbase check [--fix] [--clean-junk] [--json]
   qbase eject <out-dir> [--json]
+  qbase daemon start [--foreground] [--json]
+  qbase daemon stop [--json]
+  qbase daemon status [--json]
+  qbase vault list [--json]
+  qbase vault register [dir] [--json]
+  qbase vault unregister <vaultKey|path> [--json]
 `);
 }
 
@@ -136,6 +173,146 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (cmd === "daemon") {
+    const sub = argv[1];
+    const rest = argv.slice(2);
+    const json = hasFlag(rest, "--json");
+    if (sub === "start") {
+      if (hasFlag(rest, "--foreground")) {
+        const handle = await startDaemonServer();
+        const onSignal = (): void => {
+          void handle.close().catch((err) => {
+            console.error("Daemon shutdown failed", err);
+            process.exitCode = 1;
+          });
+        };
+        process.once("SIGINT", onSignal);
+        process.once("SIGTERM", onSignal);
+        if (json) {
+          console.log(JSON.stringify({ running: true, pid: handle.info.pid, instance_id: handle.info.instance_id }));
+        } else {
+          console.log(`qbase daemon listening on ${handle.info.ipc_path} (pid=${handle.info.pid})`);
+        }
+        await new Promise(() => {});
+        return;
+      }
+      const info = await startDaemonBackground();
+      if (json) {
+        console.log(
+          JSON.stringify(
+            {
+              running: true,
+              pid: info.pid,
+              instance_id: info.instance_id,
+              daemon_version: info.daemon_version,
+              ipc_path: info.ipc_path,
+            },
+            null,
+            2,
+          ),
+        );
+      } else {
+        console.log(`qbase daemon started (pid=${info.pid}, ipc=${info.ipc_path})`);
+      }
+      return;
+    }
+    if (sub === "stop") {
+      const res = await stopDaemon();
+      if (!res.stopped) {
+        process.exitCode = 1;
+      }
+      if (json) {
+        console.log(JSON.stringify(res, null, 2));
+      } else if (!res.wasRunning) {
+        console.log("qbase daemon was not running.");
+      } else if (!res.stopped) {
+        console.error("qbase daemon is still draining in-flight operations and has not exited yet.");
+      } else {
+        console.log("qbase daemon stopped.");
+      }
+      return;
+    }
+    if (sub === "status") {
+      const status = await getDaemonStatus();
+      if (json) {
+        console.log(
+          JSON.stringify(
+            {
+              running: status.running,
+              ...(status.stale ? { stale: true } : {}),
+              ...(status.info
+                ? {
+                    pid: status.info.pid,
+                    instance_id: status.info.instance_id,
+                    daemon_version: status.info.daemon_version,
+                    ipc_protocol_version: status.info.ipc_protocol_version,
+                    ipc_path: status.info.ipc_path,
+                    started_at: status.info.started_at,
+                  }
+                : {}),
+            },
+            null,
+            2,
+          ),
+        );
+      } else if (status.running && status.info) {
+        console.log(
+          `qbase daemon running (pid=${status.info.pid}, version=${status.info.daemon_version}, ipc=${status.info.ipc_path})`,
+        );
+      } else {
+        console.log(status.stale ? "qbase daemon not running (stale metadata detected)." : "qbase daemon not running.");
+      }
+      return;
+    }
+    throw new Error(`Unknown daemon subcommand: ${sub ?? "(missing)"}`);
+  }
+
+  if (cmd === "vault") {
+    const sub = argv[1];
+    const rest = argv.slice(2);
+    const json = hasFlag(rest, "--json");
+    if (sub === "list") {
+      const vaults = await listRegisteredVaults();
+      if (json) {
+        console.log(JSON.stringify(vaults, null, 2));
+      } else if (vaults.length === 0) {
+        console.log("No vaults registered on this machine.");
+      } else {
+        for (const v of vaults) {
+          console.log(
+            `${v.vaultKey}\t${v.exists ? "ok" : "missing"}\t${v.name}\t${v.path}${v.warnings.length > 0 ? `\t[warn: ${v.warnings.join("; ")}]` : ""}`,
+          );
+        }
+      }
+      return;
+    }
+    if (sub === "register") {
+      const pos = positionalArgs(rest, new Set());
+      const target = pos[0] ?? cwd;
+      const root = await findQbaseRoot(target);
+      const res = await registerVault(root, { explicit: true });
+      if (json) {
+        console.log(JSON.stringify(res.entry, null, 2));
+      } else if (res.entry) {
+        console.log(`Registered vault ${res.entry.vaultKey} (${res.entry.name}) -> ${res.entry.path}`);
+      }
+      return;
+    }
+    if (sub === "unregister") {
+      const pos = positionalArgs(rest, new Set());
+      const target = pos[0];
+      if (!target) throw new Error("Usage: qbase vault unregister <vaultKey|path> [--json]");
+      const res = await unregisterVault(target, cwd);
+      if (json) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        console.log(res.removed ? `Unregistered vault ${res.path ?? target}.` : `Vault not found in registry (${target}).`);
+      }
+      return;
+    }
+    throw new Error(`Unknown vault subcommand: ${sub ?? "(missing)"}`);
+  }
+
   if (cmd === "init") {
     const rest = argv.slice(1);
     const pos = positionalArgs(rest, new Set(["--name"]));
@@ -148,6 +325,7 @@ async function main(): Promise<void> {
       skipGit,
       skipBackup,
     });
+    await tryTouchVaultRegistry(result.root);
     if (hasFlag(rest, "--json")) {
       console.log(JSON.stringify(result, null, 2));
     } else {
@@ -167,7 +345,7 @@ async function main(): Promise<void> {
     const sub = argv[1];
     const rest = argv.slice(2);
     if (sub === "status") {
-      const result = await runSnapshotStatus(cwd);
+      const result = await runViaDaemonOrLocal(cwd, "snapshot.status", {}, false, () => runSnapshotStatus(cwd));
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(result, null, 2));
       } else if (result.clean) {
@@ -185,12 +363,24 @@ async function main(): Promise<void> {
       const skipBackup = hasFlag(rest, "--skip-backup");
       const autoIngest = hasFlag(rest, "--auto-ingest");
       const allowBinary = hasFlag(rest, "--allow-binary");
-      const result = await runSnapshotSave(cwd, {
-        ...(message ? { message } : {}),
-        skipBackup,
-        autoIngest,
-        allowBinary,
-      });
+      const result = await runViaDaemonOrLocal(
+        cwd,
+        "snapshot.save",
+        {
+          ...(message ? { message } : {}),
+          skipBackup,
+          autoIngest,
+          allowBinary,
+        },
+        true,
+        () =>
+          runSnapshotSave(cwd, {
+            ...(message ? { message } : {}),
+            skipBackup,
+            autoIngest,
+            allowBinary,
+          }),
+      );
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(result, null, 2));
       } else {
@@ -206,9 +396,16 @@ async function main(): Promise<void> {
     if (sub === "log") {
       const rawLimit = getFlagValue(rest, "--limit");
       const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
-      const entries = await runSnapshotLog(
+      const entries = await runViaDaemonOrLocal(
         cwd,
-        parsedLimit && Number.isFinite(parsedLimit) ? { limit: parsedLimit } : undefined,
+        "snapshot.log",
+        parsedLimit && Number.isFinite(parsedLimit) ? { limit: parsedLimit } : {},
+        false,
+        () =>
+          runSnapshotLog(
+            cwd,
+            parsedLimit && Number.isFinite(parsedLimit) ? { limit: parsedLimit } : undefined,
+          ),
       );
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(entries, null, 2));
@@ -226,7 +423,9 @@ async function main(): Promise<void> {
       const rev = pos[0];
       const file = pos[1];
       if (!rev || !file) throw new Error("Usage: qbase snapshot restore <rev> <file> [--json]");
-      const result = await runSnapshotRestore(cwd, rev, file);
+      const result = await runViaDaemonOrLocal(cwd, "snapshot.restore", { revision: rev, file }, true, () =>
+        runSnapshotRestore(cwd, rev, file),
+      );
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(result, null, 2));
       } else {
@@ -246,10 +445,17 @@ async function main(): Promise<void> {
       if (!targetDir) throw new Error("Usage: qbase backup add <dir> [--name <label>] [--manual-only] [--json]");
       const name = getFlagValue(rest, "--name");
       const autoOnSnapshot = !hasFlag(rest, "--manual-only");
-      const target = await runBackupAdd(cwd, targetDir, {
-        ...(name ? { name } : {}),
-        autoOnSnapshot,
-      });
+      const target = await runViaDaemonOrLocal(
+        cwd,
+        "backup.add",
+        { targetDir, ...(name ? { name } : {}), autoOnSnapshot },
+        true,
+        () =>
+          runBackupAdd(cwd, targetDir, {
+            ...(name ? { name } : {}),
+            autoOnSnapshot,
+          }),
+      );
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(target, null, 2));
       } else {
@@ -258,7 +464,7 @@ async function main(): Promise<void> {
       return;
     }
     if (sub === "list") {
-      const items = await runBackupList(cwd);
+      const items = await runViaDaemonOrLocal(cwd, "backup.list", {}, false, () => runBackupList(cwd));
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(items, null, 2));
       } else if (items.length === 0) {
@@ -276,13 +482,19 @@ async function main(): Promise<void> {
       const pos = positionalArgs(rest, new Set());
       const name = pos[0];
       if (!name) throw new Error("Usage: qbase backup remove <name>");
-      const removed = await runBackupRemove(cwd, name);
+      const removed = await runViaDaemonOrLocal(cwd, "backup.remove", { name }, true, () => runBackupRemove(cwd, name));
       console.log(removed ? `Removed backup target "${name}" (files on disk kept).` : `Backup target "${name}" not found.`);
       return;
     }
     if (sub === "sync") {
       const targetName = getFlagValue(rest, "--target");
-      const results = await runBackupSync(cwd, targetName ? { targetName } : undefined);
+      const results = await runViaDaemonOrLocal(
+        cwd,
+        "backup.sync",
+        targetName ? { targetName } : {},
+        true,
+        () => runBackupSync(cwd, targetName ? { targetName } : undefined),
+      );
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(results, null, 2));
       } else if (results.length === 0) {
@@ -302,7 +514,13 @@ async function main(): Promise<void> {
       const sourceFile = pos[0];
       if (!sourceFile) throw new Error("Usage: qbase asset add <file> [--from <markdown>] [--json]");
       const fromMarkdown = getFlagValue(rest, "--from");
-      const result = await runAssetAdd(cwd, sourceFile, fromMarkdown ? { fromMarkdown } : undefined);
+      const result = await runViaDaemonOrLocal(
+        cwd,
+        "asset.add",
+        { file: sourceFile, ...(fromMarkdown ? { fromMarkdown } : {}) },
+        true,
+        () => runAssetAdd(cwd, sourceFile, fromMarkdown ? { fromMarkdown } : undefined),
+      );
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(result, null, 2));
       } else {
@@ -315,13 +533,21 @@ async function main(): Promise<void> {
       const assetId = pos[0];
       if (!assetId) throw new Error("Usage: qbase asset path <assetId> [--from <markdown>]");
       const fromMarkdown = getFlagValue(rest, "--from");
-      const resolved = await runAssetPath(cwd, assetId, fromMarkdown ? { fromMarkdown } : undefined);
+      const resolved = await runViaDaemonOrLocal(
+        cwd,
+        "asset.path",
+        { assetId, ...(fromMarkdown ? { fromMarkdown } : {}) },
+        false,
+        () => runAssetPath(cwd, assetId, fromMarkdown ? { fromMarkdown } : undefined),
+      );
       console.log(resolved);
       return;
     }
     if (sub === "ingest") {
       const dryRun = hasFlag(rest, "--dry-run");
-      const result = await runAssetIngest(cwd, { dryRun });
+      const result = await runViaDaemonOrLocal(cwd, "asset.ingest", { dryRun }, !dryRun, () =>
+        runAssetIngest(cwd, { dryRun }),
+      );
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(result, null, 2));
       } else {
@@ -346,7 +572,9 @@ async function main(): Promise<void> {
       const pos = positionalArgs(rest, new Set());
       const assetId = pos[0];
       if (!assetId) throw new Error("Usage: qbase asset checkout <assetId> [--json]");
-      const session = await runAssetCheckout(cwd, assetId);
+      const session = await runViaDaemonOrLocal(cwd, "asset.checkout", { assetId }, true, () =>
+        runAssetCheckout(cwd, assetId),
+      );
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(session, null, 2));
       } else {
@@ -359,7 +587,9 @@ async function main(): Promise<void> {
       const pos = positionalArgs(rest, new Set());
       const sessionId = pos[0];
       if (!sessionId) throw new Error("Usage: qbase asset commit <sessionId> [--json]");
-      const result = await runAssetCommit(cwd, sessionId);
+      const result = await runViaDaemonOrLocal(cwd, "asset.commit", { sessionId }, true, () =>
+        runAssetCommit(cwd, sessionId),
+      );
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(result, null, 2));
       } else if (!result.changed) {
@@ -382,10 +612,17 @@ async function main(): Promise<void> {
       if (!slug) throw new Error("Usage: qbase workspace init <slug> [--root <dir>] [--project <rel>] [--json]");
       const rootDir = getFlagValue(rest, "--root");
       const project = getFlagValue(rest, "--project");
-      const result = await runWorkspaceInit(cwd, slug, {
-        ...(rootDir ? { rootDir } : {}),
-        ...(project ? { project } : {}),
-      });
+      const result = await runViaDaemonOrLocal(
+        cwd,
+        "workspace.init",
+        { slug, ...(rootDir ? { rootDir } : {}), ...(project ? { project } : {}) },
+        true,
+        () =>
+          runWorkspaceInit(cwd, slug, {
+            ...(rootDir ? { rootDir } : {}),
+            ...(project ? { project } : {}),
+          }),
+      );
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(result, null, 2));
       } else {
@@ -397,7 +634,7 @@ async function main(): Promise<void> {
       return;
     }
     if (sub === "list") {
-      const items = await runWorkspaceList(cwd);
+      const items = await runViaDaemonOrLocal(cwd, "workspace.list", {}, false, () => runWorkspaceList(cwd));
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(items, null, 2));
       } else if (items.length === 0) {
@@ -413,7 +650,9 @@ async function main(): Promise<void> {
       const pos = positionalArgs(rest, new Set());
       const slug = pos[0];
       if (!slug) throw new Error("Usage: qbase workspace archive <slug> [--json]");
-      const record = await runWorkspaceArchive(cwd, slug);
+      const record = await runViaDaemonOrLocal(cwd, "workspace.archive", { slugOrId: slug }, true, () =>
+        runWorkspaceArchive(cwd, slug),
+      );
       if (hasFlag(rest, "--json")) {
         console.log(JSON.stringify(record, null, 2));
       } else {
@@ -429,7 +668,7 @@ async function main(): Promise<void> {
     const pos = positionalArgs(rest, new Set());
     const outDir = pos[0];
     if (!outDir) throw new Error("Usage: qbase eject <out-dir> [--json]");
-    const result = await runEject(cwd, outDir);
+    const result = await runViaDaemonOrLocal(cwd, "eject", { outDir }, true, () => runEject(cwd, outDir));
     if (hasFlag(rest, "--json")) {
       console.log(JSON.stringify(result, null, 2));
     } else {
@@ -444,7 +683,9 @@ async function main(): Promise<void> {
     const rest = argv.slice(1);
     const fix = hasFlag(rest, "--fix");
     const cleanJunk = hasFlag(rest, "--clean-junk");
-    const result = await runCheck(cwd, { fix, cleanJunk });
+    const result = await runViaDaemonOrLocal(cwd, "check", { fix, cleanJunk }, fix || cleanJunk, () =>
+      runCheck(cwd, { fix, cleanJunk }),
+    );
     if (hasFlag(rest, "--json")) {
       console.log(JSON.stringify(result, null, 2));
     } else {
@@ -484,6 +725,6 @@ async function main(): Promise<void> {
 
 main().catch((err: unknown) => {
   const message = err instanceof Error ? err.message : String(err);
-  console.error(`qbase error: ${message}`);
+  console.error(`qbase error: ${err instanceof DaemonOutcomeUnknownError ? "OUTCOME_UNKNOWN: " : ""}${message}`);
   process.exitCode = 1;
 });
