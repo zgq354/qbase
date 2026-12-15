@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
-import metadata from "../packages/runtime-node/package.json" with { type: "json" };
+import metadata from "../../packages/runtime-node/package.json" with { type: "json" };
 
 const mode = process.argv[2];
 if (!["--dry-run", "--publish"].includes(mode ?? "")) {

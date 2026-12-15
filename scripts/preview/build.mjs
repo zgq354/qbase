@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
-import metadata from "../packages/runtime-node/package.json" with { type: "json" };
+import metadata from "../../packages/runtime-node/package.json" with { type: "json" };
 
 const input = resolve("build/preview-input");
 const fullMac = process.argv[2] === "--mac-full-git";
