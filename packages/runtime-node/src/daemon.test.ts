@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cp, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { createConnection } from "node:net";
+import { once } from "node:events";
+import { writeFileSync } from "node:fs";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -9,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { runBackupAdd } from "./backup.js";
 import { runInit } from "./commands.js";
 import {
+  DaemonUnavailableError,
   DaemonIncompatibleError,
   DaemonOutcomeUnknownError,
   getDaemonStatus,
@@ -173,6 +176,19 @@ test("daemon IPC forwards CLI commands with caller cwd, isolates QBASE_DATA_HOME
     const parsedAdd = JSON.parse(addRes.stdout) as { assetId: string; markdownPath: string };
     assert.ok(parsedAdd.assetId.startsWith("a_"));
     assert.ok(parsedAdd.markdownPath.startsWith("../assets/blobs/"));
+
+    const blocked = join(sandbox, "backup-file");
+    await runBackupAdd(vault, blocked, { name: "blocked" });
+    await writeFile(blocked, "not a directory");
+    const partial = await runCli(["snapshot", "save", "-m", "partial", "--allow-binary", "--json"], {
+      cwd: subDir,
+      env: { QBASE_DATA_HOME: dataHome1 },
+    });
+    assert.equal(partial.code, 1, partial.stderr);
+    assert.ok(partial.stdout, partial.stderr);
+    const saved = JSON.parse(partial.stdout);
+    assert.ok(saved.commit);
+    assert.equal(saved.backups[0].status, "failed");
 
     // Stop daemon via IPC and verify status reports not running
     const stopRes = await stopDaemon(3000);
@@ -340,7 +356,7 @@ test("daemon preserves split multibyte UTF-8 chunks, serializes concurrent start
       let buf = "";
       sock.on("connect", () => {
         sock.write(part1, () => {
-          setTimeout(() => sock.write(part2), 20);
+          setTimeout(() => sock.end(part2), 20);
         });
       });
       sock.on("data", (chunk: string) => {
@@ -351,10 +367,20 @@ test("daemon preserves split multibyte UTF-8 chunks, serializes concurrent start
           resolveResp(JSON.parse(buf.slice(0, idx)) as { ok: boolean; data?: { message?: string } });
         }
       });
+      sock.on("end", () => rejectResp(new Error("EOF before async reply")));
       sock.on("error", rejectResp);
     });
     assert.equal(utf8Resp.ok, true);
     assert.equal(utf8Resp.data?.message, "中文快照");
+
+    // Wait for actual backpressure before abandoning the response.
+    const abrupt = createConnection(handle.info.ipc_path);
+    const largeId = "x".repeat(2 * 1024 * 1024);
+    abrupt.write(JSON.stringify({ id: largeId, token: handle.info.token, op: "health" }) + "\n");
+    const [first] = await once(abrupt, "data");
+    assert.ok(first.length < largeId.length);
+    abrupt.destroy();
+    assert.equal((await getDaemonStatus()).running, true);
 
     // 3. Shutdown while an in-flight write exceeds drainTimeoutMs returns drained=false without IPC timeout
     pauseSlowWrite = true;
@@ -375,8 +401,8 @@ test("daemon preserves split multibyte UTF-8 chunks, serializes concurrent start
     assert.equal(stopRes.stopped, false);
     assert.equal(stopRes.wasRunning, true);
     assert.equal(stopRes.drained, false);
-    await slowExecPromise.catch(() => {});
-    await new Promise((r) => setTimeout(r, 400));
+    assert.equal((await slowExecPromise).forwarded, true);
+    await handle.close();
     handle = undefined;
 
     // 4. Stale daemon.json from a dead PID with an older/incompatible version is cleaned and falls back locally
@@ -412,4 +438,158 @@ test("daemon preserves split multibyte UTF-8 chunks, serializes concurrent start
     else process.env.QBASE_DATA_HOME = prevDataHome;
     await rm(sandbox, { recursive: true, force: true });
   }
+});
+
+async function isolatedScope(t: test.TestContext) {
+  const sandbox = await mkdtemp(join(tmpdir(), "qbase-ipc-"));
+  const previous = process.env.QBASE_DATA_HOME;
+  process.env.QBASE_DATA_HOME = join(sandbox, "data");
+  t.after(async () => {
+    if (previous === undefined) delete process.env.QBASE_DATA_HOME;
+    else process.env.QBASE_DATA_HOME = previous;
+    await rm(sandbox, { recursive: true, force: true });
+  });
+  const vault = join(sandbox, "vault");
+  await runInit(vault, { name: "ipc", skipBackup: true });
+  return {
+    paths: await resolveRuntimePaths(),
+    request: { command: "snapshot.save", args: { skipBackup: true }, isWrite: true, cwd: vault, vaultRoot: vault } as const,
+  };
+}
+
+test("stale discovery cannot delete or bypass the lock owner and retries against newly published metadata", async (t) => {
+  const { paths, request } = await isolatedScope(t);
+  const handle = await startDaemonServer();
+  try {
+    const stale = JSON.stringify({ ...handle.info, pid: 99999999, instance_id: "dead", ipc_protocol_version: 99 });
+    await writeFile(paths.daemonJsonPath, stale);
+    await assert.rejects(stopDaemon(), DaemonUnavailableError);
+    await assert.rejects(tryForwardToDaemon(request), DaemonUnavailableError);
+    assert.equal(await readFile(paths.daemonJsonPath, "utf8"), stale);
+
+    const forwarding = tryForwardToDaemon(request);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await writeFile(paths.daemonJsonPath, JSON.stringify(handle.info));
+    assert.equal((await forwarding).forwarded, true);
+    assert.equal((await getDaemonStatus()).running, true);
+  } finally {
+    await handle.close();
+  }
+});
+
+test("disconnect and drain timeout retain ownership until execution finishes, even with idle peers", { timeout: 5000 }, async (t) => {
+  const { paths, request } = await isolatedScope(t);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const handle = await startDaemonServer({
+    onBeforeExec: async () => {
+      started.resolve();
+      await release.promise;
+    },
+  });
+  const idle = createConnection(paths.ipcPath);
+  try {
+    await once(idle, "connect");
+    const client = createConnection(paths.ipcPath);
+    client.write(JSON.stringify({
+      id: "pending", token: handle.info.token, op: "exec",
+      payload: { ...request, requestId: "pending", cliVersion: handle.info.daemon_version },
+    }) + "\n");
+    await started.promise;
+    client.destroy();
+    assert.equal((await stopDaemon(50)).drained, false);
+    idle.destroy();
+    await assert.rejects(startDaemonServer(), /already running/);
+    await assert.rejects(tryForwardToDaemon(request), DaemonUnavailableError);
+    const linger = createConnection(paths.ipcPath);
+    await once(linger, "connect");
+    try {
+      const closing = handle.close();
+      release.resolve();
+      await handle.close();
+      await assert.rejects(readFile(paths.daemonJsonPath), { code: "ENOENT" });
+      await closing;
+    } finally {
+      linger.destroy();
+    }
+  } finally {
+    idle.destroy();
+    release.resolve();
+    await handle.close();
+  }
+});
+
+test("bad envelopes and null exec payloads cannot terminate the shared daemon", async (t) => {
+  const { paths } = await isolatedScope(t);
+  const handle = await startDaemonServer();
+  const socket = createConnection(paths.ipcPath);
+  try {
+    socket.end("null\n" + JSON.stringify({ id: "bad", token: handle.info.token, op: "exec", payload: null }) + "\n");
+    let replies = "";
+    for await (const chunk of socket) replies += chunk;
+    assert.deepEqual(replies.trim().split("\n").map((line) => JSON.parse(line).code), ["BAD_REQUEST", "BAD_REQUEST"]);
+    assert.equal((await getDaemonStatus()).running, true);
+  } finally {
+    socket.destroy();
+    await handle.close();
+  }
+});
+
+test("malformed and mismatched write replies are OUTCOME_UNKNOWN without replay", async (t) => {
+  const { paths, request } = await isolatedScope(t);
+  const handle = await startDaemonServer();
+  await handle.close();
+  await writeFile(paths.daemonJsonPath, JSON.stringify(handle.info));
+  let received = 0;
+  const fake = createServer((socket) => {
+    socket.once("data", () => {
+      received++;
+      socket.end(received === 1 ? "{\n" : '{"id":"wrong","ok":true,"data":{},"exitCode":0}\n');
+    });
+  });
+  fake.listen(paths.ipcPath);
+  await once(fake, "listening");
+  try {
+    await assert.rejects(tryForwardToDaemon(request), DaemonOutcomeUnknownError);
+    await assert.rejects(tryForwardToDaemon(request), DaemonOutcomeUnknownError);
+    assert.equal(received, 2);
+  } finally {
+    await new Promise<void>((resolve) => fake.close(() => resolve()));
+  }
+});
+
+test("failed metadata publication releases listener and lock, and POSIX startup preserves non-sockets", async (t) => {
+  const { paths } = await isolatedScope(t);
+  await mkdir(paths.daemonJsonPath, { recursive: true });
+  await assert.rejects(startDaemonServer());
+  await rm(paths.daemonJsonPath, { recursive: true });
+  if (process.platform !== "win32") {
+    await assert.rejects(readFile(paths.ipcPath), { code: "ENOENT" });
+    await writeFile(paths.ipcPath, "preserve");
+    await assert.rejects(startDaemonServer(), /non-socket/);
+    assert.equal(await readFile(paths.ipcPath, "utf8"), "preserve");
+    await rm(paths.ipcPath);
+  }
+  const replacement = await startDaemonServer();
+  await replacement.close();
+});
+
+test("cleanup re-reads instance identity under lock even if the replacement has the same dead PID", async (t) => {
+  const { paths } = await isolatedScope(t);
+  const handle = await startDaemonServer();
+  await handle.close();
+  const stale = { ...handle.info, pid: 99999999 };
+  const replacement = JSON.stringify({ ...stale, instance_id: "replacement" });
+  await writeFile(paths.daemonJsonPath, JSON.stringify(stale));
+
+  // Publish between discovery and lock acquisition, at the first liveness probe.
+  const kill = process.kill;
+  t.mock.method(process, "kill", (pid: number, signal: number) => {
+    assert.equal(pid, stale.pid);
+    assert.equal(signal, 0);
+    writeFileSync(paths.daemonJsonPath, replacement);
+    return kill(pid, signal);
+  }, { times: 1 });
+  await assert.rejects(stopDaemon(), DaemonUnavailableError);
+  assert.equal(await readFile(paths.daemonJsonPath, "utf8"), replacement);
 });

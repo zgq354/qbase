@@ -39,3 +39,6 @@
 5. Disconnecting IPC mid-write returns `OUTCOME_UNKNOWN` and does NOT replay the write locally.
 6. `qbase daemon stop` drains in-flight requests and exits cleanly, removing `daemon.json` and UDS socket.
 7. `@qbase/core` remains 100% free of `node:` imports (`pnpm verify` passes).
+8. 客户端半关闭写端仍可收到异步响应。大响应中途断连、非法请求均不影响后续健康检查。
+9. 仅在持有作用域锁并重读确认旧实例已退出后清理。归属变化时，未发送的请求重新检查新实例兼容性，无法确认归属则明确报错。停止旧实例不得误停新实例。
+10. 排空超时后仍持锁至在途执行结束，空闲连接不阻塞退出。写入后响应损坏或请求标识不匹配均返回 `OUTCOME_UNKNOWN`。

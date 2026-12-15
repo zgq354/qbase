@@ -78,7 +78,9 @@ export async function resolveRuntimePaths(): Promise<RuntimePaths> {
     if (Buffer.byteLength(preferred, "utf8") <= 96) {
       ipcPath = preferred;
     } else {
-      ipcPath = join(tmpdir(), `qbase-daemon-${scopeHash}.sock`);
+      const name = `qbase-daemon-${scopeHash}.sock`;
+      const temporary = join(tmpdir(), name);
+      ipcPath = Buffer.byteLength(temporary) <= 96 ? temporary : join("/tmp", name);
     }
   }
 
@@ -226,7 +228,6 @@ export async function registerVault(
   const canonicalRoot = await canonicalizePath(repoRoot);
   const config = await loadConfig(canonicalRoot);
   const vaultKey = computeVaultKey(canonicalRoot);
-  const now = new Date().toISOString();
   const paths = await resolveRuntimePaths();
 
   return withRegistryLock(paths, async () => {
@@ -245,7 +246,7 @@ export async function registerVault(
       ...(config.vaultId ? { vaultId: config.vaultId } : {}),
       path: canonicalRoot,
       name: config.name,
-      lastSeenAt: now,
+      lastSeenAt: new Date().toISOString(),
       watchEnabled: existingIdx >= 0 ? (doc.vaults[existingIdx]?.watchEnabled ?? true) : true,
     };
 

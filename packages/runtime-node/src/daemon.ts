@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -152,13 +152,62 @@ function isProcessAlive(pid: number): "alive" | "dead" | "unknown" {
   }
 }
 
+function acquireDaemonLock(paths: RuntimePaths): DatabaseSync {
+  const db = new DatabaseSync(paths.daemonLockPath);
+  try {
+    db.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE;");
+    return db;
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+}
+
+async function removeSocket(paths: RuntimePaths): Promise<void> {
+  if (process.platform === "win32") return;
+  try {
+    if (!(await lstat(paths.ipcPath)).isSocket()) {
+      throw new Error("Refusing to remove a non-socket at the daemon IPC path");
+    }
+    await rm(paths.ipcPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+}
+
+async function cleanStaleDaemonFiles(paths: RuntimePaths, expected: DaemonInfo): Promise<boolean> {
+  let lock: DatabaseSync;
+  try {
+    lock = acquireDaemonLock(paths);
+  } catch {
+    return false;
+  }
+  try {
+    const current = await readDaemonInfo(paths);
+    if (!current) {
+      return await lstat(paths.daemonJsonPath).then(() => false, (err) => err.code === "ENOENT");
+    }
+    if (
+      current.instance_id !== expected.instance_id ||
+      current.pid !== expected.pid ||
+      isProcessAlive(current.pid) !== "dead"
+    ) return false;
+    // Never unlink an arbitrary path supplied by daemon.json.
+    if (current.ipc_path === paths.ipcPath) await removeSocket(paths);
+    await rm(paths.daemonJsonPath);
+    return true;
+  } finally {
+    lock.close(); // SQLite rolls back the ownership transaction on close.
+  }
+}
+
 export async function readDaemonInfo(paths?: RuntimePaths): Promise<DaemonInfo | undefined> {
   const resolved = paths ?? (await resolveRuntimePaths());
   try {
     const raw = await readFile(resolved.daemonJsonPath, "utf8");
     const parsed = JSON.parse(raw) as Partial<DaemonInfo>;
     if (
-      typeof parsed.pid === "number" &&
+      typeof parsed.pid === "number" && Number.isSafeInteger(parsed.pid) && parsed.pid > 0 &&
       typeof parsed.instance_id === "string" &&
       typeof parsed.daemon_version === "string" &&
       typeof parsed.ipc_protocol_version === "number" &&
@@ -188,6 +237,7 @@ async function sendIpcRequest(
   req: IpcEnvelopeRequest,
   timeoutMs = 15_000,
 ): Promise<{ response: IpcEnvelopeResponse; requestSent: boolean }> {
+  const wire = JSON.stringify(req) + "\n";
   return new Promise((resolvePromise, rejectPromise) => {
     let requestSent = false;
     let settled = false;
@@ -214,13 +264,14 @@ async function sendIpcRequest(
     }, timeoutMs);
 
     socket.on("connect", () => {
-      const wire = JSON.stringify(req) + "\n";
+      if (settled) return;
+      // Once queued, even a failed write callback cannot prove non-delivery.
+      requestSent = true;
       socket.write(wire, "utf8", (writeErr) => {
         if (writeErr) {
           finishError(writeErr);
           return;
         }
-        requestSent = true;
       });
     });
 
@@ -230,14 +281,19 @@ async function sendIpcRequest(
       if (newlineIdx >= 0) {
         const line = buffer.slice(0, newlineIdx).trim();
         if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        socket.end();
         try {
           const response = JSON.parse(line) as IpcEnvelopeResponse;
-          resolvePromise({ response, requestSent: true });
+          if (response?.id !== req.id || typeof response.ok !== "boolean" ||
+              (req.op === "exec" && response.ok && (!("data" in response) || !Number.isInteger(response.exitCode))) ||
+              (!response.ok && typeof response.error !== "string")) {
+            throw new Error("Invalid or mismatched IPC response");
+          }
+          settled = true;
+          clearTimeout(timer);
+          socket.destroy();
+          resolvePromise({ response, requestSent });
         } catch (err) {
-          rejectPromise(err);
+          finishError(err as Error);
         }
       }
     });
@@ -372,54 +428,36 @@ export interface RunningDaemonHandle {
 export async function startDaemonServer(options?: {
   onBeforeExec?: (req: DaemonExecRequest) => Promise<void>;
 }): Promise<RunningDaemonHandle> {
+  await mkdir((await resolveRuntimePaths()).runtimeDir, { recursive: true, mode: 0o700 });
+  // realpath can resolve a symlinked parent only after the data home exists.
   const paths = await resolveRuntimePaths();
-  await mkdir(paths.runtimeDir, { recursive: true, mode: 0o700 });
 
   // Acquire scope-level OS-released daemon ownership lock before touching socket or metadata.
-  let instanceLockDb: DatabaseSync | undefined;
+  let instanceLockDb: DatabaseSync;
   try {
-    const candidate = new DatabaseSync(paths.daemonLockPath);
-    candidate.exec("PRAGMA busy_timeout = 0;");
-    candidate.exec("BEGIN IMMEDIATE;");
-    instanceLockDb = candidate;
+    instanceLockDb = acquireDaemonLock(paths);
   } catch (err) {
     const existing = await readDaemonInfo(paths);
     throw new Error(
       existing
         ? `qbase daemon is already running for this scope (pid=${existing.pid}, instance=${existing.instance_id})`
-        : `qbase daemon is already starting or running for this scope (${err instanceof Error ? err.message : String(err)})`,
+        : `Cannot acquire daemon scope lock: ${String(err)}`,
     );
   }
 
-  const releaseInstanceLock = (): void => {
-    if (!instanceLockDb) return;
-    const db = instanceLockDb;
-    instanceLockDb = undefined;
-    try {
-      db.exec("ROLLBACK;");
-    } catch {
-      // ignore
-    }
-    try {
-      db.close();
-    } catch {
-      // ignore
-    }
-  };
-
-  let info!: DaemonInfo;
   let draining = false;
   let inFlight = 0;
-  const drainWaiters: Array<() => void> = [];
+  const drained = Promise.withResolvers<void>();
+  const sockets = new Set<Socket>();
+  let server: Server | undefined;
+  const tmpPath = `${paths.daemonJsonPath}.${randomUUID()}.tmp`;
   const recentResults = new Map<string, { ok: boolean; data?: unknown; exitCode?: number; error?: string }>();
   const MAX_RECENT = 128;
 
   try {
-    if (process.platform !== "win32") {
-      await rm(paths.ipcPath, { force: true }).catch(() => {});
-    }
+    await removeSocket(paths);
 
-    info = {
+    const info: DaemonInfo = {
       pid: process.pid,
       instance_id: `d_${randomBytes(8).toString("hex")}`,
       install_id: computeInstallId(),
@@ -442,49 +480,58 @@ export async function startDaemonServer(options?: {
       }
     };
 
-    const waitForDrain = async (timeoutMs = 4000): Promise<boolean> => {
-      if (inFlight === 0) return true;
-      return new Promise((resolveDrain) => {
-        const timer = setTimeout(() => resolveDrain(false), timeoutMs);
-        drainWaiters.push(() => {
-          clearTimeout(timer);
-          resolveDrain(true);
-        });
-      });
-    };
-
-    let closed = false;
-    let server: Server;
-
-    const cleanupFiles = async (): Promise<void> => {
-      const current = await readDaemonInfo(paths);
-      if (!current || current.instance_id === info.instance_id) {
-        await rm(paths.daemonJsonPath, { force: true }).catch(() => {});
-        if (process.platform !== "win32") {
-          await rm(paths.ipcPath, { force: true }).catch(() => {});
-        }
-      }
-    };
-
-    const shutdownServer = async (drainTimeoutMs = 4000): Promise<void> => {
-      if (closed) return;
-      closed = true;
+    const beginDrain = (): Promise<void> => {
       draining = true;
-      await waitForDrain(drainTimeoutMs);
-      await new Promise<void>((res) => {
-        server.close(() => res());
+      if (inFlight === 0) drained.resolve();
+      return drained.promise;
+    };
+
+    let closing: Promise<void> | undefined;
+    const shutdownServer = (): Promise<void> => {
+      closing ??= beginDrain().then(async () => {
+        // Let concurrent shutdown handlers enqueue their replies before ending sockets.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        try {
+          await new Promise<void>((resolve) => {
+            server!.close(() => resolve());
+            for (const socket of sockets) {
+              // A peer that never reads or closes must not pin the scope forever.
+              const timer = setTimeout(() => socket.destroy(), 1000);
+              socket.once("close", () => clearTimeout(timer));
+              socket.end(() => socket.destroy());
+            }
+          });
+          const current = await readDaemonInfo(paths);
+          if (current?.instance_id === info.instance_id) await rm(paths.daemonJsonPath, { force: true });
+        } finally {
+          instanceLockDb.close();
+        }
       });
-      await cleanupFiles();
-      releaseInstanceLock();
+      return closing;
     };
 
     const writeResponse = (socket: Socket, resp: IpcEnvelopeResponse): void => {
-      if (!socket.destroyed) {
-        socket.write(JSON.stringify(resp) + "\n", "utf8");
+      if (!socket.destroyed && socket.writable) {
+        socket.write(JSON.stringify(resp) + "\n", "utf8", (err) => {
+          if (err && !socket.destroyed) {
+            socket.destroy();
+          }
+        });
       }
     };
 
-    server = createServer((socket) => {
+    server = createServer({ allowHalfOpen: true }, (socket) => {
+      sockets.add(socket);
+      socket.once("close", () => sockets.delete(socket));
+      let pending = 0;
+      socket.on("end", () => {
+        if (pending === 0) socket.end();
+      });
+      socket.on("error", () => {
+        if (!socket.destroyed) {
+          socket.destroy();
+        }
+      });
       socket.setEncoding("utf8");
       let buf = "";
       socket.on("data", (chunk: string) => {
@@ -496,6 +543,7 @@ export async function startDaemonServer(options?: {
           idx = buf.indexOf("\n");
           if (!line) continue;
 
+          pending++;
           void (async () => {
             let req: IpcEnvelopeRequest;
             try {
@@ -505,6 +553,10 @@ export async function startDaemonServer(options?: {
               return;
             }
 
+            if (!req || typeof req.id !== "string" || typeof req.op !== "string") {
+              writeResponse(socket, { id: "unknown", ok: false, code: "BAD_REQUEST", error: "Invalid request" });
+              return;
+            }
             if (typeof req.token !== "string" || !tokenEquals(info.token, req.token)) {
               writeResponse(socket, { id: req.id ?? "unknown", ok: false, code: "UNAUTHORIZED", error: "Invalid token" });
               return;
@@ -547,12 +599,12 @@ export async function startDaemonServer(options?: {
                   ? payload.drainTimeoutMs
                   : 4000;
               const drainTimeoutMs = Math.min(Math.max(rawDrain, 50), 30_000);
-              draining = true;
-              const drained = await waitForDrain(drainTimeoutMs);
-              writeResponse(socket, { id: req.id, ok: true, data: { drained } });
-              setImmediate(() => {
-                void shutdownServer(0);
-              });
+              const timeout = Promise.withResolvers<boolean>();
+              const timer = setTimeout(() => timeout.resolve(false), drainTimeoutMs);
+              const complete = await Promise.race([beginDrain().then(() => true), timeout.promise]);
+              clearTimeout(timer);
+              writeResponse(socket, { id: req.id, ok: true, data: { drained: complete } });
+              void shutdownServer().catch((err) => console.error("Daemon shutdown failed", err));
               return;
             }
 
@@ -568,6 +620,15 @@ export async function startDaemonServer(options?: {
               }
 
               const payload = req.payload as DaemonExecRequest;
+              if (
+                !payload || payload.requestId !== req.id || !payload.args ||
+                typeof payload.args !== "object" || Array.isArray(payload.args) ||
+                typeof payload.cwd !== "string" || typeof payload.vaultRoot !== "string" ||
+                typeof payload.isWrite !== "boolean" || !DAEMON_CAPABILITIES.includes(payload.command)
+              ) {
+                writeResponse(socket, { id: req.id, ok: false, code: "BAD_REQUEST", error: "Invalid exec payload" });
+                return;
+              }
               inFlight += 1;
               try {
                 if (options?.onBeforeExec) {
@@ -591,41 +652,51 @@ export async function startDaemonServer(options?: {
                 writeResponse(socket, { id: req.id, ok: false, code, error: message });
               } finally {
                 inFlight -= 1;
-                if (inFlight === 0 && draining) {
-                  while (drainWaiters.length > 0) {
-                    drainWaiters.shift()?.();
-                  }
-                }
+                if (inFlight === 0 && draining) drained.resolve();
               }
               return;
             }
 
             writeResponse(socket, { id: req.id, ok: false, code: "BAD_REQUEST", error: `Unknown op: ${String(req.op)}` });
-          })();
+          })().catch(() => socket.destroy()).finally(() => {
+            pending--;
+            if (pending === 0 && socket.readableEnded) socket.end();
+          });
         }
       });
     });
 
+    const listener = server;
     await new Promise<void>((resolveListen, rejectListen) => {
-      server.once("error", rejectListen);
-      server.listen(paths.ipcPath, () => {
-        server.off("error", rejectListen);
+      listener.once("error", rejectListen);
+      listener.listen(paths.ipcPath, () => {
+        listener.off("error", rejectListen);
         resolveListen();
       });
     });
+    listener.on("error", (err) => {
+      console.error("Daemon listener error", err);
+    });
 
     if (process.platform !== "win32") {
-      await chmod(paths.ipcPath, 0o600).catch(() => {});
+      await chmod(paths.ipcPath, 0o600);
     }
 
-    await writeFile(paths.daemonJsonPath, JSON.stringify(info, null, 2) + "\n", {
+    await writeFile(tmpPath, JSON.stringify(info, null, 2) + "\n", {
       encoding: "utf8",
       mode: 0o600,
+      flag: "wx",
     });
+    await rename(tmpPath, paths.daemonJsonPath);
 
     return { info, close: shutdownServer };
   } catch (err) {
-    releaseInstanceLock();
+    if (server?.listening) {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+    }
+    await rm(tmpPath, { force: true }).catch(() => {});
+    instanceLockDb.close();
     throw err;
   }
 }
@@ -664,9 +735,17 @@ export async function stopDaemon(
     return { stopped: true, wasRunning: false, drained: true };
   }
 
+  const stopStale = async () => {
+    if (!(await cleanStaleDaemonFiles(paths, info))) {
+      throw new DaemonUnavailableError("Daemon ownership changed during shutdown; check daemon status");
+    }
+    return { stopped: true, wasRunning: false, drained: true };
+  };
+  if (isProcessAlive(info.pid) === "dead") return stopStale();
+
   // Transport timeout strictly exceeds server drain deadline so long writes return `drained: false` cleanly.
   const transportTimeoutMs = drainTimeoutMs + 2500;
-  let drained = true;
+  let drained: boolean;
   try {
     const { response } = await sendIpcRequest(
       info.ipc_path,
@@ -677,31 +756,23 @@ export async function stopDaemon(
       throw new Error(response.error ?? "Daemon refused shutdown");
     }
     const respData = response.data as { drained?: unknown } | undefined;
-    if (typeof respData?.drained === "boolean") {
-      drained = respData.drained;
-    }
+    if (typeof respData?.drained !== "boolean") throw new Error("Invalid daemon shutdown response");
+    drained = respData.drained;
   } catch (err) {
-    if (isProcessAlive(info.pid) === "dead") {
-      await rm(paths.daemonJsonPath, { force: true }).catch(() => {});
-      if (process.platform !== "win32") {
-        await rm(info.ipc_path, { force: true }).catch(() => {});
-      }
-      return { stopped: true, wasRunning: false, drained: true };
-    }
+    if (isProcessAlive(info.pid) === "dead") return stopStale();
     throw err;
   }
 
-  if (info.pid !== process.pid) {
-    const deadline = Date.now() + 2000;
-    while (Date.now() < deadline) {
-      if (isProcessAlive(info.pid) === "dead") {
-        return { stopped: true, wasRunning: true, drained };
-      }
-      await new Promise((r) => setTimeout(r, 40));
-    }
-    return { stopped: false, wasRunning: true, drained };
+  if (!drained) return { stopped: false, wasRunning: true, drained };
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    const stopped = info.pid === process.pid
+      ? (await readDaemonInfo(paths))?.instance_id !== info.instance_id
+      : isProcessAlive(info.pid) === "dead";
+    if (stopped) return { stopped: true, wasRunning: true, drained };
+    await new Promise((r) => setTimeout(r, 40));
   }
-  return { stopped: drained, wasRunning: true, drained };
+  return { stopped: false, wasRunning: true, drained };
 }
 
 export async function startDaemonBackground(cliEntryPath?: string): Promise<DaemonInfo> {
@@ -721,10 +792,13 @@ export async function startDaemonBackground(cliEntryPath?: string): Promise<Daem
     stdio: "ignore",
     env: process.env,
   });
+  let spawnError: Error | undefined;
+  child.once("error", (err) => { spawnError = err; });
   child.unref();
 
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
+    if (spawnError) throw spawnError;
     const status = await getDaemonStatus();
     if (status.running && status.info) {
       return status.info;
@@ -739,20 +813,34 @@ export async function tryForwardToDaemon(
   options?: { timeoutMs?: number },
 ): Promise<{ forwarded: true; result: DaemonExecResult } | { forwarded: false; reason: string }> {
   const paths = await resolveRuntimePaths();
-  const info = await readDaemonInfo(paths);
-  if (!info) {
-    return { forwarded: false, reason: "not-running" };
-  }
+  let info = await readDaemonInfo(paths);
+  if (!info) return { forwarded: false, reason: "not-running" };
 
-  // Clean confirmed-dead stale metadata before enforcing version/protocol compatibility.
-  if (isProcessAlive(info.pid) === "dead") {
-    await rm(paths.daemonJsonPath, { force: true }).catch(() => {});
-    if (process.platform !== "win32") {
-      await rm(info.ipc_path, { force: true }).catch(() => {});
+  // Only retry discovery before sending. A replacement must pass every compatibility check.
+  for (let attempt = 0; attempt < 20; attempt++) {
+    if (isProcessAlive(info.pid) !== "dead") {
+      try {
+        return await forwardToInstance(info, req, options?.timeoutMs);
+      } catch (err) {
+        if ((err as { requestSent?: boolean }).requestSent !== false || isProcessAlive(info.pid) !== "dead") {
+          throw err;
+        }
+      }
     }
-    return { forwarded: false, reason: "stale-cleaned" };
+    if (await cleanStaleDaemonFiles(paths, info)) {
+      return { forwarded: false, reason: "stale-cleaned" };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    info = (await readDaemonInfo(paths)) ?? info;
   }
+  throw new DaemonUnavailableError("Cannot confirm daemon ownership; retry after startup or shutdown");
+}
 
+async function forwardToInstance(
+  info: DaemonInfo,
+  req: Omit<DaemonExecRequest, "requestId" | "cliVersion">,
+  timeoutMs = 30_000,
+): Promise<{ forwarded: true; result: DaemonExecResult }> {
   if (info.ipc_protocol_version !== IPC_PROTOCOL_VERSION) {
     throw new DaemonIncompatibleError(
       `Incompatible qbase daemon IPC protocol (daemon=${info.ipc_protocol_version}, cli=${IPC_PROTOCOL_VERSION}). Restart daemon with \`qbase daemon stop && qbase daemon start\`.`,
@@ -780,7 +868,7 @@ export async function tryForwardToDaemon(
     const { response } = await sendIpcRequest(
       info.ipc_path,
       { id: requestId, token: info.token, op: "exec", payload: fullPayload },
-      options?.timeoutMs ?? 30_000,
+      timeoutMs,
     );
 
     if (!response.ok) {
@@ -800,13 +888,6 @@ export async function tryForwardToDaemon(
       },
     };
   } catch (err) {
-    if (
-      err instanceof DaemonIncompatibleError ||
-      err instanceof DaemonUnavailableError ||
-      err instanceof DaemonOutcomeUnknownError
-    ) {
-      throw err;
-    }
     const requestSent = Boolean((err as { requestSent?: boolean } | null)?.requestSent);
     if (requestSent && req.isWrite) {
       throw new DaemonOutcomeUnknownError(
@@ -814,13 +895,6 @@ export async function tryForwardToDaemon(
         requestId,
         err instanceof Error ? err.message : String(err),
       );
-    }
-    if (!requestSent && isProcessAlive(info.pid) === "dead") {
-      await rm(paths.daemonJsonPath, { force: true }).catch(() => {});
-      if (process.platform !== "win32") {
-        await rm(info.ipc_path, { force: true }).catch(() => {});
-      }
-      return { forwarded: false, reason: "stale-cleaned" };
     }
     throw err;
   }

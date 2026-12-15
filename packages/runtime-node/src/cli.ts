@@ -13,6 +13,7 @@ import {
   runSnapshotStatus,
 } from "./commands.js";
 import {
+  DaemonOutcomeUnknownError,
   getDaemonStatus,
   startDaemonBackground,
   startDaemonServer,
@@ -180,7 +181,10 @@ async function main(): Promise<void> {
       if (hasFlag(rest, "--foreground")) {
         const handle = await startDaemonServer();
         const onSignal = (): void => {
-          void handle.close().finally(() => process.exit(0));
+          void handle.close().catch((err) => {
+            console.error("Daemon shutdown failed", err);
+            process.exitCode = 1;
+          });
         };
         process.once("SIGINT", onSignal);
         process.once("SIGTERM", onSignal);
@@ -664,7 +668,7 @@ async function main(): Promise<void> {
     const pos = positionalArgs(rest, new Set());
     const outDir = pos[0];
     if (!outDir) throw new Error("Usage: qbase eject <out-dir> [--json]");
-    const result = await runViaDaemonOrLocal(cwd, "eject", { outDir }, false, () => runEject(cwd, outDir));
+    const result = await runViaDaemonOrLocal(cwd, "eject", { outDir }, true, () => runEject(cwd, outDir));
     if (hasFlag(rest, "--json")) {
       console.log(JSON.stringify(result, null, 2));
     } else {
@@ -721,6 +725,6 @@ async function main(): Promise<void> {
 
 main().catch((err: unknown) => {
   const message = err instanceof Error ? err.message : String(err);
-  console.error(`qbase error: ${message}`);
+  console.error(`qbase error: ${err instanceof DaemonOutcomeUnknownError ? "OUTCOME_UNKNOWN: " : ""}${message}`);
   process.exitCode = 1;
 });
