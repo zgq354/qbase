@@ -1,13 +1,13 @@
 # qbase
 
-**本地优先的个人知识内核与协作协议。**
+**AI 友好的个人知识库框架。**
 
-`qbase` 不是又一款封闭的笔记软件，而是一套面向个人数字基建的开放目录规范、CLI 工具与 Agent 协作方法论。在文件系统上，以 Git 承载 Markdown 文本，以独立二进制素材库承载图片与附件；专注沉淀个人上下文、判断与积累，让 Obsidian、VS Code、Typora、自建个人工作台与任意 Agent 都退回可替换视图层：
+把笔记、资料、项目和附件留在本地目录里：平时用 Obsidian / Typora 正常读写，整理、检索、存档和备份交给任意 AI 助手。底层以开放的目录规范、纯文本 Git 快照与独立二进制素材库做保障，不绑定特定软件或大模型，随时切换最强 Agent，换工具不用搬家：
 
 - **Obsidian 零插件可读**：纯 Markdown 与普通相对路径素材，脱离任何插件与特定软件开箱可读；
 - **Git 文本快照 + 二进制隔离**：内置 Binary Guard 阻止未受管大文件污染 Git，素材按 `sha256` 落只读 `assets/blobs/`；
 - **不绑定模型与 Agent**：通过标准 `AGENTS.md` 与 `qbase-vault` Agent Skill，兼容 Codex、Claude Code、Antigravity (`agy`)、Pi、DSH、WorkBuddy 等客户端，随时切换最新最强 Agent 协同工作；
-- **个人上下文应用内核**：支持在个人工作台与自建小应用中消费同一套目录上下文，外部应用持久化数据可通过 `path` / `command` 契约接入统一备份。
+- **可扩展为个人应用底座**：支持在个人工作台与自建小应用中消费同一套目录上下文，外部应用持久化数据可通过 `path` / `command` 契约接入统一备份。
 
 > 官网与文档：[qbase.zgq.me](https://qbase.zgq.me)（[核心方法论](https://qbase.zgq.me/methodology.html) · [快速上手](https://qbase.zgq.me/quickstart.html) · [CLI & Skill](https://qbase.zgq.me/skill.html)）  
 > 个人知识管理社群：[0xFFFF](https://0xffff.one)  

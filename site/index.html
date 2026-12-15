@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>qbase — 本地优先的个人知识内核</title>
-  <meta name="description" content="一套沉淀个人上下文的文件系统协议：Git 承载 Markdown 文本，独立素材库承载图片与附件。不绑定任何编辑器或 AI Agent，随时切换最新最强 Agent 协同工作，让个人的思考、判断与积累持续生长、不断演进。" />
+  <title>qbase — AI 友好的个人知识库框架</title>
+  <meta name="description" content="把笔记、资料、项目和附件留在本地目录里：平时用 Obsidian / Typora 正常读写，整理、检索、存档和备份交给任意 AI 助手。不绑定特定软件或大模型，随时切换最强 Agent，换工具不用搬家。" />
   <meta name="robots" content="index, follow" />
   <meta name="theme-color" content="#159A91" />
   <link rel="canonical" href="https://qbase.zgq.me/" />
@@ -12,19 +12,19 @@
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="qbase" />
   <meta property="og:locale" content="zh_CN" />
-  <meta property="og:title" content="qbase — 本地优先的个人知识内核" />
-  <meta property="og:description" content="Git 承载 Markdown 文本，独立素材库承载图片与附件。不绑定编辑器与 AI Agent，裸 Obsidian 零插件可读，随时切换最新最强 Agent 协同工作。" />
+  <meta property="og:title" content="qbase — AI 友好的个人知识库框架" />
+  <meta property="og:description" content="把笔记、资料、项目和附件留在本地目录里：Obsidian / Typora 正常读写，整理、检索、存档和备份交给任意 AI 助手，随时切换最强 Agent。" />
   <meta property="og:url" content="https://qbase.zgq.me/" />
   <meta property="og:image" content="https://qbase.zgq.me/assets/og-image.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="qbase — 本地优先的个人知识内核" />
+  <meta property="og:image:alt" content="qbase — AI 友好的个人知识库框架" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="qbase — 本地优先的个人知识内核" />
-  <meta name="twitter:description" content="Git 承载 Markdown 文本，独立素材库承载图片与附件。不绑定编辑器与 AI Agent，裸 Obsidian 零插件可读。" />
+  <meta name="twitter:title" content="qbase — AI 友好的个人知识库框架" />
+  <meta name="twitter:description" content="把笔记、资料、项目和附件留在本地目录里：Obsidian / Typora 正常读写，整理、检索、存档和备份交给任意 AI 助手。" />
   <meta name="twitter:image" content="https://qbase.zgq.me/assets/og-image.png" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"qbase","url":"https://qbase.zgq.me/","inLanguage":"zh-CN","description":"本地优先的个人知识内核与协作协议"},{"@type":"SoftwareApplication","name":"qbase","url":"https://qbase.zgq.me/","applicationCategory":"ProductivityApplication","operatingSystem":"macOS, Linux, Windows","license":"https://opensource.org/licenses/MIT","author":{"@type":"Person","name":"zgq","url":"https://zgq.me"}}]}</script>
-  <link rel="stylesheet" href="/assets/style.css?v=84209d25" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"qbase","url":"https://qbase.zgq.me/","inLanguage":"zh-CN","description":"AI 友好的个人知识库框架"},{"@type":"SoftwareApplication","name":"qbase","url":"https://qbase.zgq.me/","applicationCategory":"ProductivityApplication","operatingSystem":"macOS, Linux, Windows","license":"https://opensource.org/licenses/MIT","author":{"@type":"Person","name":"zgq","url":"https://zgq.me"}}]}</script>
+  <link rel="stylesheet" href="/assets/style.css?v=be918e83" />
   <script>(function(){try{var t=localStorage.getItem("qbase-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
   <script src="/assets/theme.js?v=b34e7991" defer></script>
 </head>
@@ -59,134 +59,134 @@
 
   <main>
     <section class="hero">
-      <p class="eyebrow">protocol: qbase/v0 · local-first · agent-ready</p>
-      <h1>本地优先的个人知识内核</h1>
+      <p class="eyebrow">本地优先 · 开源免费 · 适配任意 AI Agent</p>
+      <h1>AI 友好的个人知识库框架</h1>
       <p class="lead">
-        一套沉淀个人上下文的文件系统协议：Git 承载 Markdown 文本，独立素材库承载图片与附件。不绑定任何编辑器或 AI Agent——裸 Obsidian 开箱可读，装入 Skill 即可随时切换最新最强 Agent 协同工作，让个人的思考、判断与积累持续生长、不断演进。
+        把笔记、资料、项目和附件留在本地目录里：平时用 Obsidian / Typora 正常读写，整理、检索、存档和备份交给任意 AI 助手。不绑定特定软件或大模型，随时切换最强 Agent，换工具不用搬家。
       </p>
       <div class="actions">
         <a class="btn btn-primary" href="/quickstart.html">快速上手</a>
         <a class="btn" href="/methodology.html">核心方法论</a>
-        <a class="btn" href="/skill.html">CLI &amp; Skill</a>
         <a class="btn" href="https://github.com/zgq354/qbase" target="_blank" rel="noopener">GitHub ↗</a>
       </div>
     </section>
 
-    <div class="callout">
-      <strong>核心原则：</strong>底层用开放目录、Git 与二进制素材库保证长期可读、不丢稿不破图；上层让 Agent 承担搬运、检索与体检，把深度思考和关键判断留给人。
-    </div>
+    <section class="home-section">
+      <h2>日常怎么用？</h2>
+      <div class="flow-steps">
+        <div class="flow-step">
+          <span class="flow-num">01</span>
+          <h3>平时怎么写</h3>
+          <p>用裸 <strong>Obsidian</strong>（零插件）或 <strong>Typora</strong> 直接打开本地文件夹阅读与写作，所有笔记都是普通 Markdown，不锁格式。</p>
+        </div>
+        <div class="flow-step">
+          <span class="flow-num">02</span>
+          <h3>AI 怎么帮忙</h3>
+          <p>装入标准 Skill 后，用自然语言让 <strong>Codex / Claude / WorkBuddy</strong> 等任意 AI 帮你记日记、理资料、追项目、整截图、查历史。</p>
+        </div>
+        <div class="flow-step">
+          <span class="flow-num">03</span>
+          <h3>背后自动兜底</h3>
+          <p>配套命令行工具自动管好版本快照、图片防丢归档与本地备份；哪怕彻底关掉所有 AI，文件夹依然可以独立使用。</p>
+        </div>
+      </div>
+    </section>
 
-    <h2>文档与入口</h2>
-    <div class="grid">
-      <article class="card">
-        <h3>核心方法论</h3>
-        <p>信息角色分工、LLM-Wiki（<code>index.md</code> / <code>log.md</code>）闭环，以及视图层与存储内核的边界。</p>
-        <a class="card-link" href="/methodology.html">阅读方法论 →</a>
-      </article>
-      <article class="card">
-        <h3>快速上手</h3>
-        <p>从 <code>qbase init</code> 初始化、接入裸 Obsidian 与 Agent，到跑通快照、素材收编与本地备份。</p>
-        <a class="card-link" href="/quickstart.html">查看步骤 →</a>
-      </article>
-      <article class="card">
-        <h3>CLI &amp; Skill</h3>
-        <p>完整命令参考与标准 <code>qbase-vault</code> Skill：涵盖六种交互模式、两档快照节奏与 <code>qbase update</code> 自主更新闭环。</p>
-        <a class="card-link" href="/skill.html">查看参考 →</a>
-      </article>
-    </div>
+    <section class="home-section">
+      <h2>核心特点</h2>
+      <div class="stance-grid">
+        <div class="stance-item">
+          <strong>不绑定 AI 模型或客户端</strong>
+          <p>大模型和 Agent 几乎按月换代，而个人笔记按年积累。把上下文留在开放目录里，随时换最新最强的 AI 接手，不用重头再来。</p>
+        </div>
+        <div class="stance-item">
+          <strong>不绑定特定笔记软件</strong>
+          <p>无专有数据库，与 Obsidian、Typora、VS Code 等常见编辑器直接配合；已有目录也能零搬迁接入，随时无损导出普通文件夹。</p>
+        </div>
+        <div class="stance-item">
+          <strong>不丢稿、不破图</strong>
+          <p>纯文本走版本历史、图片与 PDF 进独立素材库防误改，初始化即自动绑定本地备份，搬动笔记目录也能一键修复断链。</p>
+        </div>
+        <div class="stance-item">
+          <strong>深度写作不让 AI 代笔</strong>
+          <p>保留 <code>works/</code> 纯人类写作区，AI 只做素材检索、事实核对与结构追问，把思考和关键判断留给人。</p>
+        </div>
+      </div>
+    </section>
 
-    <h2>目录结构</h2>
-    <pre><code>my-qbase/
-├── AGENTS.md                 # 协作入口，指向 qbase-vault Skill
+    <section class="home-section">
+      <h2>文档与入口</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>快速上手</h3>
+          <p>支持复制一句话交给你的 AI 自动装好，也可以按 4 步手动完成 CLI 安装、Skill 装入与目录初始化。</p>
+          <a class="card-link" href="/quickstart.html">开始上手 →</a>
+        </article>
+        <article class="card">
+          <h3>核心方法论</h3>
+          <p>五区信息流向、行动粒度分级、LLM-Wiki（<code>index.md</code> / <code>log.md</code>）闭环，以及外部工作区边界。</p>
+          <a class="card-link" href="/methodology.html">阅读方法论 →</a>
+        </article>
+        <article class="card">
+          <h3>CLI &amp; Skill</h3>
+          <p>完整命令参考与标准 <code>qbase-vault</code> Skill：涵盖六种交互模式、两档快照节奏与 <code>qbase update</code> 自更新闭环。</p>
+          <a class="card-link" href="/skill.html">查看参考 →</a>
+        </article>
+      </div>
+    </section>
+
+    <section class="home-advanced">
+      <p class="section-kicker">进阶与底层机制</p>
+
+      <h2>目录结构一览</h2>
+      <pre><code>my-qbase/
+├── AGENTS.md                 # AI 协作入口，指向 qbase-vault Skill
 ├── .qbase/
-│   ├── config.yaml           # 协议版本、目录映射、human-only 与同步策略槽
-│   ├── data/                 # 结构化账本真源（YAML / JSONL，进 Git）
+│   ├── config.yaml           # 目录映射、纯人类保护区与同步配置槽
+│   ├── data/                 # 轻量结构化账本（YAML / JSONL，进 Git）
 │   └── local/                # 本机运行态（备份清单、设备 ID、缓存，出 Git）
-├── assets/blobs/&lt;2位&gt;/&lt;sha256&gt;.&lt;ext&gt;  # 默认只读的内容寻址素材（出 Git，裸 Obsidian 可渲染）
+├── assets/blobs/&lt;2位&gt;/&lt;sha256&gt;.&lt;ext&gt;  # 默认只读素材库（出 Git，裸 Obsidian 可渲染）
 ├── raw/                      # 只读外部原件（严禁修改，提炼标注 sources）
 ├── inbox/                    # [可选] 待消化队列
 ├── daily/                    # 时间流捕获
-├── projects/                 # 有界行动载体（目标、状态、检查点、退出条件）
-├── domains/                  # 长期责任边界（按密度渐进展开）
-├── wiki/                     # 跨领域稳定沉淀（含 index.md 目录 + log.md 演进日志）
+├── projects/                 # 有界项目（目标、任务清单、检查点）
+├── domains/                  # 长期领域（含 backlog / planning，支持递归嵌套）
+├── wiki/                     # 跨领域稳定沉淀（含 index.md 目录 + log.md 日志）
 └── works/                    # [可选] 纯人类深度写作空间（human-only，AI 只读不代笔）</code></pre>
 
-    <h2>工程约束</h2>
-    <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th>约束</th>
-          <th>落盘机制</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td><strong>脱离工具可读</strong></td>
-          <td>正文全部为普通 Markdown 与相对路径，零专有数据库，裸 Obsidian 或任意文本编辑器零插件可读。</td>
-        </tr>
-        <tr>
-          <td><strong>Git 只做纯文本引擎</strong></td>
-          <td><code>qbase snapshot save</code> 内置 Binary Guard，默认拦截落单二进制进入 Git，配合 <code>--auto-ingest</code> 收编到只读 <code>assets/blobs/</code>。</td>
-        </tr>
-        <tr>
-          <td><strong>默认本地双通道备份</strong></td>
-          <td>初始化即自动绑定系统应用数据目录（macOS / Windows / Linux 跨平台零依赖），每次快照自动增量镜像 <code>repo.git</code> + <code>assets/blobs/</code>，支持追加外接硬盘。</td>
-        </tr>
-        <tr>
-          <td><strong>人类主权与可回退</strong></td>
-          <td><code>raw/</code> 与 <code>works/</code> 默认只读保护；关键变更经 Git diff 见证，并支持随时 <code>qbase eject</code> 无损导出普通目录。</td>
-        </tr>
-      </tbody>
-    </table>
-    </div>
+      <h2>底层保障与扩展可能</h2>
+      <div class="stance-grid">
+        <div class="stance-item">
+          <strong>纯文本 Git + 独立素材库 + 自动备份</strong>
+          <p><code>qbase snapshot save</code> 内置 Binary Guard 拦截落单二进制进入 Git，配合 <code>--auto-ingest</code> 自动收编到只读 <code>assets/blobs/</code>；每次快照自动增量同步本地双通道备份（<code>repo.git</code> + 素材库），并支持追加外接硬盘与 <code>qbase eject</code> 无损导出。</p>
+        </div>
+        <div class="stance-item">
+          <strong>个人应用的本地上下文底座（预留）</strong>
+          <p>AI 编程让手搓个人工作台、闪念流、题库、阅读器变得极低成本。底层已预留轻账本槽、外部应用备份契约与统一素材地址（后续配合本机 Daemon API），让各类个人小应用直接共享同一份本地数据与备份，应用随时可重写替换。</p>
+        </div>
+      </div>
 
-    <h2>设计边界</h2>
-    <div class="stance-grid">
-      <div class="stance-item">
-        <strong>专注上下文，模型随时可换</strong>
-        <p>模型与 Agent 仍在高速迭代，个人上下文需要长期稳定沉淀；不绑定单一客户端或厂商，换工具不搬家，始终用上最新模型。</p>
-      </div>
-      <div class="stance-item">
-        <strong>人类写主权</strong>
-        <p><code>works/</code> 默认 <code>human-only</code>，Agent 只做素材检索、事实核对与结构追问，不代笔正文。</p>
-      </div>
-      <div class="stance-item">
-        <strong>脱离工具可读</strong>
-        <p>无专有数据库，裸 Obsidian 与任意编辑器开箱可读；既有目录通过 <code>.qbase/config.yaml</code> 直接映射，随时 <code>qbase eject</code> 无损导出。</p>
-      </div>
-      <div class="stance-item">
-        <strong>纯文本 Git</strong>
-        <p>不采用破坏可读性的 LFS pointer 假文件；Binary Guard 拦截落单二进制，素材统一入只读 <code>assets/blobs/</code>。</p>
-      </div>
-    </div>
-
-    <h2>面向个人应用的上下文内核（预留扩展面）</h2>
-    <p>
-      AI 编程让手搓个人小应用（个人工作台、闪念流、题库、阅读器等）变得极低成本，但数据孤岛、备份与同步仍是负担。
-      qbase 在协议层已预留 <code>.qbase/data/&lt;module&gt;/</code> 轻账本槽、外部应用备份契约与 <code>assets/blobs/</code> 统一素材地址（后续配合本机 Daemon API），让各类自研或 AI 生成的个人应用直接挂载在同一份个人上下文之上——应用随时可重写或替换，底层数据与备份始终统一留在自己手里。
-    </p>
-
-    <h2>Agent 接入端点</h2>
-    <pre><code>Onboarding: https://qbase.zgq.me/onboarding.md
+      <h2>Agent 接入端点</h2>
+      <pre><code>Onboarding: https://qbase.zgq.me/onboarding.md
 Skill:      https://qbase.zgq.me/skills/qbase-vault/SKILL.md
 Manifest:   https://qbase.zgq.me/manifest.json</code></pre>
-    <p>
-      协议原文：<a href="/spec/protocol-v0.md"><code>/spec/protocol-v0.md</code></a> ·
-      更新清单：<a href="/manifest.json"><code>/manifest.json</code></a> ·
-      演进日志：<a href="/changelog.md"><code>/changelog.md</code></a> ·
-      源码：<a href="https://github.com/zgq354/qbase" rel="noopener">GitHub (zgq354/qbase)</a>。
-    </p>
+      <p>
+        技术协议原文：<a href="/spec/protocol-v0.md"><code>/spec/protocol-v0.md</code></a> ·
+        更新清单：<a href="/manifest.json"><code>/manifest.json</code></a> ·
+        演进日志：<a href="/changelog.md"><code>/changelog.md</code></a> ·
+        源码：<a href="https://github.com/zgq354/qbase" target="_blank" rel="noopener">GitHub (zgq354/qbase)</a>。
+      </p>
 
-    <div class="status-note">
-      <strong>当前状态（<code>0.1.0-dev</code>）：</strong>
-      处于早期自用与小范围试跑阶段，Skill 与文档按 <code>-dev</code> 通道高频迭代；Agent 可通过 <code>manifest.json</code> 比对 <code>sha256</code> 随时同步最新改动。
-    </div>
+      <div class="status-note">
+        <strong>当前状态（<code>0.1.0-dev</code>）：</strong>
+        处于早期自用与小范围内测阶段，CLI、Skill 与文档高频迭代；Agent 可通过 <code>manifest.json</code> 随时检查更新。
+      </div>
+    </section>
   </main>
 
   <footer class="site-footer">
     <div class="footer-inner">
-      <span>qbase · 开源个人知识仓库协议（0.1.0-dev）</span>
+      <span>qbase · AI 友好的个人知识库框架（0.1.0-dev）</span>
       <span>
         <a href="https://github.com/zgq354/qbase" target="_blank" rel="noopener">GitHub</a> ·
         <a href="https://zgq.me" rel="noopener">zgq.me</a> ·

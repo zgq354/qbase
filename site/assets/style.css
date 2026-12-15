@@ -180,7 +180,75 @@ main {
 .hero {
   padding-bottom: 2rem;
   border-bottom: 1px solid var(--border);
-  margin-bottom: 2.25rem;
+  margin-bottom: 2.5rem;
+}
+
+.home-section {
+  margin-top: 2.75rem;
+}
+
+.home-section:first-of-type {
+  margin-top: 0;
+}
+
+.home-section > h2 {
+  margin-top: 0;
+  margin-bottom: 1rem;
+}
+
+.flow-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem;
+  margin: 0.75rem 0 0.5rem;
+}
+
+.flow-step {
+  padding: 0.25rem 0;
+}
+
+.flow-num {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--brand);
+  margin-bottom: 0.35rem;
+}
+
+.flow-step h3 {
+  margin: 0 0 0.4rem;
+  font-size: 1rem;
+}
+
+.flow-step p {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--ink-muted);
+}
+
+.home-advanced {
+  margin-top: 3.25rem;
+  padding-top: 1.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.section-kicker {
+  margin: 0 0 0.35rem;
+  font-size: 0.78rem;
+  color: var(--ink-faint);
+  letter-spacing: 0.03em;
+}
+
+.home-advanced > h2:first-of-type {
+  margin-top: 0.2rem;
+}
+
+@media (max-width: 760px) {
+  .flow-steps {
+    grid-template-columns: 1fr;
+    gap: 1.1rem;
+  }
 }
 
 .eyebrow {

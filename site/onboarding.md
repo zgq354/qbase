@@ -9,11 +9,12 @@
 
 不要一上来就抛出一堆命令行或目录术语。先用自然、简短的话告诉用户 `qbase` 在解决什么问题：
 
-- **定位**：`qbase` 不是又一款封闭的笔记软件，而是**本地优先的个人知识内核与文件系统协议**。
-- **核心做法**：
-  - 所有内容都是你硬盘上的**普通目录 + Markdown 文件**，用 **Git** 做文本版本快照，用**独立二进制素材库**（`assets/blobs/`）管图片和 PDF 附件，避免大文件污染 Git。
-  - **不绑定编辑器或 AI Agent**：用裸 **Obsidian**（零插件）或 **Typora** 随时开箱读写，同时装入 `qbase-vault` Skill 后，Codex、Claude Code、Antigravity (`agy`)、Pi、DSH、WorkBuddy 等任意 Agent 都能直接接手协作——模型按月换代，你的个人上下文按年沉淀。
-  - **目录分工清晰**：`daily/`（时间流记录）、`projects/`（推进中的事项）、`domains/`（长期领域）、`wiki/`（提炼后的稳定知识）、`raw/`（只读外部原件）、`inbox/`（待消化）与 `works/`（纯人类慢思考与长文写作区）。
+- **定位**：`qbase` 是一套开源、本地优先的 **AI 友好的个人知识库框架**（由清晰的目录约定、CLI 辅助工具与 Agent Skill 组成）。
+- **日常怎么用**：
+  - **人来写和看**：所有笔记都是电脑硬盘上的普通 Markdown 文件夹，用裸 **Obsidian**（零插件）或 **Typora** 直接打开就能读写，不绑定任何专有软件。
+  - **AI 帮忙干活**：装上 `qbase-vault` Skill 后，Codex、Claude Code、Antigravity (`agy`)、Pi、DSH、WorkBuddy 等任意 AI 助手都能帮你记日记、理资料、追项目、整截图、查历史——模型按月换代，你的笔记和上下文按年留在本地，随时换最强 Agent 不用搬家。
+  - **背后自动兜底**：配套工具自动用 Git 管文本版本历史、用独立素材库（`assets/blobs/`）管图片与 PDF 附件并自动做本地备份，彻底关掉 AI 也能独立使用。
+  - **目录分工清晰**：`daily/`（时间流记录）、`projects/`（有界项目）、`domains/`（长期领域，含 `backlog` / `planning`）、`wiki/`（提炼后的稳定知识）、`raw/`（只读外部原件）、`inbox/`（待消化）与 `works/`（纯人类慢思考与长文写作区）。
 
 > **如果用户在引导过程中继续追问核心逻辑**（例如：「这套方案的底层逻辑是什么？」「为什么这样分目录？」「和直接用 Obsidian / Notion / 传统笔记软件的本质区别？」「AI 在里面怎么站位、为什么要留纯人类写作区？」），**请直接拉取阅读核心方法论 [`https://qbase.zgq.me/docs/methodology.md`](https://qbase.zgq.me/docs/methodology.md)**（涉及具体配置字段、Binary Guard、备份或外部应用契约时拉取 [`https://qbase.zgq.me/spec/protocol-v0.md`](https://qbase.zgq.me/spec/protocol-v0.md)），基于原文准确作答，不要只凭上面的简短摘要泛泛发挥。
 
