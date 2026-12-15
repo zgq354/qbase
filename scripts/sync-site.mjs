@@ -575,7 +575,7 @@ writeFileSync(resolve(siteDir, "sitemap.xml"), sitemapXml, "utf8");
 // Generate llms.txt (https://llmstxt.org/)
 const llmsTxt = `# qbase
 
-> AI 友好的个人知识库框架：把笔记、资料、项目和附件留在本地目录里，平时用 Obsidian / Typora 正常读写，整理、检索、存档和备份交给任意 AI 助手。不绑定特定软件或大模型，随时切换最强 Agent，换工具不用搬家。
+> 本地优先、AI 友好的个人知识库框架：把笔记、资料、项目和附件留在本地目录里，平时用 Obsidian / Typora 正常读写，整理、检索、存档和备份交给任意 AI 助手。不绑定特定软件或大模型，随时切换最强 Agent，换工具不用搬家。
 
 ## Core Documentation (Markdown)
 
