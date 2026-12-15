@@ -16,7 +16,7 @@
 - `examples/minimal-vault/` — 最小可跑示例仓，须保证在 Obsidian 与普通编辑器中开箱可读。
 - `site/` — 公开官网与 Skill 分发站产物（`qbase.zgq.me`），由 `scripts/sync-site.mjs` 单源同步生成；修改 `docs/`、`skills/` 或 `CHANGELOG.md` 后须运行 `pnpm site:sync`。
 - `scripts/` — `sync-site.mjs`（Cloudflare Pages 构建入口，路径保持不变）与 `preview/`（preview 运行时与 CLI 打包、校验、发布脚本）。
-- `.github/workflows/` — CI 工作流：`ci.yml`（PR 必填 `verify` 与站点漂移检查）与 `release-preview.yml`（合入 `main` 后自动发布 preview CLI）。
+- `.github/workflows/` — CI 工作流：`ci.yml`（PR 必填 `verify` 与站点漂移检查）、`release-preview.yml`（合入 `main` 后自动发布 preview CLI）与 `release-macos-native.yml`（受保护 `macos-signing` 环境下的 macOS 原生组件自动签名与公证）。
 
 ## 3. 分支保护、PR 贡献模式与 Commit 规范
 
