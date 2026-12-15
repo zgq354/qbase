@@ -10,8 +10,8 @@
 - **可扩展为个人应用底座**：支持在个人工作台与自建小应用中消费同一套目录上下文，外部应用持久化数据可通过 `path` / `command` 契约接入统一备份。
 
 > 官网与文档：[qbase.zgq.me](https://qbase.zgq.me)（[核心方法论](https://qbase.zgq.me/methodology.html) · [快速上手](https://qbase.zgq.me/quickstart.html) · [CLI & Skill](https://qbase.zgq.me/skill.html)）  
-> 讨论社区：[0xFFFF](https://0xffff.one)  
-> 方法论溯源：[《从知识管理到个人数字基建》](https://zgq.me/posts/personal-digital-infrastructure/) · [0xFFFF Wiki · 自我管理体系的建立](https://wiki.0xffff.one/getting-started/self-management)
+> 方法论溯源：[《从知识管理到个人数字基建》](https://zgq.me/posts/personal-digital-infrastructure/) · [0xFFFF Wiki · 自我管理体系的建立](https://wiki.0xffff.one/getting-started/self-management)  
+> 讨论社区：[0xFFFF](https://0xffff.one)
 
 ---
 
