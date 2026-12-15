@@ -14,6 +14,7 @@ export interface RuntimePaths {
   registryPath: string;
   registryLockPath: string;
   daemonJsonPath: string;
+  daemonLockPath: string;
   ipcPath: string;
 }
 
@@ -88,6 +89,7 @@ export async function resolveRuntimePaths(): Promise<RuntimePaths> {
     registryPath: join(runtimeDir, "registry.yaml"),
     registryLockPath: join(runtimeDir, "registry.lock.sqlite"),
     daemonJsonPath: join(runtimeDir, "daemon.json"),
+    daemonLockPath: join(runtimeDir, "daemon.lock.sqlite"),
     ipcPath,
   };
 }

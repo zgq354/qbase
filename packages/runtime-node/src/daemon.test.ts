@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { cp, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -271,6 +272,108 @@ test("tryForwardToDaemon returns OUTCOME_UNKNOWN without replaying when IPC drop
         return true;
       },
     );
+  } finally {
+    await handle?.close().catch(() => {});
+    if (prevDataHome === undefined) delete process.env.QBASE_DATA_HOME;
+    else process.env.QBASE_DATA_HOME = prevDataHome;
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("daemon preserves split multibyte UTF-8 chunks, serializes concurrent startup, and returns drained=false cleanly on slow shutdown", async () => {
+  const sandbox = await mkdtemp(join(tmpdir(), "qbase-daemon-fixes-"));
+  const prevDataHome = process.env.QBASE_DATA_HOME;
+  let handle: Awaited<ReturnType<typeof startDaemonServer>> | undefined;
+  try {
+    const dataHome = join(sandbox, "data");
+    process.env.QBASE_DATA_HOME = dataHome;
+    const vault = join(sandbox, "vault");
+    await runInit(vault, { name: "utf8-vault", skipBackup: true });
+
+    // 1. Concurrent startup in the same scope: exactly one succeeds, the other fails cleanly
+    let pauseSlowWrite = false;
+    const [s1, s2] = await Promise.allSettled([
+      startDaemonServer({
+        onBeforeExec: async () => {
+          if (pauseSlowWrite) {
+            await new Promise((r) => setTimeout(r, 350));
+          }
+        },
+      }),
+      startDaemonServer(),
+    ]);
+    const fulfilled = [s1, s2].filter((r) => r.status === "fulfilled");
+    const rejected = [s1, s2].filter((r) => r.status === "rejected");
+    assert.equal(fulfilled.length, 1);
+    assert.equal(rejected.length, 1);
+    handle = fulfilled[0]!.value;
+
+    // 2. Split multibyte UTF-8 character ("中文快照") right across two raw socket writes
+    await writeFile(join(vault, "daily/cn.md"), "# 中文测试\n", "utf8");
+    const wireBytes = Buffer.from(
+      JSON.stringify({
+        id: "utf8-req-1",
+        token: handle.info.token,
+        op: "exec",
+        payload: {
+          requestId: "utf8-req-1",
+          command: "snapshot.save",
+          args: { message: "中文快照", skipBackup: true },
+          cwd: vault,
+          vaultRoot: vault,
+          cliVersion: handle.info.daemon_version,
+          isWrite: true,
+        },
+      }) + "\n",
+      "utf8",
+    );
+    const cnByteOffset = wireBytes.indexOf(Buffer.from("中文快照", "utf8"));
+    assert.ok(cnByteOffset > 0);
+    // Split 1 byte into the first 3-byte UTF-8 character '中'
+    const part1 = wireBytes.subarray(0, cnByteOffset + 1);
+    const part2 = wireBytes.subarray(cnByteOffset + 1);
+
+    const utf8Resp = await new Promise<{ ok: boolean; data?: { message?: string } }>((resolveResp, rejectResp) => {
+      const sock = createConnection(handle!.info.ipc_path);
+      sock.setEncoding("utf8");
+      let buf = "";
+      sock.on("connect", () => {
+        sock.write(part1, () => {
+          setTimeout(() => sock.write(part2), 20);
+        });
+      });
+      sock.on("data", (chunk: string) => {
+        buf += chunk;
+        const idx = buf.indexOf("\n");
+        if (idx >= 0) {
+          sock.end();
+          resolveResp(JSON.parse(buf.slice(0, idx)) as { ok: boolean; data?: { message?: string } });
+        }
+      });
+      sock.on("error", rejectResp);
+    });
+    assert.equal(utf8Resp.ok, true);
+    assert.equal(utf8Resp.data?.message, "中文快照");
+
+    // 3. Shutdown while an in-flight write exceeds drainTimeoutMs returns drained=false without IPC timeout
+    pauseSlowWrite = true;
+    await writeFile(join(vault, "daily/slow2.md"), "# slow2\n", "utf8");
+    const slowExecPromise = tryForwardToDaemon({
+      command: "snapshot.save",
+      args: { message: "slow-for-shutdown", skipBackup: true },
+      cwd: vault,
+      vaultRoot: vault,
+      isWrite: true,
+    });
+    await new Promise((r) => setTimeout(r, 40));
+
+    const stopRes = await stopDaemon(80);
+    assert.equal(stopRes.stopped, true);
+    assert.equal(stopRes.wasRunning, true);
+    assert.equal(stopRes.drained, false);
+    await slowExecPromise.catch(() => {});
+    await new Promise((r) => setTimeout(r, 400));
+    handle = undefined;
   } finally {
     await handle?.close().catch(() => {});
     if (prevDataHome === undefined) delete process.env.QBASE_DATA_HOME;
