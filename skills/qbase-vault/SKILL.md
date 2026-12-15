@@ -84,7 +84,7 @@ description: >-
 - `qbase asset checkout <assetId>` / `qbase asset commit <sessionId>` — 通过临时可写会话安全修订已入库只读素材。
 - `qbase workspace init / list / archive` — 在仓库外生成、查看并归档外部代码/草稿工作区。
 
-**与本机 Daemon 透明联动**：CLI 执行写命令前会自动探测 `.qbase/local/daemon.sock`（或 `daemon.json`）。若本机 `qbase Daemon` 正在运行，CLI 自动转发给 Daemon 执行（保证唯一写权威且 UI 实时刷新）；若未启动，则自动回退本机文件锁就地执行。Agent 无需操心 Daemon 启停或硬编码端口与 Token。
+**与本机 Daemon 透明联动**：CLI 执行写命令前会自动探测本机用户级全局 `daemon.sock`（位于系统本地应用数据目录 `qbase/`，搭配 `registry.yaml` 统一管理多仓，写锁仍按单仓 `.qbase/local/write.lock` 隔离）。若本机 `qbase Daemon` 正在运行，CLI 自动转发给 Daemon 执行（保证单仓唯一写权威、自动登记仓库且 UI 实时刷新）；若未启动，则自动回退当前仓库文件锁就地执行。Agent 无需操心 Daemon 启停或硬编码端口与 Token。
 
 ## 5. 外部 Workspace 闭环
 

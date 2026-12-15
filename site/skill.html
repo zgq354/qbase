@@ -118,7 +118,7 @@ Changelog: https://qbase.zgq.me/changelog.md</code></pre>
 
 <h2>4. 面向未来的演进分层</h2>
 
-<p>当前起步只需 <strong>CLI + Skill</strong> 两层即可完整运转；未来引入可选的<strong>本机常驻 Daemon 与轻量图形界面（GUI）</strong>时，CLI 写操作会自动探测 <code>.qbase/local/daemon.sock</code> 透明转发，现有仓库结构、Skill 习惯与命令面无需迁移。</p>
+<p>当前起步只需 <strong>CLI + Skill</strong> 两层即可完整运转；未来引入可选的<strong>本机用户级常驻 Daemon（配合 <code>registry.yaml</code> 统一托管多仓）与轻量图形界面（GUI）</strong>时，CLI 写操作会自动探测全局 <code>daemon.sock</code> 透明转发（未启动则回退单仓文件锁），现有仓库结构、Skill 习惯与命令面无需迁移。</p>
 
     <div class="actions" style="margin-top: 1.8rem;">
       <a class="btn btn-primary" href="/skills/qbase-vault/SKILL.md">打开 SKILL.md 原文</a>
