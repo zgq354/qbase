@@ -372,12 +372,40 @@ test("daemon preserves split multibyte UTF-8 chunks, serializes concurrent start
     await slowEntered;
 
     const stopRes = await stopDaemon(80);
-    assert.equal(stopRes.stopped, true);
+    assert.equal(stopRes.stopped, false);
     assert.equal(stopRes.wasRunning, true);
     assert.equal(stopRes.drained, false);
     await slowExecPromise.catch(() => {});
     await new Promise((r) => setTimeout(r, 400));
     handle = undefined;
+
+    // 4. Stale daemon.json from a dead PID with an older/incompatible version is cleaned and falls back locally
+    const paths = await resolveRuntimePaths();
+    await mkdir(paths.runtimeDir, { recursive: true });
+    await writeFile(
+      paths.daemonJsonPath,
+      JSON.stringify({
+        pid: 99999999,
+        instance_id: "d_dead_old",
+        install_id: "old",
+        daemon_version: "0.0.1-stale",
+        ipc_protocol_version: 99,
+        capabilities: [],
+        ipc_path: paths.ipcPath,
+        token: "stale",
+        started_at: new Date(0).toISOString(),
+      }),
+      "utf8",
+    );
+    const staleFwd = await tryForwardToDaemon({
+      command: "snapshot.save",
+      args: { skipBackup: true },
+      cwd: vault,
+      vaultRoot: vault,
+      isWrite: true,
+    });
+    assert.equal(staleFwd.forwarded, false);
+    assert.equal(staleFwd.reason, "stale-cleaned");
   } finally {
     await handle?.close().catch(() => {});
     if (prevDataHome === undefined) delete process.env.QBASE_DATA_HOME;

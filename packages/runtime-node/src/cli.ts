@@ -214,10 +214,17 @@ async function main(): Promise<void> {
     }
     if (sub === "stop") {
       const res = await stopDaemon();
+      if (!res.stopped) {
+        process.exitCode = 1;
+      }
       if (json) {
         console.log(JSON.stringify(res, null, 2));
+      } else if (!res.wasRunning) {
+        console.log("qbase daemon was not running.");
+      } else if (!res.stopped) {
+        console.error("qbase daemon is still draining in-flight operations and has not exited yet.");
       } else {
-        console.log(res.wasRunning ? "qbase daemon stopped." : "qbase daemon was not running.");
+        console.log("qbase daemon stopped.");
       }
       return;
     }

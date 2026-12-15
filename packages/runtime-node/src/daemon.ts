@@ -699,8 +699,9 @@ export async function stopDaemon(
       }
       await new Promise((r) => setTimeout(r, 40));
     }
+    return { stopped: false, wasRunning: true, drained };
   }
-  return { stopped: true, wasRunning: true, drained };
+  return { stopped: drained, wasRunning: true, drained };
 }
 
 export async function startDaemonBackground(cliEntryPath?: string): Promise<DaemonInfo> {
@@ -741,6 +742,15 @@ export async function tryForwardToDaemon(
   const info = await readDaemonInfo(paths);
   if (!info) {
     return { forwarded: false, reason: "not-running" };
+  }
+
+  // Clean confirmed-dead stale metadata before enforcing version/protocol compatibility.
+  if (isProcessAlive(info.pid) === "dead") {
+    await rm(paths.daemonJsonPath, { force: true }).catch(() => {});
+    if (process.platform !== "win32") {
+      await rm(info.ipc_path, { force: true }).catch(() => {});
+    }
+    return { forwarded: false, reason: "stale-cleaned" };
   }
 
   if (info.ipc_protocol_version !== IPC_PROTOCOL_VERSION) {
