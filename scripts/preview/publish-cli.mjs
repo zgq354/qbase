@@ -94,9 +94,14 @@ try {
   }
   for (const f of cliFiles) copyFileSync(join(work, f), join(portableDir, f));
   writeFileSync(join(portableDir, "preview.json"), JSON.stringify(nextManifest, null, 2) + "\n", "utf8");
+  writeFileSync(
+    join(portableDir, "install.json"),
+    JSON.stringify({ schema_version: 1, install_kind: "portable" }, null, 2) + "\n",
+    "utf8",
+  );
   writeFileSync(join(portableDir, "qbase.cmd"), '@"%~dp0node.exe" "%~dp0cli.mjs" %*\r\n', "utf8");
 
-  const portableEntries = ["node.exe", "node.LICENSE", "git", "cli.mjs", "LICENSE", "yaml.LICENSE", "preview.json", "qbase.cmd"];
+  const portableEntries = ["node.exe", "node.LICENSE", "git", "cli.mjs", "LICENSE", "yaml.LICENSE", "preview.json", "install.json", "qbase.cmd"];
   execFileSync("find", [...portableEntries, "-exec", "touch", "-d", "@946684800", "{}", "+"], { cwd: portableDir });
   const portableZip = join(work, "win32-x64-portable.zip");
   execFileSync("python3", ["-m", "zipfile", "-c", portableZip, ...portableEntries], {
