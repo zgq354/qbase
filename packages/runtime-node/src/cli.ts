@@ -157,7 +157,7 @@ async function main(): Promise<void> {
       console.log(`Already up to date: qbase ${result.toVersion}`);
     } else {
       console.log(
-        `Updated qbase ${result.fromVersion} -> ${result.toVersion} (downloaded=${result.downloaded.join(",") || "none"}, cached=${result.cached.join(",") || "none"})`,
+        `Updated qbase ${result.fromVersion} -> ${result.toVersion} (downloaded=${result.downloaded.join(",") || "none"}, cached=${result.cached.join(",") || "none"}${result.daemonRestarted ? ", daemon=restarted" : ""})`,
       );
     }
     if (result.outdatedSkills.length > 0) {
