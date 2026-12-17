@@ -8,6 +8,7 @@ import { pinnedRoot, checkDerived, rejectLinks } from "./pinned-root.js";
 import { findQbaseRoot, loadConfig } from "./repo-fs.js";
 import { withVaultWriteLock } from "./vault-lock.js";
 
+export class BackupTargetNotFound extends Error {}
 export const QBASE_BACKUP_CONFIG_REL = ".qbase/local/backup.yaml";
 
 export interface BackupTarget {
@@ -317,6 +318,7 @@ export async function runBackupSync(
     return true;
   });
 
+  if (pinnedRoot.getStore() && options?.targetName && !selected.length) throw new BackupTargetNotFound();
   const results: BackupSyncTargetResult[] = [];
   for (const target of selected) {
     results.push(await syncTarget(repoRoot, qbaseConfig.assets.blobsDir, target));

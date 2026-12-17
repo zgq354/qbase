@@ -18,6 +18,7 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere;border-top:2px solid #2bcac5;pa
   const status = document.querySelector("p");
   let token = window.qbaseSession;
   delete window.qbaseSession;
+  if (typeof token === "object") token = token?.scope === "read" ? token.token : null;
   const stop = () => {
     token = null;
     status.textContent = "连接失效，请重新运行 qbase ui";
@@ -46,7 +47,7 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere;border-top:2px solid #2bcac5;pa
         do {
           pending=false;
           const {data} = await (await get("vaults")).json();
-          document.querySelector("pre").textContent = data.map(v=>[v.name,v.path,...v.warnings].join("\\n")).join("\\n\\n") || "暂无登记仓库";
+          document.querySelector("pre").textContent = data.map(v=>[v.name,v.path,...v.warnings.map(w=>w.message??w)].join("\\n")).join("\\n\\n") || "暂无登记仓库";
           if (token) status.textContent = "只读 · 已登记 "+data.length+" 个仓库";
         } while (pending && token);
       } catch {if (token) stop()} finally {busy=false}

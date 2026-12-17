@@ -1,3 +1,5 @@
+import {stageUi} from "./ui-fixture.js";
+import {fingerprint} from "./http-business.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -452,7 +454,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   await writeFile(join(vault, "pending.md"), "pending");
   const locked = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
-  const live = await startDaemonServer({
+  const live = await startDaemonServer({uiReleaseDir:await stageUi(root),
     onBeforeExec: async () => {
       assert.ok(getActiveCommandContext()?.lockHeld);
       locked.resolve();
@@ -460,11 +462,11 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
     },
   });
   try {
-    const { origin, session_token } = await requestHttp("http.issue_session", "read_write");
+    const { origin, session_token } = await requestHttp("http.issue_session", "read_write",1);
     const write = localFetch(origin + "/v1/vaults/" + entry!.vaultKey + "/snapshot", {
       method: "POST",
       headers: { Authorization: "Bearer " + session_token, "Content-Type": "application/json" },
-      body: JSON.stringify({ requestId: "during-update" }),
+      body: JSON.stringify({ requestId: "during-update",expectedVaultFingerprint:await fingerprint(entry!.path) }),
     });
     await Promise.race([
       locked.promise,
