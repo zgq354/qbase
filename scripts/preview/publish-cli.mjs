@@ -1,4 +1,4 @@
-import { resolveBase, checkGitPackage, authorizePublish, parsePublishArgs, validateManifest, packPortable } from "./release.mjs";
+import { publisher, remoteStore, resolveBase, checkGitPackage, authorizePublish, parsePublishArgs, validateManifest, packPortable } from "./release.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { build } from "esbuild";
 import metadata from "../../packages/runtime-node/package.json" with { type: "json" };
 
-const { publish, channel, initFrom } = parsePublishArgs(process.argv.slice(2));
+const { publish, channel, initFrom, rollback } = parsePublishArgs(process.argv.slice(2));
 if (publish) authorizePublish("cli", channel);
 const baseUrl = "https://dl-qbase.zgq.me";
 const channelKey = `channels/${channel}.json`;
@@ -28,11 +28,15 @@ const revision = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encodin
 const version = `${metadata.version}-${channel}.${revision}`;
 
 const url = `${baseUrl}/${channelKey}`;
-const currentManifest = await resolveBase(channel, initFrom, () =>
-  fetch(url, { redirect: "error", signal: AbortSignal.timeout(15000) }));
-
 const work = mkdtempSync(join(tmpdir(), "qbase-preview-cli-"));
 try {
+  const writer = publish && await publisher(remoteStore(work),channel,initFrom);
+  if (rollback) {
+    if (!writer || initFrom) throw Error("Rollback needs --publish and an existing channel");
+    await writer.commit(null,new Map(),{rollback});
+  } else {
+  const currentManifest = writer ? writer.base : await resolveBase(channel, initFrom, () =>
+    fetch(url, { redirect: "error", signal: AbortSignal.timeout(15000) }));
   // 1. Bundle CLI with esbuild (matching scripts/preview/build.mjs)
   const cliFile = join(work, "cli.mjs");
   await build({
@@ -118,18 +122,8 @@ try {
     console.log(`[preview-cli] DRY RUN OK for ${version}:`);
     for (const u of uploads) console.log(`  would upload ${u.key} (${readFileSync(u.file).length} bytes)`);
   } else {
-    for (const u of uploads) {
-      console.log(`[preview-cli] Uploading ${u.key}...`);
-      execFileSync(
-        "wrangler",
-        ["r2", "object", "put", `dl-qbase/${u.key}`, "--remote", "--file", u.file, "--content-type", u.contentType, "--cache-control", u.cache],
-        { stdio: "inherit" },
-      );
-      const expected = shaFile(u.file);
-      await fetchVerified(`${baseUrl}/${u.key}`, expected);
-      console.log(`[preview-cli] Verified HTTPS readback: ${baseUrl}/${u.key}`);
-    }
-    console.log(`[preview-cli] Published ${version} to ${baseUrl}/${channelKey}`);
+    await writer.commit(nextManifest,new Map(uploads.slice(0,-1).map(u=>[u.key,readFileSync(u.file)])));
+  }
   }
 } finally {
   rmSync(work, { recursive: true, force: true });

@@ -1,4 +1,4 @@
-import { authorizePublish, checkGitPackage } from "./release.mjs";
+import { publisher, remoteStore, authorizePublish, checkGitPackage } from "./release.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -40,7 +40,10 @@ function object(action, key, file, ...options) {
   execFileSync("wrangler", ["r2", "object", action, `dl-qbase/${key}`, ...location, "--file", file, ...options], { stdio: "inherit" });
 }
 try {
-  for (const key of [...objects, channel]) {
+  if (remote) {
+    const writer = await publisher(remoteStore(work),"preview");
+    await writer.commit(manifest,new Map([...objects].map(key=>[key,readFileSync(join(root,key))])));
+  } else for (const key of [...objects, channel]) {
     const file = join(root, key);
     const index = key === channel;
     object("put", key, file, "--content-type", index ? "application/json" : "application/octet-stream",

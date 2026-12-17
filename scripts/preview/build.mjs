@@ -1,3 +1,4 @@
+import { packUi } from "./ui.mjs";
 import { packPortable } from "./release.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -111,6 +112,9 @@ try {
     renameSync(zip, join(objects, `${digest}.zip`));
     manifest["win32-x64-portable"] = digest;
   }
+  const ui = packUi();
+  mkdirSync(join(output,"blobs/ui",ui.ref.sha256.slice(0,2)),{recursive:true});
+  writeFileSync(join(output,ui.ref.path),ui.bytes);
   writeFileSync(join(work, "preview.json"), JSON.stringify(manifest, null, 2) + "\n");
   renameSync(join(work, "preview.json"), join(output, "channels/preview.json"));
 } finally {

@@ -61,6 +61,7 @@ jobs:
       - name: Install dependencies and build
         run: pnpm install --frozen-lockfile --config.strict-dep-builds=false && pnpm build
 
+      - run: node --test scripts/preview/sign-macos-git.test.mjs
       - name: Publish preview CLI to dl-qbase.zgq.me (R2)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
