@@ -3,11 +3,15 @@ use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 use std::{fs, thread::sleep, time::Duration};
 
+pub enum Unknown {
+    Foreign,
+    Unverified,
+}
 pub enum State {
     Absent,
     ConfirmedDead,
     Running(Daemon),
-    Unknown,
+    Unknown(Unknown),
 }
 impl State {
     pub fn startable(&self) -> bool {
@@ -40,7 +44,7 @@ fn missing(path: &std::path::Path) -> Result<bool> {
     }
 }
 pub fn probe() -> State {
-    discover().unwrap_or(State::Unknown)
+    discover().unwrap_or(State::Unknown(Unknown::Unverified))
 }
 fn discover() -> Result<State> {
     let dir = paths::runtime()?;
@@ -64,6 +68,13 @@ fn discover() -> Result<State> {
     let info: Value = serde_json::from_slice(&bytes)?;
     let endpoint = paths::endpoint(&dir)?;
     ensure!(info["ipc_path"] == endpoint.to_string_lossy().as_ref());
+    if info["install_id"]
+        .as_str()
+        .is_some_and(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        && info["install_id"] != paths::install()?
+    {
+        return Ok(State::Unknown(Unknown::Foreign));
+    }
     ensure!(info["install_id"] == paths::install()? && info["ipc_protocol_version"] == 1);
     for key in ["instance_id", "release_id", "daemon_version"] {
         ensure!(info[key].as_str().is_some_and(|s| !s.is_empty()));
@@ -179,7 +190,7 @@ impl Daemon {
 pub fn quit() -> bool {
     match probe() {
         State::Running(d) => d.shutdown().is_ok(),
-        State::Unknown => false,
+        State::Unknown(reason) => matches!(reason, Unknown::Foreign),
         _ => true,
     }
 }
@@ -203,7 +214,7 @@ mod tests {
             bad[key] = Value::Null;
             assert!(!matches_health(&v, &bad));
         }
-        assert!(!State::Unknown.startable());
+        assert!(!State::Unknown(Unknown::Unverified).startable());
         assert!(State::Absent.startable());
         assert!(State::ConfirmedDead.startable());
     }
@@ -214,6 +225,7 @@ mod tests {
         ensure!(paths::runtime()?.starts_with(dunce::canonicalize(root)?));
         ensure!(matches!(probe(), State::Absent));
         let launcher = paths::launcher()?;
+        ensure!(launcher.starts_with(dunce::canonicalize(std::env::var("QBASE_SMOKE")?)?));
         let text = fs::read_to_string(&launcher)?;
         fs::write(&launcher, format!("{text}echo extra"))?;
         ensure!(paths::launcher().is_err());
@@ -234,7 +246,68 @@ mod tests {
         ensure!(auth().is_ok());
         s.logout();
         ensure!(matches!(auth(), Err(ureq::Error::Status(401, _))));
+        let record = paths::runtime()?.join("daemon.json");
+        let original = fs::read(&record)?;
+        let mut modified: Value = serde_json::from_slice(&original)?;
+        modified["install_id"] = json!("aaaaaaaaaaaa");
+        fs::write(&record, serde_json::to_vec(&modified)?)?;
+        ensure!(matches!(probe(), State::Unknown(Unknown::Foreign)));
+        ensure!(quit() && s.reachable());
+        modified["install_id"] = d.0["install_id"].clone();
+        modified["ipc_path"] = json!("untrusted");
+        fs::write(&record, serde_json::to_vec(&modified)?)?;
+        ensure!(matches!(probe(), State::Unknown(Unknown::Unverified)));
+        fs::write(&record, &original)?;
         ensure!(quit());
+        fs::write(&record, &original)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&record, fs::Permissions::from_mode(0o600))?;
+        }
+        ensure!(matches!(probe(), State::ConfirmedDead));
+        Ok(())
+    }
+    #[test]
+    fn logout_is_exact_and_never_redirects() -> Result<()> {
+        use std::{
+            io::{BufRead, BufReader, Read, Write},
+            net::TcpListener,
+        };
+        let server = TcpListener::bind("127.0.0.1:0")?;
+        let addr = server.local_addr()?;
+        let worker = std::thread::spawn(move || {
+            Session {
+                origin: format!("http://{addr}"),
+                token: "a".repeat(64),
+                instance: "test".into(),
+            }
+            .logout()
+        });
+        let (stream, _) = server.accept()?;
+        stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+        let mut reader = BufReader::new(stream);
+        let headers = reader
+            .by_ref()
+            .lines()
+            .map(|line| line.unwrap().to_lowercase())
+            .take_while(|line| !line.is_empty())
+            .collect::<Vec<_>>();
+        assert_eq!(headers[0], "post /v1/auth/logout http/1.1");
+        assert!(headers.contains(&format!("host: {addr}")));
+        assert!(headers.contains(&format!("authorization: bearer {}", "a".repeat(64))));
+        assert!(headers.contains(&"content-type: application/json".to_owned()));
+        let mut body = [0; 2];
+        reader.read_exact(&mut body)?;
+        assert_eq!(&body, b"{}");
+        write!(reader.get_mut(),"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{addr}/escape\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+        drop(reader);
+        worker.join().unwrap();
+        server.set_nonblocking(true)?;
+        assert_eq!(
+            server.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
         Ok(())
     }
 }

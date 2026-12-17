@@ -46,6 +46,7 @@ struct Shell {
     window: Option<WebviewWindow>,
     session: Option<Session>,
     serial: u64,
+    starting: Option<std::process::Child>,
     geometry: Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>,
 }
 impl Shell {
@@ -138,7 +139,7 @@ impl Shell {
         }
         if paths::launcher().is_err() && !reconnect {
             self.status("请安装受管 CLI");
-            if !browser {
+            if !browser && !boot {
                 self.show(id, "install.html", None)
             }
             return;
@@ -154,15 +155,25 @@ impl Shell {
             if !self.active(id) {
                 return;
             }
-            if !started && state.startable() {
+            if self
+                .starting
+                .as_mut()
+                .is_some_and(|child| matches!(child.try_wait(), Ok(Some(_))))
+            {
+                self.starting = None;
+            }
+            if !started && self.starting.is_none() && state.startable() {
                 if let Ok(file) = paths::launcher() {
                     started = true;
-                    if let Some(Ok(mut child)) = self.control.gate.run(id, || paths::start(file)) {
-                        thread::spawn(move || {
-                            let _ = child.wait();
-                        });
-                    }
+                    self.starting = self
+                        .control
+                        .gate
+                        .run(id, || paths::start(file))
+                        .and_then(Result::ok);
                 }
+            }
+            if matches!(state, State::Unknown(daemon::Unknown::Foreign)) {
+                break;
             }
             if let State::Running(d) = state {
                 if boot {
@@ -208,6 +219,14 @@ impl Shell {
                     Event::Close => self.destroy(),
                     Event::Quit => {
                         self.destroy();
+                        // A just-spawned launcher may not have published daemon.json yet.
+                        if let Some(child) = self.starting.as_mut() {
+                            if !matches!(child.try_wait(), Ok(Some(_))) {
+                                self.status("服务正在启动，请稍后重试退出");
+                                continue;
+                            }
+                            self.starting = None;
+                        }
                         if daemon::quit() {
                             self.app.exit(0);
                             return;
@@ -284,6 +303,7 @@ pub fn run() {
                 window: None,
                 session: None,
                 serial: 0,
+                starting: None,
                 geometry: None,
             };
             thread::spawn(move || shell.worker(rx));
