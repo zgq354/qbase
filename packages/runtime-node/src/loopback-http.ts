@@ -1,55 +1,58 @@
+import { StaticUi } from "./static-ui.js";
+import { verifiedEntry, vaults, businessCode, compatible } from "./http-business.js";
 import { VaultEvents } from "./vault-events.js";
-import { listRegisteredVaults, resolveRegisteredVaultStrict } from "./runtime-registry.js";
+import { resolveRegisteredVaultStrict } from "./runtime-registry.js";
 import { probe } from "./probe.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { errorStatus, type ErrorCode, type Scope } from "@qbase/core/daemon-protocol";
+import { fingerprintPattern, errorStatus, type ErrorCode, type Scope } from "@qbase/core/daemon-protocol";
 import type { DaemonExecRequest, DaemonExecResult } from "./daemon.js";
 
 export type HttpOp = "http.ensure" | "http.issue_ticket" | "http.issue_session" | "registry.changed";
-type Session = { id: string; scope: Scope; close: Set<() => void> };
+type Session = { negotiatedApiCompat: boolean; id: string; scope: Scope; close: Set<() => void> };
 const secret = () => randomBytes(32).toString("hex");
 
 class Credentials {
   sessions = new Map<string, Session>();
-  tickets = new Map<string, { expires: number; scope: Scope }>();
+  tickets = new Map<string, { expires: number; scope: Scope; modern: boolean }>();
   issued: number[] = [];
 
   revoke(token: string) {
     const session = this.sessions.get(token);
     this.sessions.delete(token);
     session?.close.forEach((close) => close());
+    return !!session;
   }
 
-  session(scope: Scope) {
+  session(scope: Scope, negotiatedApiCompat = false) {
     if (this.sessions.size >= 32) this.revoke(this.sessions.keys().next().value!);
     const session_token = secret();
-    this.sessions.set(session_token, { id: randomUUID(), scope, close: new Set() });
+    this.sessions.set(session_token, { id: randomUUID(), negotiatedApiCompat, scope, close: new Set() });
     return { session_token, scope };
   }
 
-  ticket(scope: Scope) {
+  ticket(scope: Scope, modern: boolean) {
     const now = Date.now();
     this.issued = this.issued.filter((t) => now - t < 60000);
     if (this.issued.length >= 64 || this.tickets.size >= 32) throw Error("Ticket limit");
     this.issued.push(now);
     const ticket = secret();
-    this.tickets.set(ticket, { scope, expires: now + 45000 });
+    this.tickets.set(ticket, { scope, modern, expires: now + 45000 });
     return { ticket, scope };
   }
 
   exchange(ticket: string) {
     const grant = this.tickets.get(ticket);
     this.tickets.delete(ticket);
-    if (grant && grant.expires > Date.now()) return this.session(grant.scope);
+    if (grant && grant.expires > Date.now()) return this.session(grant.scope, grant.modern);
   }
 }
 
 export interface DaemonRequestContext {
   health(): Record<string, unknown>;
-  execute(req: DaemonExecRequest, owner: string, vaultId?: string): Promise<DaemonExecResult>;
+  execute(req: DaemonExecRequest, owner: string, expectedFingerprint?: string): Promise<DaemonExecResult>;
   outcome(key: string): unknown;
   credentials: Credentials;
   events: VaultEvents;
@@ -94,12 +97,14 @@ export async function application(request: Request, context: DaemonRequestContex
   const { pathname: path, search, origin } = new URL(request.url);
   const { credentials } = context;
   const post = request.method === "POST";
-  if (search && path !== "/v1/events") return fail("BAD_REQUEST");
+  if (search && path !== "/v1/events" && !/^\/v1\/vaults\/vk_[a-f0-9]{16}\/snapshots$/.test(path))
+    return fail("BAD_REQUEST");
   if (!post && request.method !== "GET") return fail("METHOD");
   if (!post && path === "/") return probe(String(context.health().instance_id));
   const auth = request.headers.get("authorization");
   const token = /^Bearer ([0-9a-f]{64})$/.exec(auth ?? "")?.[1] ?? "";
-  if (!post && path === "/v1/health" && auth === null) return success({ instance_id: context.health().instance_id });
+  if (!post && path === "/v1/health" && auth === null)
+    return success({ instance_id: context.health().instance_id });
   if (path === "/v1/auth/exchange") {
     if (!post) return fail("METHOD");
     if (request.headers.get("origin") !== origin) return fail("FORBIDDEN");
@@ -120,7 +125,7 @@ export async function application(request: Request, context: DaemonRequestContex
     return success(null);
   }
   if (path === "/v1/health") return post ? fail("METHOD") : success(context.health());
-  if (path === "/v1/vaults") return post ? fail("METHOD") : success(await listRegisteredVaults());
+  if (path === "/v1/vaults") return post ? fail("METHOD") : success(await vaults(session.scope === "read_write"));
   if (path === "/v1/events") {
     if (post) return fail("METHOD");
     const match = /^\?vaultKey=(vk_[a-f0-9]{16})$/.exec(search);
@@ -134,7 +139,12 @@ export async function application(request: Request, context: DaemonRequestContex
   const query = /^\/v1\/requests\/([\w-]{1,96})$/.exec(path);
   if (query) {
     if (post) return fail("METHOD");
-    const outcome = context.outcome(JSON.stringify([session.id, query[1]]));
+    const outcome = context.outcome(JSON.stringify([session.id, query[1]])) as
+      { ok: boolean; code: ErrorCode } | undefined;
+    if (outcome && !outcome.ok) {
+      const code = compatible(outcome.code, session.negotiatedApiCompat);
+      return success({ ok: false, code, error: code });
+    }
     return outcome ? success(outcome) : fail("OUTCOME_UNKNOWN");
   }
   const match = /^\/v1\/vaults\/(vk_[a-f0-9]{16})\/(.+)$/.exec(path);
@@ -144,7 +154,13 @@ export async function application(request: Request, context: DaemonRequestContex
   if (post && session.scope !== "read_write") return fail("FORBIDDEN");
   const input = post ? await body(request) : {};
   if (input instanceof Response) return input;
-  const { requestId, ...args } = input;
+  const { requestId, expectedVaultFingerprint, ...args } = input;
+  if (command === "snapshot.log") {
+    if (search && !/^\?limit=([1-9]\d?|100)$/.test(search)) return fail("BAD_REQUEST");
+    args.limit = search ? Number(search.slice(7)) : 10;
+  }
+  if (post && (typeof expectedVaultFingerprint !== "string" || !fingerprintPattern.test(expectedVaultFingerprint)))
+    return fail("BAD_REQUEST");
   if (
     post &&
     (typeof requestId !== "string" ||
@@ -158,11 +174,13 @@ export async function application(request: Request, context: DaemonRequestContex
       ))
   )
     return fail("BAD_REQUEST");
-  const entry = await resolveRegisteredVaultStrict(match[1]!).catch(() => null);
-  if (!entry) return fail("CONFLICT");
-  if (credentials.sessions.get(token) !== session) return fail("UNAUTHORIZED");
-  request.signal.throwIfAborted();
   try {
+    const entry = await verifiedEntry(
+      match[1]!,
+      typeof expectedVaultFingerprint === "string" ? expectedVaultFingerprint : undefined,
+    );
+    if (credentials.sessions.get(token) !== session) return fail("UNAUTHORIZED");
+    request.signal.throwIfAborted();
     const result = await context.execute(
       {
         command,
@@ -174,12 +192,12 @@ export async function application(request: Request, context: DaemonRequestContex
         isWrite: post,
       },
       session.id,
-      entry.vaultId,
+      entry.vaultFingerprint,
     );
     return success(result.data, result.exitCode);
   } catch (err) {
     if (context.health().draining) return fail("DRAINING");
-    return fail((err as NodeJS.ErrnoException)?.code === "OUTCOME_UNKNOWN" ? "OUTCOME_UNKNOWN" : "EXEC_FAILED");
+    return fail(compatible(businessCode(err), session.negotiatedApiCompat));
   }
 }
 
@@ -196,20 +214,38 @@ export class Loopback {
   constructor(
     private context: Omit<DaemonRequestContext, "credentials" | "events">,
     private publish: (origin: string) => void,
+    private ui = new StaticUi(),
   ) {}
 
-  async issue(op: HttpOp, scope: Scope) {
+  revoke(token: string) {
+    return this.credentials.revoke(token);
+  }
+  checkUi() {
+    const valid = this.ui.check();
+    if (!valid && this.ui.invalidated) {
+      for (const [token, s] of this.credentials.sessions) if (s.scope === "read_write") this.revoke(token);
+    }
+    return valid;
+  }
+  async issue(op: HttpOp, scope: Scope, modern = false) {
     if (this.state === "off") {
       this.state = "starting";
       this.starting = this.start();
     }
     const origin = await this.starting;
     if (!origin || this.state !== "listening") throw Error("Unavailable");
+    this.checkUi();
     const grant =
       op === "http.issue_ticket"
-        ? this.credentials.ticket(scope)
+        ? this.credentials.ticket("read", modern)
         : op === "http.issue_session"
-          ? this.credentials.session(scope)
+          ? {
+              ...this.ui.capability,
+              ...this.credentials.session(
+                modern && this.ui.capability.max_scope === "read_write" ? scope : "read",
+                modern,
+              ),
+            }
           : {};
     return { origin, ...grant };
   }
@@ -252,6 +288,9 @@ export class Loopback {
     this.active++;
     try {
       let response: Response;
+      const raw = req.url ?? "";
+      const full = this.ui.capability.ui_mode === "full";
+
       if (this.state !== "listening") response = fail("DRAINING");
       else if (this.active > 48) response = fail("LIMIT");
       else if (
@@ -267,6 +306,16 @@ export class Loopback {
         !/^\/(?!\/)/.test(req.url!)
       )
         response = fail("FORBIDDEN");
+      else if (
+        !/^\/(?:v1\/[A-Za-z0-9_/-]+(?:\?[A-Za-z0-9_=&-]+)?|assets\/[A-Za-z0-9._-]+)?$/.test(raw) ||
+        raw.includes("//") ||
+        /\/\.{1,2}$/.test(raw)
+      )
+        response = fail("BAD_REQUEST");
+      else if (full && !this.checkUi() && raw === "/") response = fail("CONFLICT");
+      else if (raw.startsWith("/assets/"))
+        response = req.method === "GET" ? (this.ui.serve(raw) ?? fail("NOT_FOUND")) : fail("METHOD");
+      else if (raw === "/" && req.method === "GET" && full) response = this.ui.serve("/") ?? fail("CONFLICT");
       else {
         const init = {
           method: req.method!,
@@ -288,7 +337,9 @@ export class Loopback {
         if (!req.complete) res.shouldKeepAlive = false;
       }
       response.headers.forEach((value, key) => res.setHeader(key, value));
-      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      if (response.status !== 200 || !raw.startsWith("/assets/") || !response.headers.has("cache-control"))
+        res.setHeader("Cache-Control", "no-store");
       res.statusCode = response.status;
       if (response.body)
         await pipeline(Readable.fromWeb(response.body as unknown as Parameters<typeof Readable.fromWeb>[0]), res, {

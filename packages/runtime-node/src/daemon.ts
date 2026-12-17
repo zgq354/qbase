@@ -1,3 +1,5 @@
+import {verifiedEntry, businessCode, targets} from "./http-business.js";
+import {StaticUi} from "./static-ui.js";
 import { checkSocketDirectory,windowsAcl } from "./ipc-security.js";
 import { renameSync, writeFileSync, rmSync } from "node:fs";
 import { Loopback, type HttpOp } from "./loopback-http.js";
@@ -29,7 +31,7 @@ import {
   runWorkspaceList,
 } from "./extended-commands.js";
 import { pinnedRoot } from "./pinned-root.js";
-import { computeVaultKey, resolveRegisteredVaultStrict, resolveRuntimePaths, tryTouchVaultRegistry, type RuntimePaths } from "./runtime-registry.js";
+import { computeVaultKey, resolveRuntimePaths, tryTouchVaultRegistry, type RuntimePaths } from "./runtime-registry.js";
 import { withVaultWriteLock } from "./vault-lock.js";
 
 export const IPC_PROTOCOL_VERSION = 1;
@@ -123,7 +125,7 @@ export interface DaemonExecResult {
 interface IpcEnvelopeRequest {
   id: string;
   token: string;
-  op: HttpOp | "health" | "shutdown" | "exec" | "query_request";
+  op: HttpOp | "http.revoke_session" | "health" | "shutdown" | "exec" | "query_request";
   payload?: unknown;
 }
 
@@ -325,22 +327,19 @@ async function sendIpcRequest(
 async function executeVaultCommandInDaemon(
   req: DaemonExecRequest,
   before?: (request: DaemonExecRequest) => Promise<void>,
-  expectedVaultId?: string,
+  expectedFingerprint?: string,
 ): Promise<DaemonExecResult> {
   const { command, args, cwd, vaultRoot, requestId, isWrite } = req;
 
   const runCore = async (): Promise<DaemonExecResult> => {
     await before?.(req);
-    if (pinnedRoot.getStore()) {
-      const entry = await resolveRegisteredVaultStrict(computeVaultKey(vaultRoot));
-      if (entry.path !== vaultRoot || entry.vaultId !== expectedVaultId) throw Error("Vault changed");
-    }
+    const verified=pinnedRoot.getStore()?await verifiedEntry(computeVaultKey(vaultRoot),expectedFingerprint,vaultRoot):null;
     let exitCode = 0;
     let data: unknown;
 
     switch (command) {
       case "snapshot.status":
-        data = await runSnapshotStatus(cwd);
+        data = {...await runSnapshotStatus(cwd), ...(verified?{vaultFingerprint:verified.vaultFingerprint}:{})};
         break;
       case "snapshot.save": {
         const res = await runSnapshotSave(cwd, {
@@ -352,7 +351,7 @@ async function executeVaultCommandInDaemon(
         if (res.backups.some((b) => b.status === "failed")) {
           exitCode = 1;
         }
-        data = res;
+        data = verified?{created:res.created,commit:res.commit??null,changedFiles:res.changedFiles,backups:targets(res.backups),warnings:[]}:res;
         break;
       }
       case "snapshot.log":
@@ -398,7 +397,7 @@ async function executeVaultCommandInDaemon(
         });
         break;
       case "backup.list":
-        data = await runBackupList(cwd);
+        {const list=await runBackupList(cwd); data=verified?list.map(({name,online,autoOnSnapshot})=>({name,online,autoOnSnapshot})):list;}
         break;
       case "backup.remove":
         data = await runBackupRemove(cwd, String(args.name ?? ""));
@@ -408,7 +407,7 @@ async function executeVaultCommandInDaemon(
           ...(typeof args.targetName === "string" ? { targetName: args.targetName } : {}),
         });
         if (res.some((b) => b.status === "failed")) exitCode = 1;
-        data = res;
+        data = verified?{targets:targets(res)}:res;
         break;
       }
       case "workspace.init":
@@ -470,6 +469,7 @@ async function authorizeChild(releaseId: string) {
 }
 
 export async function startDaemonServer(options?: {
+  uiReleaseDir?: string;
   onBeforeExec?: (req: DaemonExecRequest) => Promise<void>;
 }): Promise<RunningDaemonHandle> {
   await mkdir((await resolveRuntimePaths()).runtimeDir, { recursive: true, mode: 0o700 });
@@ -528,7 +528,7 @@ export async function startDaemonServer(options?: {
 
     const recordRecent = (
       requestId: string,
-      entry: { ok: boolean; data?: unknown; exitCode?: number; error?: string },
+      entry: { ok: boolean; data?: unknown; exitCode?: number; error?: string;code?:string },
     ): void => {
       recentResults.set(requestId, entry);
       if (recentResults.size > MAX_RECENT) {
@@ -538,7 +538,7 @@ export async function startDaemonServer(options?: {
     };
 
     const pendingWrites = new Set<string>();
-    async function executeTrackedCommand(input: DaemonExecRequest, owner?: string, expectedVaultId?: string): Promise<DaemonExecResult> {
+    async function executeTrackedCommand(input: DaemonExecRequest, owner?: string, expectedFingerprint?: string): Promise<DaemonExecResult> {
       if (draining) throw new DaemonUnavailableError("Daemon draining");
       const { command, args, requestId } = input;
       const isWrite =
@@ -556,15 +556,17 @@ export async function startDaemonServer(options?: {
       try {
         const result = owner
           ? await pinnedRoot.run(req.vaultRoot, async () => {
-              const entry = await resolveRegisteredVaultStrict(computeVaultKey(req.vaultRoot));
-              if (entry.path !== req.vaultRoot || entry.vaultId !== expectedVaultId) throw Error("Vault changed");
-              return executeVaultCommandInDaemon(req, options?.onBeforeExec, expectedVaultId);
+              await verifiedEntry(computeVaultKey(req.vaultRoot),expectedFingerprint,req.vaultRoot);
+              return executeVaultCommandInDaemon(req, options?.onBeforeExec, expectedFingerprint);
             })
           : await executeVaultCommandInDaemon(req, options?.onBeforeExec);
         if (isWrite) recordRecent(key, { ok: true, ...result });
         return result;
       } catch (err) {
-        if (isWrite) recordRecent(key, { ok: false, error: "EXEC_FAILED" });
+        if (isWrite) {
+          const code = owner ? businessCode(err) : "EXEC_FAILED";
+          recordRecent(key, { ok: false, error: code, ...(owner ? {code} : {}) });
+        }
         throw err;
       } finally {
         if (isWrite) {
@@ -575,9 +577,12 @@ export async function startDaemonServer(options?: {
       }
     }
 
+    const ui = new StaticUi(identity.kind === "source" && options?.uiReleaseDir
+      ? resolveInstallIdentity(options.uiReleaseDir)
+      : identity);
     const health = () => {
       const { token, ipc_path, ...publicInfo } = info;
-      return { ...publicInfo, draining, in_flight: inFlight };
+      return { ...publicInfo, ...ui.capability, draining, in_flight: inFlight };
     };
     const http = new Loopback(
       { health, execute: executeTrackedCommand, outcome: (key) => recentResults.get(key) },
@@ -590,6 +595,7 @@ export async function startDaemonServer(options?: {
           rmSync(tmpPath, { force: true });
         }
       },
+      ui,
     );
 
     const beginDrain = (): Promise<void> => {
@@ -676,7 +682,15 @@ export async function startDaemonServer(options?: {
               return;
             }
 
+            if(req.op==="http.revoke_session"){
+              const p=req.payload as {expectedInstanceId?:string;session_token?:string};
+              if(p?.expectedInstanceId!==info.instance_id||typeof p.session_token!=="string")
+                writeResponse(socket,{id:req.id,ok:false,code:"BAD_REQUEST"});
+              else writeResponse(socket,{id:req.id,ok:true,data:{revoked:http.revoke(p.session_token)}});
+              return;
+            }
             if (req.op === "health") {
+              http.checkUi();
               writeResponse(socket, {
                 id: req.id,
                 ok: true,
@@ -691,7 +705,7 @@ export async function startDaemonServer(options?: {
               req.op === "http.issue_ticket" ||
               req.op === "registry.changed"
             ) {
-              const p = req.payload as Partial<DaemonInfo> & { scope?: Scope };
+              const p = req.payload as Partial<DaemonInfo> & { scope?: Scope;api_compat?:number };
               const scope = p?.scope ?? "read";
               if (
                 draining ||
@@ -706,7 +720,7 @@ export async function startDaemonServer(options?: {
                 const data =
                   req.op === "registry.changed"
                     ? ((await http.events.registryChanged()) ?? {})
-                    : await http.issue(req.op, scope);
+                    : await http.issue(req.op, scope,p.api_compat===1);
                 writeResponse(socket, { id: req.id, ok: true, data: { ...data, instance_id: info.instance_id } });
               } catch {
                 writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE" });
@@ -967,11 +981,13 @@ export async function startDaemonBackground(
     throw new Error("Cannot determine CLI entrypoint to spawn qbase daemon");
   }
 
+  const env={...(opts.env??process.env)};
+  if(resolveInstallIdentity().kind==="managed"||opts.updateReleaseId)delete env.QBASE_UI_DIR;
   const child = spawn(nodePath, [entry, "daemon", "start", "--foreground"], {
     detached: true,
     windowsHide: true,
     stdio: opts.updateReleaseId ? ["ignore", "ignore", "ignore", "ipc"] : "ignore",
-    env: opts.updateReleaseId ? { ...(opts.env ?? process.env), QBASE_UPDATE_CHILD: opts.updateReleaseId } : opts.env ?? process.env,
+    env: opts.updateReleaseId ? { ...env, QBASE_UPDATE_CHILD: opts.updateReleaseId } : env,
   });
   if (opts.updateReleaseId) child.once("message", (message: { releaseId?: string }) => {
     if (message?.releaseId === opts.updateReleaseId && child.connected) child.send(opts.updateReleaseId!);
@@ -1117,7 +1133,7 @@ async function forwardToInstance(
   }
 }
 
-export async function requestHttp(op: HttpOp, scope: Scope = "read") {
+export async function requestHttp(op: HttpOp, scope: Scope = "read", api_compat?: number) {
   const status = await getDaemonStatus();
   const local = resolveInstallIdentity();
   if (
@@ -1133,9 +1149,9 @@ export async function requestHttp(op: HttpOp, scope: Scope = "read") {
     id,
     token,
     op,
-    payload: { instance_id, install_id, release_id, channel, scope },
+    payload: { instance_id, install_id, release_id, channel, scope,api_compat },
   });
-  const data = response.data as { instance_id: string; origin: string; ticket?: string; session_token?: string };
+  const data = response.data as { instance_id: string; origin: string; scope?:Scope; ticket?: string; session_token?: string };
   if (
     !response.ok ||
     response.id !== id ||

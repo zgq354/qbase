@@ -1,3 +1,5 @@
+import { stageUi } from "./ui-fixture.js";
+import { fingerprint } from "./http-business.js";
 import { VaultEvents } from "./vault-events.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -96,7 +98,7 @@ async function vault(name: string) {
 }
 
 test("raw headers, CLI bootstrap, scope and strict fields", async (t) => {
-  const daemon = await startDaemonServer();
+  const daemon = await startDaemonServer({ uiReleaseDir: await stageUi(home) });
   t.after(() => daemon.close());
   const { stdout } = await promisify(execFile)(process.execPath, [
     join(import.meta.dirname, "cli.js"),
@@ -109,7 +111,7 @@ test("raw headers, CLI bootstrap, scope and strict fields", async (t) => {
   assert.match(page.headers.get("content-security-policy")!, /frame-ancestors 'none'/);
   assert.equal(page.headers.get("cache-control"), "no-store");
   assert.equal(page.headers.get("referrer-policy"), "no-referrer");
-  assert.match(await page.text(), /history.replaceState/);
+  assert.match(await page.text(), /正在读取本地仓库/);
   for (const extra of [
     "Host: localhost",
     "Origin: null",
@@ -140,10 +142,14 @@ test("raw headers, CLI bootstrap, scope and strict fields", async (t) => {
   for (const query of ["fix", "cleanJunk", "cwd", "isWrite", "command"])
     assert.equal((await read(base + "/check?" + query)).status, 400);
   assert.equal((await read(base + "/snapshot", { requestId: "r" })).status, 403);
-  const write = client(origin, (await requestHttp("http.issue_session", "read_write")).session_token);
-  assert.equal((await write(base + "/snapshot", { requestId: "r", vaultRoot: home })).status, 400);
-  assert.equal((await write(base + "/snapshot", { requestId: "r" })).status, 200);
-  assert.equal((await write(base + "/snapshot", { requestId: "r" })).status, 409);
+  const expectedVaultFingerprint = (await (await read(base + "/status")).json()).data.vaultFingerprint;
+  const write = client(origin, (await requestHttp("http.issue_session", "read_write", 1)).session_token);
+  assert.equal(
+    (await write(base + "/snapshot", { expectedVaultFingerprint, requestId: "r", vaultRoot: home })).status,
+    400,
+  );
+  assert.equal((await write(base + "/snapshot", { expectedVaultFingerprint, requestId: "r" })).status, 200);
+  assert.equal((await write(base + "/snapshot", { expectedVaultFingerprint, requestId: "r" })).status, 409);
   assert.equal((await read("/v1/requests/r")).status, 409);
   assert.equal((await write("/v1/requests/r")).status, 200);
   assert.equal((await read("/v1/auth/logout", {})).status, 200);
@@ -188,6 +194,7 @@ test("client abort cannot release accepted write or daemon lock during drain", {
   const v = await vault("drain");
   await writeFile(join(v.path, "change.md"), "write");
   const daemon = await startDaemonServer({
+    uiReleaseDir: await stageUi(home),
     onBeforeExec: async () => {
       started.resolve();
       await release.promise;
@@ -197,11 +204,11 @@ test("client abort cannot release accepted write or daemon lock during drain", {
     release.resolve();
     return daemon.close();
   });
-  const { origin, session_token } = await requestHttp("http.issue_session", "read_write");
+  const { origin, session_token } = await requestHttp("http.issue_session", "read_write", 1);
   const abort = new AbortController();
   const result = client(origin, session_token)(
     "/v1/vaults/" + v.vaultKey + "/snapshot",
-    { requestId: "pending" },
+    { expectedVaultFingerprint: await fingerprint(v.path), requestId: "pending" },
     {},
     abort.signal,
   );
@@ -227,7 +234,8 @@ test("pinned nested commands never discover the parent when child config disappe
   await rm(join(child.path, ".qbase/config.yaml"));
   assert.ok(await runSnapshotStatus(child.path));
   await pinnedRoot.run(child.path, async () => {
-    for (const command of [runSnapshotStatus, runBackupList, runBackupSync]) await assert.rejects(command(child.path));
+    for (const command of [runSnapshotStatus, runBackupList, runBackupSync])
+      await assert.rejects(command(child.path));
   });
   assert.ok(await resolveRegisteredVaultStrict(parent.vaultKey));
 });
@@ -245,15 +253,16 @@ test(
       join(v.path, ".qbase/local/backup.yaml"),
       JSON.stringify({ targets: [{ name: "local", path: target }] }),
     );
-    const daemon = await startDaemonServer();
+    const daemon = await startDaemonServer({ uiReleaseDir: await stageUi(home) });
     t.after(() => daemon.close());
-    const { origin, session_token } = await requestHttp("http.issue_session", "read_write");
+    const { origin, session_token } = await requestHttp("http.issue_session", "read_write", 1);
     const result = await client(origin, session_token)("/v1/vaults/" + v.vaultKey + "/backup/sync", {
+      expectedVaultFingerprint: await fingerprint(v.path),
       requestId: "backup",
     });
     const reply = await result.json();
     assert.equal(reply.exitCode, 1);
-    assert.equal(reply.data[0].status, "failed");
+    assert.equal(reply.data.targets[0].status, "failed");
     await assert.rejects(readFile(join(outside, "README.txt")), { code: "ENOENT" });
   },
 );
@@ -387,9 +396,9 @@ test(
   { skip: process.platform === "win32" },
   async (t) => {
     const v = await vault("git-links");
-    const daemon = await startDaemonServer();
+    const daemon = await startDaemonServer({ uiReleaseDir: await stageUi(home) });
     t.after(() => daemon.close());
-    const { origin, session_token } = await requestHttp("http.issue_session", "read_write");
+    const { origin, session_token } = await requestHttp("http.issue_session", "read_write", 1);
     const post = client(origin, session_token);
     const base = "/v1/vaults/" + v.vaultKey;
     const objects = join(v.path, ".git/objects");
@@ -399,8 +408,12 @@ test(
     await writeFile(join(v.path, "edit.md"), "new blob");
     const { readdir } = await import("node:fs/promises");
     const before = await readdir(outside, { recursive: true });
-    const snapshot = await post(base + "/snapshot", { requestId: "snapshot" });
-    assert.ok(!snapshot.ok);
+    const snapshot = await post(base + "/snapshot", {
+      expectedVaultFingerprint: await fingerprint(v.path),
+      requestId: "snapshot",
+    });
+    assert.equal(snapshot.status, 500);
+    assert.equal((await snapshot.json()).code, "EXEC_FAILED");
     assert.deepEqual(await readdir(outside, { recursive: true }), before);
     await rm(objects);
     await rename(outside, objects);
@@ -411,10 +424,13 @@ test(
     const refs = join(target, "repo.git/refs/heads");
     await rename(refs, outside);
     await symlink(outside, refs);
-    const backup = await post(base + "/backup/sync", { requestId: "mirror" });
+    const backup = await post(base + "/backup/sync", {
+      expectedVaultFingerprint: await fingerprint(v.path),
+      requestId: "mirror",
+    });
     const reply = await backup.json();
     assert.equal(reply.exitCode, 1);
-    assert.equal(reply.data[0].status, "failed");
+    assert.equal(reply.data.targets[0].status, "failed");
   },
 );
 
@@ -449,45 +465,63 @@ test("metadata release mismatch blocks credentials even when origin is live", as
   });
   await requestHttp("http.ensure");
   await writeFile(daemonJsonPath, JSON.stringify({ ...daemon.info, release_id: "a".repeat(64) }));
-  await assert.rejects(requestHttp("http.issue_session", "read_write"));
+  await assert.rejects(requestHttp("http.issue_session", "read_write", 1));
   await assert.rejects(requestHttp("http.issue_ticket"));
 });
 
-test("a disconnected client can query a finished write only in the original session", { timeout: 5000 }, async (t) => {
-  const v = await vault("query");
-  const locked = Promise.withResolvers<void>(),
-    resume = Promise.withResolvers<void>();
-  const daemon = await startDaemonServer({
-    onBeforeExec: async () => {
-      locked.resolve();
-      await resume.promise;
-    },
-  });
-  t.after(() => {
+test(
+  "a disconnected client can query a finished write only in the original session",
+  { timeout: 5000 },
+  async (t) => {
+    const v = await vault("query");
+    await writeFile(join(v.path, "change.md"), "new");
+    await writeFile(
+      join(v.path, ".qbase/local/backup.yaml"),
+      JSON.stringify({ targets: [{ name: "bad", path: v.path, auto_on_snapshot: true }] }),
+    );
+    const locked = Promise.withResolvers<void>(),
+      resume = Promise.withResolvers<void>();
+    const daemon = await startDaemonServer({
+      uiReleaseDir: await stageUi(home),
+      onBeforeExec: async () => {
+        locked.resolve();
+        await resume.promise;
+      },
+    });
+    t.after(() => {
+      resume.resolve();
+      return daemon.close();
+    });
+    const { origin, session_token } = await requestHttp("http.issue_session", "read_write", 1);
+    const get = client(origin, session_token);
+    const abort = new AbortController();
+    const write = get(
+      "/v1/vaults/" + v.vaultKey + "/snapshot",
+      { expectedVaultFingerprint: await fingerprint(v.path), requestId: "interrupted" },
+      {},
+      abort.signal,
+    );
+    await locked.promise;
+    abort.abort();
+    await assert.rejects(write);
+    assert.equal((await get("/v1/requests/interrupted")).status, 409);
     resume.resolve();
-    return daemon.close();
-  });
-  const { origin, session_token } = await requestHttp("http.issue_session", "read_write");
-  const get = client(origin, session_token);
-  const abort = new AbortController();
-  const write = get("/v1/vaults/" + v.vaultKey + "/snapshot", { requestId: "interrupted" }, {}, abort.signal);
-  await locked.promise;
-  abort.abort();
-  await assert.rejects(write);
-  assert.equal((await get("/v1/requests/interrupted")).status, 409);
-  resume.resolve();
-  for (let i = 0; i < 100; i++) {
-    const result = await get("/v1/requests/interrupted");
-    if (result.ok) {
-      assert.equal((await result.json()).data.exitCode, 0);
-      const other = client(origin, (await requestHttp("http.issue_session")).session_token);
-      assert.equal((await other("/v1/requests/interrupted")).status, 409);
-      return;
+    for (let i = 0; i < 100; i++) {
+      const result = await get("/v1/requests/interrupted");
+      if (result.ok) {
+        const receipt = (await result.json()).data;
+        assert.equal(receipt.exitCode, 1);
+        assert.ok(receipt.data.created && receipt.data.commit);
+        assert.equal(receipt.data.backups[0].status, "failed");
+        const other = client(origin, (await requestHttp("http.issue_session")).session_token);
+        assert.equal((await other("/v1/requests/interrupted")).status, 409);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.fail("lost accepted write");
-});
+    assert.fail("lost accepted write");
+  },
+);
 
 test("lastSeenAt alone emits no registry event and a slow subscriber cannot stall drain", async () => {
   const v = await vault("semantic");
@@ -512,6 +546,7 @@ test("lastSeenAt alone emits no registry event and a slow subscriber cannot stal
 test("locked write refuses an explicit replacement registered after HTTP admission", async (t) => {
   const v = await vault("replacement");
   const daemon = await startDaemonServer({
+    uiReleaseDir: await stageUi(home),
     onBeforeExec: async () => {
       const config = join(v.path, ".qbase/config.yaml");
       await writeFile(config, (await readFile(config, "utf8")).replace(v.vaultId!, "replacement"));
@@ -519,12 +554,241 @@ test("locked write refuses an explicit replacement registered after HTTP admissi
     },
   });
   t.after(() => daemon.close());
-  const { origin, session_token } = await requestHttp("http.issue_session", "read_write");
+  const { origin, session_token } = await requestHttp("http.issue_session", "read_write", 1);
   const response = await client(origin, session_token)("/v1/vaults/" + v.vaultKey + "/snapshot", {
+    expectedVaultFingerprint: await fingerprint(v.path),
     requestId: "replace",
   });
-  assert.equal(response.status, 500);
+  assert.equal(response.status, 409);
+  assert.equal((await response.clone().json()).code, "VAULT_IDENTITY_MISMATCH");
   assert.ok(!(await response.text()).includes(v.path));
   const { runSnapshotStatus } = await import("./commands.js");
   assert.ok(!(await runSnapshotStatus(v.path)).clean);
+});
+
+test("managed bundle, negotiated capability, closed raw targets and live revocation", async (t) => {
+  const uiReleaseDir = await stageUi(home);
+  const daemon = await startDaemonServer({ uiReleaseDir });
+  t.after(() => daemon.close());
+  const legacy = await requestHttp("http.issue_session", "read_write");
+  assert.equal(legacy.scope, "read");
+  assert.equal((await requestHttp("http.issue_session", "read_write", 2)).scope, "read");
+  assert.equal((await requestHttp("http.issue_ticket", "read_write", 1)).scope, "read");
+  const grant = await requestHttp("http.issue_session", "read_write", 1);
+  assert.equal(grant.scope, "read_write");
+  assert.deepEqual(Object.keys(grant).sort(), [
+    "api_compat",
+    "instance_id",
+    "max_scope",
+    "origin",
+    "scope",
+    "session_token",
+    "ui_mode",
+    "ui_version",
+  ]);
+  const { origin, session_token } = grant;
+  const get = client(origin, session_token);
+  const page = await fetch(origin);
+  const policy = page.headers.get("content-security-policy")!;
+  assert.match(policy, /style-src 'self' 'sha256-[\w+/]{43}='/);
+  assert.match(policy, /worker-src 'none'/);
+  assert.match(policy, /form-action 'none'/);
+  assert.doesNotMatch(policy, /unsafe-inline/);
+  const asset = (await page.text()).match(/\.([/]assets[/][a-f0-9]+\.js)/)![1]!;
+  const js = await fetch(origin + asset);
+  assert.equal(js.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  assert.equal(js.headers.get("x-content-type-options"), "nosniff");
+  await js.arrayBuffer();
+  for (const path of [
+    "/assets/../v1/health",
+    "/assets/%2e%2e/v1/health",
+    "/assets/./ok.js",
+    "/assets/missing.js",
+    "/assets/app.js.map",
+    "/assets/a.js?x=1",
+    "/assets/%2f",
+    "/assets/%5c",
+    "/assets/%",
+    "/assets//js",
+    "/?x=1",
+    "/ui-manifest.json",
+  ]) {
+    const socket = createConnection(Number(new URL(origin).port), "127.0.0.1");
+    socket.write("GET " + path + " HTTP/1.1\r\nHost: " + origin.slice(7) + "\r\nConnection: close\r\n\r\n");
+    let raw = "";
+    for await (const chunk of socket) raw += chunk;
+    assert.match(raw, /^HTTP\/1.1 40[034]/);
+    assert.match(raw, /cache-control: no-store/i);
+  }
+  await writeFile(join(uiReleaseDir, "ui", asset), "tampered");
+  assert.equal((await fetch(origin)).status, 409);
+  assert.equal((await get("/v1/vaults")).status, 401);
+  assert.equal((await requestHttp("http.issue_session", "read_write", 1)).scope, "read");
+  assert.match(await (await fetch(origin)).text(), /history.replaceState/);
+});
+
+test("legacy probe and isolated dev override are read only", async () => {
+  for (const dev of [false, true]) {
+    if (dev) process.env.QBASE_UI_DIR = join(await stageUi(home), "ui");
+    const daemon = await startDaemonServer();
+    try {
+      const grant = await requestHttp("http.issue_session", "read_write", 1);
+      assert.equal(grant.scope, "read");
+      const get = client(grant.origin, grant.session_token);
+      const page = await (await fetch(grant.origin)).text();
+      assert.equal(page.includes("history.replaceState"), !dev);
+      assert.equal((await get("/v1/vaults/vk_0000000000000000/snapshot", {})).status, 403);
+    } finally {
+      delete process.env.QBASE_UI_DIR;
+      await daemon.close();
+    }
+  }
+});
+
+test("fingerprint, strict limits and sanitized business receipts", async (t) => {
+  const v = await vault("limits");
+  const daemon = await startDaemonServer({ uiReleaseDir: await stageUi(home) });
+  t.after(() => daemon.close());
+  const grant = await requestHttp("http.issue_session", "read_write", 1);
+  const get = client(grant.origin, grant.session_token);
+  const base = "/v1/vaults/" + v.vaultKey + "/";
+  for (const query of ["limit=0", "limit=101", "limit=1&limit=2", "limit=1.0", "limit=01", "other=1"])
+    assert.equal((await get(base + "snapshots?" + query)).status, 400);
+  assert.equal((await get(base + "snapshots?limit=20")).status, 200);
+  const expectedVaultFingerprint = await fingerprint(v.path);
+  for (const args of [{}, { expectedVaultFingerprint: "fake" }, { expectedVaultFingerprint, allowBinary: true }])
+    assert.equal((await get(base + "snapshot", { requestId: "invalid", ...args })).status, 400);
+  const write = async (path: string, id: string, extra: object, status: number, code: string) => {
+    const r = await get(base + path, { requestId: id, expectedVaultFingerprint, ...extra });
+    assert.equal(r.status, status);
+    const failure = await r.json();
+    assert.deepEqual(failure, { ok: false, code, error: code });
+    if (id !== "missing") assert.deepEqual((await (await get("/v1/requests/" + id)).json()).data, failure);
+  };
+  await write("backup/sync", "target", { targetName: "none" }, 404, "BACKUP_TARGET_NOT_FOUND");
+  await writeFile(join(v.path, "large.png"), Buffer.from([0, 1, 2]));
+  await write("snapshot", "blocked", {}, 422, "BINARY_GUARD_BLOCKED");
+  await rename(v.path, v.path + "-old");
+  await write("snapshot", "missing", {}, 409, "VAULT_IDENTITY_UNAVAILABLE");
+});
+
+for (const legacy of [false, true])
+  for (const locked of [false, true]) {
+    test("same path replacement, legacy=" + legacy + ", locked=" + locked, async (t) => {
+      const v = await vault("swap-" + legacy + locked);
+      const config = join(v.path, ".qbase/config.yaml");
+      if (legacy) {
+        await writeFile(config, (await readFile(config, "utf8")).replace(/^vault_id:.*$/m, ""));
+        await registerVault(v.path, { explicit: true });
+      }
+      const expectedVaultFingerprint = await fingerprint(v.path);
+      const swap = async () => {
+        const { cp } = await import("node:fs/promises");
+        await rename(v.path, v.path + "-old");
+        await cp(v.path + "-old", v.path, { recursive: true });
+      };
+      if (!locked) await swap();
+      const daemon = await startDaemonServer({
+        uiReleaseDir: await stageUi(home),
+        ...(locked ? { onBeforeExec: swap } : {}),
+      });
+      t.after(() => daemon.close());
+      const g = await requestHttp("http.issue_session", "read_write", 1);
+      const r = await client(g.origin, g.session_token)("/v1/vaults/" + v.vaultKey + "/snapshot", {
+        requestId: "swap",
+        expectedVaultFingerprint,
+      });
+      assert.equal(r.status, 409);
+      assert.equal((await r.json()).code, "VAULT_IDENTITY_MISMATCH");
+      assert.deepEqual(
+        await readFile(join(v.path, ".git/index")),
+        await readFile(join(v.path + "-old", ".git/index")),
+      );
+    });
+  }
+
+test("first IPC health, instance-bound idempotent revocation and legacy failure codes", async (t) => {
+  const daemon = await startDaemonServer({ uiReleaseDir: await stageUi(home) });
+  t.after(() => daemon.close());
+  const { instance_id, ipc_path, token } = daemon.info;
+  async function send(op: string, payload: object) {
+    const stream = createConnection(ipc_path);
+    stream.write(JSON.stringify({ id: "test", token, op, payload }) + "\n");
+    try {
+      let line = "";
+      for await (const chunk of stream) {
+        line += chunk;
+        if (line.includes("\n")) return JSON.parse(line);
+      }
+      throw Error("Missing reply");
+    } finally {
+      stream.destroy();
+    }
+  }
+  const health = (await send("health", {})).data;
+  assert.equal(health.ui_mode, "full");
+  assert.equal(health.max_scope, "read_write");
+  assert.equal(health.api_compat, 1);
+  const grant = await requestHttp("http.issue_session", "read_write");
+  const legacy = client(grant.origin, grant.session_token);
+  const unavailable = "/v1/vaults/vk_0000000000000000/status";
+  assert.deepEqual(decodeReply(await (await legacy(unavailable)).text()), {
+    ok: false,
+    code: "CONFLICT",
+    error: "CONFLICT",
+  });
+  const revoke = (expectedInstanceId: string) =>
+    send("http.revoke_session", { expectedInstanceId, session_token: grant.session_token });
+  assert.equal((await revoke("wrong")).ok, false);
+  assert.equal((await legacy("/v1/health")).status, 200);
+  assert.deepEqual((await revoke(instance_id)).data, { revoked: true });
+  assert.deepEqual((await revoke(instance_id)).data, { revoked: false });
+  assert.equal((await legacy("/v1/health")).status, 401);
+});
+
+test("invalid manifests, CSP digest and linked asset directories cannot grant write", async () => {
+  const { StaticUi } = await import("./static-ui.js");
+  const { resolveInstallIdentity } = await import("./install-identity.js");
+  const dir = await stageUi(home);
+  const path = join(dir, "ui/ui-manifest.json");
+  const raw = await readFile(path, "utf8");
+  const identity = resolveInstallIdentity(dir);
+  const cap = () => new StaticUi(identity).capability;
+  for (const invalid of ["duplicate", "short", "noncanonical", "wrong", "mime", "size", "traversal", "missing"]) {
+    const m = JSON.parse(raw);
+    switch (invalid) {
+      case "duplicate":
+        m.files.push(m.files[0]);
+        break;
+      case "short":
+        m.csp_style_hashes = ["sha256-YQ=="];
+        break;
+      case "noncanonical":
+        m.csp_style_hashes[0] += "=";
+        break;
+      case "wrong":
+        m.csp_style_hashes = ["sha256-" + Buffer.alloc(32).toString("base64")];
+        break;
+      case "mime":
+        m.files[0].mime = "text/plain";
+        break;
+      case "size":
+        m.files[0].size++;
+        break;
+      case "traversal":
+        m.files[0].path = "assets/../index.html";
+        break;
+      case "missing":
+        m.files = m.files.filter((f: { path: string }) => f.path !== "index.html");
+        break;
+    }
+    await writeFile(path, JSON.stringify(m));
+    assert.equal(cap().max_scope, "read", invalid);
+  }
+  await writeFile(path, raw);
+  assert.equal(cap().max_scope, "read_write");
+  const assets = join(dir, "ui/assets");
+  await rename(assets, assets + "-real");
+  await symlink(assets + "-real", assets, "junction");
+  assert.equal(cap().ui_mode, "probe");
 });

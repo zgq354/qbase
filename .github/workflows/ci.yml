@@ -34,6 +34,8 @@ jobs:
 
       - name: Verify build, typecheck, and tests
         run: pnpm verify
+      - name: Verify static UI manifest and CSP
+        run: pnpm --filter @qbase/ui exec node bundle.mjs --verify
 
       - name: Verify release policy and packaging
         run: node --test scripts/preview/release.test.mjs scripts/preview/sign-macos-git.test.mjs
@@ -98,7 +100,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          if ! git diff --quiet "$BASE...$HEAD_SHA" -- packages/shell-tauri .github/workflows; then
+          if ! git diff --quiet "$BASE...$HEAD_SHA" -- packages/shell-tauri packages/ui packages/core/src/daemon-protocol.ts packages/runtime-node/src .github/workflows; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 

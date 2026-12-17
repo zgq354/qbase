@@ -13,6 +13,7 @@ const execute = promisify(execFile);
 function environment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     PATH: bundled ? bin : process.env.PATH,
+    GIT_OPTIONAL_LOCKS: "0",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_ATTR_NOSYSTEM: "1",

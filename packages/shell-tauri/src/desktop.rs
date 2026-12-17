@@ -74,6 +74,13 @@ impl Shell {
             self.destroy();
             return;
         }
+        if let Some(s) = &self.session {
+            if !matches!(daemon::probe(), State::Running(d) if d.current(s)) {
+                self.destroy();
+                self.control.send(Event::Reconnect);
+                return;
+            }
+        }
         self.serial += 1;
         let url = match &self.session {
             Some(s) => WebviewUrl::External(s.origin.parse().unwrap()),
@@ -82,13 +89,14 @@ impl Shell {
         let mut builder =
             WebviewWindowBuilder::new(&self.app, format!("view-{}", self.serial), url)
                 .title("qbase")
+                .background_color(tauri::webview::Color(248, 250, 252, 255))
                 .visible(false)
                 .on_new_window(|_, _| NewWindowResponse::Deny);
         if let Some(s) = &self.session {
             let target = format!("{}/", s.origin);
             let used = AtomicBool::new(false);
             builder = builder
-                .initialization_script(script(&s.origin, &s.token))
+                .initialization_script(script(&s.origin, &s.token, &s.scope, s.modern))
                 .on_navigation(move |url| {
                     url.as_str() == target && !used.swap(true, Ordering::SeqCst)
                 });
@@ -104,6 +112,9 @@ impl Shell {
             self.status("建窗失败，请重试");
             return;
         };
+        if matches!(w.theme(), Ok(tauri::Theme::Dark)) {
+            let _ = w.set_background_color(Some(tauri::webview::Color(17, 24, 39, 255)));
+        }
         let control = self.control.clone();
         w.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
