@@ -218,6 +218,22 @@ test("historical updater migration, installer exclusion and live bidirectional c
         rmSync(nested, { recursive: true });
       }
       const original = readFileSync(launcher);
+      if (!win) {
+        // Desktop-first installs can coexist with an unrelated executable on PATH.
+        const unrelated = '#!/bin/sh\ntouch "$HOME/external-invoked"\n';
+        writeFileSync(launcher, unrelated);
+        cli("daemon", "start");
+        const info = join(runtime, "daemon.json");
+        assert.ok(existsSync(info));
+        const result = runInstaller(uninstall);
+        if (result.status !== 0) cli("daemon", "stop");
+        assert.equal(result.status, 0, result.stderr);
+        assert.ok(!existsSync(info) && !existsSync(managed));
+        assert.ok(!existsSync(join(home, "external-invoked")));
+        assert.equal(readFileSync(launcher, "utf8"), unrelated);
+        // Without an internal launcher, both installation and legacy removal must refuse.
+        assert.ok(runInstaller(args).status > 0);
+      }
       writeFileSync(launcher, "custom");
       assert.ok(runInstaller(uninstall).status > 0);
       assert.equal(readFileSync(launcher, "utf8"), "custom");
@@ -229,6 +245,7 @@ test("historical updater migration, installer exclusion and live bidirectional c
         assert.ok(runInstaller(uninstall).status > 0);
         assert.deepEqual(readFileSync(launcher), original);
         rmSync(launcher);
+        execFileSync(installer, args, { env });
       }
       writeFileSync(launcher, original, { mode: 0o755 });
       rmSync(join(active(), "cli.mjs"));

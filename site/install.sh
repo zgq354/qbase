@@ -42,14 +42,13 @@ owned() {
   ' "$1" "$root" "$2"
 }
 active="$bin/qbase"
-if [ -L "$active" ] || { [ -e "$active" ] && ! owned "$active" 1; }; then
-  echo "Refusing to modify an unmanaged $active" >&2
-  exit 1
-fi
 if [ -e "$internal" ] || [ -L "$internal" ]; then
   owned "$internal" 0 || exit 1
   active="$internal"
   [ "$source_dir" = --uninstall ] || { echo 'Managed installation detected. Use qbase update or --uninstall.' >&2; exit 1; }
+elif [ -L "$active" ] || { [ -e "$active" ] && ! owned "$active" 1; }; then
+  echo "Refusing to modify an unmanaged $active" >&2
+  exit 1
 fi
 if [ "$source_dir" = --uninstall ]; then
   unset NODE_OPTIONS NODE_PATH
@@ -100,7 +99,9 @@ if (lstat($socket) && -S _) {
   unlink $socket or die "$socket: $!";
 }
 PERL
-  rm -f "$bin/qbase"
+  if owned "$bin/qbase" 1; then
+    rm -f "$bin/qbase"
+  fi
   rm -rf "$root"
   step '已卸载 qbase 程序，所有知识库与 backups/ 完整保留。如需重装，直接运行安装脚本。'
   exit 0
