@@ -1,6 +1,14 @@
 name: Sign and notarize qbase tray
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish this signed macOS GUI to preview from main
+        type: boolean
+        default: false
+concurrency:
+  group: ${{ inputs.publish && 'dl-qbase-preview-channel' || 'macos-shell-verification' }}
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -96,6 +104,8 @@ jobs:
           notarize submit.zip "$app"
           mkdir signed
           ditto -c -k --keepParent "$app" signed/qbase.app.zip
+          echo "QBASE_GUI_SHA256=$(shasum -a 256 signed/qbase.app.zip | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          echo "QBASE_GUI_REVISION=$GITHUB_SHA" >> "$GITHUB_ENV"
           hdiutil create -volname qbase -srcfolder image -format UDZO signed/qbase.dmg
           codesign --timestamp --sign "$IDENTITY" signed/qbase.dmg
           notarize signed/qbase.dmg signed/qbase.dmg
@@ -104,6 +114,13 @@ jobs:
           name: qbase-tray-macos-arm64
           path: packages/shell-tauri/signed/
           if-no-files-found: error
+      - name: Add verified shell to the active release plan
+        if: github.ref == 'refs/heads/main' && inputs.publish
+        env:
+          QBASE_TEAM_ID: ${{ vars.QBASE_TEAM_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npm install -g wrangler@4 && node scripts/preview/publish-shell.mjs
       - name: Clean up ephemeral keychain and credentials
         if: always()
         run: |

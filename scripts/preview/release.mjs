@@ -23,9 +23,9 @@ export function parsePublishArgs(args) {
 // These workflows share the dl-qbase-preview-channel concurrency group.
 // No local writer or public distribution of other tracks is authorized.
 export function authorizePublish(source, channel, env = process.env) {
-  const workflow = source === "macos" ? "release-macos-native" : "release-preview";
+  const workflow = source === "shell" ? "release-macos-shell" : source === "macos" ? "release-macos-native" : "release-preview";
   const ref = "refs/heads/main";
-  if (!["cli", "stage", "macos"].includes(source) || channel !== "preview" ||
+  if (!["cli", "stage", "macos","shell"].includes(source) || channel !== "preview" ||
       env.GITHUB_ACTIONS !== "true" || env.GITHUB_REPOSITORY !== "zgq354/qbase" ||
       env.GITHUB_REF !== ref || env.GITHUB_WORKFLOW_REF !== `zgq354/qbase/.github/workflows/${workflow}.yml@${ref}` ||
       !(env.GITHUB_EVENT_NAME === "workflow_dispatch" || (source === "cli" && env.GITHUB_EVENT_NAME === "push")) ||
@@ -232,11 +232,16 @@ export async function publisher(store,channel,initFrom) {
     base = await resolveBase(channel,initFrom,async()=>new Response(null,{status:404}));
     predecessor = {init_from:initFrom};
   }
-  return {base,active,async commit(next,files=new Map(),{gitOnly=false,rollback}={}) {
+  return {base,active,async commit(next,files=new Map(),{gitOnly=false,rollback,gui}={}) {
     const source = rollback ? await load(rollback) : active;
     const release_plan_id = randomUUID();
     const v1 = {...(rollback ? source.v1 : next),release_plan_id};
     const targets = await components(v1,source?.v2,files);
+    if(gui){
+      authorizePublish("shell",channel);
+      await put(gui.ref.path,gui.bytes);
+      targets["darwin-arm64"].gui=gui.ref;
+    }
     let ui = source?.v2.components.ui;
     if (!ui || (!rollback && !gitOnly)) {
       const packed = packUi();
