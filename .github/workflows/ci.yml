@@ -153,3 +153,7 @@ jobs:
           name: qbase-tray-win32-x64
           path: packages/shell-tauri/target/debug/qbase-tray.exe
           if-no-files-found: error
+      - if: runner.os == 'macOS'
+        run: |
+          mkdir -p target/debug/bundle/macos/qbase.app/Contents/Helpers
+          clang -Os -Wall -Werror swap-helper.c -o target/debug/bundle/macos/qbase.app/Contents/Helpers/qbase-swap-helper

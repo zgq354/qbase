@@ -36,6 +36,7 @@ async fn bootstrap_managed_core(
 
 enum Event {
     Boot,
+    Remote(bool, crate::control::Reply),
     Open,
     Browser,
     Reconnect,
@@ -49,7 +50,7 @@ struct Control {
 }
 impl Control {
     fn send(&self, event: Event) {
-        if matches!(event, Event::Close | Event::Quit) {
+        if matches!(event, Event::Close | Event::Quit | Event::Remote(true, _)) {
             self.gate.cancel()
         }
         let _ = self.tx.send((self.gate.generation(), event));
@@ -258,6 +259,18 @@ impl Shell {
             let id = self.control.gate.generation();
             match rx.recv_timeout(Duration::from_secs(2)) {
                 Ok((id, event)) if self.active(id) => match event {
+                    Event::Remote(quit, reply) => {
+                        let had = self.window.is_some();
+                        let revoked = !quit || self.session.as_ref().is_none_or(|s| s.revoke());
+                        if quit && revoked {
+                            self.session = None;
+                            self.destroy();
+                        }
+                        let _ = reply.send((had, revoked));
+                        if quit && revoked {
+                            return;
+                        }
+                    }
                     Event::Close => self.destroy(),
                     Event::Quit => {
                         self.destroy();
@@ -351,6 +364,12 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
+            let remote = control.clone();
+            let handle = app.handle().clone();
+            crate::control::start(
+                move |quit, tx| remote.send(Event::Remote(quit, tx)),
+                move || handle.exit(0),
+            )?;
             crate::bootstrap::refresh();
             control.send(if std::env::args().any(|arg| arg == "--background") {
                 Event::Boot

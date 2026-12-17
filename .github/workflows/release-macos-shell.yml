@@ -20,6 +20,8 @@ jobs:
           npx --yes @tauri-apps/cli@2 build --bundles app
           mkdir image
           mv target/release/bundle/macos/qbase.app image/
+          mkdir -p image/qbase.app/Contents/Helpers
+          clang -arch arm64 -Os -Wall -Werror swap-helper.c -o image/qbase.app/Contents/Helpers/qbase-swap-helper
           test -z "$(find image -type f \( -name node -o -name git \) -print)"
       - name: Import Developer ID certificate into ephemeral keychain
         env:
@@ -88,6 +90,7 @@ jobs:
             codesign --verify --deep --strict --verbose=2 "$2"
           }
           app=image/qbase.app
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$app/Contents/Helpers/qbase-swap-helper"
           codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" "$app"
           ditto -c -k --keepParent "$app" submit.zip
           notarize submit.zip "$app"

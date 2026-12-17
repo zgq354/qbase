@@ -158,18 +158,28 @@ impl Session {
             })
     }
     pub fn logout(&self) {
+        let _ = self.revoke();
+    }
+    pub fn revoke(&self) -> bool {
         // Recheck the issuing endpoint even if the active launcher has since changed.
         if let Ok(h) = self.owner.call("health", json!({})) {
             if matches_health(&self.owner.0, &h) && h["instance_id"] == self.instance {
-                let _ = self.owner.call(
-                    "http.revoke_session",
-                    json!({"expectedInstanceId":self.instance,"session_token":self.token}),
-                );
+                return self
+                    .owner
+                    .call(
+                        "http.revoke_session",
+                        json!({"expectedInstanceId":self.instance,"session_token":self.token}),
+                    )
+                    .is_ok_and(|v| v["revoked"] == true);
             }
         }
+        false
     }
 }
 impl Daemon {
+    pub fn instance(&self) -> Value {
+        self.0["instance_id"].clone()
+    }
     fn call(&self, op: &str, payload: Value) -> Result<Value> {
         let mut input = serde_json::to_vec(
             &json!({"id":"tray","token":self.0["token"],"op":op,"payload":payload}),
