@@ -1,4 +1,4 @@
-import { packUi } from "./ui.mjs";
+import { directoryStore,publisher } from "./release.mjs";
 import { packPortable } from "./release.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -77,6 +77,9 @@ function prepareGit(platform, cwd) {
 }
 
 try {
+  const store=directoryStore(output);
+  const init=store.read("channels/preview.json") ? undefined : "scripts/preview/fixtures/e608a4c.json";
+  const writer=!fullMac && await publisher(store,"preview",init);
   await build({
     entryPoints: ["packages/runtime-node/dist/cli.js"], outfile: join(work, "cli.mjs"),
     platform: "node", target: "node24", format: "esm", bundle: true, minify: true,
@@ -112,11 +115,12 @@ try {
     renameSync(zip, join(objects, `${digest}.zip`));
     manifest["win32-x64-portable"] = digest;
   }
-  const ui = packUi();
-  mkdirSync(join(output,"blobs/ui",ui.ref.sha256.slice(0,2)),{recursive:true});
-  writeFileSync(join(output,ui.ref.path),ui.bytes);
-  writeFileSync(join(work, "preview.json"), JSON.stringify(manifest, null, 2) + "\n");
-  renameSync(join(work, "preview.json"), join(output, "channels/preview.json"));
+  if(writer) await writer.commit(manifest);
+  else {
+    // Standalone upstream Mac Git inspection never creates a channel plan.
+    writeFileSync(join(work, "preview.json"), JSON.stringify(manifest, null, 2) + "\n");
+    renameSync(join(work, "preview.json"), join(output, "channels/preview.json"));
+  }
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

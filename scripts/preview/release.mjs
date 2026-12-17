@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync,renameSync,readFileSync, writeFileSync } from "node:fs";
+import { dirname,join } from "node:path";
 
 const channels = ["preview", "stable", "canary"];
 export function parsePublishArgs(args) {
@@ -112,6 +112,22 @@ const encode = value => Buffer.from(JSON.stringify(value,null,2)+"\n");
 const platforms = ["linux-x64","darwin-arm64","win32-x64"];
 function check(condition, key) {
   if (!condition) throw Error("Release conflict: "+key);
+}
+export function directoryStore(root,readOnly=false) {
+  return {
+    read(key) {
+      try {return readFileSync(join(root,key));}
+      catch(error){if(error.code==="ENOENT")return null;throw error;}
+    },
+    write(key,bytes){
+      check(!readOnly,key);
+      const path=join(root,key);
+      mkdirSync(dirname(path),{recursive:true});
+      const temp=path+"."+randomUUID();
+      writeFileSync(temp,bytes,{flush:true,flag:"wx"});
+      renameSync(temp,path);
+    }
+  };
 }
 export function remoteStore(work) {
   return {
@@ -232,7 +248,7 @@ export async function publisher(store,channel,initFrom) {
     base = await resolveBase(channel,initFrom,async()=>new Response(null,{status:404}));
     predecessor = {init_from:initFrom};
   }
-  return {base,active,async commit(next,files=new Map(),{gitOnly=false,rollback,gui}={}) {
+  return {base,active,async commit(next,files=new Map(),{gitOnly=false,rollback,gui,stagedUi}={}) {
     const source = rollback ? await load(rollback) : active;
     const release_plan_id = randomUUID();
     const v1 = {...(rollback ? source.v1 : next),release_plan_id};
@@ -245,6 +261,7 @@ export async function publisher(store,channel,initFrom) {
     let ui = source?.v2.components.ui;
     if (!ui || (!rollback && !gitOnly)) {
       const packed = packUi();
+      if(stagedUi)check(isDeepStrictEqual(stagedUi,packed.ref),"UI changed since build");
       ui = packed.ref;
       await put(ui.path,packed.bytes);
     }

@@ -1,7 +1,7 @@
-import { publisher, remoteStore, authorizePublish, checkGitPackage } from "./release.mjs";
+import { directoryStore,publisher, remoteStore, authorizePublish, checkGitPackage } from "./release.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { writeFileSync,mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -11,7 +11,9 @@ const remote = mode === "--publish-reviewed-preview";
 if (remote) authorizePublish("stage", "preview");
 const root = resolve("build/preview");
 const channel = "channels/preview.json";
-const manifest = JSON.parse(readFileSync(join(root, channel), "utf8"));
+const staged=await publisher(directoryStore(root,true),"preview");
+if(!staged.active)throw Error("Rebuild the dual-manifest preview before staging");
+const manifest=staged.base;
 if (manifest.schema_version !== 1 || manifest.channel !== "preview" || !/^\d+\.\d+\.\d+-preview\.[0-9a-f]+(\.local)?$/.test(manifest.version)) {
   throw new Error("Invalid preview manifest");
 }
@@ -35,29 +37,31 @@ if (mode === "--check") {
   process.exit(0);
 }
 const work = mkdtempSync(join(tmpdir(), "qbase-stage-"));
-const location = remote ? ["--remote"] : ["--local", "--persist-to", resolve("build/r2-local")];
-function object(action, key, file, ...options) {
-  execFileSync("wrangler", ["r2", "object", action, `dl-qbase/${key}`, ...location, "--file", file, ...options], { stdio: "inherit" });
-}
-try {
-  if (remote) {
-    const writer = await publisher(remoteStore(work),"preview");
-    await writer.commit(manifest,new Map([...objects].map(key=>[key,readFileSync(join(root,key))])));
-  } else for (const key of [...objects, channel]) {
-    const file = join(root, key);
-    const index = key === channel;
-    object("put", key, file, "--content-type", index ? "application/json" : "application/octet-stream",
-      "--cache-control", index ? "no-store" : "public, max-age=31536000, immutable");
-    const expected = hash(readFileSync(file));
-    if (remote) {
-      const response = await fetch(`https://dl-qbase.zgq.me/${key}`, { redirect: "error", signal: AbortSignal.timeout(180000) });
-      if (!response.ok || hash(await response.bytes()) !== expected) throw new Error(`HTTPS readback failed: ${key}`);
-    } else {
-      const result = join(work, expected);
-      object("get", key, result);
-      if (hash(readFileSync(result)) !== expected) throw new Error(`R2 readback failed: ${key}`);
+const location = ["--local", "--persist-to", resolve("build/r2-local")];
+const local = {
+  read(key) {
+    const file=join(work,"read");
+    try {
+      execFileSync("wrangler",["r2","object","get","dl-qbase/"+key,...location,"--file",file],{stdio:"pipe"});
+      return readFileSync(file);
+    } catch(error){
+      if(/specified key does not exist|NoSuchKey|object does not exist|key .* not found/i.test(String(error.stderr)))return null;
+      throw error;
     }
+  },
+  write(key,bytes,immutable) {
+    const file=join(work,"upload");
+    writeFileSync(file,bytes);
+    execFileSync("wrangler",["r2","object","put","dl-qbase/"+key,...location,"--file",file,
+      "--content-type",key.endsWith(".json")?"application/json":"application/octet-stream",
+      "--cache-control",immutable?"public, max-age=31536000, immutable":"no-store"],{stdio:"inherit"});
   }
+};
+try {
+  const initFrom=!remote&&!local.read(channel)?"scripts/preview/fixtures/e608a4c.json":undefined;
+  const writer=await publisher(remote?remoteStore(work):local,"preview",initFrom);
+  const files={get:key=>objects.has(key)?readFileSync(join(root,key)):undefined};
+  await writer.commit(manifest,files,{stagedUi:staged.active.v2.components.ui});
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
