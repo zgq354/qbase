@@ -1,0 +1,111 @@
+name: Sign and notarize qbase tray
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/desktop-v0' || github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    environment: macos-signing
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Build standalone arm64 app
+        working-directory: packages/shell-tauri
+        run: |
+          test "$(uname -m)" = arm64
+          npx --yes @tauri-apps/cli@2 build --bundles app
+          mkdir image
+          mv target/release/bundle/macos/qbase.app image/
+          test -z "$(find image -type f \( -name node -o -name git \) -print)"
+      - name: Import Developer ID certificate into ephemeral keychain
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_P12_PASSWORD: ${{ secrets.MACOS_CERT_P12_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MACOS_CERT_P12_BASE64" ] || [ -z "$MACOS_CERT_P12_PASSWORD" ] || [ -z "$MACOS_SIGN_IDENTITY" ]; then
+            echo "::error::Missing required macOS signing secrets in macos-signing environment"
+            exit 1
+          fi
+          KEYCHAIN_PATH="$RUNNER_TEMP/qbase-signing.keychain-db"
+          KEYCHAIN_PASS="$(openssl rand -base64 32)"
+          echo "::add-mask::$KEYCHAIN_PASS"
+          echo "SIGNING_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+
+          CERT_PATH="$RUNNER_TEMP/cert.p12"
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
+          chmod 600 "$CERT_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" \
+            -P "$MACOS_CERT_P12_PASSWORD" \
+            -t cert \
+            -f pkcs12 \
+            -k "$KEYCHAIN_PATH" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASS" \
+            "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -F "$MACOS_SIGN_IDENTITY" >/dev/null
+          rm -f "$CERT_PATH"
+
+      - name: Prepare App Store Connect API Key for notarytool
+        env:
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APPLE_NOTARY_KEY_BASE64" ]; then
+            echo "::error::Missing APPLE_NOTARY_KEY_BASE64 secret in macos-signing environment"
+            exit 1
+          fi
+          KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_NOTARY_KEY_BASE64" | base64 --decode > "$KEY_PATH"
+          chmod 600 "$KEY_PATH"
+          echo "APPLE_NOTARY_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+
+      - name: Sign, notarize and staple both artifacts
+        working-directory: packages/shell-tauri
+        env:
+          IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          notarize() {
+            xcrun notarytool submit "$1" --key "$APPLE_NOTARY_KEY_PATH" --key-id "$KEY_ID" --issuer "$ISSUER" --wait
+            xcrun stapler staple "$2"
+            xcrun stapler validate "$2"
+            codesign --verify --deep --strict --verbose=2 "$2"
+          }
+          app=image/qbase.app
+          codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" "$app"
+          ditto -c -k --keepParent "$app" submit.zip
+          notarize submit.zip "$app"
+          mkdir signed
+          ditto -c -k --keepParent "$app" signed/qbase.app.zip
+          hdiutil create -volname qbase -srcfolder image -format UDZO signed/qbase.dmg
+          codesign --timestamp --sign "$IDENTITY" signed/qbase.dmg
+          notarize signed/qbase.dmg signed/qbase.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qbase-tray-macos-arm64
+          path: packages/shell-tauri/signed/
+          if-no-files-found: error
+      - name: Clean up ephemeral keychain and credentials
+        if: always()
+        run: |
+          set +e
+          if [ -n "${SIGNING_KEYCHAIN_PATH:-}" ] && [ -f "$SIGNING_KEYCHAIN_PATH" ]; then
+            security delete-keychain "$SIGNING_KEYCHAIN_PATH"
+          fi
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8"
