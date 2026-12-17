@@ -21,7 +21,7 @@ fn local() -> PathBuf {
         home.join(".local/share")
     }
 }
-fn preview() -> PathBuf {
+pub fn preview() -> PathBuf {
     local().join("qbase").join("preview")
 }
 fn data() -> Result<PathBuf> {
@@ -113,7 +113,7 @@ pub fn private(path: &Path, dir: bool) -> Result<()> {
     }
     Ok(())
 }
-fn template(name: &str, path: &str, windows: bool) -> String {
+pub fn template(name: &str, path: &str, windows: bool) -> String {
     if windows {
         return format!("@\"%~dp0..\\{name}\\node.exe\" \"%~dp0..\\{name}\\cli.mjs\" %*\r\n");
     }
@@ -173,9 +173,13 @@ pub fn launcher() -> Result<Launcher> {
     } else {
         let internal = root.join("bin/qbase");
         match fs::symlink_metadata(&internal) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound =>
-                env::home_dir().unwrap().join(".local/bin/qbase"),
-            result => { result?; internal }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                env::home_dir().unwrap().join(".local/bin/qbase")
+            }
+            result => {
+                result?;
+                internal
+            }
         }
     };
     ensure!(plain(&file, false)?.len() < 16384);

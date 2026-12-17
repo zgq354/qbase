@@ -11,3 +11,9 @@ h1 { margin: 1rem 0; font-size: 1.7rem; line-height: 1.35; }
 p { margin: .6rem 0; }
 code { user-select: all; overflow-wrap: anywhere; }
 progress { width: 100%; accent-color: #2bcac5; }
+form { display: grid; gap: 1rem; justify-items: start; padding-block: 1rem; }
+button, select { font: inherit; min-height: 2.5rem; padding-inline: .8rem; border-radius: .5rem; }
+button { background: #0f766e; color: white; border: none; }
+button:enabled, select, label, input { cursor: pointer; }
+button:disabled { opacity: .65; }
+output { overflow-wrap: anywhere; }

@@ -19,7 +19,7 @@ impl Gate {
 }
 pub fn script(origin: &str, token: &str, scope: &str, modern: bool) -> String {
     let grant = if modern {
-        serde_json::json!({"token":token,"scope":scope})
+        serde_json::json!({"token":token,"scope":scope,"gui_update":crate::bootstrap::hint()})
     } else {
         serde_json::json!(token)
     };

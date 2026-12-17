@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import {lockInstaller} from "../runtime-node/dist/install-lock.js";
 // Run the Rust client against a disposable managed installation of the built CLI and static UI.
 import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -28,12 +30,22 @@ const env = {
 };
 const root = join(home, win ? "" : ".local/share", "qbase/preview");
 const dir = join(root, "release.smoke");
-const launcher = win ? join(root, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
+const launcher = win ? join(root, "bin/qbase.cmd") : join(root, "bin/qbase");
 const cli = join(dir, "cli.mjs");
 try {
   mkdirSync(join(dir, "bin"), { recursive: true });
   cpSync("../ui/dist", join(dir, "ui"), { recursive: true });
   mkdirSync(join(launcher, ".."), { recursive: true });
+  const probe = () => spawnSync(binary, ["--exact","bootstrap::installer_probe","--ignored"],{env,timeout:15000});
+  const release = await lockInstaller(root);
+  try {
+    assert.ok(probe().status > 0);
+    const script = win ? ["powershell.exe","-NoProfile","-File","../../site/install.ps1","-Uninstall"] :
+      ["sh","../../site/install.sh","--uninstall"];
+    const attempt = spawnSync(script[0],script.slice(1),{env,timeout:15000});
+    assert.ok(attempt.status > 0);
+  } finally { await release(); }
+  assert.equal(probe().status,0);
   buildSync({
     entryPoints: ["../runtime-node/dist/cli.js"],
     platform: "node",

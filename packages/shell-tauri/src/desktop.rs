@@ -18,6 +18,22 @@ use tauri::{
     AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
+#[tauri::command(rename_all = "snake_case")]
+async fn bootstrap_managed_core(
+    window: WebviewWindow,
+    channel: String,
+    enable_cli: bool,
+) -> Result<(), String> {
+    let url = window.url().map_err(|_| "invalid window")?;
+    if !crate::bootstrap::trusted(window.label(), url.as_str()) {
+        return Err("untrusted window".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || crate::bootstrap::install(&channel, enable_cli))
+        .await
+        .map_err(|_| "安装进程中断")?
+        .map_err(|e| e.to_string())
+}
+
 enum Event {
     Boot,
     Open,
@@ -62,6 +78,10 @@ impl Shell {
                 self.geometry = Some((pos, size))
             }
             let _ = w.destroy();
+            #[cfg(target_os = "macos")]
+            let _ = self
+                .app
+                .set_activation_policy(tauri::ActivationPolicy::Accessory);
         }
         if let Some(s) = self.session.take() {
             s.logout()
@@ -86,12 +106,19 @@ impl Shell {
             Some(s) => WebviewUrl::External(s.origin.parse().unwrap()),
             None => WebviewUrl::App(page.into()),
         };
-        let mut builder =
-            WebviewWindowBuilder::new(&self.app, format!("view-{}", self.serial), url)
-                .title("qbase")
-                .background_color(tauri::webview::Color(248, 250, 252, 255))
-                .visible(false)
-                .on_new_window(|_, _| NewWindowResponse::Deny);
+        let mut builder = WebviewWindowBuilder::new(
+            &self.app,
+            if page == "install.html" {
+                "install".to_string()
+            } else {
+                format!("view-{}", self.serial)
+            },
+            url,
+        )
+        .title("qbase")
+        .background_color(tauri::webview::Color(248, 250, 252, 255))
+        .visible(false)
+        .on_new_window(|_, _| NewWindowResponse::Deny);
         if let Some(s) = &self.session {
             let target = format!("{}/", s.origin);
             let used = AtomicBool::new(false);
@@ -126,6 +153,10 @@ impl Shell {
             let _ = w.set_size(size);
             let _ = w.set_position(pos);
         }
+        #[cfg(target_os = "macos")]
+        let _ = self
+            .app
+            .set_activation_policy(tauri::ActivationPolicy::Regular);
         self.window = Some(w.clone());
         let gate = self.control.gate.clone();
         let _ = self.app.run_on_main_thread(move || {
@@ -268,9 +299,14 @@ pub fn run() {
         tx,
     };
     let second = control.clone();
+    #[cfg(target_os = "macos")]
+    let reopen = control.clone();
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(move |_, _, _| {
-            second.send(Event::Open)
+        .invoke_handler(tauri::generate_handler![bootstrap_managed_core])
+        .plugin(tauri_plugin_single_instance::init(move |_, args, _| {
+            if !args.iter().any(|arg| arg == "--background") {
+                second.send(Event::Open)
+            }
         }))
         .setup(move |app| {
             #[cfg(target_os = "macos")]
@@ -315,7 +351,12 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
-            control.send(Event::Boot);
+            crate::bootstrap::refresh();
+            control.send(if std::env::args().any(|arg| arg == "--background") {
+                Event::Boot
+            } else {
+                Event::Open
+            });
             let shell = Shell {
                 app: app.handle().clone(),
                 control,
@@ -331,7 +372,11 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("tray initialization failed")
-        .run(|_, event| {
+        .run(move |_, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(&event, tauri::RunEvent::Reopen { .. }) {
+                reopen.send(Event::Open)
+            }
             if let tauri::RunEvent::ExitRequested {
                 api, code: None, ..
             } = event
