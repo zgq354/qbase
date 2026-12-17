@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawn } from "node:child_process";
 import { channels, parseChannel } from "./install-identity.js";
 import { checkUpdates, installSkill, runSelfUpdate, version } from "./distribution.js";
 import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync, type BackupSyncTargetResult } from "./backup.js";
@@ -15,7 +16,7 @@ import {
 } from "./commands.js";
 import {
   DaemonOutcomeUnknownError,
-  getDaemonStatus,
+  getDaemonStatus, requestHttp,
   startDaemonBackground,
   startDaemonServer,
   stopDaemon,
@@ -80,6 +81,7 @@ Usage:
   qbase backup sync [--target <name>] [--json]
   qbase check [--fix] [--clean-junk] [--json]
   qbase eject <out-dir> [--json]
+  qbase ui [--no-open]
   qbase daemon start [--foreground] [--json]
   qbase daemon stop [--json]
   qbase daemon status [--json]
@@ -179,6 +181,23 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (cmd === "ui") {
+    if (argv.length>2 || (argv[1] && argv[1]!=="--no-open")) throw Error("Usage: qbase ui [--no-open]");
+    const status = await getDaemonStatus();
+    if (status.state==="unknown") throw Error("Daemon state unknown");
+    if (!status.running) await startDaemonBackground();
+    const {origin,ticket} = await requestHttp("http.issue_ticket");
+    if (!ticket || !/^[a-f0-9]{64}$/.test(ticket)) throw Error("No ticket");
+    const url = origin+"/#ticket="+ticket;
+    if (argv[1]) return console.log(url);
+    const windows = process.platform==="win32";
+    const child = spawn(windows?"rundll32.exe":process.platform==="darwin"?"open":"xdg-open",
+      windows?["url.dll,FileProtocolHandler",url]:[url],{stdio:"ignore",detached:true});
+    child.on("error",()=>{console.error("Cannot open browser. Run qbase ui --no-open");process.exitCode=1;});
+    child.unref();
+    return;
+  }
+
   if (cmd === "daemon") {
     const sub = argv[1];
     const rest = argv.slice(2);
@@ -254,6 +273,7 @@ async function main(): Promise<void> {
                     channel: status.info.channel,
                     pid: status.info.pid,
                     instance_id: status.info.instance_id,
+                    http_origin: status.info.http_origin,
                     daemon_version: status.info.daemon_version,
                     ipc_protocol_version: status.info.ipc_protocol_version,
                     ipc_path: status.info.ipc_path,
@@ -267,7 +287,7 @@ async function main(): Promise<void> {
         );
       } else if (status.running && status.info) {
         console.log(
-          `qbase daemon running (pid=${status.info.pid}, version=${status.info.daemon_version}, ipc=${status.info.ipc_path})`,
+          `qbase daemon running (pid=${status.info.pid}, version=${status.info.daemon_version}, ipc=${status.info.ipc_path}${status.info.http_origin ? ", http_origin="+status.info.http_origin : ""})`,
         );
       } else {
         console.log(status.state === "unknown" ? "qbase daemon state unknown" : status.stale ? "qbase daemon not running (stale metadata detected)." : "qbase daemon not running.");

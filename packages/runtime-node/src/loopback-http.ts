@@ -1,3 +1,5 @@
+import { listRegisteredVaults, resolveRegisteredVaultStrict } from "./runtime-registry.js";
+import { probe } from "./probe.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
@@ -17,7 +19,7 @@ class Credentials {
   revoke(token: string) {
     const session = this.sessions.get(token);
     this.sessions.delete(token);
-    session?.close.forEach(close => close());
+    session?.close.forEach((close) => close());
   }
 
   session(scope: Scope) {
@@ -29,7 +31,7 @@ class Credentials {
 
   ticket(scope: Scope) {
     const now = Date.now();
-    this.issued = this.issued.filter(t => now - t < 60000);
+    this.issued = this.issued.filter((t) => now - t < 60000);
     if (this.issued.length >= 64 || this.tickets.size >= 32) throw Error("Ticket limit");
     this.issued.push(now);
     const ticket = secret();
@@ -55,10 +57,117 @@ function fail(code: ErrorCode) {
   return Response.json({ ok: false, code, error: code }, { status: errorStatus[code] });
 }
 
-async function application(request: Request, context: DaemonRequestContext): Promise<Response> {
-  if (request.method === "GET" && new URL(request.url).pathname === "/v1/health")
-    return Response.json({ ok: true, exitCode: 0, data: { instance_id: context.health().instance_id } });
-  return fail("NOT_FOUND");
+const success = (data: unknown, exitCode = 0) => Response.json({ ok: true, exitCode, data });
+const routes = {
+  status: "snapshot.status",
+  check: "check",
+  snapshots: "snapshot.log",
+  backups: "backup.list",
+  snapshot: "snapshot.save",
+  "backup/sync": "backup.sync",
+} as const;
+
+async function body(request: Request) {
+  if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers.get("content-type") ?? ""))
+    return fail("CONTENT_TYPE");
+  const reader = request.body?.getReader();
+  if (!reader) return fail("BAD_REQUEST");
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > 16384) return fail("TOO_LARGE");
+    chunks.push(value);
+  }
+  try {
+    const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+    if (data && typeof data === "object" && !Array.isArray(data)) return data as Record<string, unknown>;
+  } catch {}
+  return fail("BAD_REQUEST");
+}
+
+export async function application(request: Request, context: DaemonRequestContext): Promise<Response> {
+  const { pathname: path, search, origin } = new URL(request.url);
+  const { credentials } = context;
+  const post = request.method === "POST";
+  if (search && path !== "/v1/events") return fail("BAD_REQUEST");
+  if (!post && request.method !== "GET") return fail("METHOD");
+  if (!post && path === "/") return probe();
+  const auth = request.headers.get("authorization");
+  const token = /^Bearer ([0-9a-f]{64})$/.exec(auth ?? "")?.[1] ?? "";
+  if (!post && path === "/v1/health" && auth === null) return success({ instance_id: context.health().instance_id });
+  if (path === "/v1/auth/exchange") {
+    if (!post) return fail("METHOD");
+    if (request.headers.get("origin") !== origin) return fail("FORBIDDEN");
+    const input = await body(request);
+    if (input instanceof Response) return input;
+    if (Object.keys(input).length !== 1 || typeof input.ticket !== "string") return fail("BAD_REQUEST");
+    const grant = credentials.exchange(input.ticket);
+    return grant ? success(grant) : fail("UNAUTHORIZED");
+  }
+  const session = credentials.sessions.get(token);
+  if (!session) return fail("UNAUTHORIZED");
+  if (path === "/v1/auth/logout") {
+    if (!post) return fail("METHOD");
+    const input = await body(request);
+    if (input instanceof Response) return input;
+    if (Object.keys(input).length) return fail("BAD_REQUEST");
+    credentials.revoke(token);
+    return success(null);
+  }
+  if (path === "/v1/health") return post ? fail("METHOD") : success(context.health());
+  if (path === "/v1/vaults") return post ? fail("METHOD") : success(await listRegisteredVaults());
+  const query = /^\/v1\/requests\/([\w-]{1,96})$/.exec(path);
+  if (query) {
+    if (post) return fail("METHOD");
+    const outcome = context.outcome(JSON.stringify([session.id, query[1]]));
+    return outcome ? success(outcome) : fail("OUTCOME_UNKNOWN");
+  }
+  const match = /^\/v1\/vaults\/(vk_[a-f0-9]{16})\/(.+)$/.exec(path);
+  if (!match || !Object.hasOwn(routes, match[2]!)) return fail("NOT_FOUND");
+  const command = routes[match[2] as keyof typeof routes];
+  if (post !== (command === "snapshot.save" || command === "backup.sync")) return fail("METHOD");
+  if (post && session.scope !== "read_write") return fail("FORBIDDEN");
+  const input = post ? await body(request) : {};
+  if (input instanceof Response) return input;
+  const { requestId, ...args } = input;
+  if (
+    post &&
+    (typeof requestId !== "string" ||
+      !/^[\w-]{1,96}$/.test(requestId) ||
+      Object.entries(args).some(
+        ([key, val]) =>
+          key !== (command === "snapshot.save" ? "message" : "targetName") ||
+          typeof val !== "string" ||
+          !val.trim() ||
+          val.includes("\0"),
+      ))
+  )
+    return fail("BAD_REQUEST");
+  const entry = await resolveRegisteredVaultStrict(match[1]!).catch(() => null);
+  if (!entry) return fail("CONFLICT");
+  if (credentials.sessions.get(token) !== session) return fail("UNAUTHORIZED");
+  request.signal.throwIfAborted();
+  try {
+    const result = await context.execute(
+      {
+        command,
+        args,
+        requestId: typeof requestId === "string" ? requestId : randomUUID(),
+        cwd: entry.path,
+        vaultRoot: entry.path,
+        cliVersion: "v1",
+        isWrite: post,
+      },
+      session.id,
+    );
+    return success(result.data, result.exitCode);
+  } catch (err) {
+    if (context.health().draining) return fail("DRAINING");
+    return fail((err as NodeJS.ErrnoException)?.code === "OUTCOME_UNKNOWN" ? "OUTCOME_UNKNOWN" : "EXEC_FAILED");
+  }
 }
 
 export class Loopback {
@@ -69,7 +178,10 @@ export class Loopback {
   private active = 0;
   private credentials = new Credentials();
   private cleanup?: NodeJS.Timeout;
-  constructor(private context: Omit<DaemonRequestContext,"credentials">, private publish: (origin: string) => void) {}
+  constructor(
+    private context: Omit<DaemonRequestContext, "credentials">,
+    private publish: (origin: string) => void,
+  ) {}
 
   async issue(op: HttpOp, scope: Scope) {
     if (this.state === "off") {
@@ -78,20 +190,24 @@ export class Loopback {
     }
     const origin = await this.starting;
     if (!origin || this.state !== "listening") throw Error("Unavailable");
-    const grant = op === "http.issue_ticket" ? this.credentials.ticket(scope)
-      : op === "http.issue_session" ? this.credentials.session(scope) : {};
+    const grant =
+      op === "http.issue_ticket"
+        ? this.credentials.ticket(scope)
+        : op === "http.issue_session"
+          ? this.credentials.session(scope)
+          : {};
     return { origin, ...grant };
   }
 
   private async start() {
-    const server = this.server = createServer({maxHeaderSize: 8192, requestTimeout: 15000}, (req,res) => {
-      void this.respond(req,res).catch(() => res.destroy());
-    });
+    const server = (this.server = createServer({ maxHeaderSize: 8192, requestTimeout: 15000 }, (req, res) => {
+      void this.respond(req, res).catch(() => res.destroy());
+    }));
     server.maxConnections = 64;
     try {
-      await new Promise<void>((resolve,reject) => {
+      await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
-        server.listen(0,"127.0.0.1",resolve);
+        server.listen(0, "127.0.0.1", resolve);
       });
       const address = server.address();
       if (!address || typeof address === "string" || this.state !== "starting") throw Error("Unavailable");
@@ -99,8 +215,9 @@ export class Loopback {
       this.publish(this.origin);
       this.state = "listening";
       this.cleanup = setInterval(() => {
-        for (const [key,t] of this.credentials.tickets) if (t.expires <= Date.now()) this.credentials.tickets.delete(key);
-      },5000);
+        for (const [key, t] of this.credentials.tickets)
+          if (t.expires <= Date.now()) this.credentials.tickets.delete(key);
+      }, 5000);
       return this.origin;
     } catch (err) {
       server.close();
@@ -110,31 +227,60 @@ export class Loopback {
     }
   }
 
-  private async respond(req: IncomingMessage,res: ServerResponse) {
+  private async respond(req: IncomingMessage, res: ServerResponse) {
     const abort = new AbortController();
-    res.once("close", () => { if (!res.writableFinished) abort.abort(); });
-    const signal = req.signal ? AbortSignal.any([req.signal,abort.signal]) : abort.signal;
+    res.once("close", () => {
+      if (!res.writableFinished) abort.abort();
+    });
+    const signal = req.signal ? AbortSignal.any([req.signal, abort.signal]) : abort.signal;
     const { host, origin, authorization } = req.headersDistinct;
     this.active++;
     try {
       let response: Response;
       if (this.state !== "listening") response = fail("DRAINING");
       else if (this.active > 48) response = fail("LIMIT");
-      else if (host?.length !== 1 || "http://" + host[0] !== this.origin ||
+      else if (
+        req.method !== "POST" &&
+        (req.headers["transfer-encoding"] || Number(req.headers["content-length"] ?? 0))
+      )
+        response = fail("BAD_REQUEST");
+      else if (
+        host?.length !== 1 ||
+        "http://" + host[0] !== this.origin ||
         (origin && (origin.length !== 1 || origin[0] !== this.origin)) ||
-        (authorization && authorization.length !== 1) || !/^\/(?!\/)/.test(req.url!)) response = fail("FORBIDDEN");
+        (authorization && authorization.length !== 1) ||
+        !/^\/(?!\/)/.test(req.url!)
+      )
+        response = fail("FORBIDDEN");
       else {
-        const init = { method: req.method!, signal, headers: req.headers as Record<string,string>,
-          ...(req.method === "POST" ? {body: Readable.toWeb(req) as unknown as ReadableStream<Uint8Array<ArrayBuffer>>, duplex: "half" as const} : {}) };
-        const request = new Request(this.origin + req.url,init);
-        response = await application(request,{...this.context, credentials: this.credentials});
+        const init = {
+          method: req.method!,
+          signal,
+          headers: req.headers as Record<string, string>,
+          ...(req.method === "POST"
+            ? {
+                body: Readable.toWeb(req) as unknown as ReadableStream<Uint8Array<ArrayBuffer>>,
+                duplex: "half" as const,
+              }
+            : {}),
+        };
+        const request = new Request(this.origin + req.url, init);
+        response = await application(request, { ...this.context, credentials: this.credentials }).catch(() =>
+          fail("EXEC_FAILED"),
+        );
+        if (!req.complete) res.shouldKeepAlive = false;
       }
-      response.headers.forEach((value,key) => res.setHeader(key,value));
-      res.setHeader("Cache-Control","no-store");
+      response.headers.forEach((value, key) => res.setHeader(key, value));
+      res.setHeader("Cache-Control", "no-store");
       res.statusCode = response.status;
-      if (response.body) await pipeline(Readable.fromWeb(response.body as unknown as Parameters<typeof Readable.fromWeb>[0]),res,{signal});
+      if (response.body)
+        await pipeline(Readable.fromWeb(response.body as unknown as Parameters<typeof Readable.fromWeb>[0]), res, {
+          signal,
+        });
       else res.end();
-    } finally { this.active--; }
+    } finally {
+      this.active--;
+    }
   }
 
   drain() {

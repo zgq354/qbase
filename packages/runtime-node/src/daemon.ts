@@ -1,3 +1,4 @@
+import { checkSocketDirectory,windowsAcl } from "./ipc-security.js";
 import { renameSync, writeFileSync, rmSync } from "node:fs";
 import { Loopback, type HttpOp } from "./loopback-http.js";
 import type { Scope } from "@qbase/core/daemon-protocol";
@@ -27,7 +28,8 @@ import {
   runWorkspaceInit,
   runWorkspaceList,
 } from "./extended-commands.js";
-import { resolveRuntimePaths, tryTouchVaultRegistry, type RuntimePaths } from "./runtime-registry.js";
+import { pinnedRoot } from "./pinned-root.js";
+import { computeVaultKey, resolveRegisteredVaultStrict, resolveRuntimePaths, tryTouchVaultRegistry, type RuntimePaths } from "./runtime-registry.js";
 import { withVaultWriteLock } from "./vault-lock.js";
 
 export const IPC_PROTOCOL_VERSION = 1;
@@ -205,6 +207,9 @@ async function cleanStaleDaemonFiles(paths: RuntimePaths, expected: DaemonInfo):
 export async function readDaemonInfo(paths?: RuntimePaths): Promise<DaemonInfo | undefined> {
   const resolved = paths ?? (await resolveRuntimePaths());
   try {
+    if (!(await lstat(resolved.daemonJsonPath)).isFile()) return undefined;
+    await checkSocketDirectory(resolved);
+    await windowsAcl("file",resolved.daemonJsonPath);
     const raw = await readFile(resolved.daemonJsonPath, "utf8");
     const parsed = JSON.parse(raw) as Partial<DaemonInfo>;
     if (
@@ -215,7 +220,7 @@ export async function readDaemonInfo(paths?: RuntimePaths): Promise<DaemonInfo |
         (typeof parsed.release_id === "string" && /^[0-9a-f]{64}$/.test(parsed.release_id) && parsed.channel !== undefined)) &&
       typeof parsed.daemon_version === "string" &&
       typeof parsed.ipc_protocol_version === "number" &&
-      typeof parsed.ipc_path === "string" &&
+      parsed.ipc_path === resolved.ipcPath &&
       typeof parsed.token === "string" && parsed.token.length > 0
     ) {
       return {
@@ -321,6 +326,10 @@ async function executeVaultCommandInDaemon(req: DaemonExecRequest): Promise<Daem
   const { command, args, cwd, vaultRoot, requestId, isWrite } = req;
 
   const runCore = async (): Promise<DaemonExecResult> => {
+    if (pinnedRoot.getStore()) {
+      const entry = await resolveRegisteredVaultStrict(computeVaultKey(vaultRoot));
+      if (entry.path !== vaultRoot) throw Error("Vault changed");
+    }
     let exitCode = 0;
     let data: unknown;
 
@@ -423,7 +432,7 @@ async function executeVaultCommandInDaemon(req: DaemonExecRequest): Promise<Daem
     ? await withVaultWriteLock(vaultRoot, { command, holder: "daemon", cwd, requestId }, runCore)
     : await runCore();
 
-  void tryTouchVaultRegistry(vaultRoot);
+  if (!pinnedRoot.getStore()) void tryTouchVaultRegistry(vaultRoot);
   return result;
 }
 
@@ -463,6 +472,8 @@ export async function startDaemonServer(options?: {
   // realpath can resolve a symlinked parent only after the data home exists.
   const paths = await resolveRuntimePaths();
 
+  await checkSocketDirectory(paths,true);
+  await windowsAcl("dir",paths.runtimeDir);
   // Acquire scope-level OS-released daemon ownership lock before touching socket or metadata.
   const identity = resolveInstallIdentity();
   const authorized = process.env.QBASE_UPDATE_CHILD === identity.releaseId;
@@ -537,7 +548,10 @@ export async function startDaemonServer(options?: {
       const req = {...input,isWrite};
       try {
         await options?.onBeforeExec?.(req);
-        const result = await executeVaultCommandInDaemon(req);
+        const result = owner ? await pinnedRoot.run(req.vaultRoot,async()=>{
+          await resolveRegisteredVaultStrict(computeVaultKey(req.vaultRoot));
+          return executeVaultCommandInDaemon(req);
+        }) : await executeVaultCommandInDaemon(req);
         if (isWrite) recordRecent(key,{ok:true,...result});
         return result;
       } catch (err) {
@@ -767,6 +781,8 @@ export async function startDaemonServer(options?: {
 
     if (process.platform !== "win32") {
       await chmod(paths.ipcPath, 0o600);
+    } else {
+      await windowsAcl("pipe",paths.ipcPath);
     }
 
     await writeFile(tmpPath, JSON.stringify(info, null, 2) + "\n", {
@@ -774,6 +790,7 @@ export async function startDaemonServer(options?: {
       mode: 0o600,
       flag: "wx",
     });
+    await windowsAcl("file",tmpPath);
     await rename(tmpPath, paths.daemonJsonPath);
 
     return { info, close: shutdownServer };

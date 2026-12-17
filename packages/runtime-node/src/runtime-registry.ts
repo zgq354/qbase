@@ -1,3 +1,5 @@
+import { vaultKeyPattern } from "@qbase/core/daemon-protocol";
+import { verifyRoot, checkDerived } from "./pinned-root.js";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
@@ -24,6 +26,7 @@ export interface VaultRegistryEntry {
   path: string;
   name: string;
   lastSeenAt: string;
+  conflict?: boolean;
   watchEnabled: boolean;
 }
 
@@ -78,7 +81,7 @@ export async function resolveRuntimePaths(): Promise<RuntimePaths> {
     if (Buffer.byteLength(preferred, "utf8") <= 96) {
       ipcPath = preferred;
     } else {
-      const name = `qbase-daemon-${scopeHash}.sock`;
+      const name = join(`qbase-daemon-${scopeHash}`,"ipc.sock");
       const temporary = join(tmpdir(), name);
       ipcPath = Buffer.byteLength(temporary) <= 96 ? temporary : join("/tmp", name);
     }
@@ -176,6 +179,7 @@ async function readRegistryUnlocked(registryPath: string): Promise<VaultRegistry
           ...(typeof rec.vault_id === "string" && rec.vault_id.trim().length > 0
             ? { vaultId: rec.vault_id.trim() }
             : {}),
+          ...(rec.conflict === true ? {conflict:true} : {}),
           path: rec.path,
           name: typeof rec.name === "string" && rec.name.trim().length > 0 ? rec.name.trim() : basename(rec.path),
           lastSeenAt: typeof rec.last_seen_at === "string" ? rec.last_seen_at : new Date(0).toISOString(),
@@ -201,6 +205,7 @@ async function writeRegistryAtomicUnlocked(paths: RuntimePaths, doc: VaultRegist
   const wire = {
     schema_version: 1,
     vaults: sortedVaults.map((v) => ({
+      ...(v.conflict ? {conflict:true} : {}),
       vault_key: v.vaultKey,
       ...(v.vaultId ? { vault_id: v.vaultId } : {}),
       path: v.path,
@@ -241,6 +246,12 @@ export async function registerVault(
     }
 
     const existingIdx = doc.vaults.findIndex((v) => v.vaultKey === vaultKey || v.path === canonicalRoot);
+    const existing = doc.vaults[existingIdx];
+    if (!options?.explicit && existing && (existing.conflict || (existing.vaultId && existing.vaultId !== config.vaultId))) {
+      existing.conflict = true;
+      await writeRegistryAtomicUnlocked(paths,doc);
+      return {entry:existing,skippedUnregistered:false};
+    }
     const entry: VaultRegistryEntry = {
       vaultKey,
       ...(config.vaultId ? { vaultId: config.vaultId } : {}),
@@ -343,7 +354,7 @@ export async function listRegisteredVaults(): Promise<ListedVaultEntry[]> {
 
   return doc.vaults.map((v) => {
     const exists = existsMap.get(v.vaultKey) ?? false;
-    const warnings: string[] = [];
+    const warnings: string[] = v.conflict ? ["vault_id_conflict"] : [];
     if (!exists) {
       warnings.push("vault path unreachable or missing .qbase/config.yaml");
     }
@@ -362,4 +373,25 @@ export async function listRegisteredVaults(): Promise<ListedVaultEntry[]> {
     }
     return { ...v, exists, warnings };
   });
+}
+
+export async function registryEntries() {
+  const doc = await readRegistryUnlocked((await resolveRuntimePaths()).registryPath);
+  return doc.vaults.filter(v=>!doc.unregisteredPaths.includes(v.path));
+}
+
+export async function resolveRegisteredVaultStrict(key:string) {
+  if (!vaultKeyPattern.test(key)) throw Error("Invalid vault key");
+  const entries = await registryEntries();
+  const matches = entries.filter(v=>v.vaultKey===key);
+  const entry = matches[0];
+  if (!entry || entry.conflict || matches.length !== 1 || entries.filter(v=>v.path===entry.path).length !== 1)
+    throw Error("Unavailable vault");
+  await verifyRoot(entry.path);
+  if (computeVaultKey(entry.path)!==key) throw Error("Vault moved");
+  const config = await loadConfig(entry.path);
+  if (entry.vaultId && entry.vaultId!==config.vaultId) throw Error("Vault changed");
+  const raw = parse(await readFile(join(entry.path,".qbase/config.yaml"),"utf8"));
+  await checkDerived(entry.path,raw.assets?.blobs_dir ?? config.assets.blobsDir);
+  return entry;
 }

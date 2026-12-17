@@ -85,7 +85,7 @@ export async function git(cwd: string, args: string[]) {
     return execute(executable, [...args, "--template="], { cwd, env });
   }
   await checkRepository(dir, env);
-  return execute(executable, [`--git-dir=${dir}`, `--work-tree=${cwd}`, ...args], { cwd, env });
+  return execute(executable, [`--git-dir=${dir}`, `--work-tree=${cwd}`, ...args], { cwd, env, maxBuffer: 32 * 1024 * 1024 });
 }
 
 export async function pushMirror(cwd: string, mirror: string): Promise<void> {
