@@ -7,6 +7,9 @@ if (($env:PROCESSOR_ARCHITEW6432 + $env:PROCESSOR_ARCHITECTURE) -notmatch '^AMD6
     throw 'Unsupported qbase preview platform'
 }
 $root = Join-Path $env:LOCALAPPDATA 'qbase\preview'
+[void][IO.Directory]::CreateDirectory((Split-Path $root))
+$installLock = [IO.File]::Open("$root.install.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+try {
 $bin = Join-Path $root 'bin'
 $cache = Join-Path $root 'cache'
 $release = 'release.' + [guid]::NewGuid().ToString('N').Substring(0,12)
@@ -54,6 +57,11 @@ if ($Uninstall) {
         # Directory.Delete skips traversal into nested junctions on Windows PowerShell 5.1.
         if (Test-Path -LiteralPath $root) { [IO.Directory]::Delete($root, $true) }
     } catch { throw "Cannot remove preview. Stop the qbase daemon and retry -Uninstall. $_" }
+    $userPath = [Environment]::GetEnvironmentVariable('Path','User')
+    if ($userPath -and ($userPath.Split(';') -contains $bin)) {
+        $remaining = @($userPath.Split(';') | Where-Object { $_ -ne $bin })
+        [Environment]::SetEnvironmentVariable('Path', ($remaining -join ';'), 'User')
+    }
     Write-Output '已卸载 qbase 程序，所有知识库与 backups/ 完整保留。如需重装，直接运行安装脚本。'
     return
 }
@@ -154,3 +162,5 @@ try {
     if (!$activated) { Remove-Item -LiteralPath $stage -Recurse -Force }
     if (Test-Path -LiteralPath $pending) { Remove-Item -LiteralPath $pending -Force }
 }
+
+} finally { $installLock.Dispose() }

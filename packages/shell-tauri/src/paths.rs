@@ -171,9 +171,19 @@ pub fn launcher() -> Result<Launcher> {
     let file = if cfg!(windows) {
         root.join("bin").join("qbase.cmd")
     } else {
-        env::home_dir().unwrap().join(".local/bin/qbase")
+        let internal = root.join("bin/qbase");
+        match fs::symlink_metadata(&internal) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound =>
+                env::home_dir().unwrap().join(".local/bin/qbase"),
+            result => { result?; internal }
+        }
     };
     ensure!(plain(&file, false)?.len() < 16384);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        ensure!(fs::metadata(&file)?.permissions().mode() & 0o7777 == 0o755);
+    }
     let text = fs::read_to_string(&file)?;
     for entry in fs::read_dir(&root)? {
         let entry = entry?;

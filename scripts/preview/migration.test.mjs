@@ -75,12 +75,14 @@ test("historical updater migration, installer exclusion and live bidirectional c
   const publish = (ref, channel = "preview") => write(join(root, "channels", channel + ".json"), { ...releases[ref], channel });
   const installer = win ? "powershell.exe" : "sh";
   const args = win ? ["-NoProfile", "-File", resolve("site/install.ps1"), "-SourceDir", root, "-NoPath"] : [resolve("site/install.sh"), root];
+  const historical = join(root, win ? "historical.ps1" : "historical.sh");
+  writeFileSync(historical, execFileSync("git", ["show", "48c5b86:site/install." + (win ? "ps1" : "sh")]));
   for (const ref of refs) {
     const home = join(root, "home " + ref);
     const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
     const managed = join(home, win ? "qbase/preview" : ".local/share/qbase/preview");
     const launcher = win ? join(managed, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
-    const active = () => join(managed, readFileSync(launcher, "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0]);
+    const active = () => join(managed, readFileSync(existsSync(join(managed, "bin/qbase")) ? join(managed, "bin/qbase") : launcher, "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0]);
     const assertWindowsLauncher = () => {
       if (!win) return;
       const release = basename(active());
@@ -90,7 +92,7 @@ test("historical updater migration, installer exclusion and live bidirectional c
       ["--import", pathToFileURL(mock).href, join(dir, "cli.mjs"), ...command], { env, encoding: "utf8", stdio: "pipe", timeout: 90000 });
     const cli = (...command) => invoke(active(), ...command);
     publish(ref);
-    execFileSync(installer, args, { env });
+    execFileSync(installer, args.map(arg => arg.includes("site/install") || arg.endsWith("install.ps1") ? historical : arg), { env });
     assertWindowsLauncher();
     const old = active();
     assert.match(cli("--version"), new RegExp(ref));

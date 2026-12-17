@@ -1,3 +1,5 @@
+import { lockInstaller } from "./install-lock.js";
+import { ownedFile } from "./managed-launcher.js";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -512,7 +514,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
   const routing = route(identity.channel, options?.channel);
   const previewRoot = identity.installRoot;
   const cacheDir = join(previewRoot, "cache");
-  const launcherPath = resolve(options?.launcherPath ?? launcherPathFor(previewRoot));
+
 
   const renameOptions = {
     ...(options?.renameFile ? { renameFile: options.renameFile } : {}),
@@ -521,14 +523,38 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
   };
   const drainTimeoutMs = options?.drainTimeoutMs ?? 5000;
 
+  const unlock = await lockInstaller(previewRoot);
+  try {
   const updateLock = await acquireUpdateLock(previewRoot);
   let gate: DatabaseSync | undefined;
   try {
     gate = await acquireStartupGate();
+    let launcherPath = resolve(options?.launcherPath ?? launcherPathFor(previewRoot));
     const existingLauncher = await readFile(launcherPath, "utf8");
     assertLauncher(existingLauncher, installDir);
-    const transaction = updateTransaction(previewRoot, launcherPath, options, renameOptions);
+    let transaction = updateTransaction(previewRoot, launcherPath, options, renameOptions);
     await transaction.recover(installDir);
+    if (!windows && !options?.launcherPath) {
+      const external = join(homedir(), ".local/bin/qbase");
+      const internal = join(previewRoot, "bin/qbase");
+      const forward = '#!/bin/sh\n# qbase-preview-forwarder\nexec "$HOME/.local/share/qbase/preview/bin/qbase" "$@"\n';
+      if (!ownedFile(internal)) {
+        await mkdir(dirname(internal), { recursive: true });
+        await atomicWriteAndSwapLauncher(internal, existingLauncher, false, renameOptions);
+      }
+      assertLauncher(await readFile(internal, "utf8"), installDir);
+      if (ownedFile(external)) {
+        const text = await readFile(external, "utf8");
+        const absolute = forward.replace("$HOME", () => homedir().replace(/["$`\\]/g, "\\$&"));
+        if (text !== forward && text !== absolute) {
+          assertLauncher(text, installDir);
+          await atomicWriteAndSwapLauncher(external, forward, false, renameOptions);
+        }
+        if (![forward, absolute].includes(await readFile(external, "utf8"))) throw Error("Launcher conflict");
+      }
+      launcherPath = internal;
+      transaction = updateTransaction(previewRoot, internal, options, renameOptions);
+    }
     step(`1/7 检查 ${platform} ${routing.targetChannel} (${routing.channelSource})...`);
     const { report, manifestBytes, hashes, outdatedSkills } = await planUpdate(installDir, routing);
     const { version: fromVersion, available: toVersion } = report;
@@ -628,4 +654,5 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
     gate?.close();
     updateLock.release();
   }
+  } finally { await unlock(); }
 }
