@@ -22,7 +22,11 @@ fn powershell(key: &str, value: &str, input: &[u8]) -> Result<Vec<u8>> {
         .env(key, value)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(if cfg!(test) {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        })
         .spawn()?;
     child.stdin.take().unwrap().write_all(input)?;
     let deadline = Instant::now() + Duration::from_secs(9);

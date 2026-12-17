@@ -1,0 +1,13 @@
+:root {
+  color-scheme: light dark;
+  font: 16px/1.65 system-ui, sans-serif;
+  background: light-dark(#f6f9f8, #14201e);
+  color: light-dark(#183931, #e5f3ee);
+}
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; }
+main { width: min(32rem, 82vw); padding: 2rem 0; }
+header { font-weight: 650; color: light-dark(#237963, #8ad5bf); }
+h1 { margin: 1rem 0; font-size: 1.7rem; line-height: 1.35; }
+p { margin: .6rem 0; }
+code { user-select: all; overflow-wrap: anywhere; }
+progress { width: 100%; accent-color: #23826c; }

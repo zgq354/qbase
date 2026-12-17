@@ -310,4 +310,49 @@ mod tests {
         );
         Ok(())
     }
+    #[cfg(unix)]
+    #[test]
+    fn shutdown_requires_drain_and_process_exit() -> Result<()> {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            os::unix::{fs::DirBuilderExt, net::UnixListener},
+        };
+        let base = std::env::temp_dir();
+        let dir = base.join(format!("qb-{}", std::process::id()));
+        let dir = if dir.as_os_str().len() > 92 {
+            std::path::Path::new("/tmp").join(dir.file_name().unwrap())
+        } else {
+            dir
+        };
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let socket = dir.join("ipc");
+        let listener = UnixListener::bind(&socket)?;
+        let server = std::thread::spawn(move || {
+            for drained in [false, true] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = String::new();
+                BufReader::new(&stream).read_line(&mut request).unwrap();
+                let v: Value = serde_json::from_str(&request).unwrap();
+                assert_eq!(v["op"], "shutdown");
+                assert_eq!(
+                    v["payload"],
+                    json!({"expectedInstanceId":"first","drainTimeoutMs":3000})
+                );
+                writeln!(
+                    stream,
+                    "{}",
+                    json!({"id":v["id"],"ok":true,"data":{"drained":drained}})
+                )
+                .unwrap();
+            }
+        });
+        let d = Daemon(json!({"instance_id":"first","ipc_path":socket,"pid":std::process::id()}));
+        assert!(d.shutdown().is_err());
+        // A positive drain acknowledgement alone cannot authorize tray exit.
+        assert!(d.shutdown().is_err());
+        server.join().unwrap();
+        fs::remove_file(socket)?;
+        fs::remove_dir(dir)?;
+        Ok(())
+    }
 }

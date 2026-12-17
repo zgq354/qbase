@@ -2,6 +2,7 @@
 import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { buildSync } from "esbuild";
 import { launcherFor } from "../runtime-node/dist/managed-launcher.js";
 
 const build = spawnSync("cargo", ["test","--locked","--no-run","--message-format=json",...process.argv.slice(2)], {encoding:"utf8",maxBuffer:32*1024*1024,stdio:["ignore","pipe","inherit"]});
@@ -18,11 +19,15 @@ const cli = join(dir, "cli.mjs");
 try {
   mkdirSync(join(dir, "bin"), { recursive: true });
   mkdirSync(join(launcher, ".."), { recursive: true });
-  cpSync("../runtime-node/dist", dir, { recursive: true });
-  cpSync("../runtime-node/package.json", join(root, "package.json"));
-  symlinkSync(resolve("../runtime-node/node_modules"), join(root, "node_modules"), "junction");
+  buildSync({
+    entryPoints: ["../runtime-node/dist/cli.js"],
+    platform: "node",
+    format: "esm",
+    bundle: true,
+    outfile: cli,
+    banner: { js: 'import {createRequire} from "node:module"; const require=createRequire(import.meta.url);' },
+  });
   writeFileSync(join(dir, "install.json"), JSON.stringify({schema_version:1,install_kind:"managed"}));
-  writeFileSync(cli, 'import "./cli.js";');
   if (win) cpSync(process.execPath, join(dir, "node.exe"));
   else symlinkSync(process.execPath, join(dir, "bin/node"));
   writeFileSync(launcher, launcherFor(win ? dir : "$HOME/.local/share/qbase/preview/release.smoke"), {mode:0o755});

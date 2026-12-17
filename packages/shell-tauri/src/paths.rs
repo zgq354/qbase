@@ -169,7 +169,11 @@ pub fn start(file: PathBuf) -> Result<std::process::Child> {
         .args(["daemon", "start"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(if cfg!(test) {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        })
         .spawn()?)
 }
 
