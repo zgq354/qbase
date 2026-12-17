@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -81,11 +81,17 @@ test("historical updater migration, installer exclusion and live bidirectional c
     const managed = join(home, win ? "qbase/preview" : ".local/share/qbase/preview");
     const launcher = win ? join(managed, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
     const active = () => join(managed, readFileSync(launcher, "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0]);
+    const assertWindowsLauncher = () => {
+      if (!win) return;
+      const release = basename(active());
+      assert.equal(readFileSync(launcher, "utf8"), `@"%~dp0..\\${release}\\node.exe" "%~dp0..\\${release}\\cli.mjs" %*\r\n`);
+    };
     const invoke = (dir, ...command) => execFileSync(join(dir, win ? "node.exe" : "bin/node"),
       ["--import", pathToFileURL(mock).href, join(dir, "cli.mjs"), ...command], { env, encoding: "utf8", stdio: "pipe", timeout: 90000 });
     const cli = (...command) => invoke(active(), ...command);
     publish(ref);
     execFileSync(installer, args, { env });
+    assertWindowsLauncher();
     const old = active();
     assert.match(cli("--version"), new RegExp(ref));
     if (ref !== "a98d963") rmSync(join(old, "install.json"));
@@ -112,6 +118,86 @@ test("historical updater migration, installer exclusion and live bidirectional c
       assert.equal(report.components.git, "different");
       assert.equal(JSON.parse(cli("update", "--json")).updated, true);
       assert.equal(read(join(active(), "preview.json"))[platform + "-git"], base[platform + "-git"]);
+      const uninstall = win ? [...args.slice(0, 3), "-Uninstall"] : [args[0], "--uninstall"];
+      const runInstaller = argv => spawnSync(installer, argv, { env, encoding: "utf8", timeout: 30000 });
+      const remove = () => {
+        const result = runInstaller(uninstall);
+        assert.equal(result.status, 0, result.stderr);
+        assert.ok(!existsSync(launcher) && !existsSync(managed));
+      };
+      const runtime = join(env.QBASE_DATA_HOME, "runtime");
+      cli("daemon", "start");
+      assert.ok(existsSync(join(runtime, "daemon.json")));
+      const keep = ["data/backups/snapshot", "data/runtime/registry.yaml", "vault/wiki/note.md",
+        ".agents/skills/qbase-vault/SKILL.md", "data/config"].map(name => join(home, name));
+      for (const file of keep) {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, "keep");
+      }
+      remove();
+      assert.ok(!existsSync(join(runtime, "daemon.json")));
+      mkdirSync(join(managed, "cache"), { recursive: true });
+      execFileSync(installer, args, { env });
+      assert.match(cli("--version"), /preview.d1d/);
+
+      if (win) {
+        const alias = join(home, "redirect");
+        const nested = join(managed, "data");
+        const backup = join(nested, "backups", "snapshot");
+        mkdirSync(dirname(backup), { recursive: true });
+        writeFileSync(backup, "protected");
+        symlinkSync(managed, alias, "junction");
+        for (const data of [nested, alias, join(alias, "data")]) {
+          const result = spawnSync(installer, uninstall, {
+            env: { ...env, QBASE_DATA_HOME: data }, encoding: "utf8", timeout: 30000,
+          });
+          assert.match(result.stderr, /data home/i);
+          assert.equal(readFileSync(backup, "utf8"), "protected");
+          assert.ok(existsSync(launcher));
+        }
+        rmSync(alias);
+        rmSync(nested, { recursive: true });
+      }
+      const original = readFileSync(launcher);
+      writeFileSync(launcher, "custom");
+      assert.ok(runInstaller(uninstall).status > 0);
+      assert.equal(readFileSync(launcher, "utf8"), "custom");
+      if (!win) {
+        rmSync(launcher);
+        const target = join(home, "target");
+        writeFileSync(target, original);
+        symlinkSync(target, launcher);
+        assert.ok(runInstaller(uninstall).status > 0);
+        assert.deepEqual(readFileSync(launcher), original);
+        rmSync(launcher);
+      }
+      writeFileSync(launcher, original, { mode: 0o755 });
+      rmSync(join(active(), "cli.mjs"));
+      assert.match(runInstaller(args).stderr, /-uninstall/i);
+      if (!win) {
+        const info = join(runtime, "daemon.json");
+        write(info, { pid: process.pid });
+        const blocked = runInstaller(uninstall);
+        assert.ok(blocked.status > 0);
+        assert.match(blocked.stderr, new RegExp("kill -TERM " + process.pid));
+        assert.ok(existsSync(launcher) && existsSync(active()));
+        write(info, { pid: 2147483647 });
+        symlinkSync(keep[0], join(runtime, "daemon.sock"));
+        remove();
+        assert.ok(!existsSync(info) && existsSync(join(runtime, "daemon.sock")));
+        mkdirSync(join(managed, "release.orphan"), { recursive: true });
+      } else {
+        rmSync(launcher);
+      }
+      assert.match(runInstaller(args).stderr, /-uninstall/i);
+      remove();
+      mkdirSync(managed);
+      write(join(managed, "update-state.json"), {});
+      assert.match(runInstaller(args).stderr, /-uninstall/i);
+      remove();
+      execFileSync(installer, args, { env });
+      assert.match(cli("--version"), /preview.d1d/);
+      for (const file of keep) assert.equal(readFileSync(file, "utf8"), "keep");
       continue;
     }
     try {
@@ -132,6 +218,7 @@ test("historical updater migration, installer exclusion and live bidirectional c
         assert.equal(result.daemonRestarted, true);
         assert.equal(read(join(active(), "install.json")).channel, channel);
         const after = status();
+        assertWindowsLauncher();
         assert.equal(after.channel, channel);
         assert.equal(after.install_id, before.install_id);
         assert.notEqual(after.release_id, before.release_id);

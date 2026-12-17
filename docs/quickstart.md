@@ -73,6 +73,36 @@ qbase --help
 - D1c 用户可直接更新。若旧更新器因健康检查超时跳过停服，请先用 `qbase daemon status --json` 核对实例，等待写入完成，再执行 `qbase daemon stop`，确认退出后从当前入口运行 `qbase daemon start`。归属不明时保留两个版本和 `update-state.json`，不要手动删锁或改入口。
 - D1d 受管版先用 `qbase update check --json` 查看 `currentChannel`、`targetChannel`、`channelSource` 和 `needsUpdate`。`--channel` 优先于 `QBASE_CHANNEL`，其余情况跟随当前安装。只有 `preview` 已获公开分发授权。指定该轨可用 `qbase update --channel preview`。中断后从当前入口重试，更新器会先检查并恢复未完成事务。
 
+### 卸载与重装排障
+
+若首装提示残留受管安装，先等更新和写入结束，再使用第 1 步下载的最新版脚本。卸载无需联网，会尝试停止 Daemon。若提示 PID，请核对进程归属，确认是 qbase 后按提示停服并重试。Windows 若提示文件占用，先停止 Daemon。
+
+:::tabs
+:::tab macOS / Linux
+```bash
+sh qbase-install.sh --uninstall
+```
+
+断网且脚本不可用，或系统缺少 Perl 的 JSON::PP 模块时，确认 Daemon 已退出、入口是带有 `# qbase-preview` 的普通文件后，才可手工执行：
+
+```bash
+rm -f "$HOME/.local/bin/qbase"
+rm -rf "$HOME/.local/share/qbase/preview"
+```
+:::tab Windows
+```powershell
+./qbase-install.ps1 -Uninstall
+```
+
+脚本不可用时，确认 Daemon 已退出、入口只调用同一 preview 下的受管 Node 和 CLI 后，才可手工执行：
+
+```powershell
+$preview = Join-Path $env:LOCALAPPDATA 'qbase\preview'
+Remove-Item -LiteralPath $preview -Recurse -Force
+```
+:::endtabs
+
+手工删除前请核对路径，遇到链接、自定义入口或归属不明的目录就停下。入口已丢失时只清理受管 preview 目录。**绝不删除 `backups/` 或整个 qbase 数据目录。** 知识库、配置、Skill 和多仓清单 `runtime/registry.yaml` 均保留。重装直接运行第 1 步的安装命令。若曾异常中断，重装后进入各知识库运行 `qbase check` 核查一致性。
 
 ## 2. 装入 `qbase-vault` Agent Skill
 

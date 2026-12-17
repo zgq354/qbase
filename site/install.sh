@@ -11,13 +11,72 @@ case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) platform=darwin-arm64 ;;
   *) echo 'Unsupported qbase preview platform' >&2; exit 1 ;;
 esac
+[ "$#" -le 1 ] || { echo 'Usage: install.sh [source_dir | --uninstall]' >&2; exit 2; }
 source_dir=${1:-}
+case "$source_dir" in
+  --uninstall) ;;
+  -*) echo "Unknown option: $source_dir" >&2; exit 2 ;;
+esac
 root="$HOME/.local/share/qbase/preview"
 bin="$HOME/.local/bin"
-mkdir -p "$root/cache" "$bin"
-if [ -L "$bin/qbase" ] || { [ -e "$bin/qbase" ] && ! grep -q '^# qbase-preview$' "$bin/qbase"; }; then
-  echo "Refusing to replace an unmanaged $bin/qbase" >&2
+[ ! -L "$root" ] || { echo "Refusing linked $root" >&2; exit 1; }
+if [ -L "$bin/qbase" ] || { [ -e "$bin/qbase" ] && { [ ! -f "$bin/qbase" ] || ! grep -q '^# qbase-preview$' "$bin/qbase"; }; }; then
+  echo "Refusing to modify an unmanaged $bin/qbase" >&2
   exit 1
+fi
+if [ "$source_dir" = --uninstall ]; then
+  unset NODE_OPTIONS NODE_PATH
+  # System Perl also works when the bundled Node or launcher is missing.
+  perl -MJSON::PP -MCwd=abs_path - "$bin/qbase" "$platform" "$root" <<'PERL'
+use strict;
+use warnings;
+my ($launcher, $platform, $root) = @ARGV;
+my $data = $ENV{QBASE_DATA_HOME} // "";
+my $xdg = $ENV{XDG_DATA_HOME} // "";
+s/^\s+|\s+$//g for ($data, $xdg);
+$xdg = "$ENV{HOME}/.local/share" unless length $xdg;
+$data = $platform eq "darwin-arm64" ? "$ENV{HOME}/Library/Application Support/qbase" : "$xdg/qbase" unless length $data;
+if (-d $root && -d $data) {
+  my $prefix = abs_path($root) . "/";
+  die "Data home inside preview; refusing uninstall\n" if index(abs_path($data) . "/", $prefix) == 0;
+}
+if (-x $launcher) {
+  my $child = fork();
+  if (defined $child && !$child) {
+    exec $launcher, "daemon", "stop";
+    exit 1;
+  }
+  if ($child) {
+    local $SIG{ALRM} = sub { kill "KILL", $child };
+    alarm 8;
+    waitpid($child, 0);
+    alarm 0;
+  }
+}
+my $info = "$data/runtime/daemon.json";
+my $socket = "$data/runtime/daemon.sock";
+die "Refusing linked runtime or daemon.json\n" if -l "$data/runtime" || -l $info;
+if (lstat $info) {
+  die "Invalid daemon.json\n" unless -f _;
+  open my $fh, "<", $info or die "$info: $!";
+  local $/;
+  my $pid = decode_json(<$fh>)->{pid};
+  die "Invalid daemon PID\n" unless defined $pid && $pid =~ /^[1-9][0-9]*\z/ && $pid <= 2147483647;
+  if (kill(0, $pid) || !$!{ESRCH}) {
+    die "Daemon PID $pid may still be running. Verify the process, then run kill -TERM $pid and retry.\n";
+  }
+  unlink $info or die "$info: $!";
+} elsif (!$!{ENOENT}) {
+  die "$info: $!";
+}
+if (lstat($socket) && -S _) {
+  unlink $socket or die "$socket: $!";
+}
+PERL
+  rm -f "$bin/qbase"
+  rm -rf "$root"
+  step '已卸载 qbase 程序，所有知识库与 backups/ 完整保留。如需重装，直接运行安装脚本。'
+  exit 0
 fi
 if [ -e "$bin/qbase" ]; then
   # Only migrate known check-only clients. Never evaluate launcher contents.
@@ -28,10 +87,18 @@ if [ -e "$bin/qbase" ]; then
      ! { grep -Fxq "dir=\"$old\"" "$bin/qbase" || grep -Fxq "dir=\"\$HOME/.local/share/qbase/preview/$name\"" "$bin/qbase"; } ||
      ! help=$("$old/bin/node" "$old/cli.mjs" --help) ||
      [ "$(printf '%s\n' "$help" | grep 'qbase update')" != '  qbase update check [--json]' ]; then
-    echo 'Managed installation detected. Use qbase update (stop legacy daemon first).' >&2
+    echo 'Managed installation detected. Use qbase update (stop legacy daemon first). To reinstall, run --uninstall first.' >&2
     exit 1
   fi
+else
+  for item in "$root"/release.*; do
+    if [ -d "$item" ] || [ -e "$root/update-state.json" ]; then
+      echo '检测到残留受管安装，请先运行 --uninstall 清理后再重装。' >&2
+      exit 1
+    fi
+  done
 fi
+mkdir -p "$root/cache" "$bin"
 stage=$(mktemp -d "$root/release.XXXXXXXX")
 launcher=$(mktemp "$bin/.qbase.XXXXXXXX")
 trap 'rm -f "$launcher"; if [ -n "$stage" ]; then rm -rf "$stage"; fi' EXIT

@@ -128,6 +128,32 @@ qbase --help</code></pre>
 <li>D1d 受管版先用 <code>qbase update check --json</code> 查看 <code>currentChannel</code>、<code>targetChannel</code>、<code>channelSource</code> 和 <code>needsUpdate</code>。<code>--channel</code> 优先于 <code>QBASE_CHANNEL</code>，其余情况跟随当前安装。只有 <code>preview</code> 已获公开分发授权。指定该轨可用 <code>qbase update --channel preview</code>。中断后从当前入口重试，更新器会先检查并恢复未完成事务。</li>
 </ul>
 
+<h3>卸载与重装排障</h3>
+
+<p>若首装提示残留受管安装，先等更新和写入结束，再使用第 1 步下载的最新版脚本。卸载无需联网，会尝试停止 Daemon。若提示 PID，请核对进程归属，确认是 qbase 后按提示停服并重试。Windows 若提示文件占用，先停止 Daemon。</p>
+
+<div class="os-tabs" data-tabs>
+<div class="os-tablist" role="tablist"><button type="button" class="os-tab" role="tab" data-tab-index="0" data-os-hint="unix" aria-selected="true">macOS / Linux</button><button type="button" class="os-tab" role="tab" data-tab-index="1" data-os-hint="windows" aria-selected="false">Windows</button></div>
+<div class="os-tabpanel" role="tabpanel" data-tab-panel="0">
+<pre><code>sh qbase-install.sh --uninstall</code></pre>
+
+<p>断网且脚本不可用，或系统缺少 Perl 的 JSON::PP 模块时，确认 Daemon 已退出、入口是带有 <code># qbase-preview</code> 的普通文件后，才可手工执行：</p>
+
+<pre><code>rm -f &quot;$HOME/.local/bin/qbase&quot;
+rm -rf &quot;$HOME/.local/share/qbase/preview&quot;</code></pre>
+</div>
+<div class="os-tabpanel" role="tabpanel" data-tab-panel="1" hidden>
+<pre><code>./qbase-install.ps1 -Uninstall</code></pre>
+
+<p>脚本不可用时，确认 Daemon 已退出、入口只调用同一 preview 下的受管 Node 和 CLI 后，才可手工执行：</p>
+
+<pre><code>$preview = Join-Path $env:LOCALAPPDATA 'qbase\preview'
+Remove-Item -LiteralPath $preview -Recurse -Force</code></pre>
+</div>
+</div>
+
+<p>手工删除前请核对路径，遇到链接、自定义入口或归属不明的目录就停下。入口已丢失时只清理受管 preview 目录。<strong>绝不删除 <code>backups/</code> 或整个 qbase 数据目录。</strong> 知识库、配置、Skill 和多仓清单 <code>runtime/registry.yaml</code> 均保留。重装直接运行第 1 步的安装命令。若曾异常中断，重装后进入各知识库运行 <code>qbase check</code> 核查一致性。</p>
+
 <h2>2. 装入 <code>qbase-vault</code> Agent Skill</h2>
 
 <p>一行命令自动将 Skill 安装到你的 Agent 客户端（自动识别或指定 <code>--target codex|claude|agy|pi|dsh|workbuddy</code>，其他客户端可用 <code>--dir &lt;skills-dir&gt;</code>）：</p>
