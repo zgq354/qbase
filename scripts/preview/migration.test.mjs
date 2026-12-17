@@ -14,6 +14,10 @@ const ext = win ? "zip" : "tar.gz";
 const sha = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const read = file => JSON.parse(readFileSync(file, "utf8"));
 const write = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2) + "\n");
+// PowerShell 7 runners can export a module path that hides Windows
+// PowerShell 5.1's built-in Get-FileHash and Expand-Archive modules.
+const testEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  !["PSMODULEPATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "QBASE_CHANNEL", "QBASE_DATA_HOME"].includes(key.toUpperCase())));
 const refs = ["c889898", "b69c2fd", "a98d963"];
 
 async function bundle(ref, folder) {
@@ -73,8 +77,7 @@ test("historical updater migration, installer exclusion and live bidirectional c
   const args = win ? ["-NoProfile", "-File", resolve("site/install.ps1"), "-SourceDir", root, "-NoPath"] : [resolve("site/install.sh"), root];
   for (const ref of refs) {
     const home = join(root, "home " + ref);
-    const env = { ...process.env, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
-    delete env.QBASE_CHANNEL;
+    const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
     const managed = join(home, win ? "qbase/preview" : ".local/share/qbase/preview");
     const launcher = win ? join(managed, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
     const active = () => join(managed, readFileSync(launcher, "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0]);
@@ -167,7 +170,7 @@ test("historical updater migration, installer exclusion and live bidirectional c
     execFileSync("python3", ["-m", "zipfile", "-c", zip, ...readdirSync(legacy)], { cwd: legacy });
     execFileSync("unzip", ["-q", zip], { cwd: portable });
   }
-  const isolated = { ...process.env, HOME: parent, USERPROFILE: parent, LOCALAPPDATA: parent, QBASE_DATA_HOME: join(root, "portable-data") };
+  const isolated = { ...testEnv, HOME: parent, USERPROFILE: parent, LOCALAPPDATA: parent, QBASE_DATA_HOME: join(root, "portable-data") };
   const run = arg => execFileSync(win ? join(portable, "node.exe") : process.execPath,
     ["--import", pathToFileURL(mock).href, join(portable, "cli.mjs"), arg], { env: isolated, encoding: "utf8", stdio: "pipe" });
   assert.match(run("--version"), /b69c2fd/);
