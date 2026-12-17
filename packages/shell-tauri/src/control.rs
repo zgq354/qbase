@@ -14,7 +14,7 @@ use std::{
 
 pub type Reply = std::sync::mpsc::Sender<(bool, bool)>;
 fn canonical() -> Result<PathBuf> {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(test)))]
     {
         use objc2_app_kit::NSRunningApplication;
         let app = NSRunningApplication::currentApplication();
@@ -26,7 +26,7 @@ fn canonical() -> Result<PathBuf> {
             .ok_or_else(|| anyhow::anyhow!("missing bundle path"))?;
         return Ok(dunce::canonicalize(path.to_string())?);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(not(target_os = "macos"), test))]
     Ok(dunce::canonicalize(std::env::current_exe()?)?)
 }
 fn daemon_id() -> Value {

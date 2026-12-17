@@ -209,14 +209,19 @@ function route(currentChannel: Channel, cli?: string) {
   return { currentChannel, targetChannel, channelSource };
 }
 
+async function markMigrated(root:string,dir:string,release_plan_id:unknown){
+  await replaceFile(join(root,"v2-migrated.json"), JSON.stringify({schema_version:1,release_plan_id,release:basename(dir)}));
+}
+
 async function planUpdate(installDir: string, routing: ReturnType<typeof route>) {
   const platform = supportedPreviewPlatform();
   const receipt = await readOptional(join(installDir, "preview.json"));
   const installed = receipt && JSON.parse(receipt.toString().replace(/^\uFEFF/, ""));
+  const marker=await readOptional(join(dirname(installDir),"v2-migrated.json"));
   const local = await readOptional(join(installDir,"release-v2.json"));
   const previous = local && JSON.parse(local.toString());
   if (local) validateReceipt(previous,installed,platform);
-  else if (existsSync(join(installDir,"ui"))) throw Error("Missing v2 receipt");
+  else if (existsSync(join(installDir,"ui")) || (marker && JSON.parse(marker.toString()).release===basename(installDir))) throw Error("Missing v2 receipt");
   let v2: ReturnType<typeof project> | undefined;
   let manifestBytes: Buffer;
   try {
@@ -224,7 +229,7 @@ async function planUpdate(installDir: string, routing: ReturnType<typeof route>)
     v2 = project(JSON.parse(bytes.toString()),routing.targetChannel,platform);
     manifestBytes = Buffer.from(JSON.stringify(v2.preview,null,2)+"\n");
   } catch (error) {
-    if (!(error instanceof MissingManifest) || local || await readOptional(join(dirname(installDir),"v2-migrated.json"))) throw error;
+    if (!(error instanceof MissingManifest) || local || marker) throw error;
     manifestBytes = await download(`${previewBase}/channels/${routing.targetChannel}.json`);
   }
   const manifest = JSON.parse(manifestBytes.toString());
@@ -374,6 +379,11 @@ async function testRelease(dir: string, expected: string) {
     if ((await run("--version")).stdout.trim() !== `qbase ${expected}`) throw new Error("Version mismatch after staging");
     const capability = await run("--update-capabilities");
     if (capability.stdout.trim() !== JSON.stringify(channels)) throw new Error("Missing D1d channel capability");
+    if (existsSync(join(dir,"release-v2.json")) || existsSync(join(dirname(dir),"v2-migrated.json"))) {
+      const dist=JSON.parse((await run("--distribution-capabilities")).stdout);
+      if (dist.schema_version!==1 || !dist.manifest_versions?.includes(2) || dist.internal_launcher!==true)
+        throw Error("Release cannot read the current installation");
+    }
     if (existsSync(join(dir,"release-v2.json"))) {
       const check = JSON.parse((await run("--verify-ui")).stdout);
       if (check.ui_mode !== "full") throw Error("UI verification failed");
@@ -428,6 +438,12 @@ function updateTransaction(root: string, launcher: string, options: SelfUpdateOp
       throw new Error("Invalid recovery release metadata");
     }
     for (const part of parts) checksum(receipt[`${supportedPreviewPlatform()}-${part}`]);
+    const local=await readOptional(join(dir,"release-v2.json"));
+    if(local){
+      const v2=JSON.parse(local.toString());
+      validateReceipt(v2,receipt,supportedPreviewPlatform());
+      if(!await fullUi(dir,v2))throw Error("Corrupt recovery UI");
+    } else if(existsSync(join(dir,"ui")))throw Error("Missing v2 recovery receipt");
     await testRelease(dir, expected);
   }
 
@@ -443,6 +459,8 @@ function updateTransaction(root: string, launcher: string, options: SelfUpdateOp
     const commit = swapped && (!tx.daemon_was_running || status.running);
     if (commit) {
       await validateRelease(active, tx.to_version);
+      const current=await readOptional(join(active,"release-v2.json"));
+      if(current) await markMigrated(root,active,JSON.parse(current.toString()).release_plan_id);
     } else if (tx.daemon_was_running) {
       await validateRelease(tx.from_release, tx.from_version);
       const previous = tx.previous_launcher ?? launcherFor(tx.from_release);
@@ -656,7 +674,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
         throw error;
       }
       step("7/7 确认升级完成并保留上一可用版本...");
-      if (v2) await replaceFile(join(previewRoot,"v2-migrated.json"),JSON.stringify({schema_version:1,release_plan_id:v2.receipt.release_plan_id}));
+      if (v2) await markMigrated(previewRoot,stageDir,v2.receipt.release_plan_id);
       await writeUpdateState(previewRoot, { ...tx, state: "committed", finished_at: new Date().toISOString() });
       return {
         ...routing,

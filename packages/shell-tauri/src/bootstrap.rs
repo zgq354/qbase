@@ -326,7 +326,8 @@ pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
         fs::create_dir(root.join("bin"))?;
         fs::write(
             root.join("v2-migrated.json"),
-            json!({"schema_version":1,"release_plan_id":m["release_plan_id"]}).to_string(),
+            json!({"schema_version":1,"release_plan_id":m["release_plan_id"],"release":name})
+                .to_string(),
         )?;
         let target = root.join(if cfg!(windows) {
             "bin/qbase.cmd"

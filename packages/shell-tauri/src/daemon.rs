@@ -366,6 +366,40 @@ mod tests {
         };
         ensure!(bound.current(&s));
         ensure!(auth().is_ok());
+        let client = d.issue(false)?;
+        let (exit, wait) = std::sync::mpsc::channel();
+        crate::control::start(
+            move |quit, reply| {
+                let _ = reply.send((true, !quit || client.revoke()));
+            },
+            move || {
+                let _ = exit.send(());
+            },
+        )?;
+        let shell: Value =
+            serde_json::from_slice(&transport::record(&paths::runtime()?.join("shell.json"))?)?;
+        let send = |op: &str, payload: Value| -> Result<Value> {
+            let mut bytes = serde_json::to_vec(
+                &json!({"id":"smoke","op":op,"token":shell["token"],"payload":payload}),
+            )?;
+            bytes.push(b'\n');
+            Ok(serde_json::from_slice(&transport::exchange(
+                shell["ipc_path"].as_str().unwrap(),
+                &bytes,
+            )?)?)
+        };
+        let status = send("status", json!({}))?;
+        ensure!(
+            status["data"]["has_window"] == true
+                && status["data"]["daemon_instance_id"] == d.instance()
+        );
+        let quit_reply = send(
+            "quit_for_update",
+            json!({"transaction_id":"smoke","expected_install_id":shell["install_id"],"expected_shell_instance_id":shell["shell_instance_id"]}),
+        )?;
+        ensure!(quit_reply["data"]["session_revoked"] == true);
+        wait.recv_timeout(Duration::from_secs(5))?;
+        ensure!(auth().is_ok());
         s.logout();
         ensure!(matches!(auth(), Err(ureq::Error::Status(401, _))));
         ensure!(s.reachable() && !bound.current(&s));
