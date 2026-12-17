@@ -129,6 +129,14 @@ jobs:
         with:
           workspaces: packages/shell-tauri
           cache-on-failure: true
-      - run: cargo check
-      - run: cargo test
+      - run: cargo check --locked
+      - run: cargo test --locked
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11
+      - name: Exercise managed launcher and daemon IPC
+        run: |
+          pnpm -w install --frozen-lockfile --config.strict-dep-builds=false
+          pnpm -w build
+          node smoke.mjs
       - run: npx --yes @tauri-apps/cli@2 build --debug --bundles ${{ matrix.bundle }}

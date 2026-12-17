@@ -1,0 +1,34 @@
+// Run the Rust client against a disposable managed installation of the built D2a CLI.
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { launcherFor } from "../runtime-node/dist/managed-launcher.js";
+
+const build = spawnSync("cargo", ["test","--locked","--no-run","--message-format=json",...process.argv.slice(2)], {encoding:"utf8",maxBuffer:32*1024*1024,stdio:["ignore","pipe","inherit"]});
+if (build.status !== 0) throw Error("Test binary build failed");
+const binary = build.stdout.trim().split("\n").map(line => JSON.parse(line)).find(entry => entry.executable)?.executable;
+if (!binary) throw Error("Missing Rust test binary");
+const win = process.platform === "win32";
+const home = mkdtempSync(resolve("target/smoke-"));
+const env = { ...process.env, HOME: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data"), QBASE_SMOKE: home };
+const root = join(home, win ? "" : ".local/share", "qbase/preview");
+const dir = join(root, "release.smoke");
+const launcher = win ? join(root, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
+const cli = join(dir, "cli.mjs");
+try {
+  mkdirSync(join(dir, "bin"), { recursive: true });
+  mkdirSync(join(launcher, ".."), { recursive: true });
+  cpSync("../runtime-node/dist", dir, { recursive: true });
+  cpSync("../runtime-node/package.json", join(root, "package.json"));
+  symlinkSync(resolve("../runtime-node/node_modules"), join(root, "node_modules"), "junction");
+  writeFileSync(join(dir, "install.json"), JSON.stringify({schema_version:1,install_kind:"managed"}));
+  writeFileSync(cli, 'import "./cli.js";');
+  if (win) cpSync(process.execPath, join(dir, "node.exe"));
+  else symlinkSync(process.execPath, join(dir, "bin/node"));
+  writeFileSync(launcher, launcherFor(win ? dir : "$HOME/.local/share/qbase/preview/release.smoke"), {mode:0o755});
+  const result = spawnSync(binary, ["--exact","daemon::tests::managed_cli","--ignored","--nocapture"], {env,stdio:"inherit",timeout:90000});
+  process.exitCode = result.status ?? 1;
+} finally {
+  spawnSync(process.execPath, [cli,"daemon","stop"], {env,timeout:15000});
+  rmSync(home, {recursive:true,force:true,maxRetries:3});
+}

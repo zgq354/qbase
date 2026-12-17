@@ -207,4 +207,34 @@ mod tests {
         assert!(State::Absent.startable());
         assert!(State::ConfirmedDead.startable());
     }
+    #[test]
+    #[ignore = "invoked by smoke.mjs in a disposable installation"]
+    fn managed_cli() -> Result<()> {
+        let root = std::env::var("QBASE_SMOKE")?;
+        ensure!(paths::runtime()?.starts_with(dunce::canonicalize(root)?));
+        ensure!(matches!(probe(), State::Absent));
+        let launcher = paths::launcher()?;
+        let text = fs::read_to_string(&launcher)?;
+        fs::write(&launcher, format!("{text}echo extra"))?;
+        ensure!(paths::launcher().is_err());
+        fs::write(&launcher, text)?;
+        ensure!(paths::start(paths::launcher()?)?.wait()?.success());
+        let State::Running(d) = probe() else {
+            anyhow::bail!("missing healthy managed daemon")
+        };
+        let s = d.issue(false)?;
+        ensure!(s.reachable());
+        ensure!(d.issue(true)?.reachable());
+        let auth = || {
+            http()
+                .get(&format!("{}/v1/health", s.origin))
+                .set("Authorization", &format!("Bearer {}", s.token))
+                .call()
+        };
+        ensure!(auth().is_ok());
+        s.logout();
+        ensure!(matches!(auth(), Err(ureq::Error::Status(401, _))));
+        ensure!(quit());
+        Ok(())
+    }
 }

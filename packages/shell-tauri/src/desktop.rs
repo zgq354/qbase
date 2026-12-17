@@ -244,7 +244,7 @@ pub fn run() {
         }))
         .setup(move |app| {
             #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory)?;
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let menu = Menu::new(app)?;
             let status = MenuItem::with_id(app, "status", "Status", false, None::<&str>)?;
             menu.append(&MenuItem::with_id(
