@@ -1,0 +1,33 @@
+[package]
+name = "qbase-tray"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = ["desktop"]
+desktop = ["dep:tauri", "dep:tauri-plugin-single-instance", "dep:tauri-build", "dep:open"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", optional = true }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"], optional = true }
+tauri-plugin-single-instance = { version = "2", optional = true }
+open = { version = "5", optional = true }
+anyhow = "1"
+serde_json = "1"
+sha2 = "0.10"
+dunce = "1"
+whoami = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+ureq = { version = "2", default-features = false, features = ["json"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Threading","Win32_Foundation"] }
+
+[profile.release]
+strip = true
