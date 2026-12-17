@@ -1,6 +1,6 @@
 # Delta: Daemon D2a — Protected Loopback HTTP/SSE, Tracked Command Execution & Budgeted Vault Watching
 
-- **Status**: Draft (target integration branch: `desktop-v0`; no production `preview` release impact)
+- **Status**: Verified & reconciled (target integration branch: `desktop-v0`; no production `preview` release impact)
 - **Date**: 2026-12-17
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 
@@ -102,3 +102,10 @@
 5. **Built-in probe page & `qbase ui`**: `GET /` serves strict CSP / `no-store` / `no-referrer`, clears `#ticket` via `history.replaceState()`, exchanges for `read` session, fetches `/v1/vaults`, and consumes `fetch()` SSE live events.
 6. **Cross-platform resource baseline**: 5-vault 10k-file benchmark verifying Linux `/proc/self/fdinfo` inotify watch count pruning, RSS/CPU/event-loop latency without starving IPC `health`, and clean degradation on simulated `ENOSPC`/`EMFILE`.
 7. **Core boundary**: `@qbase/core` remains 100% free of `node:` / DOM imports (`pnpm verify` passes).
+
+## 验证与见证
+
+- [PR #11 独立评审](https://github.com/zgq354/qbase/pull/11#discussion_r4958778320) 指出 Git 对象库和裸备份仓内部链接可越界。修复前真实 HTTP 快照回归失败，修复后覆盖外置对象目录与裸仓嵌套引用链接。实现与回归见 `e2a92c0`，同步至 §8。
+- `pnpm verify` 覆盖共享协议边界、IPC 与 HTTP 并发、认证、断连查结果、持锁写入期间更新中止、严格仓根和 SSE 生命周期。`loopback.test.ts` 注入 `ENOSPC` / `EMFILE`。Windows CI 在一次性 runner 上用两个标准用户验证管道和元数据拒绝跨用户访问。
+- `pnpm build && node scripts/daemon-baseline.mjs` 用五仓各一万文件和五路 SSE 检查延迟与监听预算。Linux 基线每仓 100 个生成目录和 500 个应剪枝子目录，观察到 115、230、230、230、230 个 inotify watch。CI 同时运行 macOS、Windows 基线。资源数与时延依赖平台和文件布局。
+- Chromium 走查覆盖票据兑换、清空 fragment、只读清单、登记变化、纯文本渲染和停服提示。监听异常采用保守失效和身份复验，物理设备休眠、拔插及系统真实配额耗尽未逐一制造。
