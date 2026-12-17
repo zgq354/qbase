@@ -1,3 +1,6 @@
+import { renameSync, writeFileSync, rmSync } from "node:fs";
+import { Loopback, type HttpOp } from "./loopback-http.js";
+import type { Scope } from "@qbase/core/daemon-protocol";
 import { guardManagedStart } from "./managed-launcher.js";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -62,6 +65,7 @@ export interface DaemonInfo {
   ipc_protocol_version: number;
   capabilities: string[];
   ipc_path: string;
+  http_origin?: string;
   token: string;
   started_at: string;
 }
@@ -117,7 +121,7 @@ export interface DaemonExecResult {
 interface IpcEnvelopeRequest {
   id: string;
   token: string;
-  op: "health" | "shutdown" | "exec" | "query_request";
+  op: HttpOp | "health" | "shutdown" | "exec" | "query_request";
   payload?: unknown;
 }
 
@@ -217,6 +221,7 @@ export async function readDaemonInfo(paths?: RuntimePaths): Promise<DaemonInfo |
       return {
         ...(typeof parsed.release_id === "string" ? { release_id: parsed.release_id } : {}),
         ...(parsed.channel !== undefined ? { channel: parseChannel(parsed.channel) } : {}),
+        ...(typeof parsed.http_origin === "string" && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(parsed.http_origin) ? {http_origin:parsed.http_origin} : {}),
         pid: parsed.pid,
         instance_id: parsed.instance_id,
         install_id: parsed.install_id,
@@ -451,6 +456,7 @@ async function authorizeChild(releaseId: string) {
 }
 
 export async function startDaemonServer(options?: {
+  onMutation?: (root:string) => void;
   onBeforeExec?: (req: DaemonExecRequest) => Promise<void>;
 }): Promise<RunningDaemonHandle> {
   await mkdir((await resolveRuntimePaths()).runtimeDir, { recursive: true, mode: 0o700 });
@@ -516,8 +522,51 @@ export async function startDaemonServer(options?: {
       }
     };
 
+    const pendingWrites = new Set<string>();
+    async function executeTrackedCommand(input: DaemonExecRequest, owner?: string): Promise<DaemonExecResult> {
+      if (draining) throw new DaemonUnavailableError("Daemon draining");
+      const {command,args,requestId} = input;
+      const isWrite = command === "check" ? Boolean(args.fix || args.cleanJunk)
+        : command === "asset.ingest" ? !args.dryRun
+        : !["snapshot.status","snapshot.log","backup.list","workspace.list","asset.path"].includes(command);
+      const key = JSON.stringify([owner ?? null,requestId]);
+      if (isWrite && (pendingWrites.has(key) || recentResults.has(key)))
+        throw Object.assign(Error("Duplicate request"),{code:"OUTCOME_UNKNOWN"});
+      if (isWrite) pendingWrites.add(key);
+      inFlight++;
+      const req = {...input,isWrite};
+      try {
+        await options?.onBeforeExec?.(req);
+        const result = await executeVaultCommandInDaemon(req);
+        if (isWrite) recordRecent(key,{ok:true,...result});
+        return result;
+      } catch (err) {
+        if (isWrite) recordRecent(key,{ok:false,error:"EXEC_FAILED"});
+        throw err;
+      } finally {
+        if (isWrite) {
+          pendingWrites.delete(key);
+          options?.onMutation?.(req.vaultRoot);
+        }
+        if (--inFlight === 0 && draining) drained.resolve();
+      }
+    }
+
+    const health = () => {
+      const {token,ipc_path,...publicInfo} = info;
+      return {...publicInfo,draining,in_flight:inFlight};
+    };
+    const http = new Loopback({health,execute:executeTrackedCommand,outcome:key=>recentResults.get(key)}, origin => {
+      try {
+        writeFileSync(tmpPath,JSON.stringify({...info,http_origin:origin}),{mode:0o600,flag:"wx"});
+        renameSync(tmpPath,paths.daemonJsonPath);
+        info.http_origin = origin;
+      } finally { rmSync(tmpPath,{force:true}); }
+    });
+
     const beginDrain = (): Promise<void> => {
       draining = true;
+      http.drain();
       if (inFlight === 0) drained.resolve();
       return drained.promise;
     };
@@ -525,6 +574,7 @@ export async function startDaemonServer(options?: {
     let closing: Promise<void> | undefined;
     const shutdownServer = (): Promise<void> => {
       closing ??= beginDrain().then(async () => {
+        await http.finish();
         // Let concurrent shutdown handlers enqueue their replies before ending sockets.
         await new Promise<void>((resolve) => setImmediate(resolve));
         try {
@@ -602,26 +652,29 @@ export async function startDaemonServer(options?: {
               writeResponse(socket, {
                 id: req.id,
                 ok: true,
-                data: {
-                  pid: info.pid,
-                  instance_id: info.instance_id,
-                  install_id: info.install_id,
-                  release_id: info.release_id,
-                  channel: info.channel,
-                  daemon_version: info.daemon_version,
-                  ipc_protocol_version: info.ipc_protocol_version,
-                  capabilities: info.capabilities,
-                  started_at: info.started_at,
-                  draining,
-                  in_flight: inFlight,
-                },
+                data: health(),
               });
+              return;
+            }
+
+            if (req.op === "http.ensure" || req.op === "http.issue_session" || req.op === "http.issue_ticket" || req.op === "registry.changed") {
+              const p = req.payload as Partial<DaemonInfo> & {scope?:Scope};
+              const scope = p?.scope ?? "read";
+              if (draining || !p || !["read","read_write"].includes(scope) ||
+                !(["instance_id","install_id","release_id","channel"] as const).every(k=>p[k] === info[k])) {
+                writeResponse(socket,{id:req.id,ok:false,code:"DAEMON_UNAVAILABLE"});
+                return;
+              }
+              try {
+                const data = req.op === "registry.changed" ? {} : await http.issue(req.op,scope);
+                writeResponse(socket,{id:req.id,ok:true,data:{...data,instance_id:info.instance_id}});
+              } catch { writeResponse(socket,{id:req.id,ok:false,code:"DAEMON_UNAVAILABLE"}); }
               return;
             }
 
             if (req.op === "query_request") {
               const payload = req.payload as { requestId?: string } | undefined;
-              const found = payload?.requestId ? recentResults.get(payload.requestId) : undefined;
+              const found = payload?.requestId ? recentResults.get(JSON.stringify([null,payload.requestId])) : undefined;
               writeResponse(socket, {
                 id: req.id,
                 ok: true,
@@ -671,13 +724,8 @@ export async function startDaemonServer(options?: {
                 writeResponse(socket, { id: req.id, ok: false, code: "BAD_REQUEST", error: "Invalid exec payload" });
                 return;
               }
-              inFlight += 1;
               try {
-                if (options?.onBeforeExec) {
-                  await options.onBeforeExec(payload);
-                }
-                const res = await executeVaultCommandInDaemon(payload);
-                recordRecent(payload.requestId, { ok: true, data: res.data, exitCode: res.exitCode });
+                const res = await executeTrackedCommand(payload);
                 writeResponse(socket, {
                   id: req.id,
                   ok: true,
@@ -690,11 +738,8 @@ export async function startDaemonServer(options?: {
                   err && typeof err === "object" && "code" in err && typeof (err as { code?: unknown }).code === "string"
                     ? (err as { code: string }).code
                     : "EXEC_FAILED";
-                recordRecent(payload.requestId, { ok: false, error: message });
                 writeResponse(socket, { id: req.id, ok: false, code, error: message });
-              } finally {
-                inFlight -= 1;
-                if (inFlight === 0 && draining) drained.resolve();
+
               }
               return;
             }
@@ -1025,4 +1070,20 @@ async function forwardToInstance(
     }
     throw err;
   }
+}
+
+export async function requestHttp(op: HttpOp, scope: Scope = "read") {
+  const status = await getDaemonStatus();
+  const local = resolveInstallIdentity();
+  if (!status.running || local.releaseId !== status.info.release_id ||
+      local.installId !== status.info.install_id || local.channel !== status.info.channel)
+    throw new DaemonUnavailableError("No compatible daemon");
+  const {ipc_path,token,instance_id,install_id,release_id,channel} = status.info;
+  const id = randomUUID();
+  const {response} = await sendIpcRequest(ipc_path,{id,token,op,payload:{instance_id,install_id,release_id,channel,scope}});
+  const data = response.data as {instance_id:string;origin:string;ticket?:string;session_token?:string};
+  if (!response.ok || response.id !== id || data?.instance_id !== instance_id ||
+      (op !== "registry.changed" && !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(data.origin)))
+    throw new DaemonUnavailableError("HTTP unavailable");
+  return data;
 }
