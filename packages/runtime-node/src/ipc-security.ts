@@ -25,12 +25,12 @@ $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
 $path=$env:QBASE_ACL_PATH
 $kind=$env:QBASE_ACL_KIND
 if ($kind -eq 'dir') {
-  $acl=Get-Acl -LiteralPath $path
+  $acl=[IO.Directory]::GetAccessControl($path)
   if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @($sid.Value,"S-1-5-32-544")) {throw "owner"}
   $acl.SetAccessRuleProtection($true,$false)
   foreach($r in $acl.Access){$acl.RemoveAccessRuleSpecific($r)}
   $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
-  Set-Acl -LiteralPath $path -AclObject $acl
+  [IO.Directory]::SetAccessControl($path,$acl)
 }
 if ($kind -eq 'pipe') {
   $pipe=[IO.Pipes.NamedPipeClientStream]::new('.', $path, [IO.Pipes.PipeAccessRights]'ReadData,ReadPermissions,ChangePermissions', [IO.Pipes.PipeOptions]::None,[Security.Principal.TokenImpersonationLevel]::Identification,[IO.HandleInheritability]::None)
@@ -43,7 +43,7 @@ if ($kind -eq 'pipe') {
   $pipe.SetAccessControl($acl)
   $acl=$pipe.GetAccessControl()
 } else {
-  $acl=Get-Acl -LiteralPath $path
+  $acl=[IO.File]::GetAccessControl($path)
 }
 if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @($sid.Value,"S-1-5-32-544")) {throw "owner"}
 $allow=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object AccessControlType -eq Allow)
@@ -53,9 +53,21 @@ if ($allow.Count -ne 1 -or $allow[0].IdentityReference -ne $sid) {throw 'unsafe 
 export async function windowsAcl(kind: "dir" | "pipe" | "file", path: string) {
   if (process.platform !== "win32") return;
   if (kind !== "pipe" && (await lstat(path)).isSymbolicLink()) throw Error("Unsafe runtime link");
-  await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", aclScript], {
-    env: { ...process.env, QBASE_ACL_KIND: kind, QBASE_ACL_PATH: kind === "pipe" ? path.slice(9) : path },
-    windowsHide: true,
-    timeout: 5000,
-  });
+  const systemRoot = process.env.SystemRoot;
+  if (!systemRoot) throw Error("Missing Windows system directory");
+  await promisify(execFile)(
+    systemRoot + "/System32/WindowsPowerShell/v1.0/powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", aclScript],
+    {
+      env: {
+        SystemRoot: systemRoot,
+        TEMP: process.env.TEMP,
+        TMP: process.env.TMP,
+        QBASE_ACL_KIND: kind,
+        QBASE_ACL_PATH: kind === "pipe" ? path.slice(9) : path,
+      },
+      windowsHide: true,
+      timeout: 5000,
+    },
+  );
 }

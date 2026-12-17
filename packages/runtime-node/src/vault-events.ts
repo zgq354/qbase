@@ -225,6 +225,7 @@ export class VaultEvents {
   open(instance_id: string, signal: AbortSignal, session: Set<() => void>, entry?: VaultRegistryEntry) {
     const key = entry?.vaultKey ?? "";
     let close: () => void;
+    let cancelled = false;
     const body = new ReadableStream<Uint8Array>(
       {
         start: (controller) => {
@@ -239,7 +240,7 @@ export class VaultEvents {
             session.delete(close);
             signal.removeEventListener("abort", close);
             clearInterval(heartbeat);
-            controller.close();
+            if (!cancelled) controller.close();
             const slot = this.slots.get(key);
             if (slot && ![...this.streams].some((s) => s.key === key))
               slot.grace = setTimeout(() => this.drop(slot), 5000);
@@ -262,7 +263,10 @@ export class VaultEvents {
           send(frame("ready", key, { instance_id, watch: slot?.state ?? (entry ? "disabled" : "global") }));
           if (signal.aborted || this.closed) close();
         },
-        cancel: () => close(),
+        cancel: () => {
+          cancelled = true;
+          close();
+        },
       },
       { highWaterMark: 16 },
     );

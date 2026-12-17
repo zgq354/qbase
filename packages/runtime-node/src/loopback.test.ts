@@ -366,3 +366,17 @@ test("OS watcher limits preserve business and draining events", { timeout: 5000 
     }
   }
 });
+
+test("cancel closes a Web stream exactly once, even before a transport abort", async () => {
+  const hub = new VaultEvents();
+  const session = new Set<() => void>();
+  const abort = new AbortController();
+  try {
+    await hub.open("instance", abort.signal, session).body!.cancel();
+    abort.abort();
+    assert.equal(session.size, 0);
+    assert.equal(hub.size, 0);
+  } finally {
+    await hub.drain();
+  }
+});
