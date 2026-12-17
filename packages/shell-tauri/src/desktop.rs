@@ -285,9 +285,20 @@ pub fn run() {
             }
             menu.append(&MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?)?;
             let clicks = control.clone();
-            TrayIconBuilder::new()
-                .icon(app.default_window_icon().unwrap().clone())
-                .menu(&menu)
+            let mut tray = TrayIconBuilder::new();
+            #[cfg(target_os = "macos")]
+            {
+                tray = tray
+                    .icon(tauri::image::Image::from_bytes(include_bytes!(
+                        "../tray-icon.png"
+                    ))?)
+                    .icon_as_template(true);
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                tray = tray.icon(app.default_window_icon().unwrap().clone());
+            }
+            tray.menu(&menu)
                 .on_menu_event(move |_, event| match event.id.as_ref() {
                     "open" => clicks.send(Event::Open),
                     "browser" => clicks.send(Event::Browser),
