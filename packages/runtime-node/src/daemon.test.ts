@@ -6,6 +6,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runBackupAdd } from "./backup.js";
@@ -15,6 +16,7 @@ import {
   DaemonIncompatibleError,
   DaemonOutcomeUnknownError,
   getDaemonStatus,
+  startDaemonBackground,
   startDaemonServer,
   stopDaemon,
   tryForwardToDaemon,
@@ -67,6 +69,35 @@ function runScript(code: string, env: Record<string, string>) {
     child.on("close", (code) => resolve({ code, stdout, stderr }));
   });
 }
+
+test("background readiness polling never competes for the child instance lock", async t => {
+  const sandbox = await mkdtemp(join(tmpdir(), "qbase-start-"));
+  const previous = process.env.QBASE_DATA_HOME;
+  process.env.QBASE_DATA_HOME = sandbox;
+  t.after(async () => {
+    try {
+      await stopDaemon();
+    } finally {
+      if (previous === undefined) delete process.env.QBASE_DATA_HOME;
+      else process.env.QBASE_DATA_HOME = previous;
+      await rm(sandbox, { recursive: true, force: true });
+    }
+  });
+
+  // Only pre-spawn discovery may take the instance lock. Stretch a second
+  // parent transaction so the foreground child deterministically hits SQLITE_BUSY.
+  const exec = DatabaseSync.prototype.exec;
+  let probes = 0;
+  t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
+    exec.call(this, sql);
+    if (this.location()?.endsWith("daemon.lock.sqlite") && sql.includes("BEGIN IMMEDIATE") && ++probes > 1) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    }
+  });
+  const info = await startDaemonBackground(CLI_PATH);
+  assert.ok(info.pid > 0);
+  assert.equal(probes, 1);
+});
 
 test("registry handles concurrent multi-process registration, explicit unregister opt-out, duplicate vault_id and shared backup targets", async () => {
   const sandbox = await mkdtemp(join(tmpdir(), "qbase-reg-"));

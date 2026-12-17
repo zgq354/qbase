@@ -145,7 +145,7 @@ rm -rf &quot;$HOME/.local/share/qbase/preview&quot;</code></pre>
 <div class="os-tabpanel" role="tabpanel" data-tab-panel="1" hidden>
 <pre><code>./qbase-install.ps1 -Uninstall</code></pre>
 
-<p>脚本不可用或旧版 <code>qbase.cmd</code> 没有标记时，确认 Daemon 已退出、入口只调用同一 preview 下的受管 Node 和 CLI 后，才可手工执行：</p>
+<p>脚本不可用时，确认 Daemon 已退出、入口只调用同一 preview 下的受管 Node 和 CLI 后，才可手工执行：</p>
 
 <pre><code>$preview = Join-Path $env:LOCALAPPDATA 'qbase\preview'
 Remove-Item -LiteralPath $preview -Recurse -Force</code></pre>

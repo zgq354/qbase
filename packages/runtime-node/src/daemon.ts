@@ -748,10 +748,17 @@ export type Discovery =
   | { state: "absent" | "confirmedDead" | "unknown"; running: false; info?: DaemonInfo; stale?: boolean };
 
 export async function getDaemonStatus(): Promise<Discovery> {
+  return discoverDaemon();
+}
+
+async function discoverDaemon(expectedChildPid?: number): Promise<Discovery> {
   const paths = await resolveRuntimePaths();
   const info = await readDaemonInfo(paths);
   const unknown = { state: "unknown", running: false, ...(info ? { info } : {}) } as const;
   try {
+    // Readiness only needs positive health proof. Probing absence takes the
+    // same nonblocking SQLite lock the foreground child needs to start.
+    if (expectedChildPid !== undefined && info?.pid !== expectedChildPid) return unknown;
     if (info && info.ipc_path !== paths.ipcPath) return unknown;
     if (!info || isProcessAlive(info.pid) === "dead") {
       await mkdir(paths.runtimeDir, { recursive: true, mode: 0o700 });
@@ -893,7 +900,7 @@ export async function startDaemonBackground(
   const deadline = Date.now() + (opts.timeoutMs ?? 5000);
   while (Date.now() < deadline) {
     if (spawnError) throw spawnError;
-    const status = await getDaemonStatus();
+    const status = await discoverDaemon(child.pid);
     if (status.running && status.info.pid === child.pid) {
       return status.info;
     }

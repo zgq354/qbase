@@ -20,7 +20,7 @@ $hasLauncher = Test-Path -LiteralPath $launcher
 $blocked = 'Managed installation detected. Use qbase update (stop legacy daemon first). To reinstall, run -Uninstall first.'
 if ($hasLauncher) {
     $text = Get-Content -LiteralPath $launcher -Raw
-    if (!$text -or $text -cnotmatch '^@"%~dp0\.\.\\(release\.[a-zA-Z0-9_-]+)\\node\.exe" "%~dp0\.\.\\\1\\cli\.mjs" %\*(?:\r?\n@rem # qbase-preview)?\r?\n?$') { throw 'Unmanaged qbase.cmd' }
+    if (!$text -or $text -cnotmatch '^@"%~dp0\.\.\\(release\.[a-zA-Z0-9_-]+)\\node\.exe" "%~dp0\.\.\\\1\\cli\.mjs" %\*\r\n\z') { throw 'Unmanaged qbase.cmd' }
     $previousRelease = $Matches[1]
 }
 if ($Uninstall) {
@@ -29,7 +29,6 @@ if ($Uninstall) {
         if ("$data\".StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { throw 'Data home inside preview' }
     }
     if ($hasLauncher) {
-        if ($text -cnotmatch '(?m)^@rem # qbase-preview\r?$') { throw 'Unmarked qbase.cmd. Verify ownership manually.' }
         try {
             $stop = Start-Process -FilePath $env:ComSpec -WorkingDirectory $bin -ArgumentList '/d /c .\qbase.cmd daemon stop' -NoNewWindow -PassThru
             if (!$stop.WaitForExit(8000)) { $stop.Kill() }
@@ -108,7 +107,7 @@ try {
     Remove-Item -LiteralPath (Join-Path $stage 'probe') -Recurse -Force
     $installMeta = (@{ schema_version = 1; install_kind = 'managed'; channel = 'preview'; install_root = $root } | ConvertTo-Json) + "`n"
     [IO.File]::WriteAllText((Join-Path $stage 'install.json'), $installMeta, [Text.UTF8Encoding]::new($false))
-    Set-Content -LiteralPath $pending -Encoding Ascii -Value "@`"%~dp0..\$release\node.exe`" `"%~dp0..\$release\cli.mjs`" %*`r`n@rem # qbase-preview"
+    Set-Content -LiteralPath $pending -Encoding Ascii -Value "@`"%~dp0..\$release\node.exe`" `"%~dp0..\$release\cli.mjs`" %*"
     $swapped = $false
     for ($attempt = 1; $attempt -le 8; $attempt++) {
         try {

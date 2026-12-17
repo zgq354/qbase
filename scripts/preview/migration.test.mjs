@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -81,11 +81,17 @@ test("historical updater migration, installer exclusion and live bidirectional c
     const managed = join(home, win ? "qbase/preview" : ".local/share/qbase/preview");
     const launcher = win ? join(managed, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
     const active = () => join(managed, readFileSync(launcher, "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0]);
+    const assertWindowsLauncher = () => {
+      if (!win) return;
+      const release = basename(active());
+      assert.equal(readFileSync(launcher, "utf8"), `@"%~dp0..\\${release}\\node.exe" "%~dp0..\\${release}\\cli.mjs" %*\r\n`);
+    };
     const invoke = (dir, ...command) => execFileSync(join(dir, win ? "node.exe" : "bin/node"),
       ["--import", pathToFileURL(mock).href, join(dir, "cli.mjs"), ...command], { env, encoding: "utf8", stdio: "pipe", timeout: 90000 });
     const cli = (...command) => invoke(active(), ...command);
     publish(ref);
     execFileSync(installer, args, { env });
+    assertWindowsLauncher();
     const old = active();
     assert.match(cli("--version"), new RegExp(ref));
     if (ref !== "a98d963") rmSync(join(old, "install.json"));
@@ -194,6 +200,7 @@ test("historical updater migration, installer exclusion and live bidirectional c
         assert.equal(result.daemonRestarted, true);
         assert.equal(read(join(active(), "install.json")).channel, channel);
         const after = status();
+        assertWindowsLauncher();
         assert.equal(after.channel, channel);
         assert.equal(after.install_id, before.install_id);
         assert.notEqual(after.release_id, before.release_id);

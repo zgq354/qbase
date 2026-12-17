@@ -94,7 +94,7 @@ rm -rf "$HOME/.local/share/qbase/preview"
 ./qbase-install.ps1 -Uninstall
 ```
 
-脚本不可用或旧版 `qbase.cmd` 没有标记时，确认 Daemon 已退出、入口只调用同一 preview 下的受管 Node 和 CLI 后，才可手工执行：
+脚本不可用时，确认 Daemon 已退出、入口只调用同一 preview 下的受管 Node 和 CLI 后，才可手工执行：
 
 ```powershell
 $preview = Join-Path $env:LOCALAPPDATA 'qbase\preview'

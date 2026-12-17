@@ -47,7 +47,7 @@ export async function acquireUpdateLock(installRoot: string): Promise<{ release:
 export const windowsHost = process.platform === "win32";
 export function launcherFor(dir: string) {
   const name = basename(dir);
-  if (windowsHost) return `@"%~dp0..\\${name}\\node.exe" "%~dp0..\\${name}\\cli.mjs" %*\r\n@rem # qbase-preview\r\n`;
+  if (windowsHost) return `@"%~dp0..\\${name}\\node.exe" "%~dp0..\\${name}\\cli.mjs" %*\r\n`;
   const quoted = dir.startsWith("$HOME/") ? dir : dir.replace(/["$`\\]/g, "\\$&");
   return `#!/bin/sh\n# qbase-preview\ndir="${quoted}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`;
 }
@@ -55,8 +55,7 @@ export function launcherFor(dir: string) {
 export function assertLauncher(text: string, dir: string) {
   const expected = launcherFor(dir);
   const homeDir = join(homedir(), ".local/share/qbase/preview", basename(dir));
-  // Earlier Windows launchers have the same command without the ownership comment.
-  if (text === expected || (windowsHost && text === expected.replace("@rem # qbase-preview\r\n", "")) || (!windowsHost && canonicalPath(homeDir) === dir &&
+  if (text === expected || (!windowsHost && canonicalPath(homeDir) === dir &&
       text === launcherFor(`$HOME/.local/share/qbase/preview/${basename(dir)}`))) return;
   throw new Error("Unmanaged or superseded launcher. Run update from the active qbase launcher.");
 }

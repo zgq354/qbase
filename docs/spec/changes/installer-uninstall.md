@@ -1,15 +1,15 @@
 # D1e 安装脚本卸载
 
-- Status: Proposed
-- Target Spec: protocol-v0.md（受管安装生命周期）
+- Status: Verified & reconciled
+- Target Spec: protocol-v0.md §8（受管安装生命周期）
 
 ## ADDED
 
-`--uninstall` / `-Uninstall` 离线尽力停服，只移除带标记的入口和 preview 程序目录。Unix 拒绝删除存活 PID 对应的安装，只清理陈旧元数据及确认类型的 socket。Windows 占用时报错。保留仓库、备份、注册表文件、配置和 Skill。
+`--uninstall` / `-Uninstall` 离线尽力停服，只移除确认归属的受管入口和 preview 程序目录。Unix 拒绝删除存活 PID 对应的安装，只清理陈旧元数据及确认类型的 socket。Windows 占用时报错。保留仓库、备份、注册表文件、配置和 Skill。
 
 ## MODIFIED
 
-入口丢失时 release.* 目录或 update-state.json 阻止首装。Windows 新入口增加标记，旧格式仍可升级。
+入口丢失时 release.* 目录或 update-state.json 阻止首装。Windows 沿用 D1d 精确单行模板校验归属，安装与更新均保持原有字节格式。
 
 ## REMOVED
 
