@@ -52,6 +52,11 @@ setTimeout(()=>process.exit(3),3000);
   Write-Host 'Standard user denied both metadata read and named pipe connection'
 } finally {
   if ($owner -and !$owner.HasExited) { $owner.Kill(); $owner.WaitForExit() }
+  # The runtime ACL also excludes the runner. Remove it as its owner.
+  if ($ownerCred -and (Test-Path "$root\node.exe")) {
+    "require('node:fs').rmSync('data/runtime',{recursive:true,force:true})" | Set-Content "$root\cleanup.cjs"
+    Start-Process $node -ArgumentList 'cleanup.cjs' -WorkingDirectory $root -Credential $ownerCred -Wait
+  }
   foreach ($account in $accounts) { Remove-LocalUser -SID $account.SID }
   if (Test-Path $root) { Remove-Item -Recurse -Force -LiteralPath $root }
 }

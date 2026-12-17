@@ -392,6 +392,7 @@ export async function resolveRegisteredVaultStrict(key:string) {
   const config = await loadConfig(entry.path);
   if (entry.vaultId && entry.vaultId!==config.vaultId) throw Error("Vault changed");
   const raw = parse(await readFile(join(entry.path,".qbase/config.yaml"),"utf8"));
-  await checkDerived(entry.path,raw.assets?.blobs_dir ?? config.assets.blobsDir);
+  await checkDerived(entry.path,config.assets.blobsDir);
+  if (raw.assets?.blobs_dir !== undefined) await checkDerived(entry.path,raw.assets.blobs_dir.trim());
   return entry;
 }

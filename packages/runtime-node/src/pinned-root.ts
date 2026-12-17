@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { lstat, realpath } from "node:fs/promises";
-import { join, parse, resolve } from "node:path";
+import { join, parse, resolve, sep } from "node:path";
 
 export const pinnedRoot = new AsyncLocalStorage<string>();
 
@@ -8,7 +8,7 @@ export const pinnedRoot = new AsyncLocalStorage<string>();
 export async function rejectLinks(path: string) {
   const absolute = resolve(path);
   let current = parse(absolute).root;
-  for (const segment of absolute.slice(current.length).split(/[\\/]/)) {
+  for (const segment of absolute.slice(current.length).split(sep)) {
     current = join(current, segment);
     const item = await lstat(current).catch((err) => {
       if (err.code !== "ENOENT") throw err;

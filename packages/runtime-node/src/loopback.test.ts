@@ -157,6 +157,8 @@ test("strict identity survives automatic touch, offline, unregister and traversa
   const source = await readFile(config, "utf8");
   await writeFile(config, source.replace("assets/blobs", "../escape"));
   await assert.rejects(resolve);
+  await writeFile(config,source.replace("assets/blobs",'" ../escape "'));
+  await assert.rejects(resolve);
   await writeFile(config, source.replace(v.vaultId!, "replacement"));
   await tryTouchVaultRegistry(v.path);
   await writeFile(config, source);
