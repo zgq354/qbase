@@ -465,7 +465,6 @@ async function authorizeChild(releaseId: string) {
 }
 
 export async function startDaemonServer(options?: {
-  onMutation?: (root:string) => void;
   onBeforeExec?: (req: DaemonExecRequest) => Promise<void>;
 }): Promise<RunningDaemonHandle> {
   await mkdir((await resolveRuntimePaths()).runtimeDir, { recursive: true, mode: 0o700 });
@@ -560,7 +559,7 @@ export async function startDaemonServer(options?: {
       } finally {
         if (isWrite) {
           pendingWrites.delete(key);
-          options?.onMutation?.(req.vaultRoot);
+          http.events.mutated(computeVaultKey(req.vaultRoot));
         }
         if (--inFlight === 0 && draining) drained.resolve();
       }
@@ -680,7 +679,7 @@ export async function startDaemonServer(options?: {
                 return;
               }
               try {
-                const data = req.op === "registry.changed" ? {} : await http.issue(req.op,scope);
+                const data = req.op === "registry.changed" ? await http.events.registryChanged() ?? {} : await http.issue(req.op,scope);
                 writeResponse(socket,{id:req.id,ok:true,data:{...data,instance_id:info.instance_id}});
               } catch { writeResponse(socket,{id:req.id,ok:false,code:"DAEMON_UNAVAILABLE"}); }
               return;

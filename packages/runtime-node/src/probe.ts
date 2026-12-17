@@ -28,7 +28,14 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid #baccc6;pa
       token = (await res.json()).data.session_token;
     }
     if (!token) return stop();
-    const get = path => fetch("/v1/"+path,{headers:{Authorization:"Bearer "+token},redirect:"error"});
+    const identity = async () => (await (await fetch("/v1/health",{redirect:"error"})).json()).data.instance_id;
+    const instance = await identity();
+    const get = async path => {
+      if (!instance || await identity()!==instance || !token) {stop();throw Error()}
+      const result = await fetch("/v1/"+path,{headers:{Authorization:"Bearer "+token},redirect:"error"});
+      if (result.status===401) {stop();status.textContent="会话已失效，请重新运行 qbase ui";throw Error()}
+      return result;
+    };
     let pending = false, busy = false;
     async function refresh() {
       if (!token) return;
@@ -45,20 +52,26 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid #baccc6;pa
     }
     await refresh();
     if (!token) return;
+    window.addEventListener("focus",refresh);
+    for(let attempt=0;token && attempt<4;attempt++) {
+    try {
     const events = await get("events");
     if (!events.ok) return stop();
-    window.addEventListener("focus",refresh);
     let buffer="";
     for await (const part of events.body.pipeThrough(new TextDecoderStream())) {
       buffer+=part;
       const frames=buffer.split("\\n\\n");
       buffer=frames.pop();
       for (const frame of frames) {
-        if (frame.startsWith("event: daemon.draining")) return stop();
+        if (frame.startsWith("event: daemon.draining")) {stop();status.textContent="服务正在停止，请稍后重新运行 qbase ui";return}
+        if (frame.startsWith("event: ready") && JSON.parse(frame.split("data: ")[1]).payload.instance_id!==instance) return stop();
         if (frame.startsWith("event:")) refresh();
       }
     }
-  } finally {stop()}
+    } catch {if (!token) return}
+    await new Promise(resolve=>setTimeout(resolve,500*2**attempt));
+    }
+  } finally {if(token) stop()}
 })().catch(()=>{});
 </script></html>`,
     {

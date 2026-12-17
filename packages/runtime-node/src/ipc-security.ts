@@ -26,17 +26,17 @@ $path=$env:QBASE_ACL_PATH
 $kind=$env:QBASE_ACL_KIND
 if ($kind -eq 'dir') {
   $acl=Get-Acl -LiteralPath $path
-  if ($acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid) {throw 'owner'}
+  if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @($sid.Value,"S-1-5-32-544")) {throw "owner"}
   $acl.SetAccessRuleProtection($true,$false)
   foreach($r in $acl.Access){$acl.RemoveAccessRuleSpecific($r)}
   $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
   Set-Acl -LiteralPath $path -AclObject $acl
 }
 if ($kind -eq 'pipe') {
-  $pipe=[IO.Pipes.NamedPipeClientStream]::new('.', $path, [IO.Pipes.PipeAccessRights]'ReadPermissions,ChangePermissions', [IO.Pipes.PipeOptions]::None,[Security.Principal.TokenImpersonationLevel]::Identification,[IO.HandleInheritability]::None)
+  $pipe=[IO.Pipes.NamedPipeClientStream]::new('.', $path, [IO.Pipes.PipeAccessRights]'ReadData,ReadPermissions,ChangePermissions', [IO.Pipes.PipeOptions]::None,[Security.Principal.TokenImpersonationLevel]::Identification,[IO.HandleInheritability]::None)
   $pipe.Connect(1500)
   $acl=$pipe.GetAccessControl()
-  if ($acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid) {throw 'owner'}
+  if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @($sid.Value,"S-1-5-32-544")) {throw "owner"}
   $acl.SetAccessRuleProtection($true,$false)
   foreach($r in $acl.Access){$acl.RemoveAccessRuleSpecific($r)}
   $acl.AddAccessRule([IO.Pipes.PipeAccessRule]::new($sid,'FullControl','Allow'))
@@ -45,7 +45,7 @@ if ($kind -eq 'pipe') {
 } else {
   $acl=Get-Acl -LiteralPath $path
 }
-if ($acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid) {throw 'owner'}
+if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @($sid.Value,"S-1-5-32-544")) {throw "owner"}
 $allow=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object AccessControlType -eq Allow)
 if ($allow.Count -ne 1 -or $allow[0].IdentityReference -ne $sid) {throw 'unsafe ACL'}
 `;

@@ -1,3 +1,4 @@
+import { VaultEvents } from "./vault-events.js";
 import { listRegisteredVaults, resolveRegisteredVaultStrict } from "./runtime-registry.js";
 import { probe } from "./probe.js";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -51,6 +52,7 @@ export interface DaemonRequestContext {
   execute(req: DaemonExecRequest, owner: string): Promise<DaemonExecResult>;
   outcome(key: string): unknown;
   credentials: Credentials;
+  events: VaultEvents;
 }
 
 function fail(code: ErrorCode) {
@@ -119,6 +121,16 @@ export async function application(request: Request, context: DaemonRequestContex
   }
   if (path === "/v1/health") return post ? fail("METHOD") : success(context.health());
   if (path === "/v1/vaults") return post ? fail("METHOD") : success(await listRegisteredVaults());
+  if (path === "/v1/events") {
+    if (post) return fail("METHOD");
+    const match = /^\?vaultKey=(vk_[a-f0-9]{16})$/.exec(search);
+    if (search && !match) return fail("BAD_REQUEST");
+    const entry = match ? await resolveRegisteredVaultStrict(match[1]!).catch(() => undefined) : undefined;
+    if (match && !entry) return fail("CONFLICT");
+    if (credentials.sessions.get(token) !== session) return fail("UNAUTHORIZED");
+    if (context.events.size >= 32 || session.close.size >= 4) return fail("LIMIT");
+    return context.events.open(String(context.health().instance_id), request.signal, session.close, entry);
+  }
   const query = /^\/v1\/requests\/([\w-]{1,96})$/.exec(path);
   if (query) {
     if (post) return fail("METHOD");
@@ -176,10 +188,12 @@ export class Loopback {
   private starting?: Promise<string>;
   private origin = "";
   private active = 0;
+  private transport = Promise.withResolvers<void>();
+  readonly events = new VaultEvents();
   private credentials = new Credentials();
   private cleanup?: NodeJS.Timeout;
   constructor(
-    private context: Omit<DaemonRequestContext, "credentials">,
+    private context: Omit<DaemonRequestContext, "credentials" | "events">,
     private publish: (origin: string) => void,
   ) {}
 
@@ -265,9 +279,11 @@ export class Loopback {
             : {}),
         };
         const request = new Request(this.origin + req.url, init);
-        response = await application(request, { ...this.context, credentials: this.credentials }).catch(() =>
-          fail("EXEC_FAILED"),
-        );
+        response = await application(request, {
+          ...this.context,
+          events: this.events,
+          credentials: this.credentials,
+        }).catch(() => fail("EXEC_FAILED"));
         if (!req.complete) res.shouldKeepAlive = false;
       }
       response.headers.forEach((value, key) => res.setHeader(key, value));
@@ -286,14 +302,19 @@ export class Loopback {
   drain() {
     if (this.state === "draining" || this.state === "closed") return;
     this.state = "draining";
-    this.server?.close();
+    if (this.server) this.server.close(() => this.transport.resolve());
+    else this.transport.resolve();
     clearInterval(this.cleanup);
+    void this.events.drain();
     this.credentials.tickets.clear();
     for (const token of this.credentials.sessions.keys()) this.credentials.revoke(token);
   }
 
   async finish() {
     await this.starting?.catch(() => {});
+    const timer = setTimeout(() => this.transport.resolve(), 300);
+    await Promise.all([this.events.drain(), this.transport.promise]);
+    clearTimeout(timer);
     this.server?.closeAllConnections();
     this.state = "closed";
   }

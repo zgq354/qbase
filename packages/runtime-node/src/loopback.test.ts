@@ -255,3 +255,114 @@ test(
     await assert.rejects(readFile(join(outside, "README.txt")), { code: "ENOENT" });
   },
 );
+
+import { VaultEvents } from "./vault-events.js";
+function frames(response: Response) {
+  assert.equal(response.status, 200);
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  return async function next(type: string) {
+    for (;;) {
+      const end = buffer.indexOf("\n\n");
+      if (end < 0) {
+        const chunk = await reader.read();
+        if (chunk.done) {
+          assert.equal(type, "end");
+          return;
+        }
+        buffer += chunk.value;
+        continue;
+      }
+      const frame = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      if (frame.startsWith("event: " + type + "\n")) return decodeEvent(frame.split("data: ")[1]!);
+    }
+  };
+}
+
+test("SSE survives normal GET completion, logout and FIFO revoke all streams", { timeout: 15000 }, async (t) => {
+  const daemon = await startDaemonServer();
+  t.after(() => daemon.close());
+  const { origin, session_token } = await requestHttp("http.issue_session");
+  const get = client(origin, session_token);
+  const streams = await Promise.all(Array.from({ length: 4 }, async () => frames(await get("/v1/events"))));
+  for (const next of streams) assert.equal((await next("ready"))?.payload.instance_id, daemon.info.instance_id);
+  assert.equal((await get("/v1/events")).status, 429);
+  await get("/v1/auth/logout", {});
+  for (const next of streams) await next("end");
+  const oldest = client(origin, (await requestHttp("http.issue_session")).session_token);
+  const next = frames(await oldest("/v1/events"));
+  await next("ready");
+  for (let i = 0; i < 32; i++) await requestHttp("http.issue_session");
+  await next("end");
+  assert.equal((await oldest("/v1/health")).status, 401);
+});
+
+test("watcher admission, LRU, grace, write echo and semantic unregister", { timeout: 15000 }, async (t) => {
+  const [a, b, c] = (await Promise.all(["a", "b", "c"].map(vault))) as [
+    Awaited<ReturnType<typeof vault>>,
+    Awaited<ReturnType<typeof vault>>,
+    Awaited<ReturnType<typeof vault>>,
+  ];
+  const hub = new VaultEvents();
+  t.after(() => hub.drain());
+  function subscribe(entry: typeof a) {
+    const abort = new AbortController();
+    const next = frames(hub.open("instance", abort.signal, new Set(), entry));
+    return { next, close: () => abort.abort() };
+  }
+  const first = subscribe(a);
+  assert.equal((await first.next("ready"))?.payload.watch, "starting");
+  assert.equal((await first.next("vault.dirty"))?.payload.watch, "listening");
+  const second = subscribe(b);
+  const tab = subscribe(a);
+  assert.equal((await tab.next("ready"))?.payload.watch, "listening");
+  assert.deepEqual(hub.watched, [b.vaultKey, a.vaultKey]);
+  tab.close();
+  first.close();
+  const third = subscribe(c);
+  assert.deepEqual(hub.watched, [b.vaultKey, c.vaultKey]);
+  const active = subscribe(a);
+  assert.equal((await second.next("watch.degraded"))?.payload.reason, "preempted");
+  hub.mutated(b.vaultKey);
+  await second.next("vault.mutated");
+  await active.next("vault.dirty");
+  hub.mutated(a.vaultKey);
+  await active.next("vault.mutated");
+  const now = Date.now();
+  await writeFile(join(a.path, "external.md"), "external");
+  await active.next("vault.dirty");
+  assert.ok(Date.now() - now >= 300);
+  await tryTouchVaultRegistry(a.path);
+  await hub.registryChanged();
+  assert.ok(hub.watched.includes(a.vaultKey));
+  await unregisterVault(a.vaultKey);
+  await hub.registryChanged();
+  await third.next("vaults.changed");
+  assert.ok(!hub.watched.includes(a.vaultKey));
+  await rename(c.path, c.path + "-gone");
+  await third.next("watch.degraded");
+  assert.equal(hub.watched.length, 0);
+});
+
+test("OS watcher limits preserve business and draining events", { timeout: 5000 }, async () => {
+  const v = await vault("limit");
+  for (const code of ["ENOSPC", "EMFILE"]) {
+    const hub = new VaultEvents(() => {
+      throw Object.assign(Error(code), { code });
+    });
+    try {
+      const next = frames(hub.open("id", new AbortController().signal, new Set(), v));
+      await next("ready");
+      assert.equal((await next("watch.degraded"))?.payload.reason, "os_limit");
+      assert.equal(hub.watched.length, 0);
+      hub.mutated(v.vaultKey);
+      await next("vault.mutated");
+      await hub.drain();
+      await next("daemon.draining");
+      await next("end");
+    } finally {
+      await hub.drain();
+    }
+  }
+});
