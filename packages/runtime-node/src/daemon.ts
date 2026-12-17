@@ -563,7 +563,10 @@ export async function startDaemonServer(options?: {
         if (isWrite) recordRecent(key, { ok: true, ...result });
         return result;
       } catch (err) {
-        if (isWrite) recordRecent(key, { ok: false, error: businessCode(err), code:businessCode(err) });
+        if (isWrite) {
+          const code = owner ? businessCode(err) : "EXEC_FAILED";
+          recordRecent(key, { ok: false, error: code, ...(owner ? {code} : {}) });
+        }
         throw err;
       } finally {
         if (isWrite) {
@@ -574,7 +577,9 @@ export async function startDaemonServer(options?: {
       }
     }
 
-    const ui=new StaticUi(options?.uiReleaseDir?resolveInstallIdentity(options.uiReleaseDir):identity);
+    const ui = new StaticUi(identity.kind === "source" && options?.uiReleaseDir
+      ? resolveInstallIdentity(options.uiReleaseDir)
+      : identity);
     const health = () => {
       const { token, ipc_path, ...publicInfo } = info;
       return { ...publicInfo, ...ui.capability, draining, in_flight: inFlight };

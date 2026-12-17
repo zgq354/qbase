@@ -16,7 +16,7 @@ const secret = () => randomBytes(32).toString("hex");
 
 class Credentials {
   sessions = new Map<string, Session>();
-  tickets = new Map<string, { expires: number; scope: Scope }>();
+  tickets = new Map<string, { expires: number; scope: Scope; modern: boolean }>();
   issued: number[] = [];
 
   revoke(token: string) {
@@ -33,26 +33,26 @@ class Credentials {
     return { session_token, scope };
   }
 
-  ticket(scope: Scope) {
+  ticket(scope: Scope, modern: boolean) {
     const now = Date.now();
     this.issued = this.issued.filter((t) => now - t < 60000);
     if (this.issued.length >= 64 || this.tickets.size >= 32) throw Error("Ticket limit");
     this.issued.push(now);
     const ticket = secret();
-    this.tickets.set(ticket, { scope, expires: now + 45000 });
+    this.tickets.set(ticket, { scope, modern, expires: now + 45000 });
     return { ticket, scope };
   }
 
   exchange(ticket: string) {
     const grant = this.tickets.get(ticket);
     this.tickets.delete(ticket);
-    if (grant && grant.expires > Date.now()) return this.session(grant.scope);
+    if (grant && grant.expires > Date.now()) return this.session(grant.scope, grant.modern);
   }
 }
 
 export interface DaemonRequestContext {
   health(): Record<string, unknown>;
-  execute(req: DaemonExecRequest, owner: string, vaultId?: string): Promise<DaemonExecResult>;
+  execute(req: DaemonExecRequest, owner: string, expectedFingerprint?: string): Promise<DaemonExecResult>;
   outcome(key: string): unknown;
   credentials: Credentials;
   events: VaultEvents;
@@ -221,9 +221,11 @@ export class Loopback {
     return this.credentials.revoke(token);
   }
   checkUi() {
-    if (!this.ui.check() && this.ui.invalidated) {
+    const valid = this.ui.check();
+    if (!valid && this.ui.invalidated) {
       for (const [token, s] of this.credentials.sessions) if (s.scope === "read_write") this.revoke(token);
     }
+    return valid;
   }
   async issue(op: HttpOp, scope: Scope, modern = false) {
     if (this.state === "off") {
@@ -235,7 +237,7 @@ export class Loopback {
     this.checkUi();
     const grant =
       op === "http.issue_ticket"
-        ? this.credentials.ticket("read")
+        ? this.credentials.ticket("read", modern)
         : op === "http.issue_session"
           ? {
               ...this.ui.capability,
@@ -288,8 +290,7 @@ export class Loopback {
       let response: Response;
       const raw = req.url ?? "";
       const full = this.ui.capability.ui_mode === "full";
-      if (full && (raw === "/" || req.method === "POST" || raw === "/v1/health" || raw.startsWith("/assets/")))
-        this.checkUi();
+
       if (this.state !== "listening") response = fail("DRAINING");
       else if (this.active > 48) response = fail("LIMIT");
       else if (
@@ -311,6 +312,7 @@ export class Loopback {
         /\/\.{1,2}$/.test(raw)
       )
         response = fail("BAD_REQUEST");
+      else if (full && !this.checkUi() && raw === "/") response = fail("CONFLICT");
       else if (raw.startsWith("/assets/"))
         response = req.method === "GET" ? (this.ui.serve(raw) ?? fail("NOT_FOUND")) : fail("METHOD");
       else if (raw === "/" && req.method === "GET" && full) response = this.ui.serve("/") ?? fail("CONFLICT");

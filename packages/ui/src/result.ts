@@ -14,7 +14,7 @@ export function describe(result: Outcome) {
   const summary =
     "created" in d
       ? (d.created ? "已创建快照 " + d.commit?.slice(0, 10) : "未创建新快照") + " · " + d.changedFiles + " 个文件"
-      : "备份检查完成";
+      : "备份同步结果";
   const targets = "backups" in d ? d.backups : d.targets;
   return [
     (result.outcome === "partial_success" ? "部分操作失败 · " : "") + summary,

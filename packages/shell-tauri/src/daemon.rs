@@ -21,13 +21,18 @@ impl State {
 pub struct Daemon(Value);
 fn active(info: &Value) -> Result<()> {
     let release = paths::launcher()?;
-    ensure!(info["install_id"] == release.install_id
-        && info["release_id"] == release.release_id
-        && info["channel"] == release.channel);
+    ensure!(
+        info["install_id"] == release.install_id
+            && info["release_id"] == release.release_id
+            && info["channel"] == release.channel
+    );
     Ok(())
 }
 fn capability(v: &Value) -> Result<(bool, bool)> {
-    if ["api_compat", "ui_version", "ui_mode", "max_scope"].iter().all(|k| v.get(*k).is_none()) {
+    if ["api_compat", "ui_version", "ui_mode", "max_scope"]
+        .iter()
+        .all(|k| v.get(*k).is_none())
+    {
         return Ok((false, false));
     }
     ensure!(v["api_compat"] == 1);
@@ -156,8 +161,10 @@ impl Session {
         // Recheck the issuing endpoint even if the active launcher has since changed.
         if let Ok(h) = self.owner.call("health", json!({})) {
             if matches_health(&self.owner.0, &h) && h["instance_id"] == self.instance {
-                let _ = self.owner.call("http.revoke_session",
-                    json!({"expectedInstanceId":self.instance,"session_token":self.token}));
+                let _ = self.owner.call(
+                    "http.revoke_session",
+                    json!({"expectedInstanceId":self.instance,"session_token":self.token}),
+                );
             }
         }
     }
@@ -188,7 +195,11 @@ impl Daemon {
     pub fn issue(&self, browser: bool) -> Result<Session> {
         active(&self.0)?;
         let (modern, writable) = capability(&self.0["health"])?;
-        let scope = if writable && !browser { "read_write" } else { "read" };
+        let scope = if writable && !browser {
+            "read_write"
+        } else {
+            "read"
+        };
         let mut payload = json!({"scope":scope,"api_compat":1});
         for key in ["instance_id", "install_id", "release_id", "channel"] {
             payload[key] = self.0[key].clone()
@@ -216,14 +227,17 @@ impl Daemon {
             modern,
         };
         let valid = (session.scope == "read" || session.scope == scope)
-            && (browser || (capability(&data).ok() == Some((modern, writable))
-                && data["ui_mode"] == self.0["health"]["ui_mode"]
-                && data["ui_version"] == self.0["health"]["ui_version"]))
+            && (browser
+                || (capability(&data).ok() == Some((modern, writable))
+                    && data["ui_mode"] == self.0["health"]["ui_mode"]
+                    && data["ui_version"] == self.0["health"]["ui_version"]))
             && matches!(probe(), State::Running(d) if d.0["instance_id"] == session.instance
                 && d.0["http_origin"] == session.origin && d.0["token"] == self.0["token"]
                 && d.0["health"]["ui_mode"] == self.0["health"]["ui_mode"]
                 && d.0["pid"] == self.0["pid"]);
-        if !valid && !browser { session.logout(); }
+        if !valid && !browser {
+            session.logout();
+        }
         ensure!(valid);
         Ok(session)
     }
@@ -293,13 +307,18 @@ mod tests {
         };
         let s = d.issue(false)?;
         ensure!(s.reachable() && s.modern && s.scope == "read_write");
-        let page = http().get(&format!("{}/", s.origin)).call()?.into_string()?;
+        let page = http()
+            .get(&format!("{}/", s.origin))
+            .call()?
+            .into_string()?;
         ensure!(page.contains("./assets/"));
         ensure!(d.issue(true)?.reachable());
         let get = |path: &str| -> Result<Value> {
-            Ok(http().get(&format!("{}/v1/{path}", s.origin))
+            Ok(http()
+                .get(&format!("{}/v1/{path}", s.origin))
                 .set("Authorization", &format!("Bearer {}", s.token))
-                .call()?.into_json()?)
+                .call()?
+                .into_json()?)
         };
         let list = get("vaults")?;
         let vaults = list["data"].as_array().unwrap();
@@ -311,10 +330,16 @@ mod tests {
             ensure!(get(&format!("{base}/check"))?["ok"] == true);
             ensure!(get(&format!("{base}/backups"))?["ok"] == true);
             let post = |op: &str, id: &str| -> Result<Value> {
-                Ok(http().post(&format!("{}/v1/{base}/{op}", s.origin))
+                Ok(http()
+                    .post(&format!("{}/v1/{base}/{op}", s.origin))
+                    // Git writes can outlast the two-second liveness probe on Windows.
+                    .timeout(Duration::from_secs(60))
                     .set("Authorization", &format!("Bearer {}", s.token))
-                    .send_json(json!({"requestId":format!("{id}-{}",vault["vaultKey"].as_str().unwrap()),
-                        "expectedVaultFingerprint":vault["vaultFingerprint"]}))?.into_json()?)
+                    .send_json(
+                        json!({"requestId":format!("{id}-{}",vault["vaultKey"].as_str().unwrap()),
+                        "expectedVaultFingerprint":vault["vaultFingerprint"]}),
+                    )?
+                    .into_json()?)
             };
             ensure!(post("snapshot", "save")?["data"]["created"] == true);
             ensure!(get(&format!("{base}/snapshots?limit=20"))?["data"].is_array());
@@ -335,7 +360,9 @@ mod tests {
         ensure!(matches!(auth(), Err(ureq::Error::Status(401, _))));
         ensure!(s.reachable() && !bound.current(&s));
         fs::write(release.release_dir.join("ui/ui-manifest.json"), "{}")?;
-        let State::Running(fallback) = probe() else {anyhow::bail!("missing probe")};
+        let State::Running(fallback) = probe() else {
+            anyhow::bail!("missing probe")
+        };
         let read = fallback.issue(false)?;
         ensure!(read.scope == "read" && read.modern);
         read.logout();
@@ -374,7 +401,13 @@ mod tests {
     fn legacy_and_scoped() {
         assert_eq!(capability(&json!({})).unwrap(), (false, false));
         assert!(capability(&json!({"api_compat":1})).is_err());
-        assert_eq!(capability(&json!({"api_compat":1,"ui_mode":"full","ui_version":"1","max_scope":"read_write"})).unwrap(), (true,true));
+        assert_eq!(
+            capability(
+                &json!({"api_compat":1,"ui_mode":"full","ui_version":"1","max_scope":"read_write"})
+            )
+            .unwrap(),
+            (true, true)
+        );
     }
     #[test]
     fn logout_never_contacts_reused_port() -> Result<()> {
@@ -387,7 +420,8 @@ mod tests {
             scope: "read".into(),
             modern: false,
             owner: Daemon(json!({"ipc_path":r"\\.\pipe\qbase-absent-test"})),
-        }.logout();
+        }
+        .logout();
         server.set_nonblocking(true)?;
         assert_eq!(
             server.accept().unwrap_err().kind(),

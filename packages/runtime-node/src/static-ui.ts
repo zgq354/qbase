@@ -60,13 +60,18 @@ function load(root: string) {
       immutable: path === "assets/" + f.sha256 + "." + path.split(".").at(-1),
     });
   }
+  if (!files.has("index.html")) throw Error("Missing entry");
   const html = new TextDecoder("utf8", { fatal: true }).decode(files.get("index.html")!.bytes);
   const styles = Array.from(
     html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi),
     (match) => "sha256-" + hash(match[1]!).digest("base64"),
   );
-  if (JSON.stringify(styles) !== JSON.stringify(m.csp_style_hashes) || !files.has("index.html"))
-    throw Error("Invalid CSP");
+  for (const value of m.csp_style_hashes) {
+    if (typeof value !== "string" || !value.startsWith("sha256-")) throw Error("Invalid style hash");
+    const digest = Buffer.from(value.slice(7), "base64");
+    if (digest.length !== 32 || "sha256-" + digest.toString("base64") !== value) throw Error("Invalid style hash");
+  }
+  if (JSON.stringify(styles) !== JSON.stringify(m.csp_style_hashes)) throw Error("Invalid CSP");
   const refs = Array.from(html.matchAll(/(?:src|href)="\.\/(assets\/[^"]+)"/g), (m) => m[1]!);
   if (!refs.some((p) => p.endsWith(".js")) || refs.some((p) => !files.has(p))) throw Error("Missing asset");
   return { files, styles, version: String(m.ui_version), manifest };

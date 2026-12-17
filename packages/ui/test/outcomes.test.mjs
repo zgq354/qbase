@@ -34,3 +34,42 @@ test("query failures and malformed receipts never imply success", () => {
     assert.equal(receipt(invalid).outcome, "unknown");
   assert.throws(() => decodeReply(JSON.stringify(failure("constructor"))));
 });
+
+test("disconnect only queries the original session and never replays a write", async (t) => {
+  const token = "a".repeat(64);
+  const original = globalThis.fetch;
+  t.after(() => (globalThis.fetch = original));
+  globalThis.window = { qbaseSession: { token, scope: "read_write" } };
+  globalThis.history = { replaceState() {} };
+  globalThis.location = { hash: "" };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.history;
+    delete globalThis.location;
+  });
+  let instance = "one",
+    writes = 0,
+    lookups = 0,
+    stopped = false;
+  globalThis.fetch = async (path, init) => {
+    assert.equal(init.redirect, "error");
+    if (path === "/v1/health") return Response.json(wrap({ instance_id: instance }));
+    assert.equal(init.headers.Authorization, "Bearer " + token);
+    if (path.startsWith("/v1/requests/")) {
+      lookups++;
+      return Response.json(wrap(wrap({ targets: [target] }, 1)));
+    }
+    writes++;
+    if (writes === 2) instance = "two";
+    throw Error("lost");
+  };
+  const { connect } = await import("../src/client.ts");
+  assert.equal(window.qbaseSession, undefined);
+  const client = await connect(() => (stopped = true));
+  const write = () => client.write("vault", "backup/sync", "fp", {});
+  assert.equal((await write()).outcome, "partial_success");
+  assert.equal((await write()).outcome, "unknown");
+  assert.equal(stopped, true);
+  assert.equal(writes, 2);
+  assert.equal(lookups, 1);
+});

@@ -706,3 +706,89 @@ for (const legacy of [false, true])
       );
     });
   }
+
+test("first IPC health, instance-bound idempotent revocation and legacy failure codes", async (t) => {
+  const daemon = await startDaemonServer({ uiReleaseDir: await stageUi(home) });
+  t.after(() => daemon.close());
+  const { instance_id, ipc_path, token } = daemon.info;
+  async function send(op: string, payload: object) {
+    const stream = createConnection(ipc_path);
+    stream.write(JSON.stringify({ id: "test", token, op, payload }) + "\n");
+    try {
+      let line = "";
+      for await (const chunk of stream) {
+        line += chunk;
+        if (line.includes("\n")) return JSON.parse(line);
+      }
+      throw Error("Missing reply");
+    } finally {
+      stream.destroy();
+    }
+  }
+  const health = (await send("health", {})).data;
+  assert.equal(health.ui_mode, "full");
+  assert.equal(health.max_scope, "read_write");
+  assert.equal(health.api_compat, 1);
+  const grant = await requestHttp("http.issue_session", "read_write");
+  const legacy = client(grant.origin, grant.session_token);
+  const unavailable = "/v1/vaults/vk_0000000000000000/status";
+  assert.deepEqual(decodeReply(await (await legacy(unavailable)).text()), {
+    ok: false,
+    code: "CONFLICT",
+    error: "CONFLICT",
+  });
+  const revoke = (expectedInstanceId: string) =>
+    send("http.revoke_session", { expectedInstanceId, session_token: grant.session_token });
+  assert.equal((await revoke("wrong")).ok, false);
+  assert.equal((await legacy("/v1/health")).status, 200);
+  assert.deepEqual((await revoke(instance_id)).data, { revoked: true });
+  assert.deepEqual((await revoke(instance_id)).data, { revoked: false });
+  assert.equal((await legacy("/v1/health")).status, 401);
+});
+
+test("invalid manifests, CSP digest and linked asset directories cannot grant write", async () => {
+  const { StaticUi } = await import("./static-ui.js");
+  const { resolveInstallIdentity } = await import("./install-identity.js");
+  const dir = await stageUi(home);
+  const path = join(dir, "ui/ui-manifest.json");
+  const raw = await readFile(path, "utf8");
+  const identity = resolveInstallIdentity(dir);
+  const cap = () => new StaticUi(identity).capability;
+  for (const invalid of ["duplicate", "short", "noncanonical", "wrong", "mime", "size", "traversal", "missing"]) {
+    const m = JSON.parse(raw);
+    switch (invalid) {
+      case "duplicate":
+        m.files.push(m.files[0]);
+        break;
+      case "short":
+        m.csp_style_hashes = ["sha256-YQ=="];
+        break;
+      case "noncanonical":
+        m.csp_style_hashes[0] += "=";
+        break;
+      case "wrong":
+        m.csp_style_hashes = ["sha256-" + Buffer.alloc(32).toString("base64")];
+        break;
+      case "mime":
+        m.files[0].mime = "text/plain";
+        break;
+      case "size":
+        m.files[0].size++;
+        break;
+      case "traversal":
+        m.files[0].path = "assets/../index.html";
+        break;
+      case "missing":
+        m.files = m.files.filter((f: { path: string }) => f.path !== "index.html");
+        break;
+    }
+    await writeFile(path, JSON.stringify(m));
+    assert.equal(cap().max_scope, "read", invalid);
+  }
+  await writeFile(path, raw);
+  assert.equal(cap().max_scope, "read_write");
+  const assets = join(dir, "ui/assets");
+  await rename(assets, assets + "-real");
+  await symlink(assets + "-real", assets, "junction");
+  assert.equal(cap().ui_mode, "probe");
+});

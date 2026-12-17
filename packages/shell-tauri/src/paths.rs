@@ -139,7 +139,9 @@ fn metadata(dir: &Path, name: &str) -> Result<Option<serde_json::Value>> {
     let file = dir.join(name);
     match fs::symlink_metadata(&file) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        result => { result?; }
+        result => {
+            result?;
+        }
     }
     ensure!(plain(&file, false)?.len() <= 65536);
     let text = fs::read_to_string(file)?;
@@ -147,7 +149,10 @@ fn metadata(dir: &Path, name: &str) -> Result<Option<serde_json::Value>> {
     ensure!(value["schema_version"] == 1);
     Ok(Some(value))
 }
-fn channel(receipt: Option<&serde_json::Value>, install: Option<&serde_json::Value>) -> Result<String> {
+fn channel(
+    receipt: Option<&serde_json::Value>,
+    install: Option<&serde_json::Value>,
+) -> Result<String> {
     let raw = receipt.and_then(|v| v.get("channel"));
     if let Some(explicit) = install.and_then(|v| v.get("channel")) {
         ensure!(Some(explicit) == raw);
@@ -205,8 +210,16 @@ pub fn launcher() -> Result<Launcher> {
             }
             return Ok(Launcher {
                 launcher_path: file,
-                install_id: hash(root.to_str().ok_or_else(|| anyhow::anyhow!("invalid root"))?, 12),
-                release_id: hash(dir.to_str().ok_or_else(|| anyhow::anyhow!("invalid release"))?, 64),
+                install_id: hash(
+                    root.to_str()
+                        .ok_or_else(|| anyhow::anyhow!("invalid root"))?,
+                    12,
+                ),
+                release_id: hash(
+                    dir.to_str()
+                        .ok_or_else(|| anyhow::anyhow!("invalid release"))?,
+                    64,
+                ),
                 channel: channel(receipt.as_ref(), install.as_ref())?,
                 release_dir: dir,
             });
@@ -248,7 +261,10 @@ mod tests {
         assert!(channel(None, Some(&explicit)).is_err());
         assert!(channel(Some(&serde_json::json!({})), Some(&explicit)).is_err());
         assert_eq!(channel(None, None).unwrap(), "preview");
-        assert_eq!(channel(Some(&explicit), Some(&explicit)).unwrap(), "preview");
+        assert_eq!(
+            channel(Some(&explicit), Some(&explicit)).unwrap(),
+            "preview"
+        );
     }
     #[test]
     fn paths() {

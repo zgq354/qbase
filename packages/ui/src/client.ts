@@ -12,7 +12,7 @@ declare global {
     qbaseSession?: string | Grant;
   }
 }
-const injected = window.qbaseSession;
+let injected = window.qbaseSession;
 delete window.qbaseSession;
 const ticket = new URLSearchParams(location.hash.slice(1)).get("ticket");
 history.replaceState(null, "", "/");
@@ -27,6 +27,7 @@ async function identity(signal?: AbortSignal) {
 export async function connect(stop: () => void) {
   const instance = await identity(AbortSignal.timeout(5000));
   let grant: Grant | undefined = typeof injected === "string" ? { token: injected, scope: "read" } : injected;
+  injected = undefined;
   if (!desktop && ticket) {
     const r = await fetch("/v1/auth/exchange", {
       method: "POST",
