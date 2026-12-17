@@ -120,28 +120,20 @@ pub fn start(
     let record = json!({"ipc_protocol_version":1,"token":bootstrap::nonce()?,"shell_instance_id":bootstrap::nonce()?,
  "pid":std::process::id(),"install_id":paths::install()?.unwrap_or_default(),"ipc_path":path,
  "canonical_path":canonical()?,"gui_version":env!("CARGO_PKG_VERSION"),"daemon_instance_id":daemon_id()});
-    let temp = dir.join(bootstrap::nonce()?);
-    let mut options = fs::OpenOptions::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut f = options.write(true).create_new(true).open(&temp)?;
-    f.write_all(record.to_string().as_bytes())?;
-    f.sync_all()?;
-    drop(f);
-    fs::rename(temp, dir.join("shell.json"))?;
+    publish(&record)?;
+    RECORD
+        .set(std::sync::Mutex::new(record))
+        .map_err(|_| anyhow::anyhow!("control already running"))?;
     std::thread::spawn(move || {
         #[cfg(unix)]
         for client in listener.incoming().flatten() {
             let _ = client.set_read_timeout(Some(Duration::from_secs(3)));
             let _ = client.set_write_timeout(Some(Duration::from_secs(3)));
-            let _ = serve(client, &record, &request, &exit);
+            let _ = serve(client, &snapshot(), &request, &exit);
         }
         #[cfg(windows)]
         while let Ok(client) = pipe(&path, &security) {
-            let _ = serve(client, &record, &request, &exit);
+            let _ = serve(client, &snapshot(), &request, &exit);
         }
     });
     Ok(())
@@ -239,4 +231,40 @@ pub fn launch_allowed() -> Result<bool> {
         }
         Err(e) => Err(e.into()),
     }
+}
+
+static RECORD: std::sync::OnceLock<std::sync::Mutex<Value>> = std::sync::OnceLock::new();
+fn snapshot() -> Value {
+    RECORD.get().unwrap().lock().unwrap().clone()
+}
+fn publish(record: &Value) -> Result<()> {
+    let dir = paths::runtime()?;
+    let temp = dir.join(bootstrap::nonce()?);
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options.write(true).create_new(true).open(&temp)?;
+    f.write_all(record.to_string().as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    fs::rename(temp, dir.join("shell.json"))?;
+    Ok(())
+}
+pub fn connected(instance: Value) -> Result<()> {
+    let Some(lock) = RECORD.get() else {
+        return Ok(());
+    };
+    let mut current = lock.lock().unwrap();
+    let install = paths::install()?.unwrap_or_default();
+    if current["install_id"] != install || current["daemon_instance_id"] != instance {
+        let mut next = current.clone();
+        next["install_id"] = json!(install);
+        next["daemon_instance_id"] = instance;
+        publish(&next)?;
+        *current = next;
+    }
+    Ok(())
 }

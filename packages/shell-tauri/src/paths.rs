@@ -168,6 +168,13 @@ fn channel(
 }
 pub fn launcher() -> Result<Launcher> {
     let root = dunce::canonicalize(preview())?;
+    match fs::symlink_metadata(root.join("bin")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        result => {
+            result?;
+            plain(&root.join("bin"), true)?;
+        }
+    }
     let file = if cfg!(windows) {
         root.join("bin").join("qbase.cmd")
     } else {

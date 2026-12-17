@@ -63,7 +63,9 @@ export function assertLauncher(text: string, dir: string) {
 
 export function launcherPathFor(root: string) {
   const path = join(root, "bin", windowsHost ? "qbase.cmd" : "qbase");
-  if (windowsHost || ownedFile(path)) return path;
+  const bin=lstatSync(join(root,"bin"),{throwIfNoEntry:false});
+  if(bin&&!bin.isDirectory()) throw Error("Unsafe launcher directory");
+  if (ownedFile(path)||windowsHost) return path;
   const legacy = join(homedir(), ".local", "bin", "qbase");
   ownedFile(legacy);
   return legacy;

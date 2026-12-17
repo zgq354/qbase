@@ -21,17 +21,25 @@ use tauri::{
 #[tauri::command(rename_all = "snake_case")]
 async fn bootstrap_managed_core(
     window: WebviewWindow,
+    request: tauri::ipc::Request<'_>,
     channel: String,
     enable_cli: bool,
 ) -> Result<(), String> {
+    if !matches!(request.body(), tauri::ipc::InvokeBody::Json(v) if v.as_object().is_some_and(|args|args.len()==2 && args.contains_key("channel") && args.contains_key("enable_cli")))
+    {
+        return Err("unexpected installer arguments".into());
+    }
     let url = window.url().map_err(|_| "invalid window")?;
     if !crate::bootstrap::trusted(window.label(), url.as_str()) {
         return Err("untrusted window".into());
     }
-    tauri::async_runtime::spawn_blocking(move || crate::bootstrap::install(&channel, enable_cli))
-        .await
-        .map_err(|_| "安装进程中断")?
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::bootstrap::install(&channel, enable_cli)?;
+        crate::control::connected(serde_json::Value::Null)
+    })
+    .await
+    .map_err(|_| "安装进程中断")?
+    .map_err(|e| e.to_string())
 }
 
 enum Event {
@@ -219,6 +227,10 @@ impl Shell {
                 break;
             }
             if let State::Running(d) = state {
+                if crate::control::connected(d.instance()).is_err() {
+                    self.status("无法更新桌面控制信息");
+                    return;
+                }
                 if boot {
                     self.status("运行中");
                     return;
