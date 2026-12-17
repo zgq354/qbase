@@ -289,9 +289,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 tray = tray
-                    .icon(tauri::image::Image::from_bytes(include_bytes!(
-                        "../tray-icon.png"
-                    ))?)
+                    .icon(tauri::include_image!("tray-icon.png"))
                     .icon_as_template(true);
             }
             #[cfg(not(target_os = "macos"))]
