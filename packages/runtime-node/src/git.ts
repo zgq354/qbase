@@ -1,3 +1,4 @@
+import { pinnedRoot } from "./pinned-root.js";
 import { execFile } from "node:child_process";
 import { lstat, readdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -45,8 +46,18 @@ function environment(): NodeJS.ProcessEnv {
 
 const allowedKey = /^(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|longpaths|hookspath|fsmonitor)|user\.(?:name|email)|commit\.gpgsign|remote\.[\w.-]+\.(?:url|fetch|pushurl)|branch\..+\.(?:remote|merge))$/;
 
+// Both local Git and receive-pack can create files below arbitrary object,
+// ref and reflog subdirectories. Walk without following directory links.
+async function checkGitStorage(dir: string): Promise<void> {
+  for (const item of await readdir(dir, { withFileTypes: true })) {
+    if (item.isDirectory()) await checkGitStorage(join(dir, item.name));
+    else if (!item.isFile()) throw new Error("Unsupported linked or special Git storage");
+  }
+}
+
 async function checkRepository(dir: string, env: NodeJS.ProcessEnv): Promise<void> {
   if (!(await lstat(dir)).isDirectory()) throw new Error("Expected a local Git directory");
+  if (pinnedRoot.getStore()) await checkGitStorage(dir);
   for (const name of ["commondir", "objects/info/alternates", "config.worktree"]) {
     const entry = await lstat(join(dir, name)).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
@@ -85,7 +96,7 @@ export async function git(cwd: string, args: string[]) {
     return execute(executable, [...args, "--template="], { cwd, env });
   }
   await checkRepository(dir, env);
-  return execute(executable, [`--git-dir=${dir}`, `--work-tree=${cwd}`, ...args], { cwd, env });
+  return execute(executable, [`--git-dir=${dir}`, `--work-tree=${cwd}`, ...args], { cwd, env, maxBuffer: 32 * 1024 * 1024 });
 }
 
 export async function pushMirror(cwd: string, mirror: string): Promise<void> {

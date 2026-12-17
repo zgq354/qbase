@@ -4,6 +4,7 @@ import { chmod, copyFile, mkdir, readdir, readFile, realpath, rename, stat, writ
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse, stringify } from "yaml";
+import { pinnedRoot, checkDerived, rejectLinks } from "./pinned-root.js";
 import { findQbaseRoot, loadConfig } from "./repo-fs.js";
 import { withVaultWriteLock } from "./vault-lock.js";
 
@@ -198,6 +199,7 @@ async function syncBlobsAppendOnly(
       } else if (entry.isFile()) {
         const srcFile = join(srcBlobsAbs, childRel);
         const dstFile = join(dstBlobsAbs, childRel);
+        if (pinnedRoot.getStore()) await rejectLinks(dstFile);
         const srcStat = await stat(srcFile);
 
         try {
@@ -257,6 +259,12 @@ async function syncTarget(repoRoot: string, blobsDir: string, target: BackupTarg
   let stage = "prepare backup";
   try {
     checkBackupTarget(repoRoot, target.path);
+    if (pinnedRoot.getStore()) {
+      if (resolve(target.path) !== target.path) throw Error("Unsafe backup target");
+      checkBackupTarget(target.path, repoRoot);
+      await checkDerived(repoRoot, blobsDir);
+      for (const path of ["repo.git", "repo.git/HEAD", "README.txt", blobsDir]) await checkDerived(target.path, path);
+    }
     if (!target.isDefault && !(await pathExists(target.path)) && !(await pathExists(dirname(target.path)))) {
       return result;
     }

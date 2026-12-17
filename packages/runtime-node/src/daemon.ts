@@ -1,3 +1,7 @@
+import { checkSocketDirectory,windowsAcl } from "./ipc-security.js";
+import { renameSync, writeFileSync, rmSync } from "node:fs";
+import { Loopback, type HttpOp } from "./loopback-http.js";
+import type { Scope } from "@qbase/core/daemon-protocol";
 import { guardManagedStart } from "./managed-launcher.js";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -24,7 +28,8 @@ import {
   runWorkspaceInit,
   runWorkspaceList,
 } from "./extended-commands.js";
-import { resolveRuntimePaths, tryTouchVaultRegistry, type RuntimePaths } from "./runtime-registry.js";
+import { pinnedRoot } from "./pinned-root.js";
+import { computeVaultKey, resolveRegisteredVaultStrict, resolveRuntimePaths, tryTouchVaultRegistry, type RuntimePaths } from "./runtime-registry.js";
 import { withVaultWriteLock } from "./vault-lock.js";
 
 export const IPC_PROTOCOL_VERSION = 1;
@@ -62,6 +67,7 @@ export interface DaemonInfo {
   ipc_protocol_version: number;
   capabilities: string[];
   ipc_path: string;
+  http_origin?: string;
   token: string;
   started_at: string;
 }
@@ -117,7 +123,7 @@ export interface DaemonExecResult {
 interface IpcEnvelopeRequest {
   id: string;
   token: string;
-  op: "health" | "shutdown" | "exec" | "query_request";
+  op: HttpOp | "health" | "shutdown" | "exec" | "query_request";
   payload?: unknown;
 }
 
@@ -201,6 +207,9 @@ async function cleanStaleDaemonFiles(paths: RuntimePaths, expected: DaemonInfo):
 export async function readDaemonInfo(paths?: RuntimePaths): Promise<DaemonInfo | undefined> {
   const resolved = paths ?? (await resolveRuntimePaths());
   try {
+    if (!(await lstat(resolved.daemonJsonPath)).isFile()) return undefined;
+    await checkSocketDirectory(resolved);
+    await windowsAcl("file",resolved.daemonJsonPath);
     const raw = await readFile(resolved.daemonJsonPath, "utf8");
     const parsed = JSON.parse(raw) as Partial<DaemonInfo>;
     if (
@@ -211,12 +220,13 @@ export async function readDaemonInfo(paths?: RuntimePaths): Promise<DaemonInfo |
         (typeof parsed.release_id === "string" && /^[0-9a-f]{64}$/.test(parsed.release_id) && parsed.channel !== undefined)) &&
       typeof parsed.daemon_version === "string" &&
       typeof parsed.ipc_protocol_version === "number" &&
-      typeof parsed.ipc_path === "string" &&
+      parsed.ipc_path === resolved.ipcPath &&
       typeof parsed.token === "string" && parsed.token.length > 0
     ) {
       return {
         ...(typeof parsed.release_id === "string" ? { release_id: parsed.release_id } : {}),
         ...(parsed.channel !== undefined ? { channel: parseChannel(parsed.channel) } : {}),
+        ...(typeof parsed.http_origin === "string" && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(parsed.http_origin) ? {http_origin:parsed.http_origin} : {}),
         pid: parsed.pid,
         instance_id: parsed.instance_id,
         install_id: parsed.install_id,
@@ -312,10 +322,19 @@ async function sendIpcRequest(
   });
 }
 
-async function executeVaultCommandInDaemon(req: DaemonExecRequest): Promise<DaemonExecResult> {
+async function executeVaultCommandInDaemon(
+  req: DaemonExecRequest,
+  before?: (request: DaemonExecRequest) => Promise<void>,
+  expectedVaultId?: string,
+): Promise<DaemonExecResult> {
   const { command, args, cwd, vaultRoot, requestId, isWrite } = req;
 
   const runCore = async (): Promise<DaemonExecResult> => {
+    await before?.(req);
+    if (pinnedRoot.getStore()) {
+      const entry = await resolveRegisteredVaultStrict(computeVaultKey(vaultRoot));
+      if (entry.path !== vaultRoot || entry.vaultId !== expectedVaultId) throw Error("Vault changed");
+    }
     let exitCode = 0;
     let data: unknown;
 
@@ -418,7 +437,7 @@ async function executeVaultCommandInDaemon(req: DaemonExecRequest): Promise<Daem
     ? await withVaultWriteLock(vaultRoot, { command, holder: "daemon", cwd, requestId }, runCore)
     : await runCore();
 
-  void tryTouchVaultRegistry(vaultRoot);
+  if (!pinnedRoot.getStore()) void tryTouchVaultRegistry(vaultRoot);
   return result;
 }
 
@@ -457,6 +476,8 @@ export async function startDaemonServer(options?: {
   // realpath can resolve a symlinked parent only after the data home exists.
   const paths = await resolveRuntimePaths();
 
+  await checkSocketDirectory(paths,true);
+  await windowsAcl("dir",paths.runtimeDir);
   // Acquire scope-level OS-released daemon ownership lock before touching socket or metadata.
   const identity = resolveInstallIdentity();
   const authorized = process.env.QBASE_UPDATE_CHILD === identity.releaseId;
@@ -516,8 +537,64 @@ export async function startDaemonServer(options?: {
       }
     };
 
+    const pendingWrites = new Set<string>();
+    async function executeTrackedCommand(input: DaemonExecRequest, owner?: string, expectedVaultId?: string): Promise<DaemonExecResult> {
+      if (draining) throw new DaemonUnavailableError("Daemon draining");
+      const { command, args, requestId } = input;
+      const isWrite =
+        command === "check"
+          ? Boolean(args.fix || args.cleanJunk)
+          : command === "asset.ingest"
+            ? !args.dryRun
+            : !["snapshot.status", "snapshot.log", "backup.list", "workspace.list", "asset.path"].includes(command);
+      const key = JSON.stringify([owner ?? null, requestId]);
+      if (isWrite && (pendingWrites.has(key) || recentResults.has(key)))
+        throw Object.assign(Error("Duplicate request"), { code: "OUTCOME_UNKNOWN" });
+      if (isWrite) pendingWrites.add(key);
+      inFlight++;
+      const req = { ...input, isWrite };
+      try {
+        const result = owner
+          ? await pinnedRoot.run(req.vaultRoot, async () => {
+              const entry = await resolveRegisteredVaultStrict(computeVaultKey(req.vaultRoot));
+              if (entry.path !== req.vaultRoot || entry.vaultId !== expectedVaultId) throw Error("Vault changed");
+              return executeVaultCommandInDaemon(req, options?.onBeforeExec, expectedVaultId);
+            })
+          : await executeVaultCommandInDaemon(req, options?.onBeforeExec);
+        if (isWrite) recordRecent(key, { ok: true, ...result });
+        return result;
+      } catch (err) {
+        if (isWrite) recordRecent(key, { ok: false, error: "EXEC_FAILED" });
+        throw err;
+      } finally {
+        if (isWrite) {
+          pendingWrites.delete(key);
+          http.events.mutated(computeVaultKey(req.vaultRoot));
+        }
+        if (--inFlight === 0 && draining) drained.resolve();
+      }
+    }
+
+    const health = () => {
+      const { token, ipc_path, ...publicInfo } = info;
+      return { ...publicInfo, draining, in_flight: inFlight };
+    };
+    const http = new Loopback(
+      { health, execute: executeTrackedCommand, outcome: (key) => recentResults.get(key) },
+      (origin) => {
+        try {
+          writeFileSync(tmpPath, JSON.stringify({ ...info, http_origin: origin }), { mode: 0o600, flag: "wx" });
+          renameSync(tmpPath, paths.daemonJsonPath);
+          info.http_origin = origin;
+        } finally {
+          rmSync(tmpPath, { force: true });
+        }
+      },
+    );
+
     const beginDrain = (): Promise<void> => {
       draining = true;
+      http.drain();
       if (inFlight === 0) drained.resolve();
       return drained.promise;
     };
@@ -525,6 +602,7 @@ export async function startDaemonServer(options?: {
     let closing: Promise<void> | undefined;
     const shutdownServer = (): Promise<void> => {
       closing ??= beginDrain().then(async () => {
+        await http.finish();
         // Let concurrent shutdown handlers enqueue their replies before ending sockets.
         await new Promise<void>((resolve) => setImmediate(resolve));
         try {
@@ -602,26 +680,43 @@ export async function startDaemonServer(options?: {
               writeResponse(socket, {
                 id: req.id,
                 ok: true,
-                data: {
-                  pid: info.pid,
-                  instance_id: info.instance_id,
-                  install_id: info.install_id,
-                  release_id: info.release_id,
-                  channel: info.channel,
-                  daemon_version: info.daemon_version,
-                  ipc_protocol_version: info.ipc_protocol_version,
-                  capabilities: info.capabilities,
-                  started_at: info.started_at,
-                  draining,
-                  in_flight: inFlight,
-                },
+                data: health(),
               });
+              return;
+            }
+
+            if (
+              req.op === "http.ensure" ||
+              req.op === "http.issue_session" ||
+              req.op === "http.issue_ticket" ||
+              req.op === "registry.changed"
+            ) {
+              const p = req.payload as Partial<DaemonInfo> & { scope?: Scope };
+              const scope = p?.scope ?? "read";
+              if (
+                draining ||
+                !p ||
+                !["read", "read_write"].includes(scope) ||
+                !(["instance_id", "install_id", "release_id", "channel"] as const).every((k) => p[k] === info[k])
+              ) {
+                writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE" });
+                return;
+              }
+              try {
+                const data =
+                  req.op === "registry.changed"
+                    ? ((await http.events.registryChanged()) ?? {})
+                    : await http.issue(req.op, scope);
+                writeResponse(socket, { id: req.id, ok: true, data: { ...data, instance_id: info.instance_id } });
+              } catch {
+                writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE" });
+              }
               return;
             }
 
             if (req.op === "query_request") {
               const payload = req.payload as { requestId?: string } | undefined;
-              const found = payload?.requestId ? recentResults.get(payload.requestId) : undefined;
+              const found = payload?.requestId ? recentResults.get(JSON.stringify([null,payload.requestId])) : undefined;
               writeResponse(socket, {
                 id: req.id,
                 ok: true,
@@ -671,13 +766,8 @@ export async function startDaemonServer(options?: {
                 writeResponse(socket, { id: req.id, ok: false, code: "BAD_REQUEST", error: "Invalid exec payload" });
                 return;
               }
-              inFlight += 1;
               try {
-                if (options?.onBeforeExec) {
-                  await options.onBeforeExec(payload);
-                }
-                const res = await executeVaultCommandInDaemon(payload);
-                recordRecent(payload.requestId, { ok: true, data: res.data, exitCode: res.exitCode });
+                const res = await executeTrackedCommand(payload);
                 writeResponse(socket, {
                   id: req.id,
                   ok: true,
@@ -690,11 +780,8 @@ export async function startDaemonServer(options?: {
                   err && typeof err === "object" && "code" in err && typeof (err as { code?: unknown }).code === "string"
                     ? (err as { code: string }).code
                     : "EXEC_FAILED";
-                recordRecent(payload.requestId, { ok: false, error: message });
                 writeResponse(socket, { id: req.id, ok: false, code, error: message });
-              } finally {
-                inFlight -= 1;
-                if (inFlight === 0 && draining) drained.resolve();
+
               }
               return;
             }
@@ -722,6 +809,8 @@ export async function startDaemonServer(options?: {
 
     if (process.platform !== "win32") {
       await chmod(paths.ipcPath, 0o600);
+    } else {
+      await windowsAcl("pipe",paths.ipcPath);
     }
 
     await writeFile(tmpPath, JSON.stringify(info, null, 2) + "\n", {
@@ -729,6 +818,7 @@ export async function startDaemonServer(options?: {
       mode: 0o600,
       flag: "wx",
     });
+    await windowsAcl("file",tmpPath);
     await rename(tmpPath, paths.daemonJsonPath);
 
     return { info, close: shutdownServer };
@@ -897,7 +987,7 @@ export async function startDaemonBackground(
   });
   child.unref();
 
-  const deadline = Date.now() + (opts.timeoutMs ?? 5000);
+  const deadline = Date.now() + (opts.timeoutMs ?? (process.platform === "win32" ? 30000 : 5000));
   while (Date.now() < deadline) {
     if (spawnError) throw spawnError;
     const status = await discoverDaemon(child.pid);
@@ -1025,4 +1115,33 @@ async function forwardToInstance(
     }
     throw err;
   }
+}
+
+export async function requestHttp(op: HttpOp, scope: Scope = "read") {
+  const status = await getDaemonStatus();
+  const local = resolveInstallIdentity();
+  if (
+    !status.running ||
+    local.releaseId !== status.info.release_id ||
+    local.installId !== status.info.install_id ||
+    local.channel !== status.info.channel
+  )
+    throw new DaemonUnavailableError("No compatible daemon");
+  const { ipc_path, token, instance_id, install_id, release_id, channel } = status.info;
+  const id = randomUUID();
+  const { response } = await sendIpcRequest(ipc_path, {
+    id,
+    token,
+    op,
+    payload: { instance_id, install_id, release_id, channel, scope },
+  });
+  const data = response.data as { instance_id: string; origin: string; ticket?: string; session_token?: string };
+  if (
+    !response.ok ||
+    response.id !== id ||
+    data?.instance_id !== instance_id ||
+    (op !== "registry.changed" && !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(data.origin))
+  )
+    throw new DaemonUnavailableError("HTTP unavailable");
+  return data;
 }

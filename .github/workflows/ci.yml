@@ -59,4 +59,28 @@ jobs:
         with:
           node-version: 24
       - run: pnpm install --frozen-lockfile --config.strict-dep-builds=false
+      - name: Verify daemon isolation across standard Windows users
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pnpm build
+          ./scripts/daemon-windows.ps1
       - run: node --test scripts/preview/migration.test.mjs
+
+  daemon-baseline:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile --config.strict-dep-builds=false
+      - run: pnpm build
+      - run: node scripts/daemon-baseline.mjs

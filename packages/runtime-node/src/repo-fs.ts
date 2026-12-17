@@ -1,3 +1,4 @@
+import { pinnedRoot } from "./pinned-root.js";
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -17,6 +18,12 @@ export const QBASE_ASSETS_INDEX_REL = ".qbase/data/assets/index.yaml";
 export const QBASE_ASSETS_SCHEMA_REL = ".qbase/data/assets/schema.yaml";
 
 export async function findQbaseRoot(startDir: string): Promise<string> {
+  const pinned = pinnedRoot.getStore();
+  if (pinned) {
+    if (pinned !== startDir) throw Error("Vault root changed");
+    await loadConfig(pinned);
+    return pinned;
+  }
   let current = resolve(startDir);
   while (true) {
     const candidate = join(current, QBASE_CONFIG_REL);
