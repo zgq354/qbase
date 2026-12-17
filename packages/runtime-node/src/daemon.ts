@@ -987,7 +987,7 @@ export async function startDaemonBackground(
   });
   child.unref();
 
-  const deadline = Date.now() + (opts.timeoutMs ?? 5000);
+  const deadline = Date.now() + (opts.timeoutMs ?? (process.platform === "win32" ? 30000 : 5000));
   while (Date.now() < deadline) {
     if (spawnError) throw spawnError;
     const status = await discoverDaemon(child.pid);

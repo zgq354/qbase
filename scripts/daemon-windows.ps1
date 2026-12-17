@@ -33,7 +33,7 @@ writeFileSync("data/endpoint",daemon.info.ipc_path);
   if ($LASTEXITCODE) {throw 'bundle failed'}
   $owner = Start-Process $node -ArgumentList 'owner.mjs' -WorkingDirectory $root -Credential $ownerCred -PassThru -RedirectStandardError "$root\startup.log"
   $meta = "$data\endpoint"
-  for ($i=0; $i -lt 150 -and !(Test-Path $meta) -and !$owner.HasExited; $i++) { Start-Sleep -Milliseconds 100 }
+  for ($i=0; $i -lt 300 -and !(Test-Path $meta) -and !$owner.HasExited; $i++) { Start-Sleep -Milliseconds 100 }
   if (!(Test-Path $meta)) { Get-Content "$root\startup.log"; throw 'daemon startup failed' }
   $pipe = Get-Content -Raw $meta
   @'

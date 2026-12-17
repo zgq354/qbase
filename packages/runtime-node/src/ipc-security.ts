@@ -67,7 +67,7 @@ export async function windowsAcl(kind: "dir" | "pipe" | "file", path: string) {
         QBASE_ACL_PATH: kind === "pipe" ? path.slice(9) : path,
       },
       windowsHide: true,
-      timeout: 5000,
+      timeout: 12000,
     },
   );
 }

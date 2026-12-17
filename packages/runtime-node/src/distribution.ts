@@ -391,7 +391,8 @@ function updateTransaction(root: string, launcher: string, options: SelfUpdateOp
 
   async function start(dir: string, expected: string) {
     const info = await (options?.startDaemon ?? startDaemonBackground)({
-      ...runtime(dir), updateReleaseId: resolveInstallIdentity(dir).releaseId, timeoutMs: options?.startTimeoutMs ?? 5000,
+      ...runtime(dir), updateReleaseId: resolveInstallIdentity(dir).releaseId,
+      ...(options?.startTimeoutMs === undefined ? {} : { timeoutMs: options.startTimeoutMs }),
     });
     verifyDaemon(info, dir, expected);
     const status = await discover();
