@@ -24,8 +24,24 @@ if ($hasLauncher) {
     $previousRelease = $Matches[1]
 }
 if ($Uninstall) {
-    if ($env:QBASE_DATA_HOME) {
+    if (![string]::IsNullOrWhiteSpace($env:QBASE_DATA_HOME)) {
         $data = [IO.Path]::GetFullPath($env:QBASE_DATA_HOME.Trim())
+        # GetFullPath is lexical. Refuse redirected ancestors on either side
+        # before comparing paths, even when the final directory is absent.
+        foreach ($candidate in $data,$root) {
+            $dir = [IO.DirectoryInfo]::new($candidate)
+            while ($null -ne $dir) {
+                try {
+                    $attributes = [IO.File]::GetAttributes($dir.FullName)
+                    if ($attributes -band [IO.FileAttributes]::ReparsePoint) {
+                        throw "Cannot verify data home through linked path: $dir"
+                    }
+                } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+                    # A missing component cannot contain existing data.
+                }
+                $dir = $dir.Parent
+            }
+        }
         if ("$data\".StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { throw 'Data home inside preview' }
     }
     if ($hasLauncher) {

@@ -140,6 +140,24 @@ test("historical updater migration, installer exclusion and live bidirectional c
       execFileSync(installer, args, { env });
       assert.match(cli("--version"), /preview.d1d/);
 
+      if (win) {
+        const alias = join(home, "redirect");
+        const nested = join(managed, "data");
+        const backup = join(nested, "backups", "snapshot");
+        mkdirSync(dirname(backup), { recursive: true });
+        writeFileSync(backup, "protected");
+        symlinkSync(managed, alias, "junction");
+        for (const data of [nested, alias, join(alias, "data")]) {
+          const result = spawnSync(installer, uninstall, {
+            env: { ...env, QBASE_DATA_HOME: data }, encoding: "utf8", timeout: 30000,
+          });
+          assert.match(result.stderr, /data home/i);
+          assert.equal(readFileSync(backup, "utf8"), "protected");
+          assert.ok(existsSync(launcher));
+        }
+        rmSync(alias);
+        rmSync(nested, { recursive: true });
+      }
       const original = readFileSync(launcher);
       writeFileSync(launcher, "custom");
       assert.ok(runInstaller(uninstall).status > 0);

@@ -661,7 +661,11 @@ test("discovery requires an unheld lock, live matching health and expected shutd
   const gate = await acquireStartupGate();
   try {
     for (const flags of [[], ["--foreground"]]) {
-      const child = spawn(process.execPath, [CLI_PATH, "daemon", "start", ...flags], { stdio: "ignore" });
+      // Node 24.24 can inherit the native environment when env is omitted,
+      // bypassing the test's replacement process.env and the held startup gate.
+      const child = spawn(process.execPath, [CLI_PATH, "daemon", "start", ...flags], {
+        stdio: "ignore", env: { ...process.env, QBASE_DATA_HOME: root },
+      });
       assert.equal((await once(child, "exit"))[0], 1);
     }
   } finally {
