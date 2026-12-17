@@ -92,9 +92,9 @@ Changelog: https://qbase.zgq.me/changelog.md</code></pre>
 <p>当对 Agent 说「检查 qbase 有没有更新 / 升级 qbase」时，Skill 会驱动 CLI 完成整套检查与安全升级：</p>
 
 <ol>
-<li>运行 <code>qbase update check</code> 同时比对远端 <code>preview</code> CLI 与本机各客户端 <code>SKILL.md</code> 的 SHA-256；</li>
+<li>运行 <code>qbase update check</code> 同时比对目标通道 CLI 与本机各客户端 <code>SKILL.md</code> 的 SHA-256；</li>
 <li>拉取 <code>/changelog.md</code> 简报本次改动内容与原因；</li>
-<li>获确认后执行 <code>qbase update</code>（仅下载变化的组件，默认复用本机已缓存的 Node 与 Git，校验 SHA-256 并通过离线自检后原子切换，失败自动保旧版）与 <code>qbase skill install</code> 同步最新 Skill。</li>
+<li>旧 Windows 便携包请重新下载，禁止原地更新。受管版获确认后执行 <code>qbase update</code>（仅下载变化的组件，默认复用本机已缓存的 Node 与 Git，校验 SHA-256 并通过离线自检后原子切换，遇到身份冲突时保留两份 release 并提示人工检查）与 <code>qbase skill install</code> 同步最新 Skill。</li>
 </ol>
 
 <h2>3. <code>qbase</code> CLI 命令参考</h2>
@@ -113,7 +113,7 @@ Changelog: https://qbase.zgq.me/changelog.md</code></pre>
 <tr><td><strong>备份</strong></td><td><code>qbase backup list</code> / <code>add &lt;dir&gt; --name &lt;名&gt;</code> / <code>sync</code></td><td>管理本机备份目标；失败返回退出码 1 但保留本地快照，排除故障后重跑 <code>sync</code> 即可</td></tr>
 <tr><td><strong>工作区</strong></td><td><code>qbase workspace init &lt;slug&gt;</code> / <code>list</code> / <code>archive &lt;slug&gt;</code></td><td>在仓库外生成、登记并归档代码/草稿工作区</td></tr>
 <tr><td><strong>导出</strong></td><td><code>qbase eject &lt;out-dir&gt;</code></td><td>无损导出人类可读文件名与普通目录结构的脱离 qbase 快照</td></tr>
-<tr><td><strong>Skill 与升级</strong></td><td><code>qbase skill install</code> / <code>qbase update [check]</code></td><td>安装或更新 Skill，检查或原地原子升级 CLI</td></tr>
+<tr><td><strong>Skill 与升级</strong></td><td><code>qbase skill install</code> / <code>qbase update [check] [--channel &lt;name&gt;] [--json]</code></td><td>安装或更新 Skill，检查或原地原子升级 CLI</td></tr>
 </tbody></table></div>
 
 <h2>4. 面向未来的演进分层</h2>

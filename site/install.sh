@@ -19,6 +19,19 @@ if [ -L "$bin/qbase" ] || { [ -e "$bin/qbase" ] && ! grep -q '^# qbase-preview$'
   echo "Refusing to replace an unmanaged $bin/qbase" >&2
   exit 1
 fi
+if [ -e "$bin/qbase" ]; then
+  # Only migrate known check-only clients. Never evaluate launcher contents.
+  unset NODE_OPTIONS NODE_PATH
+  name=$(sed -n 's|^dir=".*/\(release\.[a-zA-Z0-9_-]*\)"$|\1|p' "$bin/qbase")
+  old="$root/$name"
+  if [ -z "$name" ] || [ -e "$old/install.json" ] || [ ! -f "$old/preview.json" ] ||
+     ! { grep -Fxq "dir=\"$old\"" "$bin/qbase" || grep -Fxq "dir=\"\$HOME/.local/share/qbase/preview/$name\"" "$bin/qbase"; } ||
+     ! help=$("$old/bin/node" "$old/cli.mjs" --help) ||
+     [ "$(printf '%s\n' "$help" | grep 'qbase update')" != '  qbase update check [--json]' ]; then
+    echo 'Managed installation detected. Use qbase update (stop legacy daemon first).' >&2
+    exit 1
+  fi
+fi
 stage=$(mktemp -d "$root/release.XXXXXXXX")
 launcher=$(mktemp "$bin/.qbase.XXXXXXXX")
 trap 'rm -f "$launcher"; if [ -n "$stage" ]; then rm -rf "$stage"; fi' EXIT
@@ -75,7 +88,7 @@ actual=$("$stage/bin/node" "$stage/cli.mjs" --version)
 [ "$actual" = "qbase $expected" ] || { echo 'Version mismatch' >&2; exit 1; }
 QBASE_DATA_HOME="$stage/probe/data" "$stage/bin/node" "$stage/cli.mjs" init "$stage/probe/vault" --json >/dev/null
 rm -rf "$stage/probe"
-"$stage/bin/node" -e 'process.stdout.write(JSON.stringify({schema_version:1,install_kind:"managed",install_root:process.argv[1]},null,2)+"\n")' "$root" > "$stage/install.json"
+"$stage/bin/node" -e 'process.stdout.write(JSON.stringify({schema_version:1,install_kind:"managed",channel:"preview",install_root:process.argv[1]},null,2)+"\n")' "$root" > "$stage/install.json"
 cat > "$launcher" <<EOF
 #!/bin/sh
 # qbase-preview

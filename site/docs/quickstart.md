@@ -39,6 +39,8 @@ Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qba
 ./qbase-install.ps1
 ```
 
+**Windows 便携版升级请重新下载，校验后解压到新目录。旧版便携包不能运行 `qbase update`，可能误写上级目录。**
+
 如果 PowerShell 执行策略受限，无需修改策略，直接下载便携 ZIP 校验后解压（后续用 `./qbase.cmd` 代替 `qbase`）：
 
 ```powershell
@@ -63,6 +65,14 @@ ln -sf "$(pwd)/packages/runtime-node/dist/cli.js" ~/.local/bin/qbase
 qbase --help
 ```
 :::endtabs
+
+### 已安装用户如何升级
+
+- 只有 `update check` 的早期版本（如 `c889898`）可以重跑安装脚本。已有受管更新器的安装会被脚本拦截。
+- 首次升级由手中的旧 CLI 执行。D1b 用户先执行 `qbase daemon stop`，确认退出后再运行 `qbase update`。只有 `preview.json` 的新版目录也能继续升级。
+- D1c 用户可直接更新。若旧更新器因健康检查超时跳过停服，请先用 `qbase daemon status --json` 核对实例，等待写入完成，再执行 `qbase daemon stop`，确认退出后从当前入口运行 `qbase daemon start`。归属不明时保留两个版本和 `update-state.json`，不要手动删锁或改入口。
+- D1d 受管版先用 `qbase update check --json` 查看 `currentChannel`、`targetChannel`、`channelSource` 和 `needsUpdate`。`--channel` 优先于 `QBASE_CHANNEL`，其余情况跟随当前安装。只有 `preview` 已获公开分发授权。指定该轨可用 `qbase update --channel preview`。中断后从当前入口重试，更新器会先检查并恢复未完成事务。
+
 
 ## 2. 装入 `qbase-vault` Agent Skill
 

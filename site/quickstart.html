@@ -94,6 +94,8 @@ export PATH=&quot;$HOME/.local/bin:$PATH&quot;</code></pre>
 <pre><code>Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qbase-install.ps1
 ./qbase-install.ps1</code></pre>
 
+<p><strong>Windows 便携版升级请重新下载，校验后解压到新目录。旧版便携包不能运行 <code>qbase update</code>，可能误写上级目录。</strong></p>
+
 <p>如果 PowerShell 执行策略受限，无需修改策略，直接下载便携 ZIP 校验后解压（后续用 <code>./qbase.cmd</code> 代替 <code>qbase</code>）：</p>
 
 <pre><code>$base = 'https://dl-qbase.zgq.me'
@@ -116,6 +118,15 @@ ln -sf &quot;$(pwd)/packages/runtime-node/dist/cli.js&quot; ~/.local/bin/qbase
 qbase --help</code></pre>
 </div>
 </div>
+
+<h3>已安装用户如何升级</h3>
+
+<ul>
+<li>只有 <code>update check</code> 的早期版本（如 <code>c889898</code>）可以重跑安装脚本。已有受管更新器的安装会被脚本拦截。</li>
+<li>首次升级由手中的旧 CLI 执行。D1b 用户先执行 <code>qbase daemon stop</code>，确认退出后再运行 <code>qbase update</code>。只有 <code>preview.json</code> 的新版目录也能继续升级。</li>
+<li>D1c 用户可直接更新。若旧更新器因健康检查超时跳过停服，请先用 <code>qbase daemon status --json</code> 核对实例，等待写入完成，再执行 <code>qbase daemon stop</code>，确认退出后从当前入口运行 <code>qbase daemon start</code>。归属不明时保留两个版本和 <code>update-state.json</code>，不要手动删锁或改入口。</li>
+<li>D1d 受管版先用 <code>qbase update check --json</code> 查看 <code>currentChannel</code>、<code>targetChannel</code>、<code>channelSource</code> 和 <code>needsUpdate</code>。<code>--channel</code> 优先于 <code>QBASE_CHANNEL</code>，其余情况跟随当前安装。只有 <code>preview</code> 已获公开分发授权。指定该轨可用 <code>qbase update --channel preview</code>。中断后从当前入口重试，更新器会先检查并恢复未完成事务。</li>
+</ul>
 
 <h2>2. 装入 <code>qbase-vault</code> Agent Skill</h2>
 

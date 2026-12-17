@@ -18,6 +18,7 @@ permissions:
 
 jobs:
   sign-darwin-arm64-git:
+    if: github.ref == 'refs/heads/main'
     name: Sign & Notarize darwin-arm64-git
     runs-on: macos-15
     environment: macos-signing

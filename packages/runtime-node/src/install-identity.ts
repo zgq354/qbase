@@ -6,15 +6,26 @@ import metadata from "../package.json" with { type: "json" };
 declare const QBASE_VERSION: string;
 export const version = typeof QBASE_VERSION === "undefined" ? metadata.version : QBASE_VERSION;
 
+export const channels = ["stable", "preview", "canary"] as const;
+export type Channel = typeof channels[number];
+
+export function parseChannel(value: unknown): Channel {
+  if (value === "stable" || value === "preview" || value === "canary") return value;
+  throw new Error("Invalid channel: expected stable, preview or canary");
+}
+
 export type InstallKind = "managed" | "portable" | "source";
 
 export interface InstallMetadata {
   schema_version: 1;
   install_kind: "managed" | "portable";
+  channel?: Channel;
   install_root?: string;
 }
 
 export interface InstallIdentity {
+  releaseId: string;
+  channel: Channel;
   kind: InstallKind;
   installDir: string;
   installRoot: string;
@@ -38,11 +49,12 @@ export function hashInstallRoot(rootPath: string): string {
   return createHash("sha256").update(canonicalPath(rootPath)).digest("hex").slice(0, 12);
 }
 
-export function formatInstallMetadata(kind: "managed" | "portable", installRoot?: string): string {
+export function formatInstallMetadata(kind: "managed" | "portable", installRoot?: string, channel?: Channel): string {
   const payload: InstallMetadata =
     kind === "managed" && installRoot
       ? { schema_version: 1, install_kind: "managed", install_root: canonicalPath(installRoot) }
       : { schema_version: 1, install_kind: kind };
+  if (channel !== undefined) payload.channel = channel;
   return `${JSON.stringify(payload, null, 2)}\n`;
 }
 
@@ -50,6 +62,16 @@ export function resolveInstallIdentity(installDir?: string): InstallIdentity {
   const resolvedDir = canonicalPath(installDir ?? import.meta.dirname);
   const legacyInstallId = hashInstallRoot(resolvedDir);
   const metaPath = join(resolvedDir, "install.json");
+
+  const previewPath = join(resolvedDir, "preview.json");
+  const releaseId = createHash("sha256").update(resolvedDir).digest("hex");
+  let receiptChannel: Channel | undefined;
+  if (existsSync(previewPath)) {
+    const receipt = JSON.parse(readFileSync(previewPath, "utf8").replace(/^\uFEFF/, ""));
+    if (receipt?.schema_version !== 1 || typeof receipt.version !== "string") throw new Error("Invalid release receipt");
+    if (receipt.channel !== undefined) receiptChannel = parseChannel(receipt.channel);
+  }
+  const release = { releaseId, channel: receiptChannel ?? ("preview" as const) };
 
   if (existsSync(metaPath)) {
     let parsed: unknown;
@@ -67,8 +89,12 @@ export function resolveInstallIdentity(installDir?: string): InstallIdentity {
     if (record.schema_version !== 1) {
       throw new Error(`Unsupported install metadata schema_version in ${metaPath}: ${String(record.schema_version)}`);
     }
+    if (record.channel !== undefined && parseChannel(record.channel) !== receiptChannel) {
+      throw new Error("Corrupt install metadata: receipt channel mismatch");
+    }
     if (record.install_kind === "portable") {
       return {
+        ...release,
         kind: "portable",
         installDir: resolvedDir,
         installRoot: resolvedDir,
@@ -84,6 +110,7 @@ export function resolveInstallIdentity(installDir?: string): InstallIdentity {
           : dirname(resolvedDir);
       const installRoot = canonicalPath(rawRoot);
       return {
+        ...release,
         kind: "managed",
         installDir: resolvedDir,
         installRoot,
@@ -95,9 +122,9 @@ export function resolveInstallIdentity(installDir?: string): InstallIdentity {
     throw new Error(`Unsupported install_kind in ${metaPath}: ${String(record.install_kind)}`);
   }
 
-  const previewPath = join(resolvedDir, "preview.json");
   if (!existsSync(previewPath)) {
     return {
+      ...release,
       kind: "source",
       installDir: resolvedDir,
       installRoot: resolvedDir,
@@ -113,6 +140,7 @@ export function resolveInstallIdentity(installDir?: string): InstallIdentity {
   const isReleaseDir = RELEASE_DIR_PATTERN.test(basename(resolvedDir));
   if (hasColocatedWindowsLauncher || !isReleaseDir) {
     return {
+      ...release,
       kind: "portable",
       installDir: resolvedDir,
       installRoot: resolvedDir,
@@ -124,6 +152,7 @@ export function resolveInstallIdentity(installDir?: string): InstallIdentity {
 
   const installRoot = canonicalPath(dirname(resolvedDir));
   return {
+    ...release,
     kind: "managed",
     installDir: resolvedDir,
     installRoot,

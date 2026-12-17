@@ -136,7 +136,7 @@ test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and sw
     return { bytes, sha };
   };
 
-  const fakeNodeScript = `#!/bin/sh\nif [ "$2" = "--version" ]; then echo "qbase 0.1.0-preview.newsha1"; exit 0; fi\nif [ "$2" = "init" ]; then echo '{"ok":true}'; exit 0; fi\nexit 1\n`;
+  const fakeNodeScript = `#!/bin/sh\nif [ "$2" = "--version" ]; then echo "qbase 0.1.0-preview.newsha1"; exit 0; fi\nif [ "$2" = "--update-capabilities" ]; then echo '["stable","preview","canary"]'; exit 0; fi\nif [ "$2" = "init" ]; then echo '{"ok":true}'; exit 0; fi\nexit 1\n`;
   const nodeArc = await packTar({ "bin/node": { content: fakeNodeScript, mode: 0o755 } });
   const gitArc = await packTar({ "git/COPYING": { content: "GPL-2\n" } });
   const cliArc = await packTar({ "cli.mjs": { content: "// updated cli\n" } });
@@ -368,7 +368,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
     return { bytes, sha };
   };
 
-  const fakeNodeScript = `#!/bin/sh\nif [ "$2" = "--version" ]; then echo "qbase 0.2.0-preview.newsha2"; exit 0; fi\nif [ "$2" = "init" ]; then echo '{"ok":true}'; exit 0; fi\nexit 1\n`;
+  const fakeNodeScript = `#!/bin/sh\nif [ "$2" = "--version" ]; then echo "qbase 0.2.0-preview.newsha2"; exit 0; fi\nif [ "$2" = "--update-capabilities" ]; then echo '["stable","preview","canary"]'; exit 0; fi\nif [ "$2" = "init" ]; then echo '{"ok":true}'; exit 0; fi\nexit 1\n`;
   const nodeArc = await packTar({ "bin/node": { content: fakeNodeScript, mode: 0o755 } });
   const gitArc = await packTar({ "git/COPYING": { content: "GPL-2\n" } });
   const cliArc = await packTar({ "cli.mjs": { content: "// updated cli v2\n" } });
@@ -397,7 +397,15 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   const oldLauncherText = `#!/bin/sh\n# qbase-preview\ndir="${oldRelease}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`;
   await writeFile(launcherPath, oldLauncherText, { mode: 0o755 });
 
+  await mkdir(join(oldRelease, "bin"));
+  await writeFile(join(oldRelease, "bin/node"), fakeNodeScript.replace(newManifest.version, oldManifest.version), { mode: 0o755 });
   const identity = resolveInstallIdentity(oldRelease);
+  const statePath = join(previewRoot, "update-state.json");
+  const readState = async () => JSON.parse(await readFile(statePath, "utf8")) as UpdateTransactionState;
+  const reset = async () => {
+    await writeFile(launcherPath, oldLauncherText);
+    await rm(statePath);
+  };
 
   context.mock.method(globalThis, "fetch", async (url: string) => {
     if (url === "https://dl-qbase.zgq.me/channels/preview.json") return Response.json(newManifest);
@@ -410,6 +418,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
 
   const makeDaemonInfo = (overrides: Partial<DaemonInfo>): DaemonInfo => ({
     pid: 99999,
+    release_id: identity.releaseId, channel: identity.channel,
     instance_id: "inst-1",
     install_id: identity.installId,
     daemon_version: "0.2.0-preview.oldsha1",
@@ -436,8 +445,11 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
     runSelfUpdate({
       installDir: oldRelease,
       launcherPath,
-      getDaemonStatus: async () => ({ running: true, info: makeDaemonInfo({}) }),
-      stopDaemon: async () => {
+      getDaemonStatus: async () => ({ state: "running", running: true, info: makeDaemonInfo({}) }),
+      stopDaemon: async (_, expected) => {
+        assert.equal(expected, "inst-1");
+        assert.equal((await readState()).previous_launcher, oldLauncherText);
+        assert.equal((await readState()).state, "swapping");
         stopCalls += 1;
         return { stopped: false, wasRunning: true, drained: false };
       },
@@ -452,17 +464,17 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   assert.equal(startCalls.length, 0);
   assert.equal(await readFile(launcherPath, "utf8"), oldLauncherText);
   const dirsAfterDrainFail = (await readdir(previewRoot)).filter((d) => d.startsWith("release."));
-  assert.deepEqual(dirsAfterDrainFail, ["release.old111222333"]);
+  assert.equal(dirsAfterDrainFail.length, 2);
 
   // Scenario C: Post-swap new daemon health check failure -> rolls back launcher & restarts old daemon
   stopCalls = 0;
   startCalls = [];
-  let runningInfo: DaemonInfo | undefined = makeDaemonInfo({ install_id: identity.legacyInstallId });
+  let runningInfo: DaemonInfo | undefined = makeDaemonInfo({});
   await assert.rejects(
     runSelfUpdate({
       installDir: oldRelease,
       launcherPath,
-      getDaemonStatus: async () => (runningInfo ? { running: true, info: runningInfo } : { running: false }),
+      getDaemonStatus: async () => (runningInfo ? { state: "running", running: true, info: runningInfo } : { state: "absent", running: false }),
       stopDaemon: async () => {
         stopCalls += 1;
         runningInfo = undefined;
@@ -490,10 +502,11 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   const rolledBackState = JSON.parse(await readFile(join(previewRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
   assert.equal(rolledBackState.state, "rolled_back");
   assert.match(rolledBackState.error ?? "", /new daemon crashed on startup/);
-  const dirsAfterRollback = (await readdir(previewRoot)).filter((d) => d.startsWith("release."));
-  assert.deepEqual(dirsAfterRollback, ["release.old111222333"], "failed stageDir must be cleaned up");
+  for (const dir of (await readdir(previewRoot)).filter(d => d.startsWith("release.") && d !== "release.old111222333")) {
+    await rm(join(previewRoot, dir), { recursive: true });
+  }
 
-  // Scenario C2: Rollback when partially started new daemon refuses to stop -> preserves stageDir & reports oldDaemonRestored=false
+  // Scenario C2: Rollback when partially started new daemon refuses to stop -> preserves stageDir & requires manual recovery
   stopCalls = 0;
   startCalls = [];
   runningInfo = makeDaemonInfo({ install_id: identity.installId });
@@ -501,7 +514,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
     runSelfUpdate({
       installDir: oldRelease,
       launcherPath,
-      getDaemonStatus: async () => (runningInfo ? { running: true, info: runningInfo } : { running: false }),
+      getDaemonStatus: async () => (runningInfo ? { state: "running", running: true, info: runningInfo } : { state: "absent", running: false }),
       stopDaemon: async () => {
         stopCalls += 1;
         if (stopCalls === 1) {
@@ -518,14 +531,13 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
         return runningInfo;
       },
     }),
-    (err: unknown) =>
-      err instanceof SelfUpdateRollbackError &&
-      err.code === "UPDATE_ROLLED_BACK" &&
-      err.oldDaemonRestored === false,
+    /Manual recovery required/,
   );
-  assert.equal(stopCalls, 2);
+  assert.equal(stopCalls, 1);
   assert.equal(startCalls.length, 1, "must not start old daemon while new daemon is still alive");
-  assert.equal(await readFile(launcherPath, "utf8"), oldLauncherText, "launcher must still be restored");
+  assert.equal((await readState()).state, "recovery_required");
+  assert.ok((await readFile(launcherPath, "utf8")).includes((await readState()).to_release));
+  await reset();
   const dirsAfterStuckNewDaemon = (await readdir(previewRoot)).filter((d) => d.startsWith("release."));
   assert.equal(dirsAfterStuckNewDaemon.length, 2, "stageDir must be preserved while its daemon is still alive");
   // Clean up the preserved failed stageDir before continuing to Scenario C3
@@ -535,7 +547,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
     }
   }
 
-  // Scenario C3: Spawned new daemon times out without confirming exit (childExited=false) -> preserves stageDir & reports oldDaemonRestored=false
+  // Scenario C3: Spawned new daemon times out without confirming exit (childExited=false) -> preserves stageDir & requires manual recovery
   stopCalls = 0;
   startCalls = [];
   runningInfo = makeDaemonInfo({ install_id: identity.installId });
@@ -543,7 +555,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
     runSelfUpdate({
       installDir: oldRelease,
       launcherPath,
-      getDaemonStatus: async () => (runningInfo ? { running: true, info: runningInfo } : { running: false }),
+      getDaemonStatus: async () => (runningInfo ? { state: "running", running: true, info: runningInfo } : { state: "absent", running: false }),
       stopDaemon: async () => {
         stopCalls += 1;
         runningInfo = undefined;
@@ -556,13 +568,12 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
         throw err;
       },
     }),
-    (err: unknown) =>
-      err instanceof SelfUpdateRollbackError &&
-      err.code === "UPDATE_ROLLED_BACK" &&
-      err.oldDaemonRestored === false,
+    /Manual recovery required/,
   );
   assert.equal(startCalls.length, 1, "must not start old daemon while spawned child exit is unconfirmed");
-  assert.equal(await readFile(launcherPath, "utf8"), oldLauncherText, "launcher must still be restored");
+  assert.equal((await readState()).state, "recovery_required");
+  assert.ok((await readFile(launcherPath, "utf8")).includes((await readState()).to_release));
+  await reset();
   const dirsAfterUnconfirmedExit = (await readdir(previewRoot)).filter((d) => d.startsWith("release."));
   assert.equal(dirsAfterUnconfirmedExit.length, 2, "stageDir must be preserved when spawned child exit is unconfirmed");
   for (const dir of dirsAfterUnconfirmedExit) {
@@ -574,11 +585,11 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   // Scenario D: Foreign daemon (different install_id) is NOT stopped or hijacked
   stopCalls = 0;
   startCalls = [];
-  const foreignRes = await runSelfUpdate({
+  await assert.rejects(runSelfUpdate({
     installDir: oldRelease,
     launcherPath,
     getDaemonStatus: async () => ({
-      running: true,
+      state: "running", running: true,
       info: makeDaemonInfo({ install_id: "ffffffffffff" }),
     }),
     stopDaemon: async () => {
@@ -589,9 +600,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
       startCalls.push(opts);
       return makeDaemonInfo({ daemon_version: newManifest.version });
     },
-  });
-  assert.equal(foreignRes.updated, true);
-  assert.equal(foreignRes.daemonRestarted, undefined);
+  }), /identity conflict/);
   assert.equal(stopCalls, 0, "foreign daemon must never be stopped");
   assert.equal(startCalls.length, 0, "foreign daemon must never be restarted");
 
@@ -605,7 +614,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   const okRes = await runSelfUpdate({
     installDir: oldRelease,
     launcherPath,
-    getDaemonStatus: async () => (runningInfo ? { running: true, info: runningInfo } : { running: false }),
+    getDaemonStatus: async () => (runningInfo ? { state: "running", running: true, info: runningInfo } : { state: "absent", running: false }),
     stopDaemon: async () => {
       stopCalls += 1;
       runningInfo = undefined;
@@ -613,7 +622,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
     },
     startDaemon: async (opts) => {
       startCalls.push(opts);
-      runningInfo = makeDaemonInfo({ daemon_version: newManifest.version, install_id: identity.installId });
+      runningInfo = makeDaemonInfo({ daemon_version: newManifest.version, release_id: opts.updateReleaseId!, instance_id: "new" });
       return runningInfo;
     },
   });
@@ -627,4 +636,121 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   assert.equal(resolveInstallIdentity(committedState.to_release).kind, "managed");
   assert.equal(resolveInstallIdentity(committedState.to_release).installId, identity.installId);
   assert.ok(existsSync(oldRelease), "previous known-good release directory must be retained");
+  const next = committedState.to_release;
+  const nextLauncher = await readFile(launcherPath, "utf8");
+  const newInfo = makeDaemonInfo({ daemon_version: newManifest.version, release_id: resolveInstallIdentity(next).releaseId });
+  const oldInfo = makeDaemonInfo({});
+  const cases = [
+    { label: "before swap without daemon", was: false, terminal: "rolled_back" },
+    { label: "after swap without daemon", was: false, swapped: true, terminal: "committed" },
+    { label: "old healthy", live: oldInfo, terminal: "rolled_back" },
+    { label: "old dead", restart: true, terminal: "rolled_back" },
+    { label: "intentional stop after confirmed D1d rollback", terminalRecord: true, restored: true, terminal: "rolled_back" },
+    { label: "legacy unconfirmed", legacy: true, restart: true, terminal: "rolled_back" },
+    { label: "legacy stale confirmation", legacy: true, restored: true, restart: true, terminal: "rolled_back" },
+    { label: "legacy restart failed", legacy: true, restart: true, fail: true, terminal: "recovery_required" },
+    { label: "new healthy", swapped: true, live: newInfo, terminal: "committed" },
+    { label: "new dead", swapped: true, restart: true, terminal: "rolled_back" },
+    { label: "legacy reconstruct", swapped: true, legacy: true, restart: true, terminal: "rolled_back" },
+    { label: "new dead and old restart failed", swapped: true, restart: true, fail: true, terminal: "recovery_required" },
+    { label: "old draining", unknown: true, terminal: "recovery_required" },
+    { label: "conflicting identity", swapped: true, live: oldInfo, terminal: "recovery_required" },
+    { label: "child still alive", swapped: true, child_pid: process.pid, terminal: "recovery_required" },
+    { label: "invalid legacy receipt", legacy: true, swapped: true, corrupt: true, terminal: "recovery_required" },
+    { label: "preview lacks rollback capability", swapped: true, incapable: true, terminal: "recovery_required" },
+  ];
+  for (const scenario of cases) {
+    await context.test(scenario.label, async t => {
+      const active = scenario.swapped ? next : oldRelease;
+      const before = scenario.swapped ? nextLauncher : oldLauncherText;
+      await writeFile(launcherPath, before);
+      await writeFile(join(oldRelease, "preview.json"), JSON.stringify(scenario.corrupt ? {} : oldManifest));
+      if (scenario.incapable) {
+        await writeFile(join(oldRelease, "bin/node"), fakeNodeScript.replace(newManifest.version, oldManifest.version).replace("canary", "legacy"));
+      }
+      await writeFile(statePath, JSON.stringify({
+        ...committedState, state: scenario.terminalRecord || (scenario.legacy && !scenario.swapped) ? "rolled_back" : "swapping",
+        previous_launcher: scenario.legacy ? undefined : oldLauncherText, old_daemon_restored: scenario.restored,
+        daemon_was_running: scenario.was ?? true, child_pid: scenario.child_pid,
+      }));
+      let live = scenario.live;
+      let starts = 0;
+      let network = 0;
+      t.mock.method(globalThis, "fetch", async () => {
+        network++;
+        assert.equal((await readState()).state, scenario.terminal);
+        await assert.rejects(acquireUpdateLock(previewRoot), UpdateLockBusyError);
+        throw new Error("network after recovery");
+      });
+      const rollback = scenario.swapped && scenario.restart;
+      const blocked = scenario.terminal === "recovery_required";
+      await assert.rejects(runSelfUpdate({
+        installDir: active, launcherPath,
+        getDaemonStatus: async () => scenario.unknown ? { state: "unknown", running: false } :
+          live ? { state: "running", running: true, info: live } : { state: "confirmedDead", running: false },
+        startDaemon: async opts => {
+          starts++;
+          assert.equal(opts.cliEntryPath, join(oldRelease, "cli.mjs"));
+          if (scenario.fail) throw new Error("restart failed");
+          live = oldInfo;
+          return live;
+        },
+      }), blocked ? /Manual recovery/ : rollback ? /Previous release restored/ : /network after recovery/);
+      assert.equal(network, blocked || rollback ? 0 : 1);
+      assert.equal(starts, scenario.restart ? 1 : 0);
+      assert.equal((await readState()).state, scenario.terminal);
+      assert.equal(await readFile(launcherPath, "utf8"), rollback ? oldLauncherText : before);
+    });
+  }
+
+});
+
+test("channel precedence, digest changes, corrupt metadata and independent Skill failure", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "qbase-route-"));
+  const env = process.env;
+  process.env = { ...env, QBASE_CHANNEL: "stable" };
+  t.after(async () => {
+    process.env = env;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const platform = process.platform + "-" + process.arch;
+  const hashes = Object.fromEntries(["git", "node", "cli"].map(part => [platform + "-" + part, "1".repeat(64)]));
+  const original = { schema_version: 1, version: "sha", ...hashes };
+  const receipt = join(dir, "preview.json");
+  await writeFile(receipt, JSON.stringify(original));
+  const meta = join(dir, "install.json");
+  await writeFile(meta, formatInstallMetadata("managed"));
+  let calls = 0;
+  let wrong = false;
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    calls++;
+    if (url.endsWith("/manifest.json")) throw new Error("offline");
+    const channel = url.match(/channels\/(stable|preview|canary)\.json$/)?.[1];
+    assert.ok(channel);
+    return Response.json({ ...original, ...hashes, channel: wrong ? "canary" : channel });
+  });
+  const check = (channel?: string) => checkUpdates({ installDir: dir, ...(channel !== undefined && { channel }) });
+  for (const name of ["", "Preview", "../preview", "preview ", "invalid"]) await assert.rejects(check(name), /Invalid channel/);
+  assert.equal(calls, 0);
+  const stable = await check();
+  assert.equal(stable.channelSource, "QBASE_CHANNEL");
+  assert.equal(stable.currentChannel, "preview");
+  assert.equal(stable.targetChannel, "stable");
+  assert.equal(stable.needsUpdate, true);
+  assert.equal(stable.components.skill, "unavailable");
+  assert.equal((await check("preview")).needsUpdate, false);
+  for (const key of Object.keys(hashes)) {
+    hashes[key] = "2".repeat(64);
+    assert.equal((await check("preview")).needsUpdate, true);
+    hashes[key] = "1".repeat(64);
+  }
+  wrong = true;
+  await assert.rejects(check("preview"), /Invalid channel manifest/);
+  calls = 0;
+  await writeFile(meta, formatInstallMetadata("managed", dir, "stable"));
+  await writeFile(receipt, JSON.stringify({ ...original, channel: "canary" }));
+  await assert.rejects(check(), /channel mismatch/);
+  await writeFile(receipt, JSON.stringify({ ...original, channel: null }));
+  await assert.rejects(check(), /Invalid channel/);
+  assert.equal(calls, 0);
 });

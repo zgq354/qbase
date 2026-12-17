@@ -101,7 +101,7 @@ qbase skill install
    - 「或者告诉我你手头正在推进的一个项目，我帮你建好第一个 `projects/<slug>/`？」
 3. 完成这个小任务后，调用 `qbase snapshot save -m "..."` 存下第一份正式快照（**不要用裸 `git commit`**），并告诉用户：
    - 以后日常直接用自然语言对话即可，无需记忆命令行；
-   - 后续想看更新时，直接说「检查一下 qbase 有没有更新」即可由 Agent 走 `qbase update check` → `qbase update` 完成升级。
+   - 旧 Windows 便携版请重新下载，禁止运行 `qbase update`。受管版首次更新请先阅读快速上手中的迁移说明。后续想看更新时，直接说「检查一下 qbase 有没有更新」即可由 Agent 走 `qbase update check` → `qbase update` 完成升级。
 
 ---
 

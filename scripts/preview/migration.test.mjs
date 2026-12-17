@@ -1,0 +1,188 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import test from "node:test";
+import { pathToFileURL } from "node:url";
+import { build } from "esbuild";
+import base from "./fixtures/e608a4c.json" with { type: "json" };
+
+const win = process.platform === "win32";
+const platform = process.platform + "-" + process.arch;
+const ext = win ? "zip" : "tar.gz";
+const sha = file => createHash("sha256").update(readFileSync(file)).digest("hex");
+const read = file => JSON.parse(readFileSync(file, "utf8"));
+const write = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2) + "\n");
+const refs = ["c889898", "b69c2fd", "a98d963"];
+
+async function bundle(ref, folder) {
+  mkdirSync(folder, { recursive: true });
+  if (ref !== "current") {
+    const archive = join(folder, "source.tar");
+    execFileSync("git", ["archive", "--format=tar", "-o", archive, ref, "packages", "tsconfig.base.json"]);
+    execFileSync("tar", ["-xf", archive], { cwd: folder });
+  }
+  const version = ref === "current" ? "0.1.0-preview.d1d" : "0.1.0-preview." + ref;
+  const source = ref === "current" ? process.cwd() : folder;
+  await build({
+    entryPoints: [join(source, "packages/runtime-node/src/cli.ts")],
+    outfile: join(folder, "cli.mjs"), platform: "node", target: "node24", format: "esm", bundle: true, minify: true,
+    alias: { "@qbase/core": join(source, "packages/core/src"), yaml: resolve("packages/runtime-node/node_modules/yaml") },
+    banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+    define: { QBASE_BUNDLED: "true", QBASE_VERSION: JSON.stringify(version) },
+  });
+  return version;
+}
+
+test("historical updater migration, installer exclusion and live bidirectional channel changes", async t => {
+  mkdirSync("build", { recursive: true });
+  const root = mkdtempSync(resolve("build/d1d-"));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  const objects = join(root, "objects");
+  mkdirSync(objects);
+  mkdirSync(join(root, "channels"));
+  const platforms = new Set([platform, "win32-x64"]);
+  for (const target of platforms) for (const part of ["node", "git"]) {
+    const digest = base[target + "-" + part];
+    const name = digest + (target === "win32-x64" ? ".zip" : ".tar.gz");
+    const file = join(objects, name);
+    const cache = resolve("build/preview/objects", name);
+    if (existsSync(cache)) copyFileSync(cache, file);
+    else execFileSync(win ? "curl.exe" : "curl", ["-fsS", "--retry", "3", "https://dl-qbase.zgq.me/objects/" + name, "-o", file]);
+    assert.equal(sha(file), digest);
+  }
+  const releases = {};
+  for (const ref of [...refs, "current"]) {
+    const dir = join(root, ref);
+    const version = await bundle(ref, dir);
+    const archive = join(dir, "cli." + ext);
+    execFileSync("tar", [win ? "-acf" : "-czf", archive, "cli.mjs"], { cwd: dir });
+    const hash = sha(archive);
+    copyFileSync(archive, join(objects, hash + "." + ext));
+    releases[ref] = { ...base, version, [platform + "-cli"]: hash };
+  }
+  const mock = join(root, "offline.mjs");
+  writeFileSync(mock, `import {readFileSync} from "node:fs";
+    globalThis.fetch = async url => {
+      if (url.includes("manifest.json")) return new Response(null, {status:503});
+      return new Response(readFileSync(new URL("." + new URL(url).pathname, import.meta.url)));
+    };`);
+  const publish = (ref, channel = "preview") => write(join(root, "channels", channel + ".json"), { ...releases[ref], channel });
+  const installer = win ? "powershell.exe" : "sh";
+  const args = win ? ["-NoProfile", "-File", resolve("site/install.ps1"), "-SourceDir", root, "-NoPath"] : [resolve("site/install.sh"), root];
+  for (const ref of refs) {
+    const home = join(root, "home " + ref);
+    const env = { ...process.env, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
+    delete env.QBASE_CHANNEL;
+    const managed = join(home, win ? "qbase/preview" : ".local/share/qbase/preview");
+    const launcher = win ? join(managed, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
+    const active = () => join(managed, readFileSync(launcher, "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0]);
+    const invoke = (dir, ...command) => execFileSync(join(dir, win ? "node.exe" : "bin/node"),
+      ["--import", pathToFileURL(mock).href, join(dir, "cli.mjs"), ...command], { env, encoding: "utf8", stdio: "pipe", timeout: 90000 });
+    const cli = (...command) => invoke(active(), ...command);
+    publish(ref);
+    execFileSync(installer, args, { env });
+    const old = active();
+    assert.match(cli("--version"), new RegExp(ref));
+    if (ref !== "a98d963") rmSync(join(old, "install.json"));
+    else write(join(old, "install.json"), { schema_version: 1, install_kind: "managed", install_root: managed });
+    publish("current");
+    if (ref === "c889898") {
+      execFileSync(installer, args, { env });
+    } else {
+      assert.match(spawnSync(installer, args, { env, encoding: "utf8" }).stderr, /qbase update/);
+      cli("daemon", "start");
+      if (ref === "b69c2fd") cli("daemon", "stop");
+      assert.equal(JSON.parse(cli("update", "--json")).updated, true);
+      assert.equal(existsSync(join(active(), "install.json")), ref === "a98d963");
+    }
+    assert.match(cli("--version"), /preview.d1d/);
+    assert.equal(JSON.parse(cli("update", "check", "--json")).needsUpdate, false);
+    assert.match(spawnSync(installer, args, { env, encoding: "utf8" }).stderr, /qbase update/);
+    if (ref === "c889898") {
+      // Same-version component refresh: both check and update must notice a changed Git receipt.
+      const path = join(active(), "preview.json");
+      write(path, { ...read(path), [platform + "-git"]: "0".repeat(64) });
+      const report = JSON.parse(cli("update", "check", "--json"));
+      assert.equal(report.needsUpdate, true);
+      assert.equal(report.components.git, "different");
+      assert.equal(JSON.parse(cli("update", "--json")).updated, true);
+      assert.equal(read(join(active(), "preview.json"))[platform + "-git"], base[platform + "-git"]);
+      continue;
+    }
+    try {
+      if (ref === "b69c2fd") cli("daemon", "start");
+      const status = () => JSON.parse(cli("daemon", "status", "--json"));
+      let before = status();
+      assert.equal(before.channel, "preview");
+      for (const channel of ["canary", "preview"]) {
+        const previous = active();
+        if (channel === "preview") {
+          publish("a98d963");
+          assert.throws(() => cli("update", "--channel", channel), /update-capabilities|capability/);
+          assert.equal(active(), previous);
+          assert.equal(status().instance_id, before.instance_id);
+        }
+        publish("current", channel);
+        const result = JSON.parse(cli("update", "--channel", channel, "--json"));
+        assert.equal(result.daemonRestarted, true);
+        assert.equal(read(join(active(), "install.json")).channel, channel);
+        const after = status();
+        assert.equal(after.channel, channel);
+        assert.equal(after.install_id, before.install_id);
+        assert.notEqual(after.release_id, before.release_id);
+        assert.notEqual(after.instance_id, before.instance_id);
+        assert.throws(() => invoke(previous, "update"), /superseded/);
+        before = after;
+      }
+    } finally {
+      cli("daemon", "stop");
+    }
+  }
+
+  // Reproduce the D1b portable archive layout with its actual bundle and Windows runtimes.
+  const legacy = join(root, "zip-source");
+  const parent = join(root, "extracted");
+  const portable = join(parent, "portable");
+  mkdirSync(legacy);
+  mkdirSync(portable, { recursive: true });
+  for (const part of ["node", "git"]) {
+    const zip = join(objects, base["win32-x64-" + part] + ".zip");
+    if (win) execFileSync("tar", ["-xf", zip], { cwd: legacy });
+    else execFileSync("unzip", ["-q", zip], { cwd: legacy });
+  }
+  copyFileSync(join(root, "b69c2fd/cli.mjs"), join(legacy, "cli.mjs"));
+  copyFileSync("LICENSE", join(legacy, "LICENSE"));
+  copyFileSync("packages/runtime-node/node_modules/yaml/LICENSE", join(legacy, "yaml.LICENSE"));
+  const receipt = { ...releases.b69c2fd };
+  delete receipt["win32-x64-portable"];
+  write(join(legacy, "preview.json"), receipt);
+  writeFileSync(join(legacy, "qbase.cmd"), '@"%~dp0node.exe" "%~dp0cli.mjs" %*\r\n');
+  const zip = join(root, "legacy.zip");
+  if (win) {
+    execFileSync("tar", ["-acf", zip, ...readdirSync(legacy)], { cwd: legacy });
+    execFileSync("tar", ["-xf", zip], { cwd: portable });
+  } else {
+    execFileSync("python3", ["-m", "zipfile", "-c", zip, ...readdirSync(legacy)], { cwd: legacy });
+    execFileSync("unzip", ["-q", zip], { cwd: portable });
+  }
+  const isolated = { ...process.env, HOME: parent, USERPROFILE: parent, LOCALAPPDATA: parent, QBASE_DATA_HOME: join(root, "portable-data") };
+  const run = arg => execFileSync(win ? join(portable, "node.exe") : process.execPath,
+    ["--import", pathToFileURL(mock).href, join(portable, "cli.mjs"), arg], { env: isolated, encoding: "utf8", stdio: "pipe" });
+  assert.match(run("--version"), /b69c2fd/);
+  assert.match(run("--help"), /qbase update \[--json\]/);
+  // Demonstrate the legacy parent-write hazard in a disposable extraction only.
+  run("update");
+  assert.ok(existsSync(join(parent, "cache")));
+  assert.ok(readdirSync(parent).some(name => name.startsWith("release.")));
+  for (const name of readdirSync(parent)) {
+    if (name !== "portable") rmSync(join(parent, name), { force: true, recursive: true });
+  }
+  copyFileSync(join(root, "current/cli.mjs"), join(portable, "cli.mjs"));
+  const before = readdirSync(parent);
+  assert.throws(() => run("update"), /portable installs/);
+  write(join(portable, "install.json"), { schema_version: 1, install_kind: "portable", channel: "preview" });
+  assert.throws(() => run("update"), /portable installs/);
+  assert.deepEqual(readdirSync(parent), before);
+});

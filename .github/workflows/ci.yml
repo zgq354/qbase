@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - desktop-v0
 
 concurrency:
   group: ci-pr-${{ github.event.pull_request.number }}
@@ -34,7 +35,28 @@ jobs:
       - name: Verify build, typecheck, and tests
         run: pnpm verify
 
+      - name: Verify release policy and packaging
+        run: node --test scripts/preview/release.test.mjs scripts/preview/sign-macos-git.test.mjs
+
       - name: Check site sync drift
         run: |
           pnpm site:sync
           git diff --exit-code -- site/ ':!site/manifest.json' ':!site/sitemap.xml'
+
+  migration:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile --config.strict-dep-builds=false
+      - run: node --test scripts/preview/migration.test.mjs
