@@ -41,11 +41,15 @@ fn data() -> Result<PathBuf> {
 fn hash(value: &str, n: usize) -> String {
     format!("{:x}", Sha256::digest(value))[..n].into()
 }
-pub fn install() -> Result<String> {
-    Ok(hash(
-        dunce::canonicalize(preview())?.to_str().unwrap_or(""),
-        12,
-    ))
+pub fn install() -> Result<Option<String>> {
+    let root = match dunce::canonicalize(preview()) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    let path = root
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("invalid installation path"))?;
+    Ok(Some(hash(path, 12)))
 }
 pub fn runtime() -> Result<PathBuf> {
     let dir = data()?.join("runtime");

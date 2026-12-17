@@ -1,8 +1,14 @@
 # Delta: Shell D2b — Thin Tauri v2 Tray Shell (Form A) Minimal Vertical Slice
 
-- **Status**: Draft (target integration branch: `desktop-v0`; zero impact on `main` / `preview` channel)
+- **Status**: Verified & reconciled (target integration branch: `desktop-v0`; zero impact on `main` / `preview` channel)
 - **Date**: 2026-12-17
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
+
+## 验证范围
+
+[PR #12](https://github.com/zgq354/qbase/pull/12) 经独立评审后同步至 §8。[三平台 CI](https://github.com/zgq354/qbase/actions/runs/50014076941) 验证了编译、单元测试、临时受管 CLI 联调及调试打包。联调覆盖真实 UDS / Named Pipe、会话注销后 401、外来安装隔离和退出确认。评审补充了会话失效后的重连与缺失安装时的退出场景。
+
+以下 Verification Scenarios 仍是发布验收清单。签名公证工作流需受保护环境手动派发，LaunchServices、WebView2、实际更新、关窗内存回收、发布包体积与 Gatekeeper 须真机验证。
 
 ## Scope & Non-Goals
 
@@ -47,7 +53,7 @@
    - Rust holds the active session token in memory for revocation: `POST /v1/auth/logout` disables redirects and sends exact `Host: 127.0.0.1:<port>`, `Authorization: Bearer <token>`, `Content-Type: application/json`, and body `{}` (`Origin` omitted or exact same-origin).
    - **Daemon self-update window transition & cancellation**:
      - If the shell is in 0-window tray state during an update, no window is opened; the next "Open qbase" call transparently discovers the new `instance_id`, issues a fresh session, and opens the new `origin`.
-     - If a window is currently open when the bound daemon enters `draining`, changes `instance_id`, or its loopback `origin` becomes unreachable:
+     - If a window is currently open when the bound daemon enters `draining`, changes `instance_id`, loses its authenticated session, or its loopback `origin` becomes unreachable:
        1. Closes the old credentialed WebView (preserving window geometry) and shows a credential-free local "Updating & reconnecting..." placeholder instead of leaving a stale error page;
        2. Runs a bounded reconnect loop that rediscovers the owned daemon (`install_id` match, `draining === false`) and issues a fresh session;
        3. Destroys the placeholder and creates a fresh WebView at the preserved geometry against the new `origin`;

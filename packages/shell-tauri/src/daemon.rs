@@ -68,14 +68,13 @@ fn discover() -> Result<State> {
     let info: Value = serde_json::from_slice(&bytes)?;
     let endpoint = paths::endpoint(&dir)?;
     ensure!(info["ipc_path"] == endpoint.to_string_lossy().as_ref());
-    if info["install_id"]
-        .as_str()
-        .is_some_and(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()))
-        && info["install_id"] != paths::install()?
-    {
+    let owner = paths::install()?;
+    let id = info["install_id"].as_str().unwrap_or("");
+    ensure!(id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    if owner.as_deref() != Some(id) {
         return Ok(State::Unknown(Unknown::Foreign));
     }
-    ensure!(info["install_id"] == paths::install()? && info["ipc_protocol_version"] == 1);
+    ensure!(info["ipc_protocol_version"] == 1);
     for key in ["instance_id", "release_id", "daemon_version"] {
         ensure!(info[key].as_str().is_some_and(|s| !s.is_empty()));
     }
@@ -114,13 +113,21 @@ pub struct Session {
 }
 impl Session {
     pub fn reachable(&self) -> bool {
-        http()
-            .get(&format!("{}/v1/health", self.origin))
-            .call()
+        self.health(false)
+    }
+    fn health(&self, authenticated: bool) -> bool {
+        let mut req = http().get(&format!("{}/v1/health", self.origin));
+        if authenticated {
+            req = req.set("Authorization", &format!("Bearer {}", self.token));
+        }
+        req.call()
             .ok()
             .filter(|r| r.status() == 200)
             .and_then(|r| r.into_json::<Value>().ok())
-            .is_some_and(|v| v["data"]["instance_id"] == self.instance)
+            .is_some_and(|v| {
+                v["data"]["instance_id"] == self.instance
+                    && (!authenticated || v["data"]["draining"] == false)
+            })
     }
     pub fn logout(&self) {
         let _ = http()
@@ -145,7 +152,10 @@ impl Daemon {
         Ok(response["data"].take())
     }
     pub fn current(&self, s: &Session) -> bool {
-        self.0["instance_id"] == s.instance && self.0["http_origin"] == s.origin && s.reachable()
+        self.0["instance_id"] == s.instance
+            && self.0["http_origin"] == s.origin
+            && s.reachable()
+            && s.health(true)
     }
     pub fn issue(&self, browser: bool) -> Result<Session> {
         let mut payload = json!({"scope":"read"});
@@ -243,9 +253,14 @@ mod tests {
                 .set("Authorization", &format!("Bearer {}", s.token))
                 .call()
         };
+        let State::Running(bound) = probe() else {
+            anyhow::bail!("missing HTTP origin")
+        };
+        ensure!(bound.current(&s));
         ensure!(auth().is_ok());
         s.logout();
         ensure!(matches!(auth(), Err(ureq::Error::Status(401, _))));
+        ensure!(s.reachable() && !bound.current(&s));
         let record = paths::runtime()?.join("daemon.json");
         let original = fs::read(&record)?;
         let mut modified: Value = serde_json::from_slice(&original)?;
@@ -266,6 +281,15 @@ mod tests {
             fs::set_permissions(&record, fs::Permissions::from_mode(0o600))?;
         }
         ensure!(matches!(probe(), State::ConfirmedDead));
+        let preview = if cfg!(windows) {
+            launcher.parent().unwrap().parent().unwrap().to_path_buf()
+        } else {
+            std::path::PathBuf::from(std::env::var("QBASE_SMOKE")?)
+                .join(".local/share/qbase/preview")
+        };
+        fs::rename(&preview, preview.with_extension("removed"))?;
+        ensure!(matches!(probe(), State::Unknown(Unknown::Foreign)));
+        ensure!(quit());
         Ok(())
     }
     #[test]
