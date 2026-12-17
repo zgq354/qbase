@@ -246,9 +246,9 @@ export async function readDaemonInfo(paths?: RuntimePaths): Promise<DaemonInfo |
   return undefined;
 }
 
-async function sendIpcRequest(
+export async function sendIpcRequest(
   ipcPath: string,
-  req: IpcEnvelopeRequest,
+  req: IpcEnvelopeRequest | {id:string;token:string;op:"status"|"quit_for_update";payload:unknown},
   timeoutMs = 15_000,
 ): Promise<{ response: IpcEnvelopeResponse; requestSent: boolean }> {
   const wire = JSON.stringify(req) + "\n";

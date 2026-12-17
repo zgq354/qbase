@@ -212,3 +212,31 @@ fn pipe(path: &std::path::Path, sid: &str) -> Result<fs::File> {
         Ok(f)
     }
 }
+
+// A Finder or Explorer launch cannot race the updater between placement and verification.
+pub fn launch_allowed() -> Result<bool> {
+    let root = paths::preview();
+    let state = root.join("gui-update-state.json");
+    if !state.try_exists()? {
+        return Ok(true);
+    }
+    let tx: Value = serde_json::from_slice(&fs::read(state)?)?;
+    if matches!(tx["state"].as_str(), Some("committed" | "rolled_back")) {
+        return Ok(true);
+    }
+    let db = rusqlite::Connection::open_with_flags(
+        root.join("update.lock.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
+    db.busy_timeout(Duration::ZERO)?;
+    match db.execute_batch("BEGIN IMMEDIATE;ROLLBACK;") {
+        Ok(()) => Ok(false),
+        Err(rusqlite::Error::SqliteFailure(e, _))
+            if e.code == rusqlite::ErrorCode::DatabaseBusy =>
+        {
+            Ok(std::env::var("QBASE_GUI_TRANSACTION")
+                .is_ok_and(|id| !id.is_empty() && tx["transaction_id"] == id))
+        }
+        Err(e) => Err(e.into()),
+    }
+}

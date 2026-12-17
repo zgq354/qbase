@@ -306,6 +306,9 @@ impl Shell {
     }
 }
 pub fn run() {
+    if !crate::control::launch_allowed().unwrap_or(false) {
+        return;
+    }
     let (tx, rx) = mpsc::channel();
     let control = Control {
         gate: Gate::default(),
@@ -317,7 +320,9 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![bootstrap_managed_core])
         .plugin(tauri_plugin_single_instance::init(move |_, args, _| {
-            if !args.iter().any(|arg| arg == "--background") {
+            if !args.iter().any(|arg| arg == "--background")
+                && crate::control::launch_allowed().unwrap_or(false)
+            {
                 second.send(Event::Open)
             }
         }))

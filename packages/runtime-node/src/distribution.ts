@@ -1,3 +1,5 @@
+import {guiOperation} from "./gui.js";
+import {unzip} from "./windows-archive.js";
 import { extractTar } from "./archive.js";
 import { checksum, fullUi, project, validateReceipt } from "./manifest-v2.js";
 import { lockInstaller } from "./install-lock.js";
@@ -297,20 +299,6 @@ function supportedPreviewPlatform(): string {
   throw new Error(`Unsupported qbase preview platform: ${key}`);
 }
 
-async function extractArchive(archivePath: string, destinationDir: string, windows: boolean): Promise<void> {
-  if (windows) {
-    const escapedSrc = archivePath.replace(/'/g, "''");
-    const escapedDst = destinationDir.replace(/'/g, "''");
-    await execFileAsync("powershell.exe", [
-      "-NoProfile",
-      "-Command",
-      `Expand-Archive -LiteralPath '${escapedSrc}' -DestinationPath '${escapedDst}' -Force`,
-    ]);
-  } else {
-    await execFileAsync("tar", ["-xzf", archivePath, "-C", destinationDir]);
-  }
-}
-
 export async function renameWithRetry(
   fromPath: string,
   toPath: string,
@@ -555,6 +543,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
     assertLauncher(existingLauncher, installDir);
     let transaction = updateTransaction(previewRoot, launcherPath, options, renameOptions);
     await transaction.recover(installDir);
+    await guiOperation(identity,guiServices(identity,transaction));
     if (!windows && !options?.launcherPath) {
       const external = join(homedir(), ".local/bin/qbase");
       const internal = join(previewRoot, "bin/qbase");
@@ -616,7 +605,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
           downloaded.push(part);
         }
         if (!windows) await extractTar(archivePath,stageDir,part);
-        else await extractArchive(archivePath,stageDir,windows);
+        else await unzip(archivePath,stageDir,part);
       }
       if (v2) {
         const {archive,receipt} = v2;
@@ -690,4 +679,35 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
     updateLock.release();
   }
   } finally { await unlock(); }
+}
+
+function guiServices(id:ReturnType<typeof resolveInstallIdentity>,transaction:ReturnType<typeof updateTransaction>){
+  return {download,async ready(){
+    let status=await transaction.discover();
+    if(status.state==="absent"||status.state==="confirmedDead"){
+      await transaction.start(id.installDir,version);
+      status=await transaction.discover();
+    }
+    if(!status.running)throw Error("Daemon not ready");
+    verifyDaemon(status.info,id.installDir,version);
+    return status.info.instance_id;
+  }};
+}
+export async function gui(action:"install"|"update"|"status"){
+  const id=resolveInstallIdentity();
+  if(id.kind!=="managed")throw Error("GUI requires a managed installation");
+  const root=id.installRoot;
+  const unlock=await lockInstaller(root);
+  try{
+    const lock=await acquireUpdateLock(root);
+    let gate:DatabaseSync|undefined;
+    try{
+      gate=await acquireStartupGate();
+      const launcher=launcherPathFor(root);
+      assertLauncher(await readFile(launcher,"utf8"),id.installDir);
+      const tx=updateTransaction(root,launcher,undefined,{});
+      await tx.recover(id.installDir);
+      return await guiOperation(id,guiServices(id,tx),action);
+    }finally{gate?.close();lock.release();}
+  }finally{await unlock();}
 }

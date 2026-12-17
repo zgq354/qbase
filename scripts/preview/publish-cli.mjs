@@ -48,7 +48,7 @@ try {
     bundle: true,
     minify: true,
     banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
-    define: { QBASE_BUNDLED: "true", QBASE_VERSION: JSON.stringify(version) },
+    define: { QBASE_BUNDLED: "true", QBASE_TEAM_ID: JSON.stringify(process.env.QBASE_TEAM_ID ?? ""), QBASE_WINDOWS_PUBLISHER: JSON.stringify(process.env.QBASE_WINDOWS_PUBLISHER ?? ""), QBASE_VERSION: JSON.stringify(version) },
   });
   copyFileSync("LICENSE", join(work, "LICENSE"));
   copyFileSync("packages/runtime-node/node_modules/yaml/LICENSE", join(work, "yaml.LICENSE"));

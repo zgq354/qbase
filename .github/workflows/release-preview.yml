@@ -64,6 +64,8 @@ jobs:
       - run: node --test scripts/preview/sign-macos-git.test.mjs
       - name: Publish preview CLI to dl-qbase.zgq.me (R2)
         env:
+          QBASE_TEAM_ID: ${{ vars.QBASE_TEAM_ID }}
+          QBASE_WINDOWS_PUBLISHER: ${{ vars.QBASE_WINDOWS_PUBLISHER }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npm i -g wrangler@4 && node scripts/preview/publish-cli.mjs --publish --channel preview
