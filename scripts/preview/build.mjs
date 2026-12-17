@@ -1,3 +1,4 @@
+import { packPortable } from "./release.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -102,12 +103,13 @@ try {
     archive(platform, "cli", work, ["cli.mjs", "LICENSE", "yaml.LICENSE"]);
   }
   if (!fullMac) {
-    writeFileSync(join(work, "preview.json"), JSON.stringify(manifest, null, 2) + "\n");
     const portable = join(work, "win32-x64");
-    for (const name of ["cli.mjs", "LICENSE", "yaml.LICENSE", "preview.json"]) copyFileSync(join(work, name), join(portable, name));
-    writeFileSync(join(portable, "install.json"), JSON.stringify({ schema_version: 1, install_kind: "portable" }, null, 2) + "\n");
-    writeFileSync(join(portable, "qbase.cmd"), '@"%~dp0node.exe" "%~dp0cli.mjs" %*\r\n');
-    archive("win32-x64", "portable", portable, ["node.exe", "node.LICENSE", "git", "cli.mjs", "LICENSE", "yaml.LICENSE", "preview.json", "install.json", "qbase.cmd"]);
+    for (const name of ["cli.mjs", "LICENSE", "yaml.LICENSE"]) copyFileSync(join(work, name), join(portable, name));
+    const zip = join(work, "portable.zip");
+    packPortable(portable, manifest, zip);
+    const digest = sha(zip);
+    renameSync(zip, join(objects, `${digest}.zip`));
+    manifest["win32-x64-portable"] = digest;
   }
   writeFileSync(join(work, "preview.json"), JSON.stringify(manifest, null, 2) + "\n");
   renameSync(join(work, "preview.json"), join(output, "channels/preview.json"));

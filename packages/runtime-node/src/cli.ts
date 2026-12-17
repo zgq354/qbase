@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { channels, parseChannel } from "./install-identity.js";
 import { checkUpdates, installSkill, runSelfUpdate, version } from "./distribution.js";
 import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync, type BackupSyncTargetResult } from "./backup.js";
 import {
@@ -58,8 +59,8 @@ function printHelp(): void {
 Usage:
   qbase --version
   qbase skill install [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>]
-  qbase update [--json]
-  qbase update check [--json]
+  qbase update [--channel <name>] [--json]
+  qbase update check [--channel <name>] [--json]
   qbase init [dir] [--name <name>] [--skip-git] [--skip-backup]
   qbase asset add <file> [--from <markdown>] [--json]
   qbase asset path <assetId> [--from <markdown>]
@@ -137,21 +138,26 @@ async function main(): Promise<void> {
 
   if (cmd === "--version") return console.log(`qbase ${version}`);
   if (cmd === "skill" && argv[1] === "install") return console.log(await installSkill(argv.slice(2)));
+  if (cmd === "--update-capabilities") return console.log(JSON.stringify(channels));
   if (cmd === "update") {
-    if (argv[1] === "check") {
-      if (argv.slice(2).some(arg => arg !== "--json")) throw new Error("Usage: qbase update check [--json]");
-      const result = await checkUpdates();
-      if (argv.includes("--json")) return console.log(JSON.stringify(result, null, 2));
-      console.log(`qbase ${version} (preview: ${result.available})`);
+    const check = argv[1] === "check";
+    const args = argv.slice(check ? 2 : 1);
+    let json = false;
+    const options: { channel?: string } = {};
+    while (args.length) {
+      const arg = args.shift();
+      if (arg === "--json" && !json) json = true;
+      else if (arg === "--channel" && !options.channel) options.channel = parseChannel(args.shift());
+      else throw new Error("Usage: qbase update [check] [--channel <name>] [--json]");
+    }
+    if (check) {
+      const result = await checkUpdates(options);
+      if (json) return console.log(JSON.stringify(result, null, 2));
+      console.log(`qbase ${result.version} (${result.currentChannel} -> ${result.targetChannel} via ${result.channelSource}: ${result.available}, needsUpdate=${result.needsUpdate})`);
       for (const [name, status] of Object.entries(result.components)) console.log(`${name}: ${status}`);
       return;
     }
-    const rest = argv.slice(1);
-    if (rest.some(arg => arg !== "--json")) throw new Error("Usage: qbase update [--json] | qbase update check [--json]");
-    const json = rest.includes("--json");
-    const result = await runSelfUpdate(
-      json ? undefined : { onStep: (msg) => console.log(`[qbase] ${msg}`) },
-    );
+    const result = await runSelfUpdate({ ...options, ...(!json && { onStep: (msg: string) => console.log(`[qbase] ${msg}`) }) });
     if (json) return console.log(JSON.stringify(result, null, 2));
     if (!result.updated) {
       console.log(`Already up to date: qbase ${result.toVersion}`);
@@ -238,10 +244,14 @@ async function main(): Promise<void> {
         console.log(
           JSON.stringify(
             {
+              state: status.state,
               running: status.running,
               ...(status.stale ? { stale: true } : {}),
               ...(status.info
                 ? {
+                    install_id: status.info.install_id,
+                    release_id: status.info.release_id,
+                    channel: status.info.channel,
                     pid: status.info.pid,
                     instance_id: status.info.instance_id,
                     daemon_version: status.info.daemon_version,
@@ -260,7 +270,7 @@ async function main(): Promise<void> {
           `qbase daemon running (pid=${status.info.pid}, version=${status.info.daemon_version}, ipc=${status.info.ipc_path})`,
         );
       } else {
-        console.log(status.stale ? "qbase daemon not running (stale metadata detected)." : "qbase daemon not running.");
+        console.log(status.state === "unknown" ? "qbase daemon state unknown" : status.stale ? "qbase daemon not running (stale metadata detected)." : "qbase daemon not running.");
       }
       return;
     }

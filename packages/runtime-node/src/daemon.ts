@@ -1,3 +1,4 @@
+import { guardManagedStart } from "./managed-launcher.js";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -14,7 +15,7 @@ import {
   runSnapshotSave,
   runSnapshotStatus,
 } from "./commands.js";
-import { computeInstallId, version as CLI_VERSION } from "./install-identity.js";
+import { resolveInstallIdentity, parseChannel, type Channel, version as CLI_VERSION } from "./install-identity.js";
 import {
   runAssetCheckout,
   runAssetCommit,
@@ -55,6 +56,8 @@ export interface DaemonInfo {
   pid: number;
   instance_id: string;
   install_id: string;
+  release_id?: string;
+  channel?: Channel;
   daemon_version: string;
   ipc_protocol_version: number;
   capabilities: string[];
@@ -202,16 +205,21 @@ export async function readDaemonInfo(paths?: RuntimePaths): Promise<DaemonInfo |
     const parsed = JSON.parse(raw) as Partial<DaemonInfo>;
     if (
       typeof parsed.pid === "number" && Number.isSafeInteger(parsed.pid) && parsed.pid > 0 &&
-      typeof parsed.instance_id === "string" &&
+      typeof parsed.instance_id === "string" && parsed.instance_id.length > 0 &&
+      typeof parsed.install_id === "string" && parsed.install_id.length > 0 &&
+      ((parsed.release_id === undefined && parsed.channel === undefined) ||
+        (typeof parsed.release_id === "string" && /^[0-9a-f]{64}$/.test(parsed.release_id) && parsed.channel !== undefined)) &&
       typeof parsed.daemon_version === "string" &&
       typeof parsed.ipc_protocol_version === "number" &&
       typeof parsed.ipc_path === "string" &&
-      typeof parsed.token === "string"
+      typeof parsed.token === "string" && parsed.token.length > 0
     ) {
       return {
+        ...(typeof parsed.release_id === "string" ? { release_id: parsed.release_id } : {}),
+        ...(parsed.channel !== undefined ? { channel: parseChannel(parsed.channel) } : {}),
         pid: parsed.pid,
         instance_id: parsed.instance_id,
-        install_id: typeof parsed.install_id === "string" ? parsed.install_id : "unknown",
+        install_id: parsed.install_id,
         daemon_version: parsed.daemon_version,
         ipc_protocol_version: parsed.ipc_protocol_version,
         capabilities: Array.isArray(parsed.capabilities) ? parsed.capabilities : [],
@@ -419,6 +427,29 @@ export interface RunningDaemonHandle {
   close: () => Promise<void>;
 }
 
+// Coordinate all installs sharing this runtime, including foreground launches.
+// The updater holds this gate until commit. Only its own child can request
+// permission over the inherited IPC pipe, after acquiring the instance lock.
+export async function acquireStartupGate() {
+  const paths = await resolveRuntimePaths();
+  await mkdir(paths.runtimeDir, { recursive: true, mode: 0o700 });
+  return acquireDaemonLock({ ...paths, daemonLockPath: paths.daemonLockPath + ".startup" });
+}
+
+async function authorizeChild(releaseId: string) {
+  if (!process.send || !process.connected) throw new Error("Missing updater IPC");
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Updater authorization timed out")), 5000);
+    process.once("message", message => {
+      clearTimeout(timer);
+      if (message === releaseId) resolve();
+      else reject(new Error("Updater rejected release"));
+    });
+    process.send!({ releaseId });
+  });
+  process.disconnect();
+}
+
 export async function startDaemonServer(options?: {
   onBeforeExec?: (req: DaemonExecRequest) => Promise<void>;
 }): Promise<RunningDaemonHandle> {
@@ -427,8 +458,13 @@ export async function startDaemonServer(options?: {
   const paths = await resolveRuntimePaths();
 
   // Acquire scope-level OS-released daemon ownership lock before touching socket or metadata.
+  const identity = resolveInstallIdentity();
+  const authorized = process.env.QBASE_UPDATE_CHILD === identity.releaseId;
+  const gate = authorized ? undefined : await acquireStartupGate();
   let instanceLockDb: DatabaseSync;
+  let installLock;
   try {
+    if (!authorized) installLock = await guardManagedStart(identity);
     instanceLockDb = acquireDaemonLock(paths);
   } catch (err) {
     const existing = await readDaemonInfo(paths);
@@ -437,6 +473,9 @@ export async function startDaemonServer(options?: {
         ? `qbase daemon is already running for this scope (pid=${existing.pid}, instance=${existing.instance_id})`
         : `Cannot acquire daemon scope lock: ${String(err)}`,
     );
+  } finally {
+    installLock?.release();
+    gate?.close();
   }
 
   let draining = false;
@@ -449,12 +488,15 @@ export async function startDaemonServer(options?: {
   const MAX_RECENT = 128;
 
   try {
+    if (authorized) await authorizeChild(identity.releaseId);
     await removeSocket(paths);
 
     const info: DaemonInfo = {
       pid: process.pid,
       instance_id: `d_${randomBytes(8).toString("hex")}`,
-      install_id: computeInstallId(),
+      install_id: identity.installId,
+      release_id: identity.releaseId,
+      channel: identity.channel,
       daemon_version: CLI_VERSION,
       ipc_protocol_version: IPC_PROTOCOL_VERSION,
       capabilities: [...DAEMON_CAPABILITIES],
@@ -564,6 +606,8 @@ export async function startDaemonServer(options?: {
                   pid: info.pid,
                   instance_id: info.instance_id,
                   install_id: info.install_id,
+                  release_id: info.release_id,
+                  channel: info.channel,
                   daemon_version: info.daemon_version,
                   ipc_protocol_version: info.ipc_protocol_version,
                   capabilities: info.capabilities,
@@ -587,7 +631,11 @@ export async function startDaemonServer(options?: {
             }
 
             if (req.op === "shutdown") {
-              const payload = req.payload as { drainTimeoutMs?: unknown } | undefined;
+              const payload = req.payload as { drainTimeoutMs?: unknown; expectedInstanceId?: string } | undefined;
+              if (payload?.expectedInstanceId !== undefined && payload.expectedInstanceId !== info.instance_id) {
+                writeResponse(socket, { id: req.id, ok: false, error: "Daemon instance changed" });
+                return;
+              }
               const rawDrain =
                 typeof payload?.drainTimeoutMs === "number" && Number.isFinite(payload.drainTimeoutMs)
                   ? payload.drainTimeoutMs
@@ -695,36 +743,54 @@ export async function startDaemonServer(options?: {
   }
 }
 
-export async function getDaemonStatus(): Promise<{ running: boolean; info?: DaemonInfo; stale?: boolean }> {
+export type Discovery =
+  | { state: "running"; running: true; info: DaemonInfo; stale?: false }
+  | { state: "absent" | "confirmedDead" | "unknown"; running: false; info?: DaemonInfo; stale?: boolean };
+
+export async function getDaemonStatus(): Promise<Discovery> {
   const paths = await resolveRuntimePaths();
   const info = await readDaemonInfo(paths);
-  if (!info) {
-    return { running: false };
-  }
-
+  const unknown = { state: "unknown", running: false, ...(info ? { info } : {}) } as const;
   try {
-    const { response } = await sendIpcRequest(
-      info.ipc_path,
-      { id: randomUUID(), token: info.token, op: "health" },
-      1500,
-    );
-    if (response.ok) {
-      return { running: true, info };
+    if (info && info.ipc_path !== paths.ipcPath) return unknown;
+    if (!info || isProcessAlive(info.pid) === "dead") {
+      await mkdir(paths.runtimeDir, { recursive: true, mode: 0o700 });
+      const lock = acquireDaemonLock(paths);
+      try {
+        if (!info) {
+          const missing = await lstat(paths.daemonJsonPath).then(() => false, err => err.code === "ENOENT");
+          return missing ? { state: "absent", running: false } : unknown;
+        }
+        const current = await readDaemonInfo(paths);
+        return current && JSON.stringify(current) === JSON.stringify(info) && isProcessAlive(info.pid) === "dead"
+          ? { state: "confirmedDead", running: false, info, stale: true } : unknown;
+      } finally {
+        lock.close();
+      }
+    }
+    if (!info.release_id || !info.channel || info.install_id === "unknown" ||
+        info.ipc_protocol_version !== IPC_PROTOCOL_VERSION) return unknown;
+    const { response } = await sendIpcRequest(info.ipc_path, { id: randomUUID(), token: info.token, op: "health" }, 1500);
+    const health = response.data as Partial<DaemonInfo> & { draining?: boolean };
+    const keys = ["pid", "instance_id", "install_id", "release_id", "channel", "daemon_version", "ipc_protocol_version"] as const;
+    if (response.ok && health?.draining === false && keys.every(key => health[key] === info[key])) {
+      return { state: "running", running: true, info };
     }
   } catch {
-    const alive = isProcessAlive(info.pid);
-    if (alive === "dead") {
-      return { running: false, info, stale: true };
-    }
+    // Lock contention, unreadable metadata and IPC failures cannot prove absence.
   }
-  return { running: false, info, stale: true };
+  return unknown;
 }
 
 export async function stopDaemon(
   drainTimeoutMs = 4000,
+  expectedInstanceId?: string,
 ): Promise<{ stopped: boolean; wasRunning: boolean; drained: boolean }> {
   const paths = await resolveRuntimePaths();
   const info = await readDaemonInfo(paths);
+  if (expectedInstanceId !== undefined && info?.instance_id !== expectedInstanceId) {
+    throw new DaemonUnavailableError("Daemon instance changed before shutdown");
+  }
   if (!info) {
     return { stopped: true, wasRunning: false, drained: true };
   }
@@ -743,7 +809,7 @@ export async function stopDaemon(
   try {
     const { response } = await sendIpcRequest(
       info.ipc_path,
-      { id: randomUUID(), token: info.token, op: "shutdown", payload: { drainTimeoutMs } },
+      { id: randomUUID(), token: info.token, op: "shutdown", payload: { drainTimeoutMs, expectedInstanceId } },
       transportTimeoutMs,
     );
     if (!response.ok) {
@@ -770,6 +836,7 @@ export async function stopDaemon(
 }
 
 export interface StartDaemonBackgroundOptions {
+  updateReleaseId?: string;
   nodePath?: string;
   cliEntryPath?: string;
   env?: NodeJS.ProcessEnv;
@@ -784,8 +851,16 @@ export async function startDaemonBackground(
       ? { cliEntryPath: cliEntryPathOrOptions }
       : (cliEntryPathOrOptions ?? {});
 
+  if (!opts.updateReleaseId) {
+    const gate = await acquireStartupGate();
+    gate.close();
+  }
   const existing = await getDaemonStatus();
   if (existing.running && existing.info) {
+    if (opts.updateReleaseId) throw new Error("Unexpected running daemon during update");
+    if (existing.info.release_id !== resolveInstallIdentity().releaseId) {
+      throw new Error("Another release owns the running daemon. Check daemon status before restarting.");
+    }
     return existing.info;
   }
 
@@ -798,8 +873,11 @@ export async function startDaemonBackground(
   const child = spawn(nodePath, [entry, "daemon", "start", "--foreground"], {
     detached: true,
     windowsHide: true,
-    stdio: "ignore",
-    env: opts.env ?? process.env,
+    stdio: opts.updateReleaseId ? ["ignore", "ignore", "ignore", "ipc"] : "ignore",
+    env: opts.updateReleaseId ? { ...(opts.env ?? process.env), QBASE_UPDATE_CHILD: opts.updateReleaseId } : opts.env ?? process.env,
+  });
+  if (opts.updateReleaseId) child.once("message", (message: { releaseId?: string }) => {
+    if (message?.releaseId === opts.updateReleaseId && child.connected) child.send(opts.updateReleaseId!);
   });
   let spawnError: Error | undefined;
   let childExited = false;
@@ -816,7 +894,7 @@ export async function startDaemonBackground(
   while (Date.now() < deadline) {
     if (spawnError) throw spawnError;
     const status = await getDaemonStatus();
-    if (status.running && status.info) {
+    if (status.running && status.info.pid === child.pid) {
       return status.info;
     }
     if (childExited) {
@@ -888,7 +966,7 @@ async function forwardToInstance(
       `Incompatible qbase daemon IPC protocol (daemon=${info.ipc_protocol_version}, cli=${IPC_PROTOCOL_VERSION}). Restart daemon with \`qbase daemon stop && qbase daemon start\`.`,
     );
   }
-  if (req.isWrite && info.daemon_version !== CLI_VERSION) {
+  if (req.isWrite && (info.daemon_version !== CLI_VERSION || info.release_id !== resolveInstallIdentity().releaseId)) {
     throw new DaemonIncompatibleError(
       `qbase daemon version mismatch for write command (daemon=${info.daemon_version}, cli=${CLI_VERSION}). Restart daemon with \`qbase daemon stop && qbase daemon start\`.`,
     );

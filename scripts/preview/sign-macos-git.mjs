@@ -1,3 +1,4 @@
+import { authorizePublish } from "./release.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -242,10 +243,11 @@ async function verifyUpstreamNodeSignature(currentManifest, workDir) {
 }
 
 async function main() {
+  const { publish, outDir } = parseArgs(process.argv.slice(2));
+  if (publish) authorizePublish("macos", "preview");
   if (process.platform !== "darwin") {
     throw new Error("scripts/preview/sign-macos-git.mjs must run on macOS");
   }
-  const { publish, outDir } = parseArgs(process.argv.slice(2));
   const identity = process.env.MACOS_SIGN_IDENTITY ?? "";
   const keyPath = process.env.APPLE_NOTARY_KEY_PATH ?? "";
   const keyId = process.env.APPLE_NOTARY_KEY_ID ?? "";

@@ -3,12 +3,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { resolveLocalDataHome } from "./backup.js";
 import {
+  acquireStartupGate,
   getDaemonStatus,
   isProcessAlive,
   startDaemonBackground,
@@ -17,18 +18,21 @@ import {
   type StartDaemonBackgroundOptions,
 } from "./daemon.js";
 import {
+  channels, canonicalPath, parseChannel, type Channel,
   formatInstallMetadata,
   resolveInstallIdentity,
   version,
 } from "./install-identity.js";
 
+import { acquireUpdateLock, assertLauncher, launcherFor, launcherPathFor, windowsHost } from "./managed-launcher.js";
+export { acquireUpdateLock, UpdateLockBusyError } from "./managed-launcher.js";
 export { version } from "./install-identity.js";
 
 const execFileAsync = promisify(execFile);
 
 const site = "https://qbase.zgq.me";
 const previewBase = "https://dl-qbase.zgq.me";
-const preview = `${previewBase}/channels/preview.json`;
+
 const skillUrl = `${site}/skills/qbase-vault/SKILL.md`;
 const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 
@@ -42,15 +46,6 @@ export class PortableInstallUnsupportedError extends Error {
       `Self-update is not supported for portable installs (${installDir}). Download the latest portable archive from ${site}/ or switch to the managed installer.`,
     );
     this.name = "PortableInstallUnsupportedError";
-  }
-}
-
-export class UpdateLockBusyError extends Error {
-  readonly code = "UPDATE_LOCK_BUSY";
-
-  constructor(installRoot: string) {
-    super(`Another qbase update is already in progress for ${installRoot}. Wait for it to finish and retry.`);
-    this.name = "UpdateLockBusyError";
   }
 }
 
@@ -79,13 +74,16 @@ export class SelfUpdateRollbackError extends Error {
 export interface UpdateTransactionState {
   schema_version: 1;
   transaction_id: string;
-  state: "swapping" | "verifying" | "committed" | "rolled_back";
+  state: "recovery_required" | "swapping" | "verifying" | "committed" | "rolled_back";
   from_version: string;
   to_version: string;
   from_release: string;
   to_release: string;
   launcher_path: string;
   daemon_was_running: boolean;
+  previous_launcher?: string;
+  old_daemon_restored?: boolean;
+  child_pid?: number;
   started_at: string;
   finished_at?: string;
   error?: string;
@@ -164,7 +162,7 @@ async function selectDirectory(args: string[]): Promise<string> {
 async function replaceFile(path: string, content: Buffer | string) {
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporary, content, { flag: "wx" });
+    await writeFile(temporary, content, { flush: true, flag: "wx" });
     await rename(temporary, path);
   } finally {
     await rm(temporary, { force: true });
@@ -199,28 +197,56 @@ export async function installSkill(args: string[]) {
   return `Installed: ${file}`;
 }
 
-export async function checkUpdates() {
-  const [channel, skill] = await Promise.all([download(preview), skillDigest()]);
-  const manifest = JSON.parse(channel.toString());
-  if (manifest.schema_version !== 1 || manifest.channel !== "preview" || typeof manifest.version !== "string") {
-    throw new Error("Invalid preview manifest");
-  }
-  const receipt = await readOptional(join(import.meta.dirname, "preview.json"));
-  const installed = receipt && JSON.parse(receipt.toString());
-  const components: Record<string, string> = {};
-  for (const name of ["node", "git", "cli"]) {
-    const key = `${process.platform}-${process.arch}-${name}`;
-    const expected = checksum(manifest[key]);
-    components[name] = !installed ? "unknown" : checksum(installed[key]) === expected ? "current" : "different";
-  }
-  for (const [name, directory] of detected()) {
-    const bytes = await readOptional(join(directory, "skills", "qbase-vault", "SKILL.md"));
-    components[`skill:${name}`] = !bytes ? "not-installed" : digest(bytes) === skill ? "current" : "different";
-  }
-  return { channel: "preview", version, available: manifest.version, components, skillSha256: skill };
+const parts = ["node", "git", "cli"] as const;
+
+function route(currentChannel: Channel, cli?: string) {
+  const override = cli ?? process.env.QBASE_CHANNEL;
+  const targetChannel = override === undefined ? currentChannel : parseChannel(override);
+  const channelSource = cli !== undefined ? "--channel" : override !== undefined ? "QBASE_CHANNEL" : "installed";
+  return { currentChannel, targetChannel, channelSource };
 }
 
-export interface SelfUpdateResult {
+async function planUpdate(installDir: string, routing: ReturnType<typeof route>) {
+  const platform = supportedPreviewPlatform();
+  const receipt = await readOptional(join(installDir, "preview.json"));
+  const installed = receipt && JSON.parse(receipt.toString().replace(/^\uFEFF/, ""));
+  const manifestBytes = await download(`${previewBase}/channels/${routing.targetChannel}.json`);
+  const manifest = JSON.parse(manifestBytes.toString());
+  if (manifest.schema_version !== 1 || manifest.channel !== routing.targetChannel || typeof manifest.version !== "string" || !manifest.version) {
+    throw new Error("Invalid channel manifest");
+  }
+  const components: Record<string, string> = {};
+  const hashes: Record<string, string> = {};
+  for (const part of parts) {
+    const key = `${platform}-${part}`;
+    hashes[part] = checksum(manifest[key]);
+    components[part] = !installed ? "unknown" : installed[key] === hashes[part] ? "current" : "different";
+  }
+  const needsUpdate = routing.currentChannel !== routing.targetChannel || installed?.version !== manifest.version ||
+    parts.some(part => components[part] !== "current");
+  const outdatedSkills: string[] = [];
+  let skillSha256: string | undefined;
+  try {
+    skillSha256 = await skillDigest();
+    for (const [name, directory] of detected()) {
+      const bytes = await readOptional(join(directory, "skills", "qbase-vault", "SKILL.md"));
+      const status = !bytes ? "not-installed" : digest(bytes) === skillSha256 ? "current" : "different";
+      components[`skill:${name}`] = status;
+      if (status === "different") outdatedSkills.push(name);
+    }
+  } catch {
+    components.skill = "unavailable";
+  }
+  return { manifestBytes, hashes, outdatedSkills, report: { ...routing, needsUpdate, components, skillSha256,
+    version: installed?.version ?? version, available: manifest.version as string, channel: routing.targetChannel } };
+}
+
+export async function checkUpdates(options?: SelfUpdateOptions) {
+  const identity = resolveInstallIdentity(options?.installDir);
+  return (await planUpdate(identity.installDir, route(identity.channel, options?.channel))).report;
+}
+
+export interface SelfUpdateResult extends ReturnType<typeof route> {
   updated: boolean;
   fromVersion: string;
   toVersion: string;
@@ -232,6 +258,7 @@ export interface SelfUpdateResult {
 }
 
 export interface SelfUpdateOptions {
+  channel?: string;
   installDir?: string;
   launcherPath?: string;
   onStep?: (message: string) => void;
@@ -263,37 +290,6 @@ async function extractArchive(archivePath: string, destinationDir: string, windo
   } else {
     await execFileAsync("tar", ["-xzf", archivePath, "-C", destinationDir]);
   }
-}
-
-export async function acquireUpdateLock(installRoot: string): Promise<{ release: () => void }> {
-  await mkdir(installRoot, { recursive: true });
-  const lockPath = join(installRoot, "update.lock.sqlite");
-  const db = new DatabaseSync(lockPath);
-  try {
-    db.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE;");
-  } catch (err) {
-    db.close();
-    const errCode = (err as { code?: string; errcode?: number }).code;
-    const sqliteCode = (err as { errcode?: number }).errcode;
-    if (errCode === "ERR_SQLITE_ERROR" && (sqliteCode === 5 || sqliteCode === 6 || /locked|busy/i.test(String(err)))) {
-      throw new UpdateLockBusyError(installRoot);
-    }
-    throw err;
-  }
-
-  let released = false;
-  return {
-    release: () => {
-      if (released) return;
-      released = true;
-      try {
-        db.exec("ROLLBACK;");
-      } catch {
-        // Ignore rollback errors on shutdown
-      }
-      db.close();
-    },
-  };
 }
 
 export async function renameWithRetry(
@@ -341,7 +337,7 @@ async function atomicWriteAndSwapLauncher(
 ): Promise<void> {
   const pendingLauncher = `${launcherPath}.${randomUUID().slice(0, 8)}.tmp`;
   try {
-    await writeFile(pendingLauncher, content, { flag: "wx", mode: windows ? 0o644 : 0o755 });
+    await writeFile(pendingLauncher, content, { flush: true, flag: "wx", mode: windows ? 0o644 : 0o755 });
     if (!windows) await chmod(pendingLauncher, 0o755);
     await renameWithRetry(pendingLauncher, launcherPath, renameOptions);
   } finally {
@@ -353,102 +349,190 @@ async function writeUpdateState(previewRoot: string, state: UpdateTransactionSta
   await replaceFile(join(previewRoot, "update-state.json"), `${JSON.stringify(state, null, 2)}\n`);
 }
 
+function runtime(dir: string) {
+  const env = { ...process.env };
+  delete env.NODE_OPTIONS;
+  delete env.NODE_PATH;
+  delete env.QBASE_UPDATE_CHILD;
+  return { env, cliEntryPath: join(dir, "cli.mjs"), nodePath: join(dir, windowsHost ? "node.exe" : "bin/node") };
+}
+
+async function testRelease(dir: string, expected: string) {
+  const { nodePath, cliEntryPath, env } = runtime(dir);
+  const probe = join(dir, `probe-${randomUUID()}`);
+  const run = (...args: string[]) => execFileAsync(nodePath, [cliEntryPath, ...args], {
+    timeout: 30000, env: { ...env, QBASE_DATA_HOME: join(probe, "data") },
+  });
+  try {
+    if ((await run("--version")).stdout.trim() !== `qbase ${expected}`) throw new Error("Version mismatch after staging");
+    const capability = await run("--update-capabilities");
+    if (capability.stdout.trim() !== JSON.stringify(channels)) throw new Error("Missing D1d channel capability");
+    await run("init", join(probe, "vault"), "--json");
+  } finally {
+    await rm(probe, { recursive: true, force: true });
+  }
+}
+
+function verifyDaemon(info: DaemonInfo, dir: string, expected: string) {
+  const id = resolveInstallIdentity(dir);
+  if (!info.instance_id || info.install_id !== id.installId || info.release_id !== id.releaseId ||
+      info.channel !== id.channel || info.daemon_version !== expected) {
+    throw new Error("Daemon identity conflict. Check daemon status and stop the conflicting instance manually.");
+  }
+}
+
+function updateTransaction(root: string, launcher: string, options: SelfUpdateOptions | undefined,
+  renameOptions: Parameters<typeof atomicWriteAndSwapLauncher>[3]) {
+  async function discover() {
+    const status = await (options?.getDaemonStatus ?? getDaemonStatus)();
+    if (!["running", "absent", "confirmedDead"].includes(status.state)) throw new Error("Unknown daemon ownership or draining. Check daemon status before retrying.");
+    return status;
+  }
+
+  async function start(dir: string, expected: string) {
+    const info = await (options?.startDaemon ?? startDaemonBackground)({
+      ...runtime(dir), updateReleaseId: resolveInstallIdentity(dir).releaseId, timeoutMs: options?.startTimeoutMs ?? 5000,
+    });
+    verifyDaemon(info, dir, expected);
+    const status = await discover();
+    if (!status.running || status.info.instance_id !== info.instance_id) throw new Error("Daemon instance changed during startup");
+    verifyDaemon(status.info, dir, expected);
+  }
+
+  async function halt(tx: UpdateTransactionState, error: unknown): Promise<never> {
+    const detail = String(error);
+    const pid = (error as { childPid?: number })?.childPid;
+    await writeUpdateState(root, { ...tx, state: "recovery_required", error: detail, ...(pid && { child_pid: pid }) });
+    throw new Error(`Manual recovery required. Preserve both releases, check daemon status and launcher before retrying qbase update. ${detail}`);
+  }
+
+  async function validateRelease(dir: string, expected: string) {
+    if (dirname(dir) !== root || !/^release\.[\w-]+$/.test(basename(dir)) || canonicalPath(dir) !== dir) {
+      throw new Error("Invalid recovery release path");
+    }
+    const identity = resolveInstallIdentity(dir);
+    const receipt = JSON.parse((await readFile(join(dir, "preview.json"), "utf8")).replace(/^\uFEFF/, ""));
+    if (identity.kind !== "managed" || identity.installRoot !== root || !expected || receipt.version !== expected) {
+      throw new Error("Invalid recovery release metadata");
+    }
+    for (const part of parts) checksum(receipt[`${supportedPreviewPlatform()}-${part}`]);
+    await testRelease(dir, expected);
+  }
+
+  async function reconcile(tx: UpdateTransactionState, active: string) {
+    const swapped = active === tx.to_release;
+    if (tx.schema_version !== 1 || typeof tx.daemon_was_running !== "boolean" || tx.launcher_path !== launcher ||
+        tx.from_release === tx.to_release || (!swapped && active !== tx.from_release) ||
+        !["swapping", "verifying", "recovery_required", "rolled_back"].includes(tx.state) ||
+        (tx.state === "rolled_back" && swapped)) throw new Error("Invalid transaction or launcher conflict");
+    const status = await discover();
+    if (status.running) verifyDaemon(status.info, active, swapped ? tx.to_version : tx.from_version);
+    if (!status.running && tx.child_pid && isProcessAlive(tx.child_pid) !== "dead") throw new Error("Child exit unconfirmed");
+    const commit = swapped && (!tx.daemon_was_running || status.running);
+    if (commit) {
+      await validateRelease(active, tx.to_version);
+    } else if (tx.daemon_was_running) {
+      await validateRelease(tx.from_release, tx.from_version);
+      const previous = tx.previous_launcher ?? launcherFor(tx.from_release);
+      assertLauncher(previous, tx.from_release);
+      tx.previous_launcher = previous;
+      if (swapped) {
+        assertLauncher(await readFile(launcher, "utf8"), active);
+        await atomicWriteAndSwapLauncher(launcher, previous, windowsHost, renameOptions);
+      }
+      if (!status.running) await start(tx.from_release, tx.from_version);
+    }
+    await writeUpdateState(root, { ...tx, state: commit ? "committed" : "rolled_back",
+      old_daemon_restored: !commit && tx.daemon_was_running, finished_at: new Date().toISOString() });
+  }
+
+  async function recover(active: string) {
+    const raw = await readOptional(join(root, "update-state.json"));
+    if (!raw) return;
+    let tx: UpdateTransactionState;
+    try {
+      tx = JSON.parse(raw.toString());
+      if (tx.schema_version !== 1 || typeof tx.daemon_was_running !== "boolean") throw new Error();
+    } catch {
+      throw new Error("Invalid update-state.json. Preserve both releases and inspect the launcher for manual recovery.");
+    }
+    // D1c did not persist launcher bytes. Recheck even optimistic legacy
+    // confirmations once, without undoing intentional later shutdowns.
+    if (tx.state === "committed" || (tx.state === "rolled_back" &&
+        (tx.daemon_was_running === false || (tx.previous_launcher && tx.old_daemon_restored === true)))) return;
+    try {
+      await reconcile(tx, active);
+    } catch (error) {
+      return halt(tx, error);
+    }
+    if (active !== tx.from_release && (await readFile(launcher, "utf8")) !== launcherFor(active)) {
+      throw new Error("Previous release restored. Retry using the active launcher.");
+    }
+  }
+
+  async function failed(tx: UpdateTransactionState, error: unknown) {
+    tx.error = String(error);
+    if ((error as { childExited?: boolean })?.childExited === false) return halt(tx, error);
+    const swapped = (await readFile(launcher, "utf8")) === launcherFor(tx.to_release);
+    try {
+      if (swapped && (await discover()).running) throw new Error("New daemon exit unconfirmed");
+      const active = swapped ? tx.to_release : tx.from_release;
+      assertLauncher(await readFile(launcher, "utf8"), active);
+      await reconcile(tx, active);
+    } catch (failure) {
+      return halt(tx, failure);
+    }
+    if (swapped) throw new SelfUpdateRollbackError(String(error), true);
+  }
+
+  return { discover, start, recover, failed };
+}
+
 export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUpdateResult> {
   const step = options?.onStep ?? (() => {});
   const platform = supportedPreviewPlatform();
-  const windows = platform === "win32-x64";
+  const windows = windowsHost;
   const ext = windows ? "zip" : "tar.gz";
 
   const identity = resolveInstallIdentity(options?.installDir ?? import.meta.dirname);
   if (identity.kind === "portable") {
     throw new PortableInstallUnsupportedError(identity.installDir);
   }
-  if (identity.kind === "source") {
+  if (identity.kind === "source" || !existsSync(join(identity.installDir, "preview.json"))) {
     throw new Error(
       "Self-update is only available for managed preview installs (missing preview.json); in a source checkout, run `git pull && pnpm build`.",
     );
   }
 
   const installDir = identity.installDir;
-  const receiptRaw = await readOptional(join(installDir, "preview.json"));
-  if (!receiptRaw) {
-    throw new Error(
-      "Self-update is only available for managed preview installs (missing preview.json); in a source checkout, run `git pull && pnpm build`.",
-    );
+  if (dirname(installDir) !== identity.installRoot || !/^release\.[\w-]+$/.test(basename(installDir))) {
+    throw new Error("Invalid managed release root");
   }
-  const installed = JSON.parse(receiptRaw.toString("utf8")) as Record<string, unknown>;
-  const fromVersion = typeof installed.version === "string" ? installed.version : version;
-
+  const routing = route(identity.channel, options?.channel);
   const previewRoot = identity.installRoot;
   const cacheDir = join(previewRoot, "cache");
-  const launcherPath = resolve(
-    options?.launcherPath ??
-      (windows ? join(previewRoot, "bin", "qbase.cmd") : join(homedir(), ".local", "bin", "qbase")),
-  );
+  const launcherPath = resolve(options?.launcherPath ?? launcherPathFor(previewRoot));
 
-  const getDaemonStatusFn = options?.getDaemonStatus ?? getDaemonStatus;
-  const stopDaemonFn = options?.stopDaemon ?? stopDaemon;
-  const startDaemonFn = options?.startDaemon ?? ((opts: StartDaemonBackgroundOptions) => startDaemonBackground(opts));
   const renameOptions = {
     ...(options?.renameFile ? { renameFile: options.renameFile } : {}),
     ...(options?.maxRenameAttempts !== undefined ? { maxAttempts: options.maxRenameAttempts } : {}),
     ...(options?.retryDelayMs !== undefined ? { retryDelayMs: options.retryDelayMs } : {}),
   };
   const drainTimeoutMs = options?.drainTimeoutMs ?? 5000;
-  const startTimeoutMs = options?.startTimeoutMs ?? 5000;
 
-  // Step 1: Acquire install-level update lock & verify launcher ownership
   const updateLock = await acquireUpdateLock(previewRoot);
+  let gate: DatabaseSync | undefined;
   try {
-    step(`1/7 检查 ${platform} preview 频道更新...`);
-    const manifestBytes = await download(preview);
-    const manifest = JSON.parse(manifestBytes.toString("utf8")) as Record<string, unknown>;
-    if (manifest.schema_version !== 1 || manifest.channel !== "preview" || typeof manifest.version !== "string") {
-      throw new Error("Invalid preview manifest");
-    }
-    const toVersion = manifest.version;
-
-    let outdatedSkills: string[] = [];
-    try {
-      const expectedSkill = await skillDigest();
-      for (const [name, directory] of detected()) {
-        const bytes = await readOptional(join(directory, "skills", "qbase-vault", "SKILL.md"));
-        if (bytes && digest(bytes) !== expectedSkill) outdatedSkills.push(name);
-      }
-    } catch {
-      // Non-fatal: skill manifest check should not block CLI update
-    }
-
-    const parts = ["node", "git", "cli"] as const;
-    const hashes: Record<(typeof parts)[number], string> = {
-      node: checksum(manifest[`${platform}-node`]),
-      git: checksum(manifest[`${platform}-git`]),
-      cli: checksum(manifest[`${platform}-cli`]),
-    };
-
-    const allSame =
-      fromVersion === toVersion &&
-      parts.every((part) => installed[`${platform}-${part}`] === hashes[part]);
-    if (allSame) {
-      return {
-        updated: false,
-        fromVersion,
-        toVersion,
-        downloaded: [],
-        cached: [...parts],
-        launcherPath,
-        outdatedSkills,
-      };
-    }
-
-    // Verify launcher is managed before downloading or staging
-    const existingLauncher = await readOptional(launcherPath);
-    if (existingLauncher) {
-      const text = existingLauncher.toString("utf8");
-      const managed = windows ? text.startsWith('@"%~dp0..\\release.') : text.includes("# qbase-preview");
-      if (!managed) {
-        throw new Error(`Refusing to replace unmanaged launcher: ${launcherPath}`);
-      }
+    gate = await acquireStartupGate();
+    const existingLauncher = await readFile(launcherPath, "utf8");
+    assertLauncher(existingLauncher, installDir);
+    const transaction = updateTransaction(previewRoot, launcherPath, options, renameOptions);
+    await transaction.recover(installDir);
+    step(`1/7 检查 ${platform} ${routing.targetChannel} (${routing.channelSource})...`);
+    const { report, manifestBytes, hashes, outdatedSkills } = await planUpdate(installDir, routing);
+    const { version: fromVersion, available: toVersion } = report;
+    if (!report.needsUpdate) {
+      return { ...routing, updated: false, fromVersion, toVersion, downloaded: [], cached: [...parts], launcherPath, outdatedSkills };
     }
 
     await mkdir(cacheDir, { recursive: true });
@@ -462,14 +546,10 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
     const cached: string[] = [];
     let keepStageDir = false;
 
-    const cleanEnv = { ...process.env };
-    delete cleanEnv.NODE_OPTIONS;
-    delete cleanEnv.NODE_PATH;
-
     try {
       // Step 2: Download, verify SHA-256, stage, and run offline self-test BEFORE touching daemon
       for (const part of parts) {
-        const hash = hashes[part];
+        const hash = hashes[part]!;
         const shortHash = hash.slice(0, 12);
         const archivePath = join(cacheDir, `${hash}.${ext}`);
         const existingArchive = await readOptional(archivePath);
@@ -490,188 +570,45 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
       }
 
       await writeFile(join(stageDir, "preview.json"), manifestBytes);
-      await writeFile(join(stageDir, "install.json"), formatInstallMetadata("managed", previewRoot), "utf8");
+      await writeFile(join(stageDir, "install.json"), formatInstallMetadata("managed", previewRoot, routing.targetChannel), "utf8");
 
       step("3/7 校验新版本与离线初始化自检...");
-      const stagedNode = join(stageDir, windows ? "node.exe" : join("bin", "node"));
-      const stagedCli = join(stageDir, "cli.mjs");
-
-      const { stdout: verOut } = await execFileAsync(stagedNode, [stagedCli, "--version"], { env: cleanEnv });
-      if (verOut.trim() !== `qbase ${toVersion}`) {
-        throw new Error(`Version mismatch after staging: got "${verOut.trim()}", expected "qbase ${toVersion}"`);
-      }
-
-      const probeDir = join(stageDir, "probe");
-      await execFileAsync(stagedNode, [stagedCli, "init", join(probeDir, "vault"), "--json"], {
-        env: { ...cleanEnv, QBASE_DATA_HOME: join(probeDir, "data") },
-      });
-      await rm(probeDir, { recursive: true, force: true });
-
-      // Step 3: Check running daemon & verify installation ownership (do not hijack foreign daemons)
-      const ownedInstallIds = new Set([identity.installId, identity.legacyInstallId]);
-      const daemonStatus = await getDaemonStatusFn();
-      const ownedDaemon =
-        daemonStatus.running && daemonStatus.info && ownedInstallIds.has(daemonStatus.info.install_id)
-          ? daemonStatus.info
-          : undefined;
-      const hadOwnedDaemon = Boolean(ownedDaemon);
-
-      // Step 4: Drain & stop owned daemon before launcher swap
-      if (hadOwnedDaemon) {
-        step("4/7 正在排空并停止当前安装归属的本机 Daemon...");
-        const stopRes = await stopDaemonFn(drainTimeoutMs);
-        if (!stopRes.stopped) {
-          throw new DaemonDrainFailedError(
-            "Running qbase daemon did not finish draining in-flight operations before timeout; update aborted cleanly without changing launcher.",
-          );
-        }
-      } else {
-        step("4/7 未检测到当前安装归属的运行中 Daemon，跳过停服...");
-      }
-
-      // Step 5: Persist update transaction record & atomically swap launcher with bounded retry
-      step("5/7 保存更新事务并原子切换启动器...");
-      const txId = randomUUID();
-      const startedAt = new Date().toISOString();
-      const baseTx: UpdateTransactionState = {
-        schema_version: 1,
-        transaction_id: txId,
-        state: "swapping",
-        from_version: fromVersion,
-        to_version: toVersion,
-        from_release: installDir,
-        to_release: stageDir,
-        launcher_path: launcherPath,
-        daemon_was_running: hadOwnedDaemon,
-        started_at: startedAt,
+      await testRelease(stageDir, toVersion);
+      const status = await transaction.discover();
+      const daemonRestarted = status.running;
+      if (status.running) verifyDaemon(status.info, installDir, fromVersion);
+      const tx: UpdateTransactionState = {
+        schema_version: 1, transaction_id: randomUUID(), state: "swapping",
+        from_version: fromVersion, to_version: toVersion,
+        from_release: installDir, to_release: stageDir, launcher_path: launcherPath,
+        previous_launcher: existingLauncher, daemon_was_running: daemonRestarted, started_at: new Date().toISOString(),
       };
-      const oldNode = join(installDir, windows ? "node.exe" : join("bin", "node"));
-      const oldCli = join(installDir, "cli.mjs");
-
-      const launcherContent = windows
-        ? `@"%~dp0..\\${releaseName}\\node.exe" "%~dp0..\\${releaseName}\\cli.mjs" %*\r\n`
-        : `#!/bin/sh\n# qbase-preview\ndir="${previewRoot}/${releaseName}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`;
-
-      try {
-        await writeUpdateState(previewRoot, baseTx);
-        await atomicWriteAndSwapLauncher(launcherPath, launcherContent, windows, renameOptions);
-        keepStageDir = true;
-      } catch (swapErr) {
-        if (hadOwnedDaemon) {
-          try {
-            await startDaemonFn({ nodePath: oldNode, cliEntryPath: oldCli, env: cleanEnv, timeoutMs: startTimeoutMs });
-          } catch {
-            // Best-effort restore of previous daemon when swap failed before activation
-          }
-          await writeUpdateState(previewRoot, {
-            ...baseTx,
-            state: "rolled_back",
-            finished_at: new Date().toISOString(),
-            error: swapErr instanceof Error ? swapErr.message : String(swapErr),
-          }).catch(() => {});
-        }
-        throw swapErr;
-      }
-
-      // Step 6: Restart new daemon & verify IPC health handshake; rollback on failure
-      let daemonRestarted = false;
-      if (hadOwnedDaemon) {
-        step("6/7 启动新版 Daemon 并校验 IPC 健康握手...");
-        try {
-          await writeUpdateState(previewRoot, { ...baseTx, state: "verifying" });
-          const newInfo = await startDaemonFn({
-            nodePath: stagedNode,
-            cliEntryPath: stagedCli,
-            env: cleanEnv,
-            timeoutMs: startTimeoutMs,
-          });
-          if (newInfo.daemon_version !== toVersion) {
-            throw new Error(
-              `Restarted daemon reported version "${newInfo.daemon_version}", expected "${toVersion}"`,
-            );
-          }
-          if (!ownedInstallIds.has(newInfo.install_id)) {
-            throw new Error(
-              `Restarted daemon install_id "${newInfo.install_id}" does not match current installation "${identity.installId}"`,
-            );
-          }
-          daemonRestarted = true;
-        } catch (verifyErr) {
-          // Rollback: stop any partially started new daemon, restore launcher, restart old daemon
-          const causeMessage = verifyErr instanceof Error ? verifyErr.message : String(verifyErr);
-          const spawnedStillAlive = (verifyErr as { childExited?: boolean } | null)?.childExited === false;
-          let newDaemonStopped = !spawnedStillAlive;
-          try {
-            const postStatus = await getDaemonStatusFn();
-            if (postStatus.running && postStatus.info && ownedInstallIds.has(postStatus.info.install_id)) {
-              const stopNewRes = await stopDaemonFn(drainTimeoutMs);
-              if (!stopNewRes.stopped) {
-                newDaemonStopped = false;
-              }
-            } else if (
-              !postStatus.running &&
-              postStatus.info &&
-              ownedInstallIds.has(postStatus.info.install_id) &&
-              isProcessAlive(postStatus.info.pid) !== "dead"
-            ) {
-              // Daemon failed health check but its OS process is still alive; refuse to remove stageDir or claim rollback restored.
-              newDaemonStopped = false;
-            }
-          } catch {
-            newDaemonStopped = false;
-          }
-
-          if (existingLauncher !== undefined) {
-            await atomicWriteAndSwapLauncher(launcherPath, existingLauncher, windows, renameOptions);
-          } else {
-            await rm(launcherPath, { force: true });
-          }
-          // Safe to remove stageDir only after launcher no longer points to it AND no new daemon is still running from it.
-          if (newDaemonStopped) {
-            keepStageDir = false;
-          }
-
-          let oldDaemonRestored = false;
-          if (newDaemonStopped) {
-            try {
-              const restored = await startDaemonFn({
-                nodePath: oldNode,
-                cliEntryPath: oldCli,
-                env: cleanEnv,
-                timeoutMs: startTimeoutMs,
-              });
-              oldDaemonRestored =
-                restored.daemon_version === fromVersion && ownedInstallIds.has(restored.install_id);
-            } catch {
-              oldDaemonRestored = false;
-            }
-          }
-
-          await writeUpdateState(previewRoot, {
-            ...baseTx,
-            state: "rolled_back",
-            finished_at: new Date().toISOString(),
-            error: newDaemonStopped
-              ? causeMessage
-              : `${causeMessage} (failed to stop new daemon before rollback; staged release preserved)`,
-          }).catch(() => {});
-
-          throw new SelfUpdateRollbackError(causeMessage, oldDaemonRestored);
-        }
-      } else {
-        step("6/7 无需重启 Daemon，跳过健康握手...");
-      }
-
-      // Step 7: Commit transaction & keep previous known-good release directory intact
-      step("7/7 确认升级完成并保留上一可用版本...");
-      await writeUpdateState(previewRoot, {
-        ...baseTx,
-        state: "committed",
-        finished_at: new Date().toISOString(),
-      });
+      await writeUpdateState(previewRoot, tx);
       keepStageDir = true;
-
+      if (status.running) {
+        step("4/7 排空并停止当前 Daemon...");
+        const result = await (options?.stopDaemon ?? stopDaemon)(drainTimeoutMs, status.info.instance_id);
+        if (!result.stopped || (await transaction.discover()).running) {
+          throw new DaemonDrainFailedError("Daemon drain incomplete. Check daemon status and retry update.");
+        }
+      }
+      step("5/7 原子切换启动器...");
+      try {
+        assertLauncher(await readFile(launcherPath, "utf8"), installDir);
+        await atomicWriteAndSwapLauncher(launcherPath, launcherFor(stageDir), windows, renameOptions);
+        if (daemonRestarted) {
+          step("6/7 启动新版 Daemon 并校验 IPC 身份...");
+          await writeUpdateState(previewRoot, { ...tx, state: "verifying" });
+          await transaction.start(stageDir, toVersion);
+        }
+      } catch (error) {
+        await transaction.failed(tx, error);
+        throw error;
+      }
+      step("7/7 确认升级完成并保留上一可用版本...");
+      await writeUpdateState(previewRoot, { ...tx, state: "committed", finished_at: new Date().toISOString() });
       return {
+        ...routing,
         updated: true,
         fromVersion,
         toVersion,
@@ -687,6 +624,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
       }
     }
   } finally {
+    gate?.close();
     updateLock.release();
   }
 }

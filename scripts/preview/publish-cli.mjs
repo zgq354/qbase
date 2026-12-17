@@ -1,18 +1,16 @@
+import { resolveBase, checkGitPackage, authorizePublish, parsePublishArgs, validateManifest, packPortable } from "./release.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { build } from "esbuild";
 import metadata from "../../packages/runtime-node/package.json" with { type: "json" };
 
-const mode = process.argv[2];
-if (!["--dry-run", "--publish"].includes(mode ?? "")) {
-  throw new Error("Usage: node scripts/preview/publish-cli.mjs <--dry-run|--publish>");
-}
-const publish = mode === "--publish";
+const { publish, channel, initFrom } = parsePublishArgs(process.argv.slice(2));
+if (publish) authorizePublish("cli", channel);
 const baseUrl = "https://dl-qbase.zgq.me";
-const channelKey = "channels/preview.json";
+const channelKey = `channels/${channel}.json`;
 const shaBytes = (buf) => createHash("sha256").update(buf).digest("hex");
 const shaFile = (path) => shaBytes(readFileSync(path));
 
@@ -27,13 +25,11 @@ async function fetchVerified(url, expectedSha) {
 }
 
 const revision = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
-const version = `${metadata.version}-preview.${revision}`;
+const version = `${metadata.version}-${channel}.${revision}`;
 
-console.log(`[preview-cli] Fetching current channel manifest from ${baseUrl}/${channelKey}...`);
-const currentManifest = JSON.parse((await fetchVerified(`${baseUrl}/${channelKey}`)).toString("utf8"));
-if (currentManifest.schema_version !== 1 || currentManifest.channel !== "preview") {
-  throw new Error("Invalid remote preview.json");
-}
+const url = `${baseUrl}/${channelKey}`;
+const currentManifest = await resolveBase(channel, initFrom, () =>
+  fetch(url, { redirect: "error", signal: AbortSignal.timeout(15000) }));
 
 const work = mkdtempSync(join(tmpdir(), "qbase-preview-cli-"));
 try {
@@ -93,24 +89,21 @@ try {
     execFileSync("unzip", ["-q", zipPath, "-d", portableDir]);
   }
   for (const f of cliFiles) copyFileSync(join(work, f), join(portableDir, f));
-  writeFileSync(join(portableDir, "preview.json"), JSON.stringify(nextManifest, null, 2) + "\n", "utf8");
-  writeFileSync(
-    join(portableDir, "install.json"),
-    JSON.stringify({ schema_version: 1, install_kind: "portable" }, null, 2) + "\n",
-    "utf8",
-  );
-  writeFileSync(join(portableDir, "qbase.cmd"), '@"%~dp0node.exe" "%~dp0cli.mjs" %*\r\n', "utf8");
-
-  const portableEntries = ["node.exe", "node.LICENSE", "git", "cli.mjs", "LICENSE", "yaml.LICENSE", "preview.json", "install.json", "qbase.cmd"];
-  execFileSync("find", [...portableEntries, "-exec", "touch", "-d", "@946684800", "{}", "+"], { cwd: portableDir });
   const portableZip = join(work, "win32-x64-portable.zip");
-  execFileSync("python3", ["-m", "zipfile", "-c", portableZip, ...portableEntries], {
-    cwd: portableDir,
-    env: { ...process.env, TZ: "UTC" },
-  });
+  packPortable(portableDir, nextManifest, portableZip);
+  checkGitPackage("win32-x64", portableZip, true, nextManifest);
   const portableHash = shaFile(portableZip);
   nextManifest["win32-x64-portable"] = portableHash;
 
+  if (initFrom) {
+    for (const platform of ["linux-x64", "darwin-arm64"]) {
+      for (const part of ["node", "git"]) {
+        const expected = currentManifest[`${platform}-${part}`];
+        await fetchVerified(`${baseUrl}/objects/${expected}.tar.gz`, expected);
+      }
+    }
+  }
+  validateManifest(nextManifest, channel);
   const manifestFile = join(work, "preview.json");
   writeFileSync(manifestFile, JSON.stringify(nextManifest, null, 2) + "\n", "utf8");
 
@@ -124,21 +117,20 @@ try {
   if (!publish) {
     console.log(`[preview-cli] DRY RUN OK for ${version}:`);
     for (const u of uploads) console.log(`  would upload ${u.key} (${readFileSync(u.file).length} bytes)`);
-    process.exit(0);
+  } else {
+    for (const u of uploads) {
+      console.log(`[preview-cli] Uploading ${u.key}...`);
+      execFileSync(
+        "wrangler",
+        ["r2", "object", "put", `dl-qbase/${u.key}`, "--remote", "--file", u.file, "--content-type", u.contentType, "--cache-control", u.cache],
+        { stdio: "inherit" },
+      );
+      const expected = shaFile(u.file);
+      await fetchVerified(`${baseUrl}/${u.key}`, expected);
+      console.log(`[preview-cli] Verified HTTPS readback: ${baseUrl}/${u.key}`);
+    }
+    console.log(`[preview-cli] Published ${version} to ${baseUrl}/${channelKey}`);
   }
-
-  for (const u of uploads) {
-    console.log(`[preview-cli] Uploading ${u.key}...`);
-    execFileSync(
-      "wrangler",
-      ["r2", "object", "put", `dl-qbase/${u.key}`, "--remote", "--file", u.file, "--content-type", u.contentType, "--cache-control", u.cache],
-      { stdio: "inherit" },
-    );
-    const expected = shaFile(u.file);
-    await fetchVerified(`${baseUrl}/${u.key}`, expected);
-    console.log(`[preview-cli] Verified HTTPS readback: ${baseUrl}/${u.key}`);
-  }
-  console.log(`[preview-cli] Published ${version} to ${baseUrl}/${channelKey}`);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

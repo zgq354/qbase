@@ -10,6 +10,14 @@ $cache = Join-Path $root 'cache'
 $release = 'release.' + [guid]::NewGuid().ToString('N').Substring(0,12)
 $stage = Join-Path $root $release
 $launcher = Join-Path $bin 'qbase.cmd'
+if (Test-Path -LiteralPath $launcher) {
+    $blocked = 'Managed installation detected. Use qbase update (stop legacy daemon first).'
+    if ((Get-Content -LiteralPath $launcher -Raw) -cnotmatch '^@"%~dp0\.\.\\(release\.[a-zA-Z0-9_-]+)\\node\.exe" "%~dp0\.\.\\\1\\cli\.mjs" %\*\r?\n?$') { throw $blocked }
+    $old = Join-Path $root $Matches[1]
+    if ((Test-Path (Join-Path $old 'install.json')) -or !(Test-Path (Join-Path $old 'preview.json'))) { throw $blocked }
+    $usage = & (Join-Path $old 'node.exe') (Join-Path $old 'cli.mjs') --help
+    if ($LASTEXITCODE -ne 0 -or (($usage -cmatch 'qbase update') -join ' ') -cne '  qbase update check [--json]') { throw $blocked }
+}
 $pending = Join-Path $bin "$release.tmp"
 New-Item -ItemType Directory -Force -Path $stage,$bin,$cache | Out-Null
 
@@ -65,7 +73,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Git smoke test failed' }
     } finally { $env:QBASE_DATA_HOME = $oldData }
     Remove-Item -LiteralPath (Join-Path $stage 'probe') -Recurse -Force
-    $installMeta = (@{ schema_version = 1; install_kind = 'managed'; install_root = $root } | ConvertTo-Json) + "`n"
+    $installMeta = (@{ schema_version = 1; install_kind = 'managed'; channel = 'preview'; install_root = $root } | ConvertTo-Json) + "`n"
     [IO.File]::WriteAllText((Join-Path $stage 'install.json'), $installMeta, [Text.UTF8Encoding]::new($false))
     Set-Content -LiteralPath $pending -Encoding Ascii -Value "@`"%~dp0..\$release\node.exe`" `"%~dp0..\$release\cli.mjs`" %*"
     $swapped = $false

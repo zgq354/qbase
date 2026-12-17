@@ -40,9 +40,9 @@ Changelog: https://qbase.zgq.me/changelog.md
 
 当对 Agent 说「检查 qbase 有没有更新 / 升级 qbase」时，Skill 会驱动 CLI 完成整套检查与安全升级：
 
-1. 运行 `qbase update check` 同时比对远端 `preview` CLI 与本机各客户端 `SKILL.md` 的 SHA-256；
+1. 运行 `qbase update check` 同时比对目标通道 CLI 与本机各客户端 `SKILL.md` 的 SHA-256；
 2. 拉取 `/changelog.md` 简报本次改动内容与原因；
-3. 获确认后执行 `qbase update`（仅下载变化的组件，默认复用本机已缓存的 Node 与 Git，校验 SHA-256 并通过离线自检后原子切换，失败自动保旧版）与 `qbase skill install` 同步最新 Skill。
+3. 旧 Windows 便携包请重新下载，禁止原地更新。受管版获确认后执行 `qbase update`（仅下载变化的组件，默认复用本机已缓存的 Node 与 Git，校验 SHA-256 并通过离线自检后原子切换，遇到身份冲突时保留两份 release 并提示人工检查）与 `qbase skill install` 同步最新 Skill。
 
 ## 3. `qbase` CLI 命令参考
 
@@ -61,7 +61,7 @@ CLI 内置隔离的私有 Node 与精简原生 Git，不依赖用户系统 Git �
 | **备份** | `qbase backup list` / `add <dir> --name <名>` / `sync` | 管理本机备份目标；失败返回退出码 1 但保留本地快照，排除故障后重跑 `sync` 即可 |
 | **工作区** | `qbase workspace init <slug>` / `list` / `archive <slug>` | 在仓库外生成、登记并归档代码/草稿工作区 |
 | **导出** | `qbase eject <out-dir>` | 无损导出人类可读文件名与普通目录结构的脱离 qbase 快照 |
-| **Skill 与升级** | `qbase skill install` / `qbase update [check]` | 安装或更新 Skill，检查或原地原子升级 CLI |
+| **Skill 与升级** | `qbase skill install` / `qbase update [check] [--channel <name>] [--json]` | 安装或更新 Skill，检查或原地原子升级 CLI |
 
 ## 4. 面向未来的演进分层
 

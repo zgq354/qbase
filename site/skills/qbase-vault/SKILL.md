@@ -99,12 +99,14 @@ description: >-
 
 ## 6. 持续更新闭环（Skill + CLI 与 `qbase.zgq.me` 交互）
 
+先辨认安装方式。**旧 Windows portable 必须重新下载、校验并解压到新目录，禁止运行 `qbase update`**。仅支持 `update check` 的老版本走安装脚本。受管版 D1b 先显式 `qbase daemon stop`，确认退出后升级。D1c 首次升级若健康探测超时，核对并停止旧实例后再从当前入口重启。身份不明时保留现场，禁止强制回切。
+
 当用户要求「检查 qbase 有没有更新 / 升级 qbase / 看看最近改了什么」时，按以下 4 步完成安全升级：
 
-1. 优先运行 `qbase update check`（若未装 CLI 则直接读取 `https://qbase.zgq.me/manifest.json` 比对本机 `SKILL.md` 的实际 `sha256`），一次看清 CLI 组件与各客户端 `SKILL.md` 是否有新版本（处于 `-dev` / `preview` 通道时按 `sha256` 与 `build_id` 精准识别）。
+1. 优先运行 `qbase update check`（若未装 CLI 则直接读取 `https://qbase.zgq.me/manifest.json` 比对本机 `SKILL.md` 的实际 `sha256`），一次看清 CLI 组件与各客户端 `SKILL.md` 是否有新版本。检查 `channelSource`，明确告知用户 `QBASE_CHANNEL` 覆盖。切轨须经确认，`--channel` 优先于环境变量，当前仅公开 `preview`。
 2. 若存在新版本，拉取 `https://qbase.zgq.me/changelog.md` 向用户简报：改了什么、为什么改、以及当前仓库的 `.gitignore` 或 `AGENTS.md` 是否建议顺手补齐。
 3. 获用户确认后：
-   - 升级 CLI：直接运行 `qbase update`（仅增量下载变化组件、校验 SHA-256 并通过离线自检后原子切换，失败自动保留旧版）；
+   - 升级 CLI：受管版运行 `qbase update`（仅增量下载变化组件、校验 SHA-256 并通过离线自检后原子切换，恢复未完成时按诊断提示检查入口与 Daemon）；
    - 升级 Skill：运行 `qbase skill install --target <codex|claude|agy|pi|dsh|workbuddy>`（若客户端通过本地 git 仓软链安装，则提示拉取对应仓库更新）。
 4. 升级完成后，如涉及当前仓库模板微调，走 `qbase snapshot save` 留痕，确保全程可审查、可回退。`qbase update` 与 `qbase skill install` 只更新 CLI 与通用 Skill，**绝不覆盖用户仓库内的 `AGENTS.md` 与 `docs/`**。
 

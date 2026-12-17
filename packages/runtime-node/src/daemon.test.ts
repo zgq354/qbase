@@ -398,6 +398,7 @@ test("daemon preserves split multibyte UTF-8 chunks, serializes concurrent start
     await slowEntered;
 
     const stopRes = await stopDaemon(80);
+    assert.equal((await getDaemonStatus()).state, "unknown");
     assert.equal(stopRes.stopped, false);
     assert.equal(stopRes.wasRunning, true);
     assert.equal(stopRes.drained, false);
@@ -592,4 +593,69 @@ test("cleanup re-reads instance identity under lock even if the replacement has 
   }, { times: 1 });
   await assert.rejects(stopDaemon(), DaemonUnavailableError);
   assert.equal(await readFile(paths.daemonJsonPath, "utf8"), replacement);
+});
+
+test("discovery requires an unheld lock, live matching health and expected shutdown identity", async t => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { acquireStartupGate } = await import("./daemon.js");
+  const root = await mkdtemp(join(tmpdir(), "qbase-discovery-"));
+  const env = process.env;
+  process.env = { ...env, QBASE_DATA_HOME: root };
+  t.after(async () => {
+    process.env = env;
+    await rm(root, { recursive: true, force: true });
+  });
+  assert.equal((await getDaemonStatus()).state, "absent");
+  const paths = await resolveRuntimePaths();
+  const lock = new DatabaseSync(paths.daemonLockPath);
+  try {
+    lock.exec("BEGIN IMMEDIATE");
+    assert.equal((await getDaemonStatus()).state, "unknown");
+    await writeFile(paths.daemonJsonPath, JSON.stringify({
+      pid: 99999999, instance_id: "dead", install_id: "dev", daemon_version: "1",
+      ipc_protocol_version: 1, ipc_path: paths.ipcPath, token: "stale",
+    }));
+    assert.equal((await getDaemonStatus()).state, "unknown");
+  } finally {
+    lock.close();
+  }
+  assert.equal((await getDaemonStatus()).state, "confirmedDead");
+  const dead = JSON.parse(await readFile(paths.daemonJsonPath, "utf8"));
+  for (const invalid of [{ install_id: null }, { release_id: 42 }, { channel: "bad" }]) {
+    await writeFile(paths.daemonJsonPath, JSON.stringify({ ...dead, ...invalid }));
+    assert.equal((await getDaemonStatus()).state, "unknown");
+  }
+  await writeFile(paths.daemonJsonPath, "{");
+  assert.equal((await getDaemonStatus()).state, "unknown");
+  const gate = await acquireStartupGate();
+  try {
+    for (const flags of [[], ["--foreground"]]) {
+      const child = spawn(process.execPath, [CLI_PATH, "daemon", "start", ...flags], { stdio: "ignore" });
+      assert.equal((await once(child, "exit"))[0], 1);
+    }
+  } finally {
+    gate.close();
+  }
+  const handle = await startDaemonServer();
+  try {
+    assert.equal((await getDaemonStatus()).state, "running");
+    await assert.rejects(stopDaemon(100, "another-instance"), /instance changed/);
+    await writeFile(paths.daemonJsonPath, JSON.stringify({ ...handle.info, release_id: "a".repeat(64) }));
+    assert.equal((await getDaemonStatus()).state, "unknown");
+    await assert.rejects(tryForwardToDaemon({
+      command: "snapshot.save", args: {}, cwd: root, vaultRoot: root, isWrite: true,
+    }), DaemonIncompatibleError);
+    await writeFile(paths.daemonJsonPath, JSON.stringify(handle.info));
+  } finally {
+    await handle.close();
+  }
+  const server = createServer(socket => socket.resume());
+  server.listen(paths.ipcPath);
+  await once(server, "listening");
+  try {
+    await writeFile(paths.daemonJsonPath, JSON.stringify(handle.info));
+    assert.equal((await getDaemonStatus()).state, "unknown");
+  } finally {
+    server.close();
+  }
 });
