@@ -3,5 +3,5 @@
   "identifier": "me.zgq.qbase.tray",
   "build": { "frontendDist": "pages" },
   "app": { "windows": [] },
-  "bundle": { "active": true, "icon": ["icon.png", "icon.ico"] }
+  "bundle": { "active": true, "icon": ["icon.png", "icon.icns", "icon.ico"] }
 }

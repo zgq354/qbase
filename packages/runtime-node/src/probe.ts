@@ -7,8 +7,8 @@ export function probe(instanceId: string) {
 <html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>qbase · 本地仓库</title>
 <style nonce="${nonce}">
-body {font:16px/1.6 system-ui;max-width:52rem;margin:8vh auto;padding:0 5%;color:#183931;background:#f5f8f6}
-pre {white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid #baccc6;padding-top:1rem}
+body {font:16px/1.6 system-ui;max-width:52rem;margin:8vh auto;padding:0 5%;color:#111827;background:#f8fafc}
+pre {white-space:pre-wrap;overflow-wrap:anywhere;border-top:2px solid #2bcac5;padding-top:1rem}
 </style>
 <h1>qbase · 本地仓库</h1><p>正在连接…</p><pre></pre>
 <script nonce="${nonce}">
@@ -57,15 +57,22 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid #baccc6;pa
     for(let attempt=0;token && attempt<4;attempt++) {
       try {
         const events = await get("events");
-        if (!events.ok) return stop();
+        if (!events.ok || !events.body) return stop();
+        const reader = events.body.getReader();
+        const dec = new TextDecoder();
         let buffer="";
-        for await (const part of events.body.pipeThrough(new TextDecoderStream())) {
-          buffer+=part;
+        while (token) {
+          const {value, done} = await reader.read();
+          if (done) break;
+          buffer += dec.decode(value, {stream:true});
           const frames=buffer.split("\\n\\n");
           buffer=frames.pop();
           for (const frame of frames) {
             if (frame.startsWith("event: daemon.draining")) {stop();status.textContent="服务正在停止，请稍后重新运行 qbase ui";return}
-            if (frame.startsWith("event: ready") && JSON.parse(frame.split("data: ")[1]).payload.instance_id!==instance) return stop();
+            if (frame.startsWith("event: ready")) {
+              const dataLine = frame.split("\\n").find(l=>l.startsWith("data: "));
+              if (dataLine && JSON.parse(dataLine.slice(6)).payload.instance_id!==instance) return stop();
+            }
             if (frame.startsWith("event:")) refresh();
           }
         }
