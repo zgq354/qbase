@@ -67,6 +67,7 @@ jobs:
         run: |
           pnpm build
           ./scripts/daemon-windows.ps1
+      - run: pnpm --filter @qbase/ui build
       - run: node --test scripts/preview/migration.test.mjs
 
   daemon-baseline:

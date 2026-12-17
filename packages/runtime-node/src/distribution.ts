@@ -1,3 +1,5 @@
+import { extractTar } from "./archive.js";
+import { checksum, fullUi, project, validateReceipt } from "./manifest-v2.js";
 import { lockInstaller } from "./install-lock.js";
 import { ownedFile } from "./managed-launcher.js";
 import { execFile } from "node:child_process";
@@ -91,8 +93,10 @@ export interface UpdateTransactionState {
   error?: string;
 }
 
+class MissingManifest extends Error {}
 async function download(url: string, maxBytes = 2 ** 20, timeoutMs = 15000): Promise<Buffer> {
   const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+  if (response.status === 404) throw new MissingManifest(url + ": HTTP 404");
   if (!response.ok || !response.body) throw new Error(`${url}: HTTP ${response.status}`);
   const chunks: Uint8Array[] = [];
   let length = 0;
@@ -102,11 +106,6 @@ async function download(url: string, maxBytes = 2 ** 20, timeoutMs = 15000): Pro
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
-}
-
-function checksum(value: unknown): string {
-  if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) throw new Error("Invalid component SHA-256");
-  return value;
 }
 
 async function skillDigest(): Promise<string> {
@@ -212,7 +211,20 @@ async function planUpdate(installDir: string, routing: ReturnType<typeof route>)
   const platform = supportedPreviewPlatform();
   const receipt = await readOptional(join(installDir, "preview.json"));
   const installed = receipt && JSON.parse(receipt.toString().replace(/^\uFEFF/, ""));
-  const manifestBytes = await download(`${previewBase}/channels/${routing.targetChannel}.json`);
+  const local = await readOptional(join(installDir,"release-v2.json"));
+  const previous = local && JSON.parse(local.toString());
+  if (local) validateReceipt(previous,installed,platform);
+  else if (existsSync(join(installDir,"ui"))) throw Error("Missing v2 receipt");
+  let v2: ReturnType<typeof project> | undefined;
+  let manifestBytes: Buffer;
+  try {
+    const bytes = await download(`${previewBase}/channels/v2/${routing.targetChannel}.json`);
+    v2 = project(JSON.parse(bytes.toString()),routing.targetChannel,platform);
+    manifestBytes = Buffer.from(JSON.stringify(v2.preview,null,2)+"\n");
+  } catch (error) {
+    if (!(error instanceof MissingManifest) || local || await readOptional(join(dirname(installDir),"v2-migrated.json"))) throw error;
+    manifestBytes = await download(`${previewBase}/channels/${routing.targetChannel}.json`);
+  }
   const manifest = JSON.parse(manifestBytes.toString());
   if (manifest.schema_version !== 1 || manifest.channel !== routing.targetChannel || typeof manifest.version !== "string" || !manifest.version) {
     throw new Error("Invalid channel manifest");
@@ -224,7 +236,12 @@ async function planUpdate(installDir: string, routing: ReturnType<typeof route>)
     hashes[part] = checksum(manifest[key]);
     components[part] = !installed ? "unknown" : installed[key] === hashes[part] ? "current" : "different";
   }
-  const needsUpdate = routing.currentChannel !== routing.targetChannel || installed?.version !== manifest.version ||
+  if (v2) {
+    components.ui = previous && previous.ui_archive_sha256 === v2.receipt.ui_archive_sha256 &&
+      previous.ui_manifest_sha256 === v2.receipt.ui_manifest_sha256 && previous.ui_version === v2.receipt.ui_version &&
+      await fullUi(installDir,v2.receipt) ? "current" : "different";
+  }
+  const needsUpdate = components.ui === "different" || routing.currentChannel !== routing.targetChannel || installed?.version !== manifest.version ||
     parts.some(part => components[part] !== "current");
   const outdatedSkills: string[] = [];
   let skillSha256: string | undefined;
@@ -239,7 +256,7 @@ async function planUpdate(installDir: string, routing: ReturnType<typeof route>)
   } catch {
     components.skill = "unavailable";
   }
-  return { manifestBytes, hashes, outdatedSkills, report: { ...routing, needsUpdate, components, skillSha256,
+  return { v2, manifestBytes, hashes, outdatedSkills, report: { ...routing, needsUpdate, components, skillSha256,
     version: installed?.version ?? version, available: manifest.version as string, channel: routing.targetChannel } };
 }
 
@@ -369,6 +386,10 @@ async function testRelease(dir: string, expected: string) {
     if ((await run("--version")).stdout.trim() !== `qbase ${expected}`) throw new Error("Version mismatch after staging");
     const capability = await run("--update-capabilities");
     if (capability.stdout.trim() !== JSON.stringify(channels)) throw new Error("Missing D1d channel capability");
+    if (existsSync(join(dir,"release-v2.json"))) {
+      const check = JSON.parse((await run("--verify-ui")).stdout);
+      if (check.ui_mode !== "full") throw Error("UI verification failed");
+    }
     await run("init", join(probe, "vault"), "--json");
   } finally {
     await rm(probe, { recursive: true, force: true });
@@ -556,7 +577,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
       transaction = updateTransaction(previewRoot, internal, options, renameOptions);
     }
     step(`1/7 检查 ${platform} ${routing.targetChannel} (${routing.channelSource})...`);
-    const { report, manifestBytes, hashes, outdatedSkills } = await planUpdate(installDir, routing);
+    const { v2, report, manifestBytes, hashes, outdatedSkills } = await planUpdate(installDir, routing);
     const { version: fromVersion, available: toVersion } = report;
     if (!report.needsUpdate) {
       return { ...routing, updated: false, fromVersion, toVersion, downloaded: [], cached: [...parts], launcherPath, outdatedSkills };
@@ -580,26 +601,39 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
         const shortHash = hash.slice(0, 12);
         const archivePath = join(cacheDir, `${hash}.${ext}`);
         const existingArchive = await readOptional(archivePath);
-        if (existingArchive && digest(existingArchive) === hash) {
+        const ref = v2?.refs[part];
+        if ((!ref || existingArchive?.length === ref.size) && existingArchive && digest(existingArchive) === hash) {
           step(`2/7 命中本地缓存 ${part} (${shortHash})，正在解压...`);
           cached.push(part);
         } else {
           step(`2/7 下载组件 ${part} (${shortHash})...`);
-          const bytes = await download(`${previewBase}/objects/${hash}.${ext}`, 96 * 1024 * 1024, 180000);
-          if (digest(bytes) !== hash) {
+          const bytes = await download(ref ? previewBase + "/" + ref.path : `${previewBase}/objects/${hash}.${ext}`, ref?.size ?? 96 * 1024 * 1024, 180000);
+          if ((ref && bytes.length !== ref.size) || digest(bytes) !== hash) {
             throw new Error(`${part} SHA-256 mismatch`);
           }
           await replaceFile(archivePath, bytes);
           step(`2/7 校验 ${part} SHA-256 通过，正在解压...`);
           downloaded.push(part);
         }
-        await extractArchive(archivePath, stageDir, windows);
+        if (!windows) await extractTar(archivePath,stageDir,part);
+        else await extractArchive(archivePath,stageDir,windows);
+      }
+      if (v2) {
+        const {archive,receipt} = v2;
+        const bytes = await download(previewBase+"/"+archive.path,archive.size,180000);
+        if (bytes.length !== archive.size || digest(bytes) !== archive.sha256) throw Error("UI SHA-256 mismatch");
+        const file = join(cacheDir, archive.sha256+".tar.gz");
+        await replaceFile(file,bytes);
+        await extractTar(file,join(stageDir,"ui"),"ui");
+        await writeFile(join(stageDir,"release-v2.json"),JSON.stringify(receipt));
+        downloaded.push("ui");
       }
 
       await writeFile(join(stageDir, "preview.json"), manifestBytes);
       await writeFile(join(stageDir, "install.json"), formatInstallMetadata("managed", previewRoot, routing.targetChannel), "utf8");
 
       step("3/7 校验新版本与离线初始化自检...");
+      if (v2 && !await fullUi(stageDir,v2.receipt)) throw Error("Invalid UI bundle");
       await testRelease(stageDir, toVersion);
       const status = await transaction.discover();
       const daemonRestarted = status.running;
@@ -633,6 +667,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
         throw error;
       }
       step("7/7 确认升级完成并保留上一可用版本...");
+      if (v2) await replaceFile(join(previewRoot,"v2-migrated.json"),JSON.stringify({schema_version:1,release_plan_id:v2.receipt.release_plan_id}));
       await writeUpdateState(previewRoot, { ...tx, state: "committed", finished_at: new Date().toISOString() });
       return {
         ...routing,

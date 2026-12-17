@@ -47,6 +47,7 @@ test("Skill installs verify bytes, skip unchanged files and preserve local edits
   let corrupt = false;
   let downloads = 0;
   context.mock.method(globalThis, "fetch", async (path: string) => {
+    if (path.includes("/channels/v2/")) return new Response(null,{status:404});
     const sha256 = createHash("sha256").update(text).digest("hex");
     if (path === url) {
       downloads++;
@@ -169,6 +170,7 @@ test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and sw
   let corruptCli = true;
   let serveOld = false;
   context.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("/channels/v2/")) return new Response(null,{status:404});
     if (url === "https://dl-qbase.zgq.me/channels/preview.json") {
       return Response.json(serveOld ? oldManifest : newManifest);
     }
@@ -411,6 +413,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   };
 
   context.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("/channels/v2/")) return new Response(null,{status:404});
     if (url === "https://dl-qbase.zgq.me/channels/preview.json") return Response.json(newManifest);
     if (url === `https://dl-qbase.zgq.me/objects/${cliArc.sha}.tar.gz`) return new Response(cliArc.bytes);
     if (url === "https://qbase.zgq.me/manifest.json") {
@@ -774,6 +777,7 @@ test("channel precedence, digest changes, corrupt metadata and independent Skill
   let calls = 0;
   let wrong = false;
   t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("/channels/v2/")) return new Response(null,{status:404});
     calls++;
     if (url.endsWith("/manifest.json")) throw new Error("offline");
     const channel = url.match(/channels\/(stable|preview|canary)\.json$/)?.[1];

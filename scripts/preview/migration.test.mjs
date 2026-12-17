@@ -1,3 +1,4 @@
+import { packUi, reference } from "./ui.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,7 +19,7 @@ const write = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2
 // PowerShell 5.1's built-in Get-FileHash and Expand-Archive modules.
 const testEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !["PSMODULEPATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "QBASE_CHANNEL", "QBASE_DATA_HOME"].includes(key.toUpperCase())));
-const refs = ["c889898", "b69c2fd", "a98d963"];
+const refs = ["c889898", "b69c2fd", "a98d963","48c5b86"];
 
 async function bundle(ref, folder) {
   mkdirSync(folder, { recursive: true });
@@ -67,9 +68,10 @@ test("historical updater migration, installer exclusion and live bidirectional c
     releases[ref] = { ...base, version, [platform + "-cli"]: hash };
   }
   const mock = join(root, "offline.mjs");
-  writeFileSync(mock, `import {readFileSync} from "node:fs";
+  writeFileSync(mock, `import {readFileSync,existsSync} from "node:fs";
     globalThis.fetch = async url => {
       if (url.includes("manifest.json")) return new Response(null, {status:503});
+      if (url.includes("/channels/v2/") && !existsSync(new URL("." + new URL(url).pathname, import.meta.url))) return new Response(null,{status:404});
       return new Response(readFileSync(new URL("." + new URL(url).pathname, import.meta.url)));
     };`);
   const publish = (ref, channel = "preview") => write(join(root, "channels", channel + ".json"), { ...releases[ref], channel });
@@ -96,7 +98,8 @@ test("historical updater migration, installer exclusion and live bidirectional c
     assertWindowsLauncher();
     const old = active();
     assert.match(cli("--version"), new RegExp(ref));
-    if (ref !== "a98d963") rmSync(join(old, "install.json"));
+    if (ref === "48c5b86") assert.equal(read(join(old,"install.json")).channel,"preview");
+    else if (ref !== "a98d963") rmSync(join(old, "install.json"));
     else write(join(old, "install.json"), { schema_version: 1, install_kind: "managed", install_root: managed });
     publish("current");
     if (ref === "c889898") {
@@ -106,11 +109,65 @@ test("historical updater migration, installer exclusion and live bidirectional c
       cli("daemon", "start");
       if (ref === "b69c2fd") cli("daemon", "stop");
       assert.equal(JSON.parse(cli("update", "--json")).updated, true);
-      assert.equal(existsSync(join(active(), "install.json")), ref === "a98d963");
+      assert.equal(existsSync(join(active(), "install.json")), ref === "a98d963" || ref === "48c5b86");
     }
     assert.match(cli("--version"), /preview.d1d/);
     assert.equal(JSON.parse(cli("update", "check", "--json")).needsUpdate, false);
     assert.match(spawnSync(installer, args, { env, encoding: "utf8" }).stderr, /qbase update/);
+    if (ref === "48c5b86") {
+      try {
+        const bridge = active();
+        assert.deepEqual(JSON.parse(cli("--distribution-capabilities")).manifest_versions,[1,2]);
+        assert.equal(JSON.parse(cli("update","--json")).updated,false);
+        if (!win) {
+          assert.match(readFileSync(launcher,"utf8"), /# qbase-preview-forwarder/);
+          const internal = join(managed,"bin/qbase");
+          const legacy = readFileSync(internal);
+          writeFileSync(launcher,legacy); // interrupted between Phase 1 writes
+          assert.equal(JSON.parse(cli("update","--json")).updated,false);
+          assert.match(readFileSync(launcher,"utf8"), /# qbase-preview-forwarder/);
+          writeFileSync(internal,"corrupt");
+          assert.throws(()=>invoke(bridge,"update"),/launcher/i);
+          writeFileSync(internal,legacy);
+        }
+        const ui = packUi();
+        const refs = {};
+        const store = (ref,bytes) => {
+          const path = join(root,ref.path);
+          mkdirSync(dirname(path),{recursive:true});
+          writeFileSync(path,bytes);
+        };
+        store(ui.ref,ui.bytes);
+        for (const part of ["node","git","cli"]) {
+          const bytes = readFileSync(join(objects,releases.current[platform+"-"+part]+"."+ext));
+          refs[part] = reference(part,bytes,ext);
+          store(refs[part],bytes);
+        }
+        const pointer = join(root,"channels/v2/preview.json");
+        mkdirSync(dirname(pointer),{recursive:true});
+        write(pointer,{schema_version:2,channel:"preview",version:releases.current.version,
+          release_plan_id:"first",published_at:new Date().toISOString(),components:{ui:ui.ref,platforms:{[platform]:refs}}});
+        assert.equal(JSON.parse(cli("update","--json")).updated,true);
+        assert.notEqual(active(),bridge);
+        assert.equal(JSON.parse(cli("--verify-ui")).ui_mode,"full");
+        const first = active();
+        const file = join(first,"ui/ui-manifest.json");
+        const manifest = read(file);
+        const js = manifest.files.find(f=>f.path.endsWith(".js"));
+        const asset = join(first,"ui",js.path);
+        writeFileSync(asset,Buffer.concat([readFileSync(asset),Buffer.from(" ")]));
+        js.size++;
+        js.sha256 = sha(asset);
+        write(file,manifest);
+        assert.equal(JSON.parse(cli("update","check","--json")).needsUpdate,true);
+        assert.equal(JSON.parse(cli("update","--json")).updated,true);
+        assert.notEqual(active(),first);
+        rmSync(pointer);
+        assert.throws(()=>cli("update","check"),/404/);
+        assert.throws(()=>invoke(bridge,"update","check"),/404/);
+      } finally { cli("daemon","stop"); }
+      continue;
+    }
     if (ref === "c889898") {
       // Same-version component refresh: both check and update must notice a changed Git receipt.
       const path = join(active(), "preview.json");

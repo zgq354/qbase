@@ -140,6 +140,14 @@ async function main(): Promise<void> {
 
   if (cmd === "--version") return console.log(`qbase ${version}`);
   if (cmd === "skill" && argv[1] === "install") return console.log(await installSkill(argv.slice(2)));
+  if (cmd === "--distribution-capabilities") return console.log(JSON.stringify({
+    schema_version: 1, manifest_versions: [1,2], ui_bundle: true, internal_launcher: true, gui_swap: true,
+  }));
+  if (cmd === "--verify-ui") {
+    const { StaticUi } = await import("./static-ui.js");
+    const { resolveInstallIdentity } = await import("./install-identity.js");
+    return console.log(JSON.stringify(new StaticUi(resolveInstallIdentity()).capability));
+  }
   if (cmd === "--update-capabilities") return console.log(JSON.stringify(channels));
   if (cmd === "update") {
     const check = argv[1] === "check";
