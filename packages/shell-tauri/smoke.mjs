@@ -1,17 +1,19 @@
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
-import {lockInstaller} from "../runtime-node/dist/install-lock.js";
+import { lockInstaller } from "../runtime-node/dist/install-lock.js";
 // Run the Rust client against a disposable managed installation of the built CLI and static UI.
 import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawnSync, spawn } from "node:child_process";
 import { buildSync } from "esbuild";
 import { launcherFor } from "../runtime-node/dist/managed-launcher.js";
 
-const build = spawnSync(
-  "cargo",
-  ["test", "--locked", "--no-run", "--message-format=json", ...process.argv.slice(2)],
-  { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, stdio: ["ignore", "pipe", "inherit"] },
-);
+const build = spawnSync("cargo", ["test", "--locked", "--no-run", "--message-format=json", ...process.argv.slice(2)], {
+  encoding: "utf8",
+  maxBuffer: 32 * 1024 * 1024,
+  stdio: ["ignore", "pipe", "inherit"],
+});
 if (build.status !== 0) throw Error("Test binary build failed");
 const binary = build.stdout
   .trim()
@@ -36,16 +38,44 @@ try {
   mkdirSync(join(dir, "bin"), { recursive: true });
   cpSync("../ui/dist", join(dir, "ui"), { recursive: true });
   mkdirSync(join(launcher, ".."), { recursive: true });
-  const probe = () => spawnSync(binary, ["--exact","bootstrap::installer_probe","--ignored"],{env,timeout:15000});
+  const probe = () =>
+    spawnSync(binary, ["--exact", "bootstrap::installer_probe", "--ignored"], { env, timeout: 15000 });
   const release = await lockInstaller(root);
   try {
     assert.ok(probe().status > 0);
-    const script = win ? ["powershell.exe","-NoProfile","-File","../../site/install.ps1","-Uninstall"] :
-      ["sh","../../site/install.sh","--uninstall"];
-    const attempt = spawnSync(script[0],script.slice(1),{env,timeout:15000});
+    const script = win
+      ? ["powershell.exe", "-NoProfile", "-File", "../../site/install.ps1", "-Uninstall"]
+      : ["sh", "../../site/install.sh", "--uninstall"];
+    const attempt = spawnSync(script[0], script.slice(1), { env, timeout: 15000 });
     assert.ok(attempt.status > 0);
-  } finally { await release(); }
-  assert.equal(probe().status,0);
+  } finally {
+    await release();
+  }
+  assert.equal(probe().status, 0);
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import {lockInstaller} from "../runtime-node/dist/install-lock.js";
+    await lockInstaller(process.argv[1]);
+    process.stdout.write("ready");
+  `,
+      root,
+    ],
+    { env, stdio: ["ignore", "pipe", "inherit"] },
+  );
+  try {
+    await once(child.stdout, "data", { signal: AbortSignal.timeout(15000) });
+    assert.ok(probe().status > 0);
+  } finally {
+    const exited = once(child, "exit");
+    child.kill("SIGKILL");
+    await exited;
+  }
+  for (let n = 0; n < 50 && probe().status !== 0; n++) await delay(50);
+  assert.equal(probe().status, 0);
   buildSync({
     entryPoints: ["../runtime-node/dist/cli.js"],
     platform: "node",
