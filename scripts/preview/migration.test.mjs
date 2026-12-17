@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -112,6 +112,68 @@ test("historical updater migration, installer exclusion and live bidirectional c
       assert.equal(report.components.git, "different");
       assert.equal(JSON.parse(cli("update", "--json")).updated, true);
       assert.equal(read(join(active(), "preview.json"))[platform + "-git"], base[platform + "-git"]);
+      const uninstall = win ? [...args.slice(0, 3), "-Uninstall"] : [args[0], "--uninstall"];
+      const runInstaller = argv => spawnSync(installer, argv, { env, encoding: "utf8", timeout: 30000 });
+      const remove = () => {
+        const result = runInstaller(uninstall);
+        assert.equal(result.status, 0, result.stderr);
+        assert.ok(!existsSync(launcher) && !existsSync(managed));
+      };
+      const runtime = join(env.QBASE_DATA_HOME, "runtime");
+      cli("daemon", "start");
+      assert.ok(existsSync(join(runtime, "daemon.json")));
+      const keep = ["data/backups/snapshot", "data/runtime/registry.yaml", "vault/wiki/note.md",
+        ".agents/skills/qbase-vault/SKILL.md", "data/config"].map(name => join(home, name));
+      for (const file of keep) {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, "keep");
+      }
+      remove();
+      assert.ok(!existsSync(join(runtime, "daemon.json")));
+      mkdirSync(join(managed, "cache"), { recursive: true });
+      execFileSync(installer, args, { env });
+      assert.match(cli("--version"), /preview.d1d/);
+
+      const original = readFileSync(launcher);
+      writeFileSync(launcher, "custom");
+      assert.ok(runInstaller(uninstall).status > 0);
+      assert.equal(readFileSync(launcher, "utf8"), "custom");
+      if (!win) {
+        rmSync(launcher);
+        const target = join(home, "target");
+        writeFileSync(target, original);
+        symlinkSync(target, launcher);
+        assert.ok(runInstaller(uninstall).status > 0);
+        assert.deepEqual(readFileSync(launcher), original);
+        rmSync(launcher);
+      }
+      writeFileSync(launcher, original, { mode: 0o755 });
+      rmSync(join(active(), "cli.mjs"));
+      assert.match(runInstaller(args).stderr, /-uninstall/i);
+      if (!win) {
+        const info = join(runtime, "daemon.json");
+        write(info, { pid: process.pid });
+        const blocked = runInstaller(uninstall);
+        assert.ok(blocked.status > 0);
+        assert.match(blocked.stderr, new RegExp("kill -TERM " + process.pid));
+        assert.ok(existsSync(launcher) && existsSync(active()));
+        write(info, { pid: 2147483647 });
+        symlinkSync(keep[0], join(runtime, "daemon.sock"));
+        remove();
+        assert.ok(!existsSync(info) && existsSync(join(runtime, "daemon.sock")));
+        mkdirSync(join(managed, "release.orphan"), { recursive: true });
+      } else {
+        rmSync(launcher);
+      }
+      assert.match(runInstaller(args).stderr, /-uninstall/i);
+      remove();
+      mkdirSync(managed);
+      write(join(managed, "update-state.json"), {});
+      assert.match(runInstaller(args).stderr, /-uninstall/i);
+      remove();
+      execFileSync(installer, args, { env });
+      assert.match(cli("--version"), /preview.d1d/);
+      for (const file of keep) assert.equal(readFileSync(file, "utf8"), "keep");
       continue;
     }
     try {

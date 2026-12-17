@@ -1,4 +1,6 @@
-﻿param([string]$SourceDir, [switch]$NoPath)
+﻿[CmdletBinding()]
+param([string]$SourceDir, [switch]$NoPath, [switch]$Uninstall)
+if ($Uninstall -and $PSBoundParameters.ContainsKey('SourceDir')) { throw 'Cannot combine -Uninstall and -SourceDir' }
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if (($env:PROCESSOR_ARCHITEW6432 + $env:PROCESSOR_ARCHITECTURE) -notmatch '^AMD64') {
@@ -10,13 +12,44 @@ $cache = Join-Path $root 'cache'
 $release = 'release.' + [guid]::NewGuid().ToString('N').Substring(0,12)
 $stage = Join-Path $root $release
 $launcher = Join-Path $bin 'qbase.cmd'
-if (Test-Path -LiteralPath $launcher) {
-    $blocked = 'Managed installation detected. Use qbase update (stop legacy daemon first).'
-    if ((Get-Content -LiteralPath $launcher -Raw) -cnotmatch '^@"%~dp0\.\.\\(release\.[a-zA-Z0-9_-]+)\\node\.exe" "%~dp0\.\.\\\1\\cli\.mjs" %\*\r?\n?$') { throw $blocked }
-    $old = Join-Path $root $Matches[1]
+foreach ($path in $root,$bin,$launcher) {
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Refusing linked path: $path" }
+}
+$hasLauncher = Test-Path -LiteralPath $launcher
+$blocked = 'Managed installation detected. Use qbase update (stop legacy daemon first). To reinstall, run -Uninstall first.'
+if ($hasLauncher) {
+    $text = Get-Content -LiteralPath $launcher -Raw
+    if (!$text -or $text -cnotmatch '^@"%~dp0\.\.\\(release\.[a-zA-Z0-9_-]+)\\node\.exe" "%~dp0\.\.\\\1\\cli\.mjs" %\*(?:\r?\n@rem # qbase-preview)?\r?\n?$') { throw 'Unmanaged qbase.cmd' }
+    $previousRelease = $Matches[1]
+}
+if ($Uninstall) {
+    if ($env:QBASE_DATA_HOME) {
+        $data = [IO.Path]::GetFullPath($env:QBASE_DATA_HOME.Trim())
+        if ("$data\".StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { throw 'Data home inside preview' }
+    }
+    if ($hasLauncher) {
+        if ($text -cnotmatch '(?m)^@rem # qbase-preview\r?$') { throw 'Unmarked qbase.cmd. Verify ownership manually.' }
+        try {
+            $stop = Start-Process -FilePath $env:ComSpec -WorkingDirectory $bin -ArgumentList '/d /c .\qbase.cmd daemon stop' -NoNewWindow -PassThru
+            if (!$stop.WaitForExit(8000)) { $stop.Kill() }
+        } catch { Write-Warning "Could not stop daemon: $_" }
+    }
+    try {
+        # Directory.Delete skips traversal into nested junctions on Windows PowerShell 5.1.
+        if (Test-Path -LiteralPath $root) { [IO.Directory]::Delete($root, $true) }
+    } catch { throw "Cannot remove preview. Stop the qbase daemon and retry -Uninstall. $_" }
+    Write-Output '已卸载 qbase 程序，所有知识库与 backups/ 完整保留。如需重装，直接运行安装脚本。'
+    return
+}
+if ($hasLauncher) {
+    $old = Join-Path $root $previousRelease
     if ((Test-Path (Join-Path $old 'install.json')) -or !(Test-Path (Join-Path $old 'preview.json'))) { throw $blocked }
     $usage = & (Join-Path $old 'node.exe') (Join-Path $old 'cli.mjs') --help
     if ($LASTEXITCODE -ne 0 -or (($usage -cmatch 'qbase update') -join ' ') -cne '  qbase update check [--json]') { throw $blocked }
+} elseif ((Test-Path -LiteralPath (Join-Path $root 'update-state.json')) -or
+          ((Test-Path -LiteralPath $root) -and (Get-ChildItem -LiteralPath $root -Directory -Force -Filter 'release.*'))) {
+    throw '检测到残留受管安装，请先运行 -Uninstall 清理后再重装。'
 }
 $pending = Join-Path $bin "$release.tmp"
 New-Item -ItemType Directory -Force -Path $stage,$bin,$cache | Out-Null
@@ -75,7 +108,7 @@ try {
     Remove-Item -LiteralPath (Join-Path $stage 'probe') -Recurse -Force
     $installMeta = (@{ schema_version = 1; install_kind = 'managed'; channel = 'preview'; install_root = $root } | ConvertTo-Json) + "`n"
     [IO.File]::WriteAllText((Join-Path $stage 'install.json'), $installMeta, [Text.UTF8Encoding]::new($false))
-    Set-Content -LiteralPath $pending -Encoding Ascii -Value "@`"%~dp0..\$release\node.exe`" `"%~dp0..\$release\cli.mjs`" %*"
+    Set-Content -LiteralPath $pending -Encoding Ascii -Value "@`"%~dp0..\$release\node.exe`" `"%~dp0..\$release\cli.mjs`" %*`r`n@rem # qbase-preview"
     $swapped = $false
     for ($attempt = 1; $attempt -le 8; $attempt++) {
         try {
