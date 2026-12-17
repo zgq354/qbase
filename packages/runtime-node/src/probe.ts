@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-export function probe() {
+export function probe(instanceId: string) {
   const nonce = randomBytes(16).toString("base64");
   return new Response(
     `<!doctype html>
@@ -25,11 +25,12 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid #baccc6;pa
   try {
     if (ticket) {
       const res = await fetch("/v1/auth/exchange",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket})});
+      if (!res.ok) return stop();
       token = (await res.json()).data.session_token;
     }
     if (!token) return stop();
     const identity = async () => (await (await fetch("/v1/health",{redirect:"error"})).json()).data.instance_id;
-    const instance = await identity();
+    const instance = ${JSON.stringify(instanceId)};
     const get = async path => {
       if (!instance || await identity()!==instance || !token) {stop();throw Error()}
       const result = await fetch("/v1/"+path,{headers:{Authorization:"Bearer "+token},redirect:"error"});
@@ -48,30 +49,30 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid #baccc6;pa
           document.querySelector("pre").textContent = data.map(v=>[v.name,v.path,...v.warnings].join("\\n")).join("\\n\\n") || "暂无登记仓库";
           if (token) status.textContent = "只读 · 已登记 "+data.length+" 个仓库";
         } while (pending && token);
-      } catch {stop()} finally {busy=false}
+      } catch {if (token) stop()} finally {busy=false}
     }
     await refresh();
     if (!token) return;
     window.addEventListener("focus",refresh);
     for(let attempt=0;token && attempt<4;attempt++) {
-    try {
-    const events = await get("events");
-    if (!events.ok) return stop();
-    let buffer="";
-    for await (const part of events.body.pipeThrough(new TextDecoderStream())) {
-      buffer+=part;
-      const frames=buffer.split("\\n\\n");
-      buffer=frames.pop();
-      for (const frame of frames) {
-        if (frame.startsWith("event: daemon.draining")) {stop();status.textContent="服务正在停止，请稍后重新运行 qbase ui";return}
-        if (frame.startsWith("event: ready") && JSON.parse(frame.split("data: ")[1]).payload.instance_id!==instance) return stop();
-        if (frame.startsWith("event:")) refresh();
-      }
+      try {
+        const events = await get("events");
+        if (!events.ok) return stop();
+        let buffer="";
+        for await (const part of events.body.pipeThrough(new TextDecoderStream())) {
+          buffer+=part;
+          const frames=buffer.split("\\n\\n");
+          buffer=frames.pop();
+          for (const frame of frames) {
+            if (frame.startsWith("event: daemon.draining")) {stop();status.textContent="服务正在停止，请稍后重新运行 qbase ui";return}
+            if (frame.startsWith("event: ready") && JSON.parse(frame.split("data: ")[1]).payload.instance_id!==instance) return stop();
+            if (frame.startsWith("event:")) refresh();
+          }
+        }
+      } catch {if (!token) return}
+      await new Promise(resolve=>setTimeout(resolve,500*2**attempt));
     }
-    } catch {if (!token) return}
-    await new Promise(resolve=>setTimeout(resolve,500*2**attempt));
-    }
-  } finally {if(token) stop()}
+  } catch {stop()} finally {if(token) stop()}
 })().catch(()=>{});
 </script></html>`,
     {

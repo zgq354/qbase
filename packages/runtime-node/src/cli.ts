@@ -182,18 +182,24 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "ui") {
-    if (argv.length>2 || (argv[1] && argv[1]!=="--no-open")) throw Error("Usage: qbase ui [--no-open]");
+    if (argv.length > 2 || (argv[1] && argv[1] !== "--no-open")) throw Error("Usage: qbase ui [--no-open]");
     const status = await getDaemonStatus();
-    if (status.state==="unknown") throw Error("Daemon state unknown");
+    if (status.state === "unknown") throw Error("Daemon state unknown");
     if (!status.running) await startDaemonBackground();
-    const {origin,ticket} = await requestHttp("http.issue_ticket");
+    const { origin, ticket } = await requestHttp("http.issue_ticket");
     if (!ticket || !/^[a-f0-9]{64}$/.test(ticket)) throw Error("No ticket");
-    const url = origin+"/#ticket="+ticket;
+    const url = origin + "/#ticket=" + ticket;
     if (argv[1]) return console.log(url);
-    const windows = process.platform==="win32";
-    const child = spawn(windows?"rundll32.exe":process.platform==="darwin"?"open":"xdg-open",
-      windows?["url.dll,FileProtocolHandler",url]:[url],{stdio:"ignore",detached:true});
-    child.on("error",()=>{console.error("Cannot open browser. Run qbase ui --no-open");process.exitCode=1;});
+    const windows = process.platform === "win32";
+    const child = spawn(
+      windows ? "rundll32.exe" : process.platform === "darwin" ? "open" : "xdg-open",
+      windows ? ["url.dll,FileProtocolHandler", url] : [url],
+      { stdio: "ignore", detached: true },
+    );
+    child.on("error", () => {
+      console.error("Cannot open browser. Run qbase ui --no-open");
+      process.exitCode = 1;
+    });
     child.unref();
     return;
   }

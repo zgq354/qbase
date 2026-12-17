@@ -1,11 +1,25 @@
+import { VaultEvents } from "./vault-events.js";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { createConnection } from "node:net";
+import { chmod, mkdir, mkdtemp, readFile, rm, rename, symlink, writeFile } from "node:fs/promises";
+import { runInit } from "./commands.js";
+import {
+  resolveRuntimePaths,
+  registerVault,
+  resolveRegisteredVaultStrict,
+  tryTouchVaultRegistry,
+  unregisterVault,
+} from "./runtime-registry.js";
+
+import { checkSocketDirectory } from "./ipc-security.js";
+
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { decodeEvent, decodeReply } from "@qbase/core/daemon-protocol";
-import { requestHttp, startDaemonServer } from "./daemon.js";
-import { resolveRuntimePaths } from "./runtime-registry.js";
+import { getDaemonStatus, stopDaemon, requestHttp, startDaemonServer } from "./daemon.js";
 import { Loopback } from "./loopback-http.js";
 
 const home = await mkdtemp(join(tmpdir(), "qbase-http-"));
@@ -60,20 +74,6 @@ test("publication failure closes listener and allows retry", async (t) => {
   await http.issue("http.ensure", "read");
   assert.equal(http.state, "listening");
 });
-
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { createConnection } from "node:net";
-import { chmod, mkdir, rename, symlink, writeFile } from "node:fs/promises";
-import { runInit } from "./commands.js";
-import {
-  registerVault,
-  resolveRegisteredVaultStrict,
-  tryTouchVaultRegistry,
-  unregisterVault,
-} from "./runtime-registry.js";
-import { getDaemonStatus, stopDaemon } from "./daemon.js";
-import { checkSocketDirectory } from "./ipc-security.js";
 
 function client(origin: string, token?: string) {
   return (path: string, data?: unknown, headers: Record<string, string> = {}, signal?: AbortSignal) =>
@@ -157,7 +157,7 @@ test("strict identity survives automatic touch, offline, unregister and traversa
   const source = await readFile(config, "utf8");
   await writeFile(config, source.replace("assets/blobs", "../escape"));
   await assert.rejects(resolve);
-  await writeFile(config,source.replace("assets/blobs",'" ../escape "'));
+  await writeFile(config, source.replace("assets/blobs", '" ../escape "'));
   await assert.rejects(resolve);
   await writeFile(config, source.replace(v.vaultId!, "replacement"));
   await tryTouchVaultRegistry(v.path);
@@ -258,7 +258,6 @@ test(
   },
 );
 
-import { VaultEvents } from "./vault-events.js";
 function frames(response: Response) {
   assert.equal(response.status, 200);
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
@@ -381,4 +380,151 @@ test("cancel closes a Web stream exactly once, even before a transport abort", a
   } finally {
     await hub.drain();
   }
+});
+
+test(
+  "HTTP snapshot and backup never follow nested Git storage links",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const v = await vault("git-links");
+    const daemon = await startDaemonServer();
+    t.after(() => daemon.close());
+    const { origin, session_token } = await requestHttp("http.issue_session", "read_write");
+    const post = client(origin, session_token);
+    const base = "/v1/vaults/" + v.vaultKey;
+    const objects = join(v.path, ".git/objects");
+    const outside = join(home, "objects");
+    await rename(objects, outside);
+    await symlink(outside, objects);
+    await writeFile(join(v.path, "edit.md"), "new blob");
+    const { readdir } = await import("node:fs/promises");
+    const before = await readdir(outside, { recursive: true });
+    const snapshot = await post(base + "/snapshot", { requestId: "snapshot" });
+    assert.ok(!snapshot.ok);
+    assert.deepEqual(await readdir(outside, { recursive: true }), before);
+    await rm(objects);
+    await rename(outside, objects);
+    const target = join(home, "mirror");
+    const { runBackupAdd, runBackupSync } = await import("./backup.js");
+    await runBackupAdd(v.path, target);
+    await runBackupSync(v.path);
+    const refs = join(target, "repo.git/refs/heads");
+    await rename(refs, outside);
+    await symlink(outside, refs);
+    const backup = await post(base + "/backup/sync", { requestId: "mirror" });
+    const reply = await backup.json();
+    assert.equal(reply.exitCode, 1);
+    assert.equal(reply.data[0].status, "failed");
+  },
+);
+
+test("drain cancels initial ensure without publishing a stale origin", { timeout: 2000 }, async () => {
+  let published = false;
+  const http = new Loopback(
+    {
+      health: () => ({}),
+      execute: async () => {
+        throw Error();
+      },
+      outcome: () => null,
+    },
+    () => {
+      published = true;
+    },
+  );
+  const issue = http.issue("http.issue_ticket", "read");
+  http.drain();
+  await assert.rejects(issue);
+  await http.finish();
+  assert.equal(published, false);
+  assert.equal(http.state, "closed");
+});
+
+test("metadata release mismatch blocks credentials even when origin is live", async (t) => {
+  const daemon = await startDaemonServer();
+  const { daemonJsonPath } = await resolveRuntimePaths();
+  t.after(async () => {
+    await writeFile(daemonJsonPath, JSON.stringify(daemon.info));
+    await daemon.close();
+  });
+  await requestHttp("http.ensure");
+  await writeFile(daemonJsonPath, JSON.stringify({ ...daemon.info, release_id: "a".repeat(64) }));
+  await assert.rejects(requestHttp("http.issue_session", "read_write"));
+  await assert.rejects(requestHttp("http.issue_ticket"));
+});
+
+test("a disconnected client can query a finished write only in the original session", { timeout: 5000 }, async (t) => {
+  const v = await vault("query");
+  const locked = Promise.withResolvers<void>(),
+    resume = Promise.withResolvers<void>();
+  const daemon = await startDaemonServer({
+    onBeforeExec: async () => {
+      locked.resolve();
+      await resume.promise;
+    },
+  });
+  t.after(() => {
+    resume.resolve();
+    return daemon.close();
+  });
+  const { origin, session_token } = await requestHttp("http.issue_session", "read_write");
+  const get = client(origin, session_token);
+  const abort = new AbortController();
+  const write = get("/v1/vaults/" + v.vaultKey + "/snapshot", { requestId: "interrupted" }, {}, abort.signal);
+  await locked.promise;
+  abort.abort();
+  await assert.rejects(write);
+  assert.equal((await get("/v1/requests/interrupted")).status, 409);
+  resume.resolve();
+  for (let i = 0; i < 100; i++) {
+    const result = await get("/v1/requests/interrupted");
+    if (result.ok) {
+      assert.equal((await result.json()).data.exitCode, 0);
+      const other = client(origin, (await requestHttp("http.issue_session")).session_token);
+      assert.equal((await other("/v1/requests/interrupted")).status, 409);
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail("lost accepted write");
+});
+
+test("lastSeenAt alone emits no registry event and a slow subscriber cannot stall drain", async () => {
+  const v = await vault("semantic");
+  const hub = new VaultEvents();
+  try {
+    const stream = hub.open("id", new AbortController().signal, new Set(), { ...v, watchEnabled: false });
+    const reader = stream.body!.getReader();
+    await reader.read();
+    await hub.registryChanged();
+    await tryTouchVaultRegistry(v.path);
+    await hub.registryChanged();
+    hub.mutated(v.vaultKey);
+    assert.match(new TextDecoder().decode((await reader.read()).value), /^event: vault.mutated/);
+    for (let i = 0; i < 100; i++) hub.mutated(v.vaultKey);
+    assert.equal(hub.size, 0);
+    await reader.cancel();
+  } finally {
+    await hub.drain();
+  }
+});
+
+test("locked write refuses an explicit replacement registered after HTTP admission", async (t) => {
+  const v = await vault("replacement");
+  const daemon = await startDaemonServer({
+    onBeforeExec: async () => {
+      const config = join(v.path, ".qbase/config.yaml");
+      await writeFile(config, (await readFile(config, "utf8")).replace(v.vaultId!, "replacement"));
+      await registerVault(v.path, { explicit: true });
+    },
+  });
+  t.after(() => daemon.close());
+  const { origin, session_token } = await requestHttp("http.issue_session", "read_write");
+  const response = await client(origin, session_token)("/v1/vaults/" + v.vaultKey + "/snapshot", {
+    requestId: "replace",
+  });
+  assert.equal(response.status, 500);
+  assert.ok(!(await response.text()).includes(v.path));
+  const { runSnapshotStatus } = await import("./commands.js");
+  assert.ok(!(await runSnapshotStatus(v.path)).clean);
 });

@@ -49,7 +49,7 @@ class Credentials {
 
 export interface DaemonRequestContext {
   health(): Record<string, unknown>;
-  execute(req: DaemonExecRequest, owner: string): Promise<DaemonExecResult>;
+  execute(req: DaemonExecRequest, owner: string, vaultId?: string): Promise<DaemonExecResult>;
   outcome(key: string): unknown;
   credentials: Credentials;
   events: VaultEvents;
@@ -96,7 +96,7 @@ export async function application(request: Request, context: DaemonRequestContex
   const post = request.method === "POST";
   if (search && path !== "/v1/events") return fail("BAD_REQUEST");
   if (!post && request.method !== "GET") return fail("METHOD");
-  if (!post && path === "/") return probe();
+  if (!post && path === "/") return probe(String(context.health().instance_id));
   const auth = request.headers.get("authorization");
   const token = /^Bearer ([0-9a-f]{64})$/.exec(auth ?? "")?.[1] ?? "";
   if (!post && path === "/v1/health" && auth === null) return success({ instance_id: context.health().instance_id });
@@ -174,6 +174,7 @@ export async function application(request: Request, context: DaemonRequestContex
         isWrite: post,
       },
       session.id,
+      entry.vaultId,
     );
     return success(result.data, result.exitCode);
   } catch (err) {
@@ -301,8 +302,11 @@ export class Loopback {
 
   drain() {
     if (this.state === "draining" || this.state === "closed") return;
+    // Closing before listen completes can suppress its callback and strand ensure().
+    // start() checks the state before publication and closes its own late listener.
+    const starting = this.state === "starting";
     this.state = "draining";
-    if (this.server) this.server.close(() => this.transport.resolve());
+    if (this.server && !starting) this.server.close(() => this.transport.resolve());
     else this.transport.resolve();
     clearInterval(this.cleanup);
     void this.events.drain();

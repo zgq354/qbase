@@ -377,22 +377,22 @@ export async function listRegisteredVaults(): Promise<ListedVaultEntry[]> {
 
 export async function registryEntries() {
   const doc = await readRegistryUnlocked((await resolveRuntimePaths()).registryPath);
-  return doc.vaults.filter(v=>!doc.unregisteredPaths.includes(v.path));
+  return doc.vaults.filter((v) => !doc.unregisteredPaths.includes(v.path));
 }
 
-export async function resolveRegisteredVaultStrict(key:string) {
+export async function resolveRegisteredVaultStrict(key: string) {
   if (!vaultKeyPattern.test(key)) throw Error("Invalid vault key");
   const entries = await registryEntries();
-  const matches = entries.filter(v=>v.vaultKey===key);
+  const matches = entries.filter((v) => v.vaultKey === key);
   const entry = matches[0];
-  if (!entry || entry.conflict || matches.length !== 1 || entries.filter(v=>v.path===entry.path).length !== 1)
+  if (!entry || entry.conflict || matches.length !== 1 || entries.filter((v) => v.path === entry.path).length !== 1)
     throw Error("Unavailable vault");
   await verifyRoot(entry.path);
-  if (computeVaultKey(entry.path)!==key) throw Error("Vault moved");
+  if (computeVaultKey(entry.path) !== key) throw Error("Vault moved");
   const config = await loadConfig(entry.path);
-  if (entry.vaultId && entry.vaultId!==config.vaultId) throw Error("Vault changed");
-  const raw = parse(await readFile(join(entry.path,".qbase/config.yaml"),"utf8"));
-  await checkDerived(entry.path,config.assets.blobsDir);
-  if (raw.assets?.blobs_dir !== undefined) await checkDerived(entry.path,raw.assets.blobs_dir.trim());
+  if (entry.vaultId && entry.vaultId !== config.vaultId) throw Error("Vault changed");
+  const raw = parse(await readFile(join(entry.path, ".qbase/config.yaml"), "utf8"));
+  await checkDerived(entry.path, config.assets.blobsDir);
+  if (raw.assets?.blobs_dir !== undefined) await checkDerived(entry.path, raw.assets.blobs_dir.trim());
   return entry;
 }

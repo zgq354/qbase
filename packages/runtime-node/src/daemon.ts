@@ -322,13 +322,18 @@ async function sendIpcRequest(
   });
 }
 
-async function executeVaultCommandInDaemon(req: DaemonExecRequest): Promise<DaemonExecResult> {
+async function executeVaultCommandInDaemon(
+  req: DaemonExecRequest,
+  before?: (request: DaemonExecRequest) => Promise<void>,
+  expectedVaultId?: string,
+): Promise<DaemonExecResult> {
   const { command, args, cwd, vaultRoot, requestId, isWrite } = req;
 
   const runCore = async (): Promise<DaemonExecResult> => {
+    await before?.(req);
     if (pinnedRoot.getStore()) {
       const entry = await resolveRegisteredVaultStrict(computeVaultKey(vaultRoot));
-      if (entry.path !== vaultRoot) throw Error("Vault changed");
+      if (entry.path !== vaultRoot || entry.vaultId !== expectedVaultId) throw Error("Vault changed");
     }
     let exitCode = 0;
     let data: unknown;
@@ -533,28 +538,33 @@ export async function startDaemonServer(options?: {
     };
 
     const pendingWrites = new Set<string>();
-    async function executeTrackedCommand(input: DaemonExecRequest, owner?: string): Promise<DaemonExecResult> {
+    async function executeTrackedCommand(input: DaemonExecRequest, owner?: string, expectedVaultId?: string): Promise<DaemonExecResult> {
       if (draining) throw new DaemonUnavailableError("Daemon draining");
-      const {command,args,requestId} = input;
-      const isWrite = command === "check" ? Boolean(args.fix || args.cleanJunk)
-        : command === "asset.ingest" ? !args.dryRun
-        : !["snapshot.status","snapshot.log","backup.list","workspace.list","asset.path"].includes(command);
-      const key = JSON.stringify([owner ?? null,requestId]);
+      const { command, args, requestId } = input;
+      const isWrite =
+        command === "check"
+          ? Boolean(args.fix || args.cleanJunk)
+          : command === "asset.ingest"
+            ? !args.dryRun
+            : !["snapshot.status", "snapshot.log", "backup.list", "workspace.list", "asset.path"].includes(command);
+      const key = JSON.stringify([owner ?? null, requestId]);
       if (isWrite && (pendingWrites.has(key) || recentResults.has(key)))
-        throw Object.assign(Error("Duplicate request"),{code:"OUTCOME_UNKNOWN"});
+        throw Object.assign(Error("Duplicate request"), { code: "OUTCOME_UNKNOWN" });
       if (isWrite) pendingWrites.add(key);
       inFlight++;
-      const req = {...input,isWrite};
+      const req = { ...input, isWrite };
       try {
-        await options?.onBeforeExec?.(req);
-        const result = owner ? await pinnedRoot.run(req.vaultRoot,async()=>{
-          await resolveRegisteredVaultStrict(computeVaultKey(req.vaultRoot));
-          return executeVaultCommandInDaemon(req);
-        }) : await executeVaultCommandInDaemon(req);
-        if (isWrite) recordRecent(key,{ok:true,...result});
+        const result = owner
+          ? await pinnedRoot.run(req.vaultRoot, async () => {
+              const entry = await resolveRegisteredVaultStrict(computeVaultKey(req.vaultRoot));
+              if (entry.path !== req.vaultRoot || entry.vaultId !== expectedVaultId) throw Error("Vault changed");
+              return executeVaultCommandInDaemon(req, options?.onBeforeExec, expectedVaultId);
+            })
+          : await executeVaultCommandInDaemon(req, options?.onBeforeExec);
+        if (isWrite) recordRecent(key, { ok: true, ...result });
         return result;
       } catch (err) {
-        if (isWrite) recordRecent(key,{ok:false,error:"EXEC_FAILED"});
+        if (isWrite) recordRecent(key, { ok: false, error: "EXEC_FAILED" });
         throw err;
       } finally {
         if (isWrite) {
@@ -566,16 +576,21 @@ export async function startDaemonServer(options?: {
     }
 
     const health = () => {
-      const {token,ipc_path,...publicInfo} = info;
-      return {...publicInfo,draining,in_flight:inFlight};
+      const { token, ipc_path, ...publicInfo } = info;
+      return { ...publicInfo, draining, in_flight: inFlight };
     };
-    const http = new Loopback({health,execute:executeTrackedCommand,outcome:key=>recentResults.get(key)}, origin => {
-      try {
-        writeFileSync(tmpPath,JSON.stringify({...info,http_origin:origin}),{mode:0o600,flag:"wx"});
-        renameSync(tmpPath,paths.daemonJsonPath);
-        info.http_origin = origin;
-      } finally { rmSync(tmpPath,{force:true}); }
-    });
+    const http = new Loopback(
+      { health, execute: executeTrackedCommand, outcome: (key) => recentResults.get(key) },
+      (origin) => {
+        try {
+          writeFileSync(tmpPath, JSON.stringify({ ...info, http_origin: origin }), { mode: 0o600, flag: "wx" });
+          renameSync(tmpPath, paths.daemonJsonPath);
+          info.http_origin = origin;
+        } finally {
+          rmSync(tmpPath, { force: true });
+        }
+      },
+    );
 
     const beginDrain = (): Promise<void> => {
       draining = true;
@@ -670,18 +685,32 @@ export async function startDaemonServer(options?: {
               return;
             }
 
-            if (req.op === "http.ensure" || req.op === "http.issue_session" || req.op === "http.issue_ticket" || req.op === "registry.changed") {
-              const p = req.payload as Partial<DaemonInfo> & {scope?:Scope};
+            if (
+              req.op === "http.ensure" ||
+              req.op === "http.issue_session" ||
+              req.op === "http.issue_ticket" ||
+              req.op === "registry.changed"
+            ) {
+              const p = req.payload as Partial<DaemonInfo> & { scope?: Scope };
               const scope = p?.scope ?? "read";
-              if (draining || !p || !["read","read_write"].includes(scope) ||
-                !(["instance_id","install_id","release_id","channel"] as const).every(k=>p[k] === info[k])) {
-                writeResponse(socket,{id:req.id,ok:false,code:"DAEMON_UNAVAILABLE"});
+              if (
+                draining ||
+                !p ||
+                !["read", "read_write"].includes(scope) ||
+                !(["instance_id", "install_id", "release_id", "channel"] as const).every((k) => p[k] === info[k])
+              ) {
+                writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE" });
                 return;
               }
               try {
-                const data = req.op === "registry.changed" ? await http.events.registryChanged() ?? {} : await http.issue(req.op,scope);
-                writeResponse(socket,{id:req.id,ok:true,data:{...data,instance_id:info.instance_id}});
-              } catch { writeResponse(socket,{id:req.id,ok:false,code:"DAEMON_UNAVAILABLE"}); }
+                const data =
+                  req.op === "registry.changed"
+                    ? ((await http.events.registryChanged()) ?? {})
+                    : await http.issue(req.op, scope);
+                writeResponse(socket, { id: req.id, ok: true, data: { ...data, instance_id: info.instance_id } });
+              } catch {
+                writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE" });
+              }
               return;
             }
 
@@ -1091,15 +1120,28 @@ async function forwardToInstance(
 export async function requestHttp(op: HttpOp, scope: Scope = "read") {
   const status = await getDaemonStatus();
   const local = resolveInstallIdentity();
-  if (!status.running || local.releaseId !== status.info.release_id ||
-      local.installId !== status.info.install_id || local.channel !== status.info.channel)
+  if (
+    !status.running ||
+    local.releaseId !== status.info.release_id ||
+    local.installId !== status.info.install_id ||
+    local.channel !== status.info.channel
+  )
     throw new DaemonUnavailableError("No compatible daemon");
-  const {ipc_path,token,instance_id,install_id,release_id,channel} = status.info;
+  const { ipc_path, token, instance_id, install_id, release_id, channel } = status.info;
   const id = randomUUID();
-  const {response} = await sendIpcRequest(ipc_path,{id,token,op,payload:{instance_id,install_id,release_id,channel,scope}});
-  const data = response.data as {instance_id:string;origin:string;ticket?:string;session_token?:string};
-  if (!response.ok || response.id !== id || data?.instance_id !== instance_id ||
-      (op !== "registry.changed" && !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(data.origin)))
+  const { response } = await sendIpcRequest(ipc_path, {
+    id,
+    token,
+    op,
+    payload: { instance_id, install_id, release_id, channel, scope },
+  });
+  const data = response.data as { instance_id: string; origin: string; ticket?: string; session_token?: string };
+  if (
+    !response.ok ||
+    response.id !== id ||
+    data?.instance_id !== instance_id ||
+    (op !== "registry.changed" && !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(data.origin))
+  )
     throw new DaemonUnavailableError("HTTP unavailable");
   return data;
 }

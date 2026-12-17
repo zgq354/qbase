@@ -261,9 +261,9 @@ async function syncTarget(repoRoot: string, blobsDir: string, target: BackupTarg
     checkBackupTarget(repoRoot, target.path);
     if (pinnedRoot.getStore()) {
       if (resolve(target.path) !== target.path) throw Error("Unsafe backup target");
-      checkBackupTarget(target.path,repoRoot);
-      await checkDerived(repoRoot,blobsDir);
-      for (const path of ["repo.git","repo.git/HEAD","README.txt",blobsDir]) await checkDerived(target.path,path);
+      checkBackupTarget(target.path, repoRoot);
+      await checkDerived(repoRoot, blobsDir);
+      for (const path of ["repo.git", "repo.git/HEAD", "README.txt", blobsDir]) await checkDerived(target.path, path);
     }
     if (!target.isDefault && !(await pathExists(target.path)) && !(await pathExists(dirname(target.path)))) {
       return result;
