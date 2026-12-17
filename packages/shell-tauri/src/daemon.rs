@@ -19,6 +19,23 @@ impl State {
     }
 }
 pub struct Daemon(Value);
+fn active(info: &Value) -> Result<()> {
+    let release = paths::launcher()?;
+    ensure!(info["install_id"] == release.install_id
+        && info["release_id"] == release.release_id
+        && info["channel"] == release.channel);
+    Ok(())
+}
+fn capability(v: &Value) -> Result<(bool, bool)> {
+    if ["api_compat", "ui_version", "ui_mode", "max_scope"].iter().all(|k| v.get(*k).is_none()) {
+        return Ok((false, false));
+    }
+    ensure!(v["api_compat"] == 1);
+    let full = v["ui_mode"] == "full" && v["ui_version"].as_str().is_some_and(|s| !s.is_empty());
+    ensure!(full || (v["ui_mode"] == "probe" && v.get("ui_version") == Some(&Value::Null)));
+    ensure!(v["max_scope"] == "read" || (full && v["max_scope"] == "read_write"));
+    Ok((true, v["max_scope"] == "read_write"))
+}
 fn secret(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -90,9 +107,12 @@ fn discover() -> Result<State> {
         ensure!(bytes == transport::record(&file)? && transport::dead(pid as u32));
         return Ok(State::ConfirmedDead);
     }
-    let daemon = Daemon(info);
+    active(&info)?;
+    let mut daemon = Daemon(info);
     let health = daemon.call("health", json!({}))?;
     ensure!(matches_health(&daemon.0, &health));
+    capability(&health)?;
+    daemon.0["health"] = health;
     Ok(State::Running(daemon))
 }
 fn http() -> ureq::Agent {
@@ -110,6 +130,9 @@ pub struct Session {
     pub origin: String,
     pub token: String,
     pub instance: String,
+    pub scope: String,
+    pub modern: bool,
+    owner: Daemon,
 }
 impl Session {
     pub fn reachable(&self) -> bool {
@@ -130,12 +153,13 @@ impl Session {
             })
     }
     pub fn logout(&self) {
-        let _ = http()
-            .post(&format!("{}/v1/auth/logout", self.origin))
-            .set("Host", &self.origin[7..])
-            .set("Authorization", &format!("Bearer {}", self.token))
-            .set("Content-Type", "application/json")
-            .send_bytes(b"{}");
+        // Recheck the issuing endpoint even if the active launcher has since changed.
+        if let Ok(h) = self.owner.call("health", json!({})) {
+            if matches_health(&self.owner.0, &h) && h["instance_id"] == self.instance {
+                let _ = self.owner.call("http.revoke_session",
+                    json!({"expectedInstanceId":self.instance,"session_token":self.token}));
+            }
+        }
     }
 }
 impl Daemon {
@@ -153,12 +177,19 @@ impl Daemon {
     }
     pub fn current(&self, s: &Session) -> bool {
         self.0["instance_id"] == s.instance
+            && self.0["pid"] == s.owner.0["pid"]
+            && self.0["token"] == s.owner.0["token"]
+            && self.0["health"]["ui_mode"] == s.owner.0["health"]["ui_mode"]
+            && (s.scope == "read" || self.0["health"]["max_scope"] == "read_write")
             && self.0["http_origin"] == s.origin
             && s.reachable()
             && s.health(true)
     }
     pub fn issue(&self, browser: bool) -> Result<Session> {
-        let mut payload = json!({"scope":"read"});
+        active(&self.0)?;
+        let (modern, writable) = capability(&self.0["health"])?;
+        let scope = if writable && !browser { "read_write" } else { "read" };
+        let mut payload = json!({"scope":scope,"api_compat":1});
         for key in ["instance_id", "install_id", "release_id", "channel"] {
             payload[key] = self.0[key].clone()
         }
@@ -170,17 +201,31 @@ impl Daemon {
             },
             payload,
         )?;
-        ensure!(data["instance_id"] == self.0["instance_id"] && data["scope"] == "read");
+        ensure!(data["instance_id"] == self.0["instance_id"]);
         let origin = data["origin"].as_str().unwrap_or("");
         let token = data[if browser { "ticket" } else { "session_token" }]
             .as_str()
             .unwrap_or("");
         ensure!(valid_origin(origin) && secret(token));
-        Ok(Session {
+        let session = Session {
             origin: origin.into(),
             token: token.into(),
             instance: self.0["instance_id"].as_str().unwrap().into(),
-        })
+            owner: Daemon(self.0.clone()),
+            scope: data["scope"].as_str().unwrap_or("").into(),
+            modern,
+        };
+        let valid = (session.scope == "read" || session.scope == scope)
+            && (browser || (capability(&data).ok() == Some((modern, writable))
+                && data["ui_mode"] == self.0["health"]["ui_mode"]
+                && data["ui_version"] == self.0["health"]["ui_version"]))
+            && matches!(probe(), State::Running(d) if d.0["instance_id"] == session.instance
+                && d.0["http_origin"] == session.origin && d.0["token"] == self.0["token"]
+                && d.0["health"]["ui_mode"] == self.0["health"]["ui_mode"]
+                && d.0["pid"] == self.0["pid"]);
+        if !valid && !browser { session.logout(); }
+        ensure!(valid);
+        Ok(session)
     }
     fn shutdown(&self) -> Result<()> {
         let data = self.call(
@@ -234,7 +279,9 @@ mod tests {
         let root = std::env::var("QBASE_SMOKE")?;
         ensure!(paths::runtime()?.starts_with(dunce::canonicalize(root)?));
         ensure!(matches!(probe(), State::Absent));
-        let launcher = paths::launcher()?;
+        let release = paths::launcher()?;
+        ensure!(release.release_id.len() == 64);
+        let launcher = release.launcher_path;
         ensure!(launcher.starts_with(dunce::canonicalize(std::env::var("QBASE_SMOKE")?)?));
         let text = fs::read_to_string(&launcher)?;
         fs::write(&launcher, format!("{text}echo extra"))?;
@@ -245,8 +292,34 @@ mod tests {
             anyhow::bail!("missing healthy managed daemon")
         };
         let s = d.issue(false)?;
-        ensure!(s.reachable());
+        ensure!(s.reachable() && s.modern && s.scope == "read_write");
+        let page = http().get(&format!("{}/", s.origin)).call()?.into_string()?;
+        ensure!(page.contains("./assets/"));
         ensure!(d.issue(true)?.reachable());
+        let get = |path: &str| -> Result<Value> {
+            Ok(http().get(&format!("{}/v1/{path}", s.origin))
+                .set("Authorization", &format!("Bearer {}", s.token))
+                .call()?.into_json()?)
+        };
+        let list = get("vaults")?;
+        let vaults = list["data"].as_array().unwrap();
+        ensure!(vaults.len() == 2);
+        for vault in vaults {
+            let base = format!("vaults/{}", vault["vaultKey"].as_str().unwrap());
+            let status = get(&format!("{base}/status"))?;
+            ensure!(status["data"]["clean"] == false);
+            ensure!(get(&format!("{base}/check"))?["ok"] == true);
+            ensure!(get(&format!("{base}/backups"))?["ok"] == true);
+            let post = |op: &str, id: &str| -> Result<Value> {
+                Ok(http().post(&format!("{}/v1/{base}/{op}", s.origin))
+                    .set("Authorization", &format!("Bearer {}", s.token))
+                    .send_json(json!({"requestId":format!("{id}-{}",vault["vaultKey"].as_str().unwrap()),
+                        "expectedVaultFingerprint":vault["vaultFingerprint"]}))?.into_json()?)
+            };
+            ensure!(post("snapshot", "save")?["data"]["created"] == true);
+            ensure!(get(&format!("{base}/snapshots?limit=20"))?["data"].is_array());
+            ensure!(post("backup/sync", "sync")?["data"]["targets"].is_array());
+        }
         let auth = || {
             http()
                 .get(&format!("{}/v1/health", s.origin))
@@ -261,6 +334,11 @@ mod tests {
         s.logout();
         ensure!(matches!(auth(), Err(ureq::Error::Status(401, _))));
         ensure!(s.reachable() && !bound.current(&s));
+        fs::write(release.release_dir.join("ui/ui-manifest.json"), "{}")?;
+        let State::Running(fallback) = probe() else {anyhow::bail!("missing probe")};
+        let read = fallback.issue(false)?;
+        ensure!(read.scope == "read" && read.modern);
+        read.logout();
         let record = paths::runtime()?.join("daemon.json");
         let original = fs::read(&record)?;
         let mut modified: Value = serde_json::from_slice(&original)?;
@@ -293,40 +371,23 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn logout_is_exact_and_never_redirects() -> Result<()> {
-        use std::{
-            io::{BufRead, BufReader, Read, Write},
-            net::TcpListener,
-        };
-        let server = TcpListener::bind("127.0.0.1:0")?;
-        let addr = server.local_addr()?;
-        let worker = std::thread::spawn(move || {
-            Session {
-                origin: format!("http://{addr}"),
-                token: "a".repeat(64),
-                instance: "test".into(),
-            }
-            .logout()
-        });
-        let (stream, _) = server.accept()?;
-        stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-        let mut reader = BufReader::new(stream);
-        let headers = reader
-            .by_ref()
-            .lines()
-            .map(|line| line.unwrap().to_lowercase())
-            .take_while(|line| !line.is_empty())
-            .collect::<Vec<_>>();
-        assert_eq!(headers[0], "post /v1/auth/logout http/1.1");
-        assert!(headers.contains(&format!("host: {addr}")));
-        assert!(headers.contains(&format!("authorization: bearer {}", "a".repeat(64))));
-        assert!(headers.contains(&"content-type: application/json".to_owned()));
-        let mut body = [0; 2];
-        reader.read_exact(&mut body)?;
-        assert_eq!(&body, b"{}");
-        write!(reader.get_mut(),"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{addr}/escape\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
-        drop(reader);
-        worker.join().unwrap();
+    fn legacy_and_scoped() {
+        assert_eq!(capability(&json!({})).unwrap(), (false, false));
+        assert!(capability(&json!({"api_compat":1})).is_err());
+        assert_eq!(capability(&json!({"api_compat":1,"ui_mode":"full","ui_version":"1","max_scope":"read_write"})).unwrap(), (true,true));
+    }
+    #[test]
+    fn logout_never_contacts_reused_port() -> Result<()> {
+        let server = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let address = server.local_addr()?;
+        Session {
+            origin: format!("http://{address}"),
+            token: "a".repeat(64),
+            instance: "test".into(),
+            scope: "read".into(),
+            modern: false,
+            owner: Daemon(json!({"ipc_path":r"\\.\pipe\qbase-absent-test"})),
+        }.logout();
         server.set_nonblocking(true)?;
         assert_eq!(
             server.accept().unwrap_err().kind(),

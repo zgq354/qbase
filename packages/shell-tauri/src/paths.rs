@@ -126,7 +126,42 @@ fn release(name: &str) -> bool {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     })
 }
-pub fn launcher() -> Result<PathBuf> {
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Launcher {
+    pub launcher_path: PathBuf,
+    pub release_dir: PathBuf,
+    pub install_id: String,
+    pub release_id: String,
+    pub channel: String,
+}
+fn metadata(dir: &Path, name: &str) -> Result<Option<serde_json::Value>> {
+    let file = dir.join(name);
+    match fs::symlink_metadata(&file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        result => { result?; }
+    }
+    ensure!(plain(&file, false)?.len() <= 65536);
+    let text = fs::read_to_string(file)?;
+    let value: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+    ensure!(value["schema_version"] == 1);
+    Ok(Some(value))
+}
+fn channel(receipt: Option<&serde_json::Value>, install: Option<&serde_json::Value>) -> Result<String> {
+    let raw = receipt.and_then(|v| v.get("channel"));
+    if let Some(explicit) = install.and_then(|v| v.get("channel")) {
+        ensure!(Some(explicit) == raw);
+    }
+    match raw {
+        None => Ok("preview".into()),
+        Some(v) => {
+            let name = v.as_str().unwrap_or("");
+            ensure!(matches!(name, "preview" | "canary" | "stable"));
+            Ok(name.into())
+        }
+    }
+}
+pub fn launcher() -> Result<Launcher> {
     let root = dunce::canonicalize(preview())?;
     let file = if cfg!(windows) {
         root.join("bin").join("qbase.cmd")
@@ -152,13 +187,36 @@ pub fn launcher() -> Result<PathBuf> {
         if text == template(&name, &escaped, cfg!(windows))
             || (!cfg!(windows) && text == template(&name, &home, false))
         {
-            return Ok(file);
+            plain(&entry.path(), true)?;
+            let dir = dunce::canonicalize(entry.path())?;
+            ensure!(dir.parent() == Some(root.as_path()));
+            let receipt = metadata(&dir, "preview.json")?;
+            let install = metadata(&dir, "install.json")?;
+            if let Some(v) = &receipt {
+                ensure!(v["version"].is_string());
+            }
+            if let Some(v) = &install {
+                ensure!(v["install_kind"] == "managed");
+                if let Some(raw) = v["install_root"].as_str().filter(|s| !s.trim().is_empty()) {
+                    ensure!(dunce::canonicalize(dir.join(raw))? == root);
+                }
+            } else {
+                ensure!(receipt.is_some() && !dir.join("qbase.cmd").exists());
+            }
+            return Ok(Launcher {
+                launcher_path: file,
+                install_id: hash(root.to_str().ok_or_else(|| anyhow::anyhow!("invalid root"))?, 12),
+                release_id: hash(dir.to_str().ok_or_else(|| anyhow::anyhow!("invalid release"))?, 64),
+                channel: channel(receipt.as_ref(), install.as_ref())?,
+                release_dir: dir,
+            });
         }
     }
     anyhow::bail!("unmanaged launcher")
 }
-pub fn start(file: PathBuf) -> Result<std::process::Child> {
-    let mut cmd = Command::new(file);
+pub fn start(file: Launcher) -> Result<std::process::Child> {
+    let mut cmd = Command::new(file.launcher_path);
+    cmd.env_remove("QBASE_UI_DIR");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -184,6 +242,14 @@ pub fn start(file: PathBuf) -> Result<std::process::Child> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn receipt_before_default() {
+        let explicit = serde_json::json!({"channel":"preview"});
+        assert!(channel(None, Some(&explicit)).is_err());
+        assert!(channel(Some(&serde_json::json!({})), Some(&explicit)).is_err());
+        assert_eq!(channel(None, None).unwrap(), "preview");
+        assert_eq!(channel(Some(&explicit), Some(&explicit)).unwrap(), "preview");
+    }
     #[test]
     fn paths() {
         assert_eq!(
