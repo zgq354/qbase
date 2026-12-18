@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { authorizePublish, checkGitPackage, packPortable, parsePublishArgs, resolveBase, validateManifest } from "./release.mjs";
+import { authorizePublish, checkGitPackage, packPortable, parsePublishArgs, remoteStore, resolveBase, validateManifest } from "./release.mjs";
 import manifest from "./fixtures/e608a4c.json" with { type: "json" };
 
 test("channel flags and bootstrap never default a missing track to preview", async t => {
@@ -76,4 +76,44 @@ test("portable ZIP includes install.json and rejects kind, channel and self-refe
     execFileSync("python3", ["-m", "zipfile", "-c", zip, ...files, "install.json", "preview.json", "qbase.cmd"], { cwd: dir });
     assert.throws(check, /Invalid portable metadata/);
   }
+});
+
+test("remoteStore originRead reads R2 via wrangler, distinguishes missing keys, and cleans temp files", async t => {
+  mkdirSync("build", { recursive: true });
+  const dir = mkdtempSync(resolve("build/remote-store-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const calls = [];
+  const store = remoteStore(dir, {
+    originRead: true,
+    run(cmd, args) {
+      calls.push([cmd, args]);
+      const key = args[3];
+      const file = args[6];
+      if (key === "dl-qbase/channels/preview.json") {
+        writeFileSync(file, '{"ok":true}\n');
+        return { status: 0, stdout: "", stderr: "" };
+      }
+      if (key === "dl-qbase/channels/missing.json") {
+        return { status: 1, stdout: "", stderr: "✘ [ERROR] The specified key does not exist." };
+      }
+      if (key === "dl-qbase/blobs/node/40/404deadbeef.tar.gz") {
+        return { status: 1, stdout: "", stderr: `✘ [ERROR] Authentication error for ${key}` };
+      }
+      if (key === "dl-qbase/channels/oversize.json") {
+        writeFileSync(file, Buffer.alloc(2 * 1024 ** 2 + 1));
+        return { status: 0, stdout: "", stderr: "" };
+      }
+      return { status: null, error: new Error("spawn wrangler ENOENT"), stdout: "", stderr: "" };
+    },
+  });
+
+  assert.equal((await store.read("channels/preview.json")).toString("utf8"), '{"ok":true}\n');
+  assert.equal(calls[0][0], "wrangler");
+  assert.deepEqual(calls[0][1].slice(0, 6), ["r2", "object", "get", "dl-qbase/channels/preview.json", "--remote", "--file"]);
+  assert.equal(await store.read("channels/missing.json"), null);
+  await assert.rejects(store.read("blobs/node/40/404deadbeef.tar.gz"), /Authentication error/);
+  await assert.rejects(store.read("channels/oversize.json"), /Release conflict: channels\/oversize\.json/);
+  await assert.rejects(store.read("channels/enoent.json"), /spawn wrangler ENOENT/);
+  assert.deepEqual(readdirSync(dir), []);
 });
