@@ -79,6 +79,60 @@ test("historical updater migration, installer exclusion and live bidirectional c
   const args = win ? ["-NoProfile", "-File", resolve("site/install.ps1"), "-SourceDir", root, "-NoPath"] : [resolve("site/install.sh"), root];
   const historical = join(root, win ? "historical.ps1" : "historical.sh");
   writeFileSync(historical, execFileSync("git", ["show", "48c5b86:site/install." + (win ? "ps1" : "sh")]));
+  function publishV2() {
+    const ui = packUi();
+    const refs = {};
+    const store = (ref,bytes) => {
+      const path = join(root,ref.path);
+      mkdirSync(dirname(path),{recursive:true});
+      writeFileSync(path,bytes);
+    };
+    store(ui.ref,ui.bytes);
+    for (const part of ["node","git","cli"]) {
+      const bytes = readFileSync(join(objects,releases.current[platform+"-"+part]+"."+ext));
+      refs[part] = reference(part,bytes,ext);
+      store(refs[part],bytes);
+    }
+    const pointer = join(root,"channels/v2/preview.json");
+    mkdirSync(dirname(pointer),{recursive:true});
+    write(pointer,{schema_version:2,channel:"preview",version:releases.current.version,
+      release_plan_id:"first",published_at:new Date().toISOString(),components:{ui:ui.ref,platforms:{[platform]:refs}}});
+    return pointer;
+  }
+  const historicalArgs = args.map(arg => arg.endsWith("install.sh") || arg.endsWith("install.ps1") ? historical : arg);
+  for (const currentInstaller of win ? [false] : [false, true]) {
+    await t.test(`48c5b86 via ${currentInstaller ? "current" : "historical"} installer upgrades twice with v2 online`, () => {
+      const home = join(root, currentInstaller ? "pages" : "legacy");
+      const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
+      const managed = join(home, win ? "qbase/preview" : ".local/share/qbase/preview");
+      const launcher = win ? join(managed, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
+      const run = (...command) => execFileSync(win ? "cmd.exe" : launcher,
+        win ? ["/d", "/c", "call", launcher, ...command] : command,
+        { env: { ...env, NODE_OPTIONS: "--import=" + pathToFileURL(mock).href }, encoding: "utf8", timeout: 90000 });
+      publish("48c5b86");
+      execFileSync(installer, currentInstaller ? args : historicalArgs, { env });
+      if (!win) {
+        assert.match(readFileSync(launcher, "utf8"), /^# qbase-preview$/m);
+        assert.ok(!existsSync(join(managed, "bin/qbase")));
+        run("daemon", "start");
+        run("daemon", "stop");
+      }
+      const pointer = publishV2();
+      write(join(root, "channels/preview.json"), { ...releases.current, release_plan_id: "first" });
+      const marker = join(managed, "v2-migrated.json");
+      assert.equal(JSON.parse(run("update", "--json")).updated, true);
+      assert.ok(!existsSync(marker));
+      assert.equal(JSON.parse(run("update", "--json")).updated, true);
+      assert.equal(read(marker).release_plan_id, "first");
+      if (!win) assert.match(readFileSync(launcher, "utf8"), /^# qbase-preview-forwarder$/m);
+      assert.equal(run("--version").trim(), "qbase " + releases.current.version);
+      JSON.parse(run("vault", "list", "--json"));
+      assert.equal(JSON.parse(run("--verify-ui")).ui_mode, "full");
+      execFileSync(installer, win ? [...args.slice(0, 3), "-Uninstall"] : [args[0], "--uninstall"], { env });
+      assert.ok(!existsSync(launcher) && !existsSync(managed));
+      rmSync(pointer);
+    });
+  }
   for (const ref of refs) {
     const home = join(root, "home " + ref);
     const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
@@ -94,7 +148,7 @@ test("historical updater migration, installer exclusion and live bidirectional c
       ["--import", pathToFileURL(mock).href, join(dir, "cli.mjs"), ...command], { env, encoding: "utf8", stdio: "pipe", timeout: 90000 });
     const cli = (...command) => invoke(active(), ...command);
     publish(ref);
-    execFileSync(installer, args.map(arg => arg.includes("site/install") || arg.endsWith("install.ps1") ? historical : arg), { env });
+    execFileSync(installer, historicalArgs, { env });
     assertWindowsLauncher();
     const old = active();
     assert.match(cli("--version"), new RegExp(ref));
@@ -130,23 +184,7 @@ test("historical updater migration, installer exclusion and live bidirectional c
           assert.throws(()=>invoke(bridge,"update"),/launcher/i);
           writeFileSync(internal,legacy);
         }
-        const ui = packUi();
-        const refs = {};
-        const store = (ref,bytes) => {
-          const path = join(root,ref.path);
-          mkdirSync(dirname(path),{recursive:true});
-          writeFileSync(path,bytes);
-        };
-        store(ui.ref,ui.bytes);
-        for (const part of ["node","git","cli"]) {
-          const bytes = readFileSync(join(objects,releases.current[platform+"-"+part]+"."+ext));
-          refs[part] = reference(part,bytes,ext);
-          store(refs[part],bytes);
-        }
-        const pointer = join(root,"channels/v2/preview.json");
-        mkdirSync(dirname(pointer),{recursive:true});
-        write(pointer,{schema_version:2,channel:"preview",version:releases.current.version,
-          release_plan_id:"first",published_at:new Date().toISOString(),components:{ui:ui.ref,platforms:{[platform]:refs}}});
+        const pointer = publishV2();
         assert.equal(JSON.parse(cli("update","--json")).updated,true);
         assert.notEqual(active(),bridge);
         assert.equal(JSON.parse(cli("--verify-ui")).ui_mode,"full");

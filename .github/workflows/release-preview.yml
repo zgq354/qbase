@@ -5,11 +5,25 @@ on:
     branches:
       - main
     paths:
-      - "packages/**"
+      - "packages/core/**"
+      - "packages/runtime-node/**"
+      - "packages/ui/**"
+      - "scripts/preview/release.mjs"
+      - "scripts/preview/ui.mjs"
+      - "scripts/preview/stage.mjs"
+      - ".github/workflows/release-preview.yml"
+      - "package.json"
+      - "pnpm-workspace.yaml"
       - "scripts/preview/publish-cli.mjs"
       - "pnpm-lock.yaml"
       - "LICENSE"
   workflow_dispatch:
+    inputs:
+      rollback_plan_id:
+        description: "双清单历史计划 ID，留空则正常发布"
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: dl-qbase-preview-channel
@@ -64,8 +78,15 @@ jobs:
       - run: node --test scripts/preview/sign-macos-git.test.mjs
       - name: Publish preview CLI to dl-qbase.zgq.me (R2)
         env:
+          ROLLBACK_PLAN_ID: ${{ inputs.rollback_plan_id }}
           QBASE_TEAM_ID: ${{ vars.QBASE_TEAM_ID }}
           QBASE_WINDOWS_PUBLISHER: ${{ vars.QBASE_WINDOWS_PUBLISHER }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npm i -g wrangler@4 && node scripts/preview/publish-cli.mjs --publish --channel preview
+        run: |
+          npm i -g wrangler@4
+          if [ -n "$ROLLBACK_PLAN_ID" ]; then
+            node scripts/preview/publish-cli.mjs --publish --channel preview --rollback "$ROLLBACK_PLAN_ID"
+          else
+            node scripts/preview/publish-cli.mjs --publish --channel preview
+          fi

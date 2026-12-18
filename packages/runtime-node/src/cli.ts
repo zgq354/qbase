@@ -60,7 +60,7 @@ function printHelp(): void {
 Usage:
   qbase --version
   qbase skill install [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>]
-  qbase gui install | update | status [--json]
+  qbase gui install | update | status [--json] (experimental)
   qbase update [--channel <name>] [--json]
   qbase update check [--channel <name>] [--json]
   qbase init [dir] [--name <name>] [--skip-git] [--skip-backup]
@@ -82,7 +82,7 @@ Usage:
   qbase backup sync [--target <name>] [--json]
   qbase check [--fix] [--clean-junk] [--json]
   qbase eject <out-dir> [--json]
-  qbase ui [--no-open]
+  qbase ui [--no-open] (experimental)
   qbase daemon start [--foreground] [--json]
   qbase daemon stop [--json]
   qbase daemon status [--json]
