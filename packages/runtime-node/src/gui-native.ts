@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, readdir, realpath } from "node:fs/promises";
+import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative, sep } from "node:path";
 
@@ -92,6 +92,32 @@ async function powershell(script: string, env: Record<string, string> = {}) {
     )
   ).stdout.trim();
 }
+const CPU_TYPE_ARM64 = 0x0100000c;
+export function hasArm64MachO(bytes: Buffer): boolean {
+  if (bytes.length < 8) return false;
+  const le = bytes.readUInt32LE(0);
+  if (le === 0xfeedfacf) return bytes.readUInt32LE(4) === CPU_TYPE_ARM64;
+  const be = bytes.readUInt32BE(0);
+  if (be === 0xcafebabe || be === 0xcafebabf) {
+    const stride = be === 0xcafebabf ? 32 : 20;
+    const count = bytes.readUInt32BE(4);
+    if (count === 0 || count > 64 || 8 + count * stride > bytes.length) return false;
+    for (let i = 0; i < count; i++) {
+      if (bytes.readUInt32BE(8 + i * stride) === CPU_TYPE_ARM64) return true;
+    }
+  }
+  return false;
+}
+async function verifyArm64MachO(path: string) {
+  const fh = await open(path, "r");
+  try {
+    const buf = Buffer.alloc(4096);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    guard(hasArm64MachO(buf.subarray(0, bytesRead)), "Missing arm64 architecture");
+  } finally {
+    await fh.close();
+  }
+}
 async function codesign(path: string) {
   guard(/^[A-Z0-9]{10}$/.test(team), "Missing pinned Team ID");
   await run("/usr/bin/codesign", [
@@ -104,7 +130,7 @@ async function codesign(path: string) {
       '" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists',
     path,
   ]);
-  await run("/usr/bin/lipo", ["-verify_arch", "arm64", path]);
+  await verifyArm64MachO(path);
 }
 export async function inspect(path: string) {
   if (!(await present(path))) return null;
@@ -115,7 +141,7 @@ export async function inspect(path: string) {
     guard(binary === "qbase-tray", "Wrong executable");
     await codesign(join(path, "Contents/MacOS", binary));
     await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", path]);
-    await run("/usr/bin/xcrun", ["stapler", "validate", path]);
+    await run("/usr/sbin/spctl", ["--assess", "--type", "execute", "--verbose=2", path]);
     return { sha: await bundleDigest(path), version: await plist(path, "CFBundleShortVersionString") };
   }
   const version = await powershell(

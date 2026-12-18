@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decide, type GuiTransaction } from "./gui.js";
-import { mac } from "./gui-native.js";
+import { hasArm64MachO, mac } from "./gui-native.js";
 import { component } from "./manifest-v2.js";
 
 test("GUI recovery follows verified disk content and positive process absence", () => {
@@ -57,4 +57,24 @@ test("component validation binds module, digest prefix, format and exact path", 
   ]) {
     assert.throws(() => component("ui", { ...ref, ...change }, "tar.gz"));
   }
+});
+test("hasArm64MachO verifies arm64 thin and universal Mach-O headers without Xcode tools", () => {
+  const thinArm64 = Buffer.alloc(16);
+  thinArm64.writeUInt32LE(0xfeedfacf, 0);
+  thinArm64.writeUInt32LE(0x0100000c, 4);
+  assert.equal(hasArm64MachO(thinArm64), true);
+
+  const thinX64 = Buffer.alloc(16);
+  thinX64.writeUInt32LE(0xfeedfacf, 0);
+  thinX64.writeUInt32LE(0x01000007, 4);
+  assert.equal(hasArm64MachO(thinX64), false);
+
+  const fatUniversal = Buffer.alloc(8 + 20 * 2);
+  fatUniversal.writeUInt32BE(0xcafebabe, 0);
+  fatUniversal.writeUInt32BE(2, 4);
+  fatUniversal.writeUInt32BE(0x01000007, 8);
+  fatUniversal.writeUInt32BE(0x0100000c, 28);
+  assert.equal(hasArm64MachO(fatUniversal), true);
+
+  assert.equal(hasArm64MachO(Buffer.from("not-mach-o")), false);
 });
