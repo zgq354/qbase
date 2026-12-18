@@ -855,7 +855,15 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
   await writeFile(join(prevRelease, "preview.json"), JSON.stringify(makeManifest("0.1.0-preview.prev", prevHash)));
   await writeFile(join(prevRelease, "release-v2.json"), JSON.stringify({
     schema_version: 2,
-    components: { ui: { sha256: uiHash, format: "tar.gz" } },
+    channel: "preview",
+    version: "0.1.0-preview.prev",
+    release_plan_id: "plan-prev",
+    ui_version: "0.1.0",
+    ui_manifest_sha256: "e".repeat(64),
+    ui_archive_sha256: uiHash,
+    node: prevHash,
+    git: prevHash,
+    cli: prevHash,
   }));
   await writeFile(join(staleRelease, "preview.json"), JSON.stringify(makeManifest("0.1.0-preview.stale", staleHash)));
   await writeFile(join(runningRelease, "preview.json"), JSON.stringify(makeManifest("0.1.0-preview.live", staleHash)));

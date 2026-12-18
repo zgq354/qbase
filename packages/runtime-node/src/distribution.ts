@@ -541,17 +541,10 @@ async function collectReferencedArchives(releaseDir: string, keep: Set<string>):
   const v2Raw = await readOptional(join(releaseDir, "release-v2.json"));
   if (v2Raw) {
     try {
-      const v2 = JSON.parse(v2Raw.toString("utf8")) as {
-        components?: {
-          ui?: { sha256?: unknown; format?: string };
-          platforms?: Record<string, Record<string, { sha256?: unknown; format?: string }>>;
-        };
-      };
-      addHash(v2.components?.ui?.sha256, v2.components?.ui?.format ?? "tar.gz");
-      for (const plat of Object.values(v2.components?.platforms ?? {})) {
-        for (const comp of Object.values(plat ?? {})) {
-          addHash(comp?.sha256, comp?.format);
-        }
+      const v2 = JSON.parse(v2Raw.toString("utf8")) as Record<string, unknown>;
+      addHash(v2.ui_archive_sha256, "tar.gz");
+      for (const part of ["node", "git", "cli"]) {
+        addHash(v2[part]);
       }
     } catch {}
   }
