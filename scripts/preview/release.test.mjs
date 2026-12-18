@@ -37,14 +37,25 @@ test("channel flags and bootstrap never default a missing track to preview", asy
   await assert.rejects(resolveBase("stable", "base.json", missing), /Unreviewed/);
 });
 
-test("workflows share the channel writer and all publish entrypoints reject non-main sources", () => {
+test("workflows isolate preview (manual) and canary (main push) and reject unauthorized publish sources", t => {
   const workflow = file => readFileSync(".github/workflows/" + file + ".yml", "utf8");
   assert.match(workflow("ci"), /pull_request:\s+branches:\s+- main\s+- desktop-v0/);
   for (const file of ["release-macos-native", "release-preview"]) {
     assert.match(workflow(file), /if: github.ref == 'refs\/heads\/main'/);
     assert.match(workflow(file), /dl-qbase-preview-channel/);
   }
+  assert.doesNotMatch(workflow("release-preview"), /^\s*push:/m);
+  assert.match(workflow("release-preview"), /workflow_dispatch:/);
   assert.match(workflow("release-preview"), /publish-cli.mjs --publish --channel preview/);
+
+  const canary = workflow("release-canary");
+  assert.match(canary, /if: github.ref == 'refs\/heads\/main'/);
+  assert.match(canary, /group:\s+dl-qbase-canary-channel/);
+  assert.match(canary, /^\s*push:/m);
+  assert.match(canary, /workflow_dispatch:/);
+  assert.match(canary, /publish-cli.mjs --publish --channel canary/);
+  assert.match(canary, /--init-from "\$INIT_FROM"/);
+
   for (const [file, mode] of [["publish-shell", "--publish"], ["publish-cli", "--publish"], ["stage", "--publish-reviewed-preview"], ["sign-macos-git", "--publish"]]) {
     const child = spawnSync(process.execPath, ["scripts/preview/" + file + ".mjs", mode], {
       encoding: "utf8", env: { ...process.env, GITHUB_REF: "refs/heads/desktop-v0" },
@@ -53,6 +64,34 @@ test("workflows share the channel writer and all publish entrypoints reject non-
     assert.match(child.stderr, /Unauthorized publish source/);
   }
   for (const channel of ["stable", "canary"]) assert.throws(() => authorizePublish("cli", channel), /Unauthorized/);
+
+  mkdirSync("build", { recursive: true });
+  const cwd = process.cwd();
+  const dir = mkdtempSync(resolve("build/auth-"));
+  t.after(() => { process.chdir(cwd); rmSync(dir, { recursive: true, force: true }); });
+  process.chdir(dir);
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trim();
+  git("init", "-q");
+  writeFileSync("README.md", "ok\n");
+  git("add", "README.md");
+  git("-c", "user.name=qbase", "-c", "user.email=qbase@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "test: clean head");
+  const head = git("rev-parse", "HEAD");
+  const baseEnv = (wf, event) => ({
+    GITHUB_ACTIONS: "true",
+    GITHUB_REPOSITORY: "zgq354/qbase",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF: `zgq354/qbase/.github/workflows/${wf}.yml@refs/heads/main`,
+    GITHUB_EVENT_NAME: event,
+    GITHUB_SHA: head,
+  });
+  authorizePublish("cli", "preview", baseEnv("release-preview", "workflow_dispatch"));
+  authorizePublish("cli", "canary", baseEnv("release-canary", "push"));
+  authorizePublish("cli", "canary", baseEnv("release-canary", "workflow_dispatch"));
+  assert.throws(() => authorizePublish("cli", "preview", baseEnv("release-preview", "push")), /Unauthorized/);
+  assert.throws(() => authorizePublish("cli", "canary", baseEnv("release-preview", "workflow_dispatch")), /Unauthorized/);
+  assert.throws(() => authorizePublish("cli", "preview", baseEnv("release-canary", "push")), /Unauthorized/);
+  assert.throws(() => authorizePublish("shell", "canary", baseEnv("release-macos-shell", "workflow_dispatch")), /Unauthorized/);
+  assert.throws(() => authorizePublish("cli", "stable", baseEnv("release-preview", "workflow_dispatch")), /Unauthorized/);
 });
 
 test("portable ZIP includes install.json and rejects kind, channel and self-reference corruption", t => {

@@ -20,15 +20,21 @@ export function parsePublishArgs(args) {
   return { channel, rollback: values.get("--rollback"), publish: values.has("--publish"), initFrom: values.get("--init-from") };
 }
 
-// These workflows share the dl-qbase-preview-channel concurrency group.
-// No local writer or public distribution of other tracks is authorized.
+// Preview workflows share dl-qbase-preview-channel; canary CLI uses dl-qbase-canary-channel.
+// Preview is manual-only (workflow_dispatch); only canary CLI may publish on main push.
 export function authorizePublish(source, channel, env = process.env) {
-  const workflow = source === "shell" ? "release-macos-shell" : source === "macos" ? "release-macos-native" : "release-preview";
+  const workflow = source === "shell" ? "release-macos-shell"
+    : source === "macos" ? "release-macos-native"
+    : channel === "canary" ? "release-canary"
+    : "release-preview";
   const ref = "refs/heads/main";
-  if (!["cli", "stage", "macos","shell"].includes(source) || channel !== "preview" ||
+  const channelAllowed = channel === "preview" || (channel === "canary" && source === "cli");
+  const eventAllowed = env.GITHUB_EVENT_NAME === "workflow_dispatch" ||
+    (source === "cli" && channel === "canary" && env.GITHUB_EVENT_NAME === "push");
+  if (!["cli", "stage", "macos", "shell"].includes(source) || !channelAllowed ||
       env.GITHUB_ACTIONS !== "true" || env.GITHUB_REPOSITORY !== "zgq354/qbase" ||
       env.GITHUB_REF !== ref || env.GITHUB_WORKFLOW_REF !== `zgq354/qbase/.github/workflows/${workflow}.yml@${ref}` ||
-      !(env.GITHUB_EVENT_NAME === "workflow_dispatch" || (source === "cli" && env.GITHUB_EVENT_NAME === "push")) ||
+      !eventAllowed ||
       env.GITHUB_SHA !== execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim() ||
       execFileSync("git", ["status", "--porcelain", "--untracked-files=no"]).length) {
     throw new Error("Unauthorized publish source or channel");

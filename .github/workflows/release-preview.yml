@@ -1,22 +1,6 @@
 name: Verify & Publish Preview CLI (dl-qbase R2)
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "packages/core/**"
-      - "packages/runtime-node/**"
-      - "packages/ui/**"
-      - "scripts/preview/release.mjs"
-      - "scripts/preview/ui.mjs"
-      - "scripts/preview/stage.mjs"
-      - ".github/workflows/release-preview.yml"
-      - "package.json"
-      - "pnpm-workspace.yaml"
-      - "scripts/preview/publish-cli.mjs"
-      - "pnpm-lock.yaml"
-      - "LICENSE"
   workflow_dispatch:
     inputs:
       rollback_plan_id:

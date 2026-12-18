@@ -12,15 +12,23 @@
 
 - `docs/` — 文档与协议真源：面向用户的单源 Markdown（`methodology.md`、`quickstart.md`、`skill.md`、`onboarding.md`）、对外演进路线 [`roadmap.md`](docs/roadmap.md)，以及 `docs/spec/`（权威规范 `protocol-v0.md`、标准模板 `templates/` 与轻量 Delta 变更记录 `changes/`）。
 - `skills/qbase-vault/` — 对外分发的标准 `SKILL.md` Agent Skill 包。
-- `packages/` — 开源源码包：当前包含 `core`（纯 TS 协议内核）与 `runtime-node`（Node 24 CLI 与私有 Git 封装）；后续预留 `ui`、`shell-tauri` 与 `plugins/obsidian`。
+- `packages/` — 开源源码包：包含 `core`（纯 TS 协议内核）、`runtime-node`（Node 24 CLI / Daemon 与私有 Git 封装）、`ui`（纯静态 Web UI）与 `shell-tauri`（瘦身 Tauri v2 托盘壳）；后续预留 `plugins/obsidian`。
 - `examples/minimal-vault/` — 最小可跑示例仓，须保证在 Obsidian 与普通编辑器中开箱可读。
 - `site/` — 公开官网与 Skill 分发站产物（`qbase.zgq.me`），由 `scripts/sync-site.mjs` 单源同步生成；修改 `docs/`、`skills/` 或 `CHANGELOG.md` 后须运行 `pnpm site:sync`。
-- `scripts/` — `sync-site.mjs`（Cloudflare Pages 构建入口，路径保持不变）与 `preview/`（preview 运行时与 CLI 打包、校验、发布脚本）。
-- `.github/workflows/` — CI 工作流：`ci.yml`（PR 必填 `verify` 与站点漂移检查）、`release-preview.yml`（合入 `main` 后自动发布 preview CLI）与 `release-macos-native.yml`（受保护 `macos-signing` 环境下的 macOS 原生组件自动签名与公证）。
+- `scripts/` — `sync-site.mjs`（Cloudflare Pages 构建入口，路径保持不变）与 `preview/`（多通道运行时与 CLI/UI 打包、校验、发布脚本）。
+- `.github/workflows/` — CI 与发布工作流：`ci.yml`（PR 必填 `verify`、迁移回归与站点漂移检查）、`release-canary.yml`（合入 `main` 后自动发布 `canary` CLI）、`release-preview.yml`（仅手动 `workflow_dispatch` 发布与回滚 `preview` CLI）、`release-macos-native.yml` / `release-macos-shell.yml`（受保护 `macos-signing` 环境下的 macOS 原生组件与桌面壳签名公证）与 `release-windows-shell.yml`（手动构建 Windows 桌面壳）。
 
-## 3. 分支保护、PR 贡献模式与 Commit 规范
+## 3. 分支保护、Trunk-Based 协作与发布兼容原则
 
-- **`main` 分支受保护**：禁止直接 push、禁止 force push、禁止删除分支；所有改动均通过 **feature branch → Pull Request → Squash and merge** 合入（合并后自动删除远端分支）。
+- **Trunk-Based Development（短分支小 PR 快合 `main`）**：
+  - **`main` 分支受保护**：禁止直接 push、禁止 force push、禁止删除分支；所有改动均通过 **短生命周期 feature branch → Pull Request → Squash and merge** 合入（合并后自动删除远端分支）。
+  - 避免维护长期并行大分支；尚未面向全量用户开放的新能力通过显式启用开关、`--help` 中的 `(experimental)` 标注或清单静默字段渐进交付，保持 `main` 随时可验证、可发布。
+- **发布轨解耦（`main` 自动推 `canary`，`preview` 手动发版）**：
+  - `main` 每次合入仅自动触发 `release-canary.yml` 推送 `canary` 轨（供前沿自测与尝鲜）；
+  - 面向内测用户的 `preview` 轨完全从 `main` push 解耦，仅通过 `release-preview.yml` 的 `workflow_dispatch` 按节奏手动发布或回滚，避免日常合入直接冲击存量用户。
+- **安装脚本向后兼容红线（Pages 与 R2 解耦）**：
+  - `site/install.sh` 与 `site/install.ps1` 随 `main` 自动部署到 Cloudflare Pages（`qbase.zgq.me`），发布节奏快于手动触发的 `preview` R2 清单；
+  - 因此安装脚本的任何改动必须**向后兼容当前线上 `preview` 版本**（写入启动器或目录布局前按 `--distribution-capabilities` 等机制探测目标 CLI 实际能力，不得假设线上 `preview` 已包含 `main` 的最新特性），并在 `migration.test.mjs` 保持交叉版本回归覆盖。
 - **分支命名**：采用 `<type>/<short-kebab>`，例如 `feat/sync-s0`、`fix/backup-check`、`docs/roadmap`、`ci/pr-verify`。
 - **Commit 与 PR 标题规范（Conventional Commits，全程英文）**：
   - 格式：`<type>(<optional-scope>): <concise summary>`；
