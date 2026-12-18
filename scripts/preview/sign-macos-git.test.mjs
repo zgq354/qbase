@@ -87,3 +87,48 @@ test("buildNextManifest updates only darwin-arm64-git and validates inputs", () 
   assert.throws(() => buildNextManifest(prev, "not-a-sha"), /Invalid darwin-arm64-git digest/);
   assert.throws(() => buildNextManifest({ ...prev, channel: "stable" }, digest), /Invalid remote preview\.json/);
 });
+
+import {publisher} from "./release.mjs";
+import {sha256} from "./ui.mjs";
+import fixture from "./fixtures/e608a4c.json" with {type:"json"};
+
+test("recover interrupted legacy bootstrap, Git-only revision and rollback",async()=>{
+  const objects = new Map();
+  const v1 = {...fixture};
+  for (const key of Object.keys(v1).filter(key=>key.includes("-"))) {
+    const bytes = Buffer.from(key);
+    v1[key] = sha256(bytes);
+    objects.set("objects/"+v1[key]+(key.startsWith("win")?".zip":".tar.gz"),bytes);
+  }
+  const one = "channels/preview.json";
+  objects.set(one,Buffer.from(JSON.stringify(v1)));
+  let crash = true;
+  const store = {read:key=>objects.get(key)??null, write(key,bytes){
+    if (crash && key===one) throw Error("interrupted");
+    objects.set(key,bytes);
+  }};
+  const open = ()=>publisher(store,"preview");
+  await assert.rejects((await open()).commit(v1),/interrupted/);
+  crash = false;
+  const first = await open();
+  const signed = Buffer.from("signed");
+  const next = buildNextManifest(first.base,sha256(signed));
+  const second = await first.commit(next,new Map([["objects/"+sha256(signed)+".tar.gz",signed]]),{gitOnly:true});
+  assert.deepEqual(second.v2.components.ui,first.active.v2.components.ui);
+  crash = true;
+  await assert.rejects((await open()).commit(null,new Map(),{rollback:first.active.release_plan_id}),/interrupted/);
+  crash = false;
+  const recovered = await open();
+  assert.equal(recovered.active.previous_plan_id,second.release_plan_id);
+  assert.equal(recovered.active.rollback_of,first.active.release_plan_id);
+  assert.notEqual(recovered.active.release_plan_id,first.active.release_plan_id);
+  objects.delete(one);
+  await assert.rejects(open(),/conflict/);
+  objects.delete("channels/v2/preview.json");
+  await assert.rejects(open(),/init-from/);
+  const initial = await publisher(store,"preview","scripts/preview/fixtures/e608a4c.json");
+  crash = true;
+  await assert.rejects(initial.commit(v1),/interrupted/);
+  crash = false;
+  assert.ok((await open()).active.init_from);
+});

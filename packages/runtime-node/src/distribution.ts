@@ -1,3 +1,9 @@
+import {guiOperation} from "./gui.js";
+import {unzip} from "./windows-archive.js";
+import { extractTar } from "./archive.js";
+import { checksum, fullUi, project, validateReceipt } from "./manifest-v2.js";
+import { lockInstaller } from "./install-lock.js";
+import { ownedFile } from "./managed-launcher.js";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -89,8 +95,10 @@ export interface UpdateTransactionState {
   error?: string;
 }
 
+class MissingManifest extends Error {}
 async function download(url: string, maxBytes = 2 ** 20, timeoutMs = 15000): Promise<Buffer> {
   const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+  if (response.status === 404) throw new MissingManifest(url + ": HTTP 404");
   if (!response.ok || !response.body) throw new Error(`${url}: HTTP ${response.status}`);
   const chunks: Uint8Array[] = [];
   let length = 0;
@@ -100,11 +108,6 @@ async function download(url: string, maxBytes = 2 ** 20, timeoutMs = 15000): Pro
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
-}
-
-function checksum(value: unknown): string {
-  if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) throw new Error("Invalid component SHA-256");
-  return value;
 }
 
 async function skillDigest(): Promise<string> {
@@ -206,11 +209,29 @@ function route(currentChannel: Channel, cli?: string) {
   return { currentChannel, targetChannel, channelSource };
 }
 
+async function markMigrated(root:string,dir:string,release_plan_id:unknown){
+  await replaceFile(join(root,"v2-migrated.json"), JSON.stringify({schema_version:1,release_plan_id,release:basename(dir)}));
+}
+
 async function planUpdate(installDir: string, routing: ReturnType<typeof route>) {
   const platform = supportedPreviewPlatform();
   const receipt = await readOptional(join(installDir, "preview.json"));
   const installed = receipt && JSON.parse(receipt.toString().replace(/^\uFEFF/, ""));
-  const manifestBytes = await download(`${previewBase}/channels/${routing.targetChannel}.json`);
+  const marker=await readOptional(join(dirname(installDir),"v2-migrated.json"));
+  const local = await readOptional(join(installDir,"release-v2.json"));
+  const previous = local && JSON.parse(local.toString());
+  if (local) validateReceipt(previous,installed,platform);
+  else if (existsSync(join(installDir,"ui")) || (marker && JSON.parse(marker.toString()).release===basename(installDir))) throw Error("Missing v2 receipt");
+  let v2: ReturnType<typeof project> | undefined;
+  let manifestBytes: Buffer;
+  try {
+    const bytes = await download(`${previewBase}/channels/v2/${routing.targetChannel}.json`);
+    v2 = project(JSON.parse(bytes.toString()),routing.targetChannel,platform);
+    manifestBytes = Buffer.from(JSON.stringify(v2.preview,null,2)+"\n");
+  } catch (error) {
+    if (!(error instanceof MissingManifest) || local || marker) throw error;
+    manifestBytes = await download(`${previewBase}/channels/${routing.targetChannel}.json`);
+  }
   const manifest = JSON.parse(manifestBytes.toString());
   if (manifest.schema_version !== 1 || manifest.channel !== routing.targetChannel || typeof manifest.version !== "string" || !manifest.version) {
     throw new Error("Invalid channel manifest");
@@ -222,7 +243,12 @@ async function planUpdate(installDir: string, routing: ReturnType<typeof route>)
     hashes[part] = checksum(manifest[key]);
     components[part] = !installed ? "unknown" : installed[key] === hashes[part] ? "current" : "different";
   }
-  const needsUpdate = routing.currentChannel !== routing.targetChannel || installed?.version !== manifest.version ||
+  if (v2) {
+    components.ui = previous && previous.ui_archive_sha256 === v2.receipt.ui_archive_sha256 &&
+      previous.ui_manifest_sha256 === v2.receipt.ui_manifest_sha256 && previous.ui_version === v2.receipt.ui_version &&
+      await fullUi(installDir,v2.receipt) ? "current" : "different";
+  }
+  const needsUpdate = components.ui === "different" || routing.currentChannel !== routing.targetChannel || installed?.version !== manifest.version ||
     parts.some(part => components[part] !== "current");
   const outdatedSkills: string[] = [];
   let skillSha256: string | undefined;
@@ -237,7 +263,7 @@ async function planUpdate(installDir: string, routing: ReturnType<typeof route>)
   } catch {
     components.skill = "unavailable";
   }
-  return { manifestBytes, hashes, outdatedSkills, report: { ...routing, needsUpdate, components, skillSha256,
+  return { v2, manifestBytes, hashes, outdatedSkills, report: { ...routing, needsUpdate, components, skillSha256,
     version: installed?.version ?? version, available: manifest.version as string, channel: routing.targetChannel } };
 }
 
@@ -276,20 +302,6 @@ function supportedPreviewPlatform(): string {
   const key = `${process.platform}-${process.arch}`;
   if (key === "linux-x64" || key === "darwin-arm64" || key === "win32-x64") return key;
   throw new Error(`Unsupported qbase preview platform: ${key}`);
-}
-
-async function extractArchive(archivePath: string, destinationDir: string, windows: boolean): Promise<void> {
-  if (windows) {
-    const escapedSrc = archivePath.replace(/'/g, "''");
-    const escapedDst = destinationDir.replace(/'/g, "''");
-    await execFileAsync("powershell.exe", [
-      "-NoProfile",
-      "-Command",
-      `Expand-Archive -LiteralPath '${escapedSrc}' -DestinationPath '${escapedDst}' -Force`,
-    ]);
-  } else {
-    await execFileAsync("tar", ["-xzf", archivePath, "-C", destinationDir]);
-  }
 }
 
 export async function renameWithRetry(
@@ -367,6 +379,15 @@ async function testRelease(dir: string, expected: string) {
     if ((await run("--version")).stdout.trim() !== `qbase ${expected}`) throw new Error("Version mismatch after staging");
     const capability = await run("--update-capabilities");
     if (capability.stdout.trim() !== JSON.stringify(channels)) throw new Error("Missing D1d channel capability");
+    if (existsSync(join(dir,"release-v2.json")) || existsSync(join(dirname(dir),"v2-migrated.json"))) {
+      const dist=JSON.parse((await run("--distribution-capabilities")).stdout);
+      if (dist.schema_version!==1 || !dist.manifest_versions?.includes(2) || dist.internal_launcher!==true)
+        throw Error("Release cannot read the current installation");
+    }
+    if (existsSync(join(dir,"release-v2.json"))) {
+      const check = JSON.parse((await run("--verify-ui")).stdout);
+      if (check.ui_mode !== "full") throw Error("UI verification failed");
+    }
     await run("init", join(probe, "vault"), "--json");
   } finally {
     await rm(probe, { recursive: true, force: true });
@@ -417,6 +438,12 @@ function updateTransaction(root: string, launcher: string, options: SelfUpdateOp
       throw new Error("Invalid recovery release metadata");
     }
     for (const part of parts) checksum(receipt[`${supportedPreviewPlatform()}-${part}`]);
+    const local=await readOptional(join(dir,"release-v2.json"));
+    if(local){
+      const v2=JSON.parse(local.toString());
+      validateReceipt(v2,receipt,supportedPreviewPlatform());
+      if(!await fullUi(dir,v2))throw Error("Corrupt recovery UI");
+    } else if(existsSync(join(dir,"ui")))throw Error("Missing v2 recovery receipt");
     await testRelease(dir, expected);
   }
 
@@ -432,6 +459,8 @@ function updateTransaction(root: string, launcher: string, options: SelfUpdateOp
     const commit = swapped && (!tx.daemon_was_running || status.running);
     if (commit) {
       await validateRelease(active, tx.to_version);
+      const current=await readOptional(join(active,"release-v2.json"));
+      if(current) await markMigrated(root,active,JSON.parse(current.toString()).release_plan_id);
     } else if (tx.daemon_was_running) {
       await validateRelease(tx.from_release, tx.from_version);
       const previous = tx.previous_launcher ?? launcherFor(tx.from_release);
@@ -512,7 +541,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
   const routing = route(identity.channel, options?.channel);
   const previewRoot = identity.installRoot;
   const cacheDir = join(previewRoot, "cache");
-  const launcherPath = resolve(options?.launcherPath ?? launcherPathFor(previewRoot));
+
 
   const renameOptions = {
     ...(options?.renameFile ? { renameFile: options.renameFile } : {}),
@@ -521,16 +550,41 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
   };
   const drainTimeoutMs = options?.drainTimeoutMs ?? 5000;
 
+  const unlock = await lockInstaller(previewRoot);
+  try {
   const updateLock = await acquireUpdateLock(previewRoot);
   let gate: DatabaseSync | undefined;
   try {
     gate = await acquireStartupGate();
+    let launcherPath = resolve(options?.launcherPath ?? launcherPathFor(previewRoot));
     const existingLauncher = await readFile(launcherPath, "utf8");
     assertLauncher(existingLauncher, installDir);
-    const transaction = updateTransaction(previewRoot, launcherPath, options, renameOptions);
+    let transaction = updateTransaction(previewRoot, launcherPath, options, renameOptions);
     await transaction.recover(installDir);
+    await guiOperation(identity,guiServices(identity,transaction));
+    if (!windows && !options?.launcherPath) {
+      const external = join(homedir(), ".local/bin/qbase");
+      const internal = join(previewRoot, "bin/qbase");
+      const forward = '#!/bin/sh\n# qbase-preview-forwarder\nexec "$HOME/.local/share/qbase/preview/bin/qbase" "$@"\n';
+      if (!ownedFile(internal)) {
+        await mkdir(dirname(internal), { recursive: true });
+        await atomicWriteAndSwapLauncher(internal, existingLauncher, false, renameOptions);
+      }
+      assertLauncher(await readFile(internal, "utf8"), installDir);
+      if (ownedFile(external)) {
+        const text = await readFile(external, "utf8");
+        const absolute = forward.replace("$HOME", () => homedir().replace(/["$`\\]/g, "\\$&"));
+        if (text !== forward && text !== absolute) {
+          assertLauncher(text, installDir);
+          await atomicWriteAndSwapLauncher(external, forward, false, renameOptions);
+        }
+        if (![forward, absolute].includes(await readFile(external, "utf8"))) throw Error("Launcher conflict");
+      }
+      launcherPath = internal;
+      transaction = updateTransaction(previewRoot, internal, options, renameOptions);
+    }
     step(`1/7 检查 ${platform} ${routing.targetChannel} (${routing.channelSource})...`);
-    const { report, manifestBytes, hashes, outdatedSkills } = await planUpdate(installDir, routing);
+    const { v2, report, manifestBytes, hashes, outdatedSkills } = await planUpdate(installDir, routing);
     const { version: fromVersion, available: toVersion } = report;
     if (!report.needsUpdate) {
       return { ...routing, updated: false, fromVersion, toVersion, downloaded: [], cached: [...parts], launcherPath, outdatedSkills };
@@ -554,26 +608,39 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
         const shortHash = hash.slice(0, 12);
         const archivePath = join(cacheDir, `${hash}.${ext}`);
         const existingArchive = await readOptional(archivePath);
-        if (existingArchive && digest(existingArchive) === hash) {
+        const ref = v2?.refs[part];
+        if ((!ref || existingArchive?.length === ref.size) && existingArchive && digest(existingArchive) === hash) {
           step(`2/7 命中本地缓存 ${part} (${shortHash})，正在解压...`);
           cached.push(part);
         } else {
           step(`2/7 下载组件 ${part} (${shortHash})...`);
-          const bytes = await download(`${previewBase}/objects/${hash}.${ext}`, 96 * 1024 * 1024, 180000);
-          if (digest(bytes) !== hash) {
+          const bytes = await download(ref ? previewBase + "/" + ref.path : `${previewBase}/objects/${hash}.${ext}`, ref?.size ?? 96 * 1024 * 1024, 180000);
+          if ((ref && bytes.length !== ref.size) || digest(bytes) !== hash) {
             throw new Error(`${part} SHA-256 mismatch`);
           }
           await replaceFile(archivePath, bytes);
           step(`2/7 校验 ${part} SHA-256 通过，正在解压...`);
           downloaded.push(part);
         }
-        await extractArchive(archivePath, stageDir, windows);
+        if (!windows) await extractTar(archivePath,stageDir,part);
+        else await unzip(archivePath,stageDir,part);
+      }
+      if (v2) {
+        const {archive,receipt} = v2;
+        const bytes = await download(previewBase+"/"+archive.path,archive.size,180000);
+        if (bytes.length !== archive.size || digest(bytes) !== archive.sha256) throw Error("UI SHA-256 mismatch");
+        const file = join(cacheDir, archive.sha256+".tar.gz");
+        await replaceFile(file,bytes);
+        await extractTar(file,join(stageDir,"ui"),"ui");
+        await writeFile(join(stageDir,"release-v2.json"),JSON.stringify(receipt));
+        downloaded.push("ui");
       }
 
       await writeFile(join(stageDir, "preview.json"), manifestBytes);
       await writeFile(join(stageDir, "install.json"), formatInstallMetadata("managed", previewRoot, routing.targetChannel), "utf8");
 
       step("3/7 校验新版本与离线初始化自检...");
+      if (v2 && !await fullUi(stageDir,v2.receipt)) throw Error("Invalid UI bundle");
       await testRelease(stageDir, toVersion);
       const status = await transaction.discover();
       const daemonRestarted = status.running;
@@ -607,6 +674,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
         throw error;
       }
       step("7/7 确认升级完成并保留上一可用版本...");
+      if (v2) await markMigrated(previewRoot,stageDir,v2.receipt.release_plan_id);
       await writeUpdateState(previewRoot, { ...tx, state: "committed", finished_at: new Date().toISOString() });
       return {
         ...routing,
@@ -628,4 +696,36 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
     gate?.close();
     updateLock.release();
   }
+  } finally { await unlock(); }
+}
+
+function guiServices(id:ReturnType<typeof resolveInstallIdentity>,transaction:ReturnType<typeof updateTransaction>){
+  return {download,async ready(){
+    let status=await transaction.discover();
+    if(status.state==="absent"||status.state==="confirmedDead"){
+      await transaction.start(id.installDir,version);
+      status=await transaction.discover();
+    }
+    if(!status.running)throw Error("Daemon not ready");
+    verifyDaemon(status.info,id.installDir,version);
+    return status.info.instance_id;
+  }};
+}
+export async function gui(action:"install"|"update"|"status"){
+  const id=resolveInstallIdentity();
+  if(id.kind!=="managed")throw Error("GUI requires a managed installation");
+  const root=id.installRoot;
+  const unlock=await lockInstaller(root);
+  try{
+    const lock=await acquireUpdateLock(root);
+    let gate:DatabaseSync|undefined;
+    try{
+      gate=await acquireStartupGate();
+      const launcher=launcherPathFor(root);
+      assertLauncher(await readFile(launcher,"utf8"),id.installDir);
+      const tx=updateTransaction(root,launcher,undefined,{});
+      await tx.recover(id.installDir);
+      return await guiOperation(id,guiServices(id,tx),action);
+    }finally{gate?.close();lock.release();}
+  }finally{await unlock();}
 }

@@ -62,7 +62,8 @@ try {
     assert.equal(readFileSync(launcher, "utf8"), previous);
     assert.equal(run(launcher, ["--version"]), version);
   }
-  const release = previous.match(/release\.[a-zA-Z0-9]+/)?.[0];
+  assert.match(previous, /# qbase-preview-forwarder/);
+  const release = readFileSync(join(home, ".local/share/qbase/preview/bin/qbase"), "utf8").match(/release\.[a-zA-Z0-9]+/)?.[0];
   assert.ok(release);
   const git = join(home, ".local/share/qbase/preview", release, "git/bin/git");
   renameSync(git, `${git}.missing`);

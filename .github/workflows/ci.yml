@@ -47,8 +47,9 @@ jobs:
 
   migration:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -67,6 +68,7 @@ jobs:
         run: |
           pnpm build
           ./scripts/daemon-windows.ps1
+      - run: pnpm --filter @qbase/ui... build
       - run: node --test scripts/preview/migration.test.mjs
 
   daemon-baseline:
@@ -144,3 +146,14 @@ jobs:
           cd packages/shell-tauri
           node smoke.mjs
       - run: npx --yes @tauri-apps/cli@2 build --debug --bundles ${{ matrix.bundle }}
+
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qbase-tray-win32-x64
+          path: packages/shell-tauri/target/debug/qbase-tray.exe
+          if-no-files-found: error
+      - if: runner.os == 'macOS'
+        run: |
+          mkdir -p target/debug/bundle/macos/qbase.app/Contents/Helpers
+          clang -Os -Wall -Werror swap-helper.c -o target/debug/bundle/macos/qbase.app/Contents/Helpers/qbase-swap-helper

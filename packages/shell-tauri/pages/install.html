@@ -1,13 +1,19 @@
 <!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
-<title>qbase</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost">
+<title>安装 qbase</title>
 <link rel="stylesheet" href="local.css">
 <main>
   <header>qbase</header>
-  <h1>未检测到受管版 qbase CLI</h1>
-  <p>请在浏览器中打开快速入门，按操作系统选择 preview 安装脚本。</p>
-  <p><code>https://qbase.zgq.me/quickstart.html</code></p>
-  <p>安装完成后，从托盘选择 <b>Open qbase</b>。</p>
+  <h1>安装本地服务</h1>
+  <p>首次使用需要下载运行环境和界面。已有知识库和备份会保留。</p>
+  <form>
+    <label>更新频道 <select name="channel"><option>preview</option><option>stable</option><option>canary</option></select></label>
+    <label><input type="checkbox" name="cli"> 同时启用 qbase 命令行</label>
+    <button>下载并安装</button>
+    <output role="status"></output>
+  </form>
 </main>
+<script src="install.js"></script>
 </html>

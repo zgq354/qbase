@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync,renameSync,readFileSync, writeFileSync } from "node:fs";
+import { dirname,join } from "node:path";
 
 const channels = ["preview", "stable", "canary"];
 export function parsePublishArgs(args) {
@@ -9,7 +9,7 @@ export function parsePublishArgs(args) {
     const key = args[i];
     if (values.has(key)) throw new Error(`Duplicate argument: ${key}`);
     if (["--dry-run", "--publish"].includes(key)) values.set(key, true);
-    else if (["--channel", "--init-from"].includes(key) && args[i+1]?.trim() && !args[i+1].startsWith("-")) {
+    else if (["--channel", "--init-from","--rollback"].includes(key) && args[i+1]?.trim() && !args[i+1].startsWith("-")) {
       values.set(key, args[++i]);
     } else throw new Error(`Invalid argument: ${key}`);
   }
@@ -17,15 +17,15 @@ export function parsePublishArgs(args) {
   if (!channels.includes(channel) || values.has("--publish") === values.has("--dry-run")) {
     throw new Error("Expected one mode and a valid channel");
   }
-  return { channel, publish: values.has("--publish"), initFrom: values.get("--init-from") };
+  return { channel, rollback: values.get("--rollback"), publish: values.has("--publish"), initFrom: values.get("--init-from") };
 }
 
 // These workflows share the dl-qbase-preview-channel concurrency group.
 // No local writer or public distribution of other tracks is authorized.
 export function authorizePublish(source, channel, env = process.env) {
-  const workflow = source === "macos" ? "release-macos-native" : "release-preview";
+  const workflow = source === "shell" ? "release-macos-shell" : source === "macos" ? "release-macos-native" : "release-preview";
   const ref = "refs/heads/main";
-  if (!["cli", "stage", "macos"].includes(source) || channel !== "preview" ||
+  if (!["cli", "stage", "macos","shell"].includes(source) || channel !== "preview" ||
       env.GITHUB_ACTIONS !== "true" || env.GITHUB_REPOSITORY !== "zgq354/qbase" ||
       env.GITHUB_REF !== ref || env.GITHUB_WORKFLOW_REF !== `zgq354/qbase/.github/workflows/${workflow}.yml@${ref}` ||
       !(env.GITHUB_EVENT_NAME === "workflow_dispatch" || (source === "cli" && env.GITHUB_EVENT_NAME === "push")) ||
@@ -103,4 +103,175 @@ export async function resolveBase(channel, initFrom, getTarget) {
   validateManifest(manifest, manifest.channel);
   if ((await getTarget()).status !== 404) throw new Error("Bootstrap requires a confirmed missing channel");
   return { ...manifest, channel };
+}
+
+import {randomUUID} from "node:crypto";
+import {isDeepStrictEqual} from "node:util";
+import {packUi,reference,sha256} from "./ui.mjs";
+const encode = value => Buffer.from(JSON.stringify(value,null,2)+"\n");
+const platforms = ["linux-x64","darwin-arm64","win32-x64"];
+function check(condition, key) {
+  if (!condition) throw Error("Release conflict: "+key);
+}
+export function directoryStore(root,readOnly=false) {
+  return {
+    read(key) {
+      try {return readFileSync(join(root,key));}
+      catch(error){if(error.code==="ENOENT")return null;throw error;}
+    },
+    write(key,bytes){
+      check(!readOnly,key);
+      const path=join(root,key);
+      mkdirSync(dirname(path),{recursive:true});
+      const temp=path+"."+randomUUID();
+      writeFileSync(temp,bytes,{flush:true,flag:"wx"});
+      renameSync(temp,path);
+    }
+  };
+}
+export function remoteStore(work) {
+  return {
+    async read(key) {
+      const response = await fetch("https://dl-qbase.zgq.me/"+key,{redirect:"error",signal:AbortSignal.timeout(180000)});
+      if (response.status === 404) return null;
+      check(response.ok,key);
+      const chunks = [];
+      let length = 0;
+      for await (const chunk of response.body) {
+        check((length += chunk.length) <= (key.startsWith("channels/") ? 2 : 96)*1024**2,key);
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks);
+    },
+    async write(key,bytes,immutable) {
+      const file = join(work,"upload");
+      writeFileSync(file,bytes);
+      execFileSync("wrangler",["r2","object","put","dl-qbase/"+key,"--remote","--file",file,
+        "--content-type",key.endsWith(".json")?"application/json":"application/octet-stream",
+        "--cache-control",immutable?"public, max-age=31536000, immutable":"no-store"],{stdio:"inherit"});
+    }
+  };
+}
+
+// All remote callers run in the protected channel concurrency group.
+export async function publisher(store,channel,initFrom) {
+  const one = "channels/"+channel+".json";
+  const two = "channels/v2/"+channel+".json";
+  const history = id => {
+    check(typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id),"plan id");
+    return "channels/history/"+channel+"/"+id+".json";
+  };
+  async function put(key,bytes,immutable=true) {
+    const old = immutable && await store.read(key);
+    if (old) return check(old.equals(bytes),key);
+    await store.write(key,bytes,immutable);
+    check((await store.read(key))?.equals(bytes),key);
+  }
+  async function verifyRef(module,ref,format) {
+    check(/^[a-f0-9]{64}$/.test(ref.sha256) && ref.path ===
+      `blobs/${module}/${ref.sha256.slice(0,2)}/${ref.sha256}.${format}` && ref.format === format,module);
+    const bytes = await store.read(ref.path);
+    check(bytes && bytes.length === ref.size && sha256(bytes) === ref.sha256,ref.path);
+    return bytes;
+  }
+  async function components(v1,v2,files) {
+    validateManifest(v1,channel);
+    const result = {};
+    for (const platform of platforms) {
+      const win = platform === "win32-x64";
+      const format = win ? "zip" : "tar.gz";
+      const refs = result[platform] = {};
+      for (const part of win ? ["node","git","cli","portable"] : ["node","git","cli"]) {
+        const hash = v1[platform+"-"+part];
+        const key = "objects/"+hash+"."+format;
+        const bytes = files?.get(key) ?? await store.read(key);
+        check(bytes && sha256(bytes) === hash,key);
+        const module = part === "portable" ? "cli" : part;
+        const ref = refs[part] = reference(module,bytes,format);
+        if (files) {
+          await put(key,bytes);
+          await put(ref.path,bytes);
+        } else if (v2) {
+          check(isDeepStrictEqual(v2.components.platforms[platform][part],ref),key);
+          await verifyRef(module,ref,format);
+        }
+      }
+      const gui = v2?.components.platforms[platform].gui;
+      if (gui) {
+        check(platform === "darwin-arm64" && !!gui.gui_version,"unsigned GUI");
+        await verifyRef("gui",gui,"zip");
+        refs.gui = gui;
+      }
+    }
+    return result;
+  }
+  async function load(id) {
+    const key = history(id);
+    const plan = JSON.parse(await store.read(key));
+    check(plan && plan.release_plan_id === id && plan.v1.release_plan_id === id && plan.v2.release_plan_id === id &&
+      plan.v2.channel === channel && plan.v2.schema_version === 2 && plan.v1.version === plan.v2.version,key);
+    await components(plan.v1,plan.v2);
+    const ui = plan.v2.components.ui;
+    check(/^[a-f0-9]{64}$/.test(ui.ui_manifest_sha256) && !!ui.ui_version,key);
+    await verifyRef("ui",ui,"tar.gz");
+    return plan;
+  }
+  const raw = await store.read(one);
+  const raw2 = await store.read(two);
+  let base = raw && JSON.parse(raw);
+  let active;
+  let predecessor;
+  if (raw) validateManifest(base,channel);
+  if (raw2) {
+    const pointer = JSON.parse(raw2);
+    active = await load(pointer.release_plan_id);
+    check(isDeepStrictEqual(pointer,active.v2),two);
+    if (!isDeepStrictEqual(base,active.v1)) {
+      if (!raw) check(active.init_from && !active.previous_plan_id && !active.previous_v1_sha256,one);
+      else if ("release_plan_id" in base) {
+        check(active.previous_plan_id === base.release_plan_id &&
+          isDeepStrictEqual((await load(base.release_plan_id)).v1,base),one);
+      } else {
+        check(active.previous_v1_sha256 === sha256(raw),one);
+        await components(base);
+      }
+      await put(one,encode(active.v1),false);
+      base = active.v1;
+    }
+    predecessor = {previous_plan_id:active.release_plan_id};
+  } else if (raw) {
+    check(!("release_plan_id" in base) && !initFrom,one);
+    await components(base);
+    predecessor = {previous_v1_sha256:sha256(raw)};
+  } else {
+    check(initFrom,"missing channel requires --init-from");
+    base = await resolveBase(channel,initFrom,async()=>new Response(null,{status:404}));
+    predecessor = {init_from:initFrom};
+  }
+  return {base,active,async commit(next,files=new Map(),{gitOnly=false,rollback,gui,stagedUi}={}) {
+    const source = rollback ? await load(rollback) : active;
+    const release_plan_id = randomUUID();
+    const v1 = {...(rollback ? source.v1 : next),release_plan_id};
+    const targets = await components(v1,source?.v2,files);
+    if(gui){
+      authorizePublish("shell",channel);
+      await put(gui.ref.path,gui.bytes);
+      targets["darwin-arm64"].gui=gui.ref;
+    }
+    let ui = source?.v2.components.ui;
+    if (!ui || (!rollback && !gitOnly)) {
+      const packed = packUi();
+      if(stagedUi)check(isDeepStrictEqual(stagedUi,packed.ref),"UI changed since build");
+      ui = packed.ref;
+      await put(ui.path,packed.bytes);
+    }
+    const v2 = {schema_version:2,release_plan_id,channel,version:v1.version,published_at:new Date().toISOString(),
+      components:{ui,platforms:targets}};
+    const plan = {release_plan_id,...predecessor,...(rollback && {rollback_of:rollback}),v1,v2};
+    await put(history(release_plan_id),encode(plan));
+    await load(release_plan_id);
+    await put(two,encode(v2),false);
+    await put(one,encode(v1),false);
+    return plan;
+  }};
 }

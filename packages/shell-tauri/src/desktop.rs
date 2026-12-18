@@ -18,8 +18,33 @@ use tauri::{
     AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
+#[tauri::command(rename_all = "snake_case")]
+async fn bootstrap_managed_core(
+    window: WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+    channel: String,
+    enable_cli: bool,
+) -> Result<(), String> {
+    if !matches!(request.body(), tauri::ipc::InvokeBody::Json(v) if v.as_object().is_some_and(|args|args.len()==2 && args.contains_key("channel") && args.contains_key("enable_cli")))
+    {
+        return Err("unexpected installer arguments".into());
+    }
+    let url = window.url().map_err(|_| "invalid window")?;
+    if !crate::bootstrap::trusted(window.label(), url.as_str()) {
+        return Err("untrusted window".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::bootstrap::install(&channel, enable_cli)?;
+        crate::control::connected(serde_json::Value::Null)
+    })
+    .await
+    .map_err(|_| "安装进程中断")?
+    .map_err(|e| e.to_string())
+}
+
 enum Event {
     Boot,
+    Remote(bool, crate::control::Reply),
     Open,
     Browser,
     Reconnect,
@@ -33,7 +58,7 @@ struct Control {
 }
 impl Control {
     fn send(&self, event: Event) {
-        if matches!(event, Event::Close | Event::Quit) {
+        if matches!(event, Event::Close | Event::Quit | Event::Remote(true, _)) {
             self.gate.cancel()
         }
         let _ = self.tx.send((self.gate.generation(), event));
@@ -62,6 +87,10 @@ impl Shell {
                 self.geometry = Some((pos, size))
             }
             let _ = w.destroy();
+            #[cfg(target_os = "macos")]
+            let _ = self
+                .app
+                .set_activation_policy(tauri::ActivationPolicy::Accessory);
         }
         if let Some(s) = self.session.take() {
             s.logout()
@@ -86,12 +115,19 @@ impl Shell {
             Some(s) => WebviewUrl::External(s.origin.parse().unwrap()),
             None => WebviewUrl::App(page.into()),
         };
-        let mut builder =
-            WebviewWindowBuilder::new(&self.app, format!("view-{}", self.serial), url)
-                .title("qbase")
-                .background_color(tauri::webview::Color(248, 250, 252, 255))
-                .visible(false)
-                .on_new_window(|_, _| NewWindowResponse::Deny);
+        let mut builder = WebviewWindowBuilder::new(
+            &self.app,
+            if page == "install.html" {
+                "install".to_string()
+            } else {
+                format!("view-{}", self.serial)
+            },
+            url,
+        )
+        .title("qbase")
+        .background_color(tauri::webview::Color(248, 250, 252, 255))
+        .visible(false)
+        .on_new_window(|_, _| NewWindowResponse::Deny);
         if let Some(s) = &self.session {
             let target = format!("{}/", s.origin);
             let used = AtomicBool::new(false);
@@ -126,6 +162,10 @@ impl Shell {
             let _ = w.set_size(size);
             let _ = w.set_position(pos);
         }
+        #[cfg(target_os = "macos")]
+        let _ = self
+            .app
+            .set_activation_policy(tauri::ActivationPolicy::Regular);
         self.window = Some(w.clone());
         let gate = self.control.gate.clone();
         let _ = self.app.run_on_main_thread(move || {
@@ -187,6 +227,10 @@ impl Shell {
                 break;
             }
             if let State::Running(d) = state {
+                if crate::control::connected(d.instance()).is_err() {
+                    self.status("无法更新桌面控制信息");
+                    return;
+                }
                 if boot {
                     self.status("运行中");
                     return;
@@ -227,6 +271,18 @@ impl Shell {
             let id = self.control.gate.generation();
             match rx.recv_timeout(Duration::from_secs(2)) {
                 Ok((id, event)) if self.active(id) => match event {
+                    Event::Remote(quit, reply) => {
+                        let had = self.window.is_some();
+                        let revoked = !quit || self.session.as_ref().is_none_or(|s| s.revoke());
+                        if quit && revoked {
+                            self.session = None;
+                            self.destroy();
+                        }
+                        let _ = reply.send((had, revoked));
+                        if quit && revoked {
+                            return;
+                        }
+                    }
                     Event::Close => self.destroy(),
                     Event::Quit => {
                         self.destroy();
@@ -262,15 +318,25 @@ impl Shell {
     }
 }
 pub fn run() {
+    if !crate::control::launch_allowed().unwrap_or(false) {
+        return;
+    }
     let (tx, rx) = mpsc::channel();
     let control = Control {
         gate: Gate::default(),
         tx,
     };
     let second = control.clone();
+    #[cfg(target_os = "macos")]
+    let reopen = control.clone();
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(move |_, _, _| {
-            second.send(Event::Open)
+        .invoke_handler(tauri::generate_handler![bootstrap_managed_core])
+        .plugin(tauri_plugin_single_instance::init(move |_, args, _| {
+            if !args.iter().any(|arg| arg == "--background")
+                && crate::control::launch_allowed().unwrap_or(false)
+            {
+                second.send(Event::Open)
+            }
         }))
         .setup(move |app| {
             #[cfg(target_os = "macos")]
@@ -315,7 +381,18 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
-            control.send(Event::Boot);
+            let remote = control.clone();
+            let handle = app.handle().clone();
+            crate::control::start(
+                move |quit, tx| remote.send(Event::Remote(quit, tx)),
+                move || handle.exit(0),
+            )?;
+            crate::bootstrap::refresh();
+            control.send(if std::env::args().any(|arg| arg == "--background") {
+                Event::Boot
+            } else {
+                Event::Open
+            });
             let shell = Shell {
                 app: app.handle().clone(),
                 control,
@@ -331,7 +408,11 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("tray initialization failed")
-        .run(|_, event| {
+        .run(move |_, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(&event, tauri::RunEvent::Reopen { .. }) {
+                reopen.send(Event::Open)
+            }
             if let tauri::RunEvent::ExitRequested {
                 api, code: None, ..
             } = event

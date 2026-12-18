@@ -21,7 +21,7 @@ fn local() -> PathBuf {
         home.join(".local/share")
     }
 }
-fn preview() -> PathBuf {
+pub fn preview() -> PathBuf {
     local().join("qbase").join("preview")
 }
 fn data() -> Result<PathBuf> {
@@ -113,7 +113,7 @@ pub fn private(path: &Path, dir: bool) -> Result<()> {
     }
     Ok(())
 }
-fn template(name: &str, path: &str, windows: bool) -> String {
+pub fn template(name: &str, path: &str, windows: bool) -> String {
     if windows {
         return format!("@\"%~dp0..\\{name}\\node.exe\" \"%~dp0..\\{name}\\cli.mjs\" %*\r\n");
     }
@@ -168,12 +168,33 @@ fn channel(
 }
 pub fn launcher() -> Result<Launcher> {
     let root = dunce::canonicalize(preview())?;
+    match fs::symlink_metadata(root.join("bin")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        result => {
+            result?;
+            plain(&root.join("bin"), true)?;
+        }
+    }
     let file = if cfg!(windows) {
         root.join("bin").join("qbase.cmd")
     } else {
-        env::home_dir().unwrap().join(".local/bin/qbase")
+        let internal = root.join("bin/qbase");
+        match fs::symlink_metadata(&internal) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                env::home_dir().unwrap().join(".local/bin/qbase")
+            }
+            result => {
+                result?;
+                internal
+            }
+        }
     };
     ensure!(plain(&file, false)?.len() < 16384);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        ensure!(fs::metadata(&file)?.permissions().mode() & 0o7777 == 0o755);
+    }
     let text = fs::read_to_string(&file)?;
     for entry in fs::read_dir(&root)? {
         let entry = entry?;

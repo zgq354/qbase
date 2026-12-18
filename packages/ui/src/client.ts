@@ -2,11 +2,12 @@ import {
   decodeReply,
   decodeEvent,
   decodeOutcome,
+  type GuiUpdate,
   type Scope,
   type Outcome,
   type DaemonEvent,
 } from "@qbase/core/daemon-protocol";
-type Grant = { token: string; scope: Scope };
+type Grant = { token: string; scope: Scope; gui_update?: GuiUpdate };
 declare global {
   interface Window {
     qbaseSession?: string | Grant;
@@ -14,6 +15,8 @@ declare global {
 }
 let injected = window.qbaseSession;
 delete window.qbaseSession;
+export const guiUpdate: GuiUpdate = typeof injected === "object" && injected?.gui_update?.state === "available"
+  ? { state: "available" } : { state: "unavailable" };
 const ticket = new URLSearchParams(location.hash.slice(1)).get("ticket");
 history.replaceState(null, "", "/");
 export const desktop = !!injected;

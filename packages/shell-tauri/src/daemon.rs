@@ -158,18 +158,28 @@ impl Session {
             })
     }
     pub fn logout(&self) {
+        let _ = self.revoke();
+    }
+    pub fn revoke(&self) -> bool {
         // Recheck the issuing endpoint even if the active launcher has since changed.
         if let Ok(h) = self.owner.call("health", json!({})) {
             if matches_health(&self.owner.0, &h) && h["instance_id"] == self.instance {
-                let _ = self.owner.call(
-                    "http.revoke_session",
-                    json!({"expectedInstanceId":self.instance,"session_token":self.token}),
-                );
+                return self
+                    .owner
+                    .call(
+                        "http.revoke_session",
+                        json!({"expectedInstanceId":self.instance,"session_token":self.token}),
+                    )
+                    .is_ok_and(|v| v["revoked"] == true);
             }
         }
+        false
     }
 }
 impl Daemon {
+    pub fn instance(&self) -> Value {
+        self.0["instance_id"].clone()
+    }
     fn call(&self, op: &str, payload: Value) -> Result<Value> {
         let mut input = serde_json::to_vec(
             &json!({"id":"tray","token":self.0["token"],"op":op,"payload":payload}),
@@ -355,6 +365,40 @@ mod tests {
             anyhow::bail!("missing HTTP origin")
         };
         ensure!(bound.current(&s));
+        ensure!(auth().is_ok());
+        let client = d.issue(false)?;
+        let (exit, wait) = std::sync::mpsc::channel();
+        crate::control::start(
+            move |quit, reply| {
+                let _ = reply.send((true, !quit || client.revoke()));
+            },
+            move || {
+                let _ = exit.send(());
+            },
+        )?;
+        let shell: Value =
+            serde_json::from_slice(&transport::record(&paths::runtime()?.join("shell.json"))?)?;
+        let send = |op: &str, payload: Value| -> Result<Value> {
+            let mut bytes = serde_json::to_vec(
+                &json!({"id":"smoke","op":op,"token":shell["token"],"payload":payload}),
+            )?;
+            bytes.push(b'\n');
+            Ok(serde_json::from_slice(&transport::exchange(
+                shell["ipc_path"].as_str().unwrap(),
+                &bytes,
+            )?)?)
+        };
+        let status = send("status", json!({}))?;
+        ensure!(
+            status["data"]["has_window"] == true
+                && status["data"]["daemon_instance_id"] == d.instance()
+        );
+        let quit_reply = send(
+            "quit_for_update",
+            json!({"transaction_id":"smoke","expected_install_id":shell["install_id"],"expected_shell_instance_id":shell["shell_instance_id"]}),
+        )?;
+        ensure!(quit_reply["data"]["session_revoked"] == true);
+        wait.recv_timeout(Duration::from_secs(5))?;
         ensure!(auth().is_ok());
         s.logout();
         ensure!(matches!(auth(), Err(ureq::Error::Status(401, _))));

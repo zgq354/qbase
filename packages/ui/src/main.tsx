@@ -6,10 +6,9 @@ import {
   decodeHistory,
   decodeCheck,
   decodeBackups,
-  type GuiUpdate,
   type Vault,
 } from "@qbase/core/daemon-protocol";
-import { connect, expired, type Client } from "./client";
+import { connect, guiUpdate, expired, type Client } from "./client";
 import { describe } from "./result";
 import "./style.css";
 
@@ -31,7 +30,6 @@ function useRead<T>(client: Client, path: string, decode: (value: unknown) => T,
   return state.path === path ? state : { path };
 }
 const labels = { ready: "正常", missing: "目录缺失", conflict: "身份冲突", unavailable: "不可用" };
-const gui_update: GuiUpdate = { state: "unavailable" };
 function App({ client }: { client: Client }) {
   const [revision, bump] = useState(0);
   const refresh = () => bump((n) => n + 1);
@@ -108,7 +106,7 @@ function App({ client }: { client: Client }) {
           <span>
             {connection} · {client.scope === "read" ? "只读" : "可读写"}
           </span>
-          {gui_update.state === "available" && <span>有新版本</span>}
+          {guiUpdate.state === "available" && <span role="status">桌面端有新版本，运行 <code>qbase gui update</code> 更新</span>}
           {degraded && (
             <>
               <span>自动监视受限</span>
