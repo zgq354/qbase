@@ -26,6 +26,11 @@
 - **发布轨解耦（`main` 自动推 `canary`，`preview` 手动发版）**：
   - `main` 每次合入仅自动触发 `release-canary.yml` 推送 `canary` 轨（供前沿自测与尝鲜）；
   - 面向内测用户的 `preview` 轨完全从 `main` push 解耦，仅通过 `release-preview.yml` 的 `workflow_dispatch` 按节奏手动发布或回滚，避免日常合入直接冲击存量用户。
+- **对外文档口径以 `preview` 为准（全仓文档口径同步原则）**：
+  - 所有对外文档（`README.md`、`docs/`、`skills/qbase-vault/SKILL.md`、`CHANGELOG.md` 等）统一以 `preview` 为默认主轨口径；
+  - `canary` 仅作为面向开发与前沿自测的自动构建轨如实说明，不作为普通用户默认推荐；
+  - `qbase ui` / `qbase gui` 须与 CLI `--help` 一致标注为 `(experimental)`，不提前向普通用户主推桌面壳；
+  - 后续涉及命令面、分发通道、目录结构或阶段状态的变更，须在同 PR 或紧随的收口 PR 中同步维护全仓文档口径一致，并在修改 `docs/`、`skills/` 或 `CHANGELOG.md` 后运行 `pnpm site:sync`。
 - **安装脚本向后兼容红线（Pages 与 R2 解耦）**：
   - `site/install.sh` 与 `site/install.ps1` 随 `main` 自动部署到 Cloudflare Pages（`qbase.zgq.me`），发布节奏快于手动触发的 `preview` R2 清单；
   - 因此安装脚本的任何改动必须**向后兼容当前线上 `preview` 版本**（写入启动器或目录布局前按 `--distribution-capabilities` 等机制探测目标 CLI 实际能力，不得假设线上 `preview` 已包含 `main` 的最新特性），并在 `migration.test.mjs` 保持交叉版本回归覆盖。

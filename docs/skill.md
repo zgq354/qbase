@@ -2,7 +2,7 @@
 title: CLI & Skill
 eyebrow: "CLI & SKILL · 确定性工具面与 Agent 协作入口"
 description: "qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、七种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。"
-lead: "Skill 负责方法论与协作节奏，CLI 负责确定性操作与安全底线。两者合在一起构成完整的日常与升级闭环，并为未来的本机 Daemon 与桌面 GUI 预留透明接入层。"
+lead: "Skill 负责方法论与协作节奏，CLI 负责确定性操作与安全底线。两者合在一起构成完整的日常与升级闭环，并与本机 Daemon 及可选的实验性桌面 UI / GUI 透明联动。"
 cta_primary_label: "打开 SKILL.md 原文"
 cta_primary_href: "/skills/qbase-vault/SKILL.md"
 cta_secondary_label: "查看 manifest.json"
@@ -61,8 +61,11 @@ CLI 内置隔离的私有 Node 与精简原生 Git，不依赖用户系统 Git �
 | **备份** | `qbase backup list` / `add <dir> --name <名>` / `sync` | 管理本机备份目标；失败返回退出码 1 但保留本地快照，排除故障后重跑 `sync` 即可 |
 | **工作区** | `qbase workspace init <slug>` / `list` / `archive <slug>` | 在仓库外生成、登记并归档代码/草稿工作区 |
 | **导出** | `qbase eject <out-dir>` | 无损导出人类可读文件名与普通目录结构的脱离 qbase 快照 |
-| **Skill 与升级** | `qbase skill install` / `qbase update [check] [--channel <name>] [--json]` | 安装或更新 Skill，检查或原地原子升级 CLI |
+| **本机 Daemon** | `qbase daemon start [--foreground] [--json]` / `stop [--json]` / `status [--json]` | 启停或查看用户级本机常驻 Daemon 状态 |
+| **多仓登记** | `qbase vault list [--json]` / `register [dir] [--json]` / `unregister <vaultKey / path> [--json]` | 查看、登记或退订本机多仓发现登记簿中的仓库 |
+| **Skill 与升级** | `qbase skill install` / `qbase update [check] [--channel <name>] [--json]` | 安装或更新 Skill，检查或原地原子升级 CLI（对外默认 `preview`） |
+| **桌面界面（实验）** | `qbase ui [--no-open]` (experimental) / `qbase gui install` / `update` / `status [--json]` (experimental) | 可选实验能力：通过受保护的本机 Loopback HTTP 打开静态 Web UI，或管理瘦身托盘壳 |
 
-## 4. 面向未来的演进分层
+## 4. 演进分层与本机 Daemon 联动
 
-当前起步只需 **CLI + Skill** 两层即可完整运转；未来引入可选的**本机用户级常驻 Daemon（配合 `registry.yaml` 统一托管多仓）与轻量图形界面（GUI）**时，CLI 写操作会自动探测全局 `daemon.sock` 透明转发（未启动则回退单仓文件锁），现有仓库结构、Skill 习惯与命令面无需迁移。
+日常使用只需 **CLI + Skill** 两层即可完整运转；本机**用户级常驻 Daemon（配合 `registry.yaml` 统一托管多仓）**已随 CLI 落地，CLI 写操作会自动探测全局 `daemon.sock` 透明转发（未启动则无感回退单仓文件锁），现有仓库结构、Skill 习惯与命令面无需迁移。基于同一本机 Daemon 提供的静态 Web UI（`qbase ui (experimental)`）与瘦身托盘壳（`qbase gui (experimental)`）当前作为可选实验能力提供，不作为普通用户默认必需组件。

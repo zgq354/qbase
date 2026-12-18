@@ -1,6 +1,6 @@
 # Delta: Sync S0 Compatibility & Data Contracts
 
-- **Status**: Proposed → Verified (`S0` only; no sync runtime or user-facing `qbase sync` CLI)
+- **Status**: Verified & reconciled (merged into `main`; `S0` only, no sync runtime or user-facing `qbase sync` CLI)
 - **Date**: 2026-12-15
 - **Target Spec**: `docs/spec/protocol-v0.md` (§6, §7, §8)
 

@@ -83,6 +83,8 @@ description: >-
 - `qbase asset ingest [--dry-run]` — 收编直接粘贴进 Obsidian 默认目录的未纳管附件，批量改写 Markdown 引用，并在安全落盘后自动清理原未纳管文件（`--dry-run` 仅预览不改动）。
 - `qbase asset checkout <assetId>` / `qbase asset commit <sessionId>` — 通过临时可写会话安全修订已入库只读素材。
 - `qbase workspace init / list / archive` — 在仓库外生成、查看并归档外部代码/草稿工作区。
+- `qbase daemon status / stop`（以及 `start`）— 查看本机用户级 Daemon 运行状态或优雅停服（日常写命令会自动透明联动，仅排障或手动启停时调用）。
+- `qbase vault list / register [dir] / unregister <vaultKey|path>` — 查看本机多仓发现登记簿、登记或退订仓库。
 
 **与本机 Daemon 透明联动**：CLI 执行写命令前会自动探测本机用户级全局 `daemon.sock`（位于系统本地应用数据目录 `qbase/`，搭配 `registry.yaml` 统一管理多仓，写锁仍按单仓 `.qbase/local/write.lock` 隔离）。若本机 `qbase Daemon` 正在运行，CLI 自动转发给 Daemon 执行（保证单仓唯一写权威、自动登记仓库且 UI 实时刷新）；若未启动，则自动回退当前仓库文件锁就地执行。Agent 无需操心 Daemon 启停或硬编码端口与 Token。
 
@@ -103,7 +105,7 @@ description: >-
 
 当用户要求「检查 qbase 有没有更新 / 升级 qbase / 看看最近改了什么」时，按以下 4 步完成安全升级：
 
-1. 优先运行 `qbase update check`（若未装 CLI 则直接读取 `https://qbase.zgq.me/manifest.json` 比对本机 `SKILL.md` 的实际 `sha256`），一次看清 CLI 组件与各客户端 `SKILL.md` 是否有新版本。检查 `channelSource`，明确告知用户 `QBASE_CHANNEL` 覆盖。切轨须经确认，`--channel` 优先于环境变量，当前仅公开 `preview`。
+1. 优先运行 `qbase update check`（若未装 CLI 则直接读取 `https://qbase.zgq.me/manifest.json` 比对本机 `SKILL.md` 的实际 `sha256`），一次看清 CLI 组件与各客户端 `SKILL.md` 是否有新版本。检查 `channelSource`，明确告知用户 `QBASE_CHANNEL` 覆盖。对外默认推荐 `preview` 通道（`canary` 仅作开发与前沿自测，不主动向普通用户推荐）；切轨须经用户明确确认，`--channel` 优先于环境变量。
 2. 若存在新版本，拉取 `https://qbase.zgq.me/changelog.md` 向用户简报：改了什么、为什么改、以及当前仓库的 `.gitignore` 或 `AGENTS.md` 是否建议顺手补齐。
 3. 获用户确认后：
    - 升级 CLI：受管版运行 `qbase update`（仅增量下载变化组件、校验 SHA-256 并通过离线自检后原子切换，恢复未完成时按诊断提示检查入口与 Daemon）；

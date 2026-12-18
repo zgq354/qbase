@@ -72,6 +72,7 @@ qbase/
 │   ├── methodology.md     # 核心方法论（官网单源）
 │   ├── quickstart.md      # 快速上手指南（官网单源）
 │   ├── skill.md           # CLI & Skill 使用参考（官网单源）
+│   ├── onboarding.md      # Agent 交互式引导安装说明（官网单源）
 │   ├── roadmap.md         # 对外演进路线图
 │   └── spec/              # 协议与方法论 v0 权威规范、模板及 Delta 变更记录
 │       ├── protocol-v0.md
@@ -79,14 +80,16 @@ qbase/
 │       └── changes/       # 轻量 Delta 变更记录
 ├── skills/
 │   └── qbase-vault/       # 对外分发的标准 Agent Skill（SKILL.md）
-├── packages/              # 开源源码包（当前包含 core 与 runtime-node）
+├── packages/              # 开源源码包
 │   ├── core/              # @qbase/core：零宿主依赖的纯 TypeScript 协议内核
-│   └── runtime-node/      # @qbase/runtime-node：Node 24 CLI 与私有 Git 封装
+│   ├── runtime-node/      # @qbase/runtime-node：Node 24 CLI / 本机 Daemon 与私有 Git 封装
+│   ├── ui/                # @qbase/ui：纯静态 Web UI（experimental）
+│   └── shell-tauri/       # 形态 A 瘦身 Tauri v2 托盘壳（experimental）
 ├── examples/
 │   └── minimal-vault/     # 最小可跑示例仓（Obsidian 开箱可读）
 ├── site/                  # qbase.zgq.me 静态站（由 scripts/sync-site.mjs 同步并经 Pages 部署）
-├── scripts/               # 站点同步（sync-site.mjs）与 preview 打包发布脚本（preview/）
-├── .github/workflows/     # CI：验证并自动发布 preview CLI 至 dl-qbase.zgq.me
+├── scripts/               # 站点同步（sync-site.mjs）与多通道打包发布脚本（preview/）
+├── .github/workflows/     # CI 校验、main 自动发布 canary、手动发布 preview 与 macOS/Windows 签名构建工作流
 └── CHANGELOG.md           # 变更日志（同步发布至 qbase.zgq.me/changelog.md）
 ```
 
@@ -94,10 +97,11 @@ qbase/
 
 ## 当前状态
 
-处于 **`v0.1-dev`（CLI + Agent Skill + 官网最小闭环）** 阶段：
+处于 **`v0.1-dev`（CLI + Agent Skill + 本机 Daemon 底座，对外默认以 `preview` 通道为准）** 阶段：
 
-- **已可用**：`@qbase/core` 零依赖内核、`qbase` CLI（`init / snapshot / asset / check / backup / workspace / eject / skill install / update`）、`qbase-vault` Agent Skill、[`qbase.zgq.me`](https://qbase.zgq.me) 文档与 Skill 分发站、`dl-qbase.zgq.me` preview 安装与自更新通道。
-- **后续演进**：用户级本机 Daemon + Loopback Web UI、跨设备同步协议（`qbase Sync`）、极薄桌面壳与 Obsidian 薄视图插件，详见 [`docs/roadmap.md`](docs/roadmap.md)。
+- **已可用**：`@qbase/core` 零依赖内核、`qbase` CLI（`init / snapshot / asset / check / backup / workspace / eject / daemon / vault / skill install / update`）、本机用户级 Daemon 与多仓登记簿、`qbase-vault` Agent Skill、[`qbase.zgq.me`](https://qbase.zgq.me) 文档与 Skill 分发站，以及 `dl-qbase.zgq.me` 默认 `preview` 通道（手动发版；`main` 每次合入另自动构建 `canary` 供开发与前沿自测）。
+- **已合入 `main`（面向用户标注 `(experimental)`）**：受保护的 Loopback HTTP / SSE API、纯静态 Web UI（`qbase ui (experimental)`）与形态 A 瘦身 Tauri v2 托盘壳（`qbase gui (experimental)`），以及 `schema_version: 2` 双清单分发底座；当前仍按实验能力渐进打磨，不作为普通用户默认推荐入口。
+- **后续演进**：D4 桌面 UX 与多窗口打磨、跨设备同步协议（`qbase Sync`）与 Obsidian 薄视图插件，详见 [`docs/roadmap.md`](docs/roadmap.md)。
 
 详见 [`docs/spec/protocol-v0.md`](docs/spec/protocol-v0.md)、[`docs/skill.md`](docs/skill.md)、[`docs/roadmap.md`](docs/roadmap.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。
 

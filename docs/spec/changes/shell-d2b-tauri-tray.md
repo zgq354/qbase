@@ -1,6 +1,6 @@
 # Delta: Shell D2b — Thin Tauri v2 Tray Shell (Form A) Minimal Vertical Slice
 
-- **Status**: Verified & reconciled (target integration branch: `desktop-v0`; zero impact on `main` / `preview` channel)
+- **Status**: Verified & reconciled (merged into `main` via PR #20; user-facing GUI marked `(experimental)`)
 - **Date**: 2026-12-17
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 
