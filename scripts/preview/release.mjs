@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync,renameSync,readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, renameSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname,join } from "node:path";
 
 const channels = ["preview", "stable", "canary"];
@@ -129,16 +129,36 @@ export function directoryStore(root,readOnly=false) {
     }
   };
 }
-export function remoteStore(work) {
+export function remoteStore(work, { originRead = Boolean(process.env.CLOUDFLARE_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID), run = spawnSync } = {}) {
   return {
     async read(key) {
-      const response = await fetch("https://dl-qbase.zgq.me/"+key,{redirect:"error",signal:AbortSignal.timeout(180000)});
+      const limit = (key.startsWith("channels/") ? 2 : 96) * 1024 ** 2;
+      if (originRead) {
+        const file = join(work, "download-" + randomUUID());
+        try {
+          const res = run("wrangler", ["r2", "object", "get", "dl-qbase/" + key, "--remote", "--file", file], {
+            encoding: "utf8",
+            maxBuffer: 10 * 1024 * 1024,
+            timeout: 180000,
+          });
+          if (res.error || res.status !== 0) {
+            const output = `${res.error?.message ?? ""}\n${res.stderr ?? ""}\n${res.stdout ?? ""}`;
+            if (!res.error && /The specified key does not exist|NoSuchKey|code:\s*10007/i.test(output)) return null;
+            throw new Error(`wrangler r2 object get failed for ${key}: ${output.trim()}`);
+          }
+          check(statSync(file).size <= limit, key);
+          return readFileSync(file);
+        } finally {
+          rmSync(file, { force: true });
+        }
+      }
+      const response = await fetch("https://dl-qbase.zgq.me/" + key, { redirect: "error", signal: AbortSignal.timeout(180000) });
       if (response.status === 404) return null;
-      check(response.ok,key);
+      check(response.ok, key);
       const chunks = [];
       let length = 0;
       for await (const chunk of response.body) {
-        check((length += chunk.length) <= (key.startsWith("channels/") ? 2 : 96)*1024**2,key);
+        check((length += chunk.length) <= limit, key);
         chunks.push(chunk);
       }
       return Buffer.concat(chunks);

@@ -29,7 +29,7 @@ const version = `${metadata.version}-${channel}.${revision}`;
 const work = mkdtempSync(join(tmpdir(), "qbase-preview-cli-"));
 try {
   if (rollback && (!publish || initFrom)) throw Error("Rollback needs --publish and an existing channel");
-  const remote = remoteStore(work);
+  const remote = remoteStore(work, { originRead: publish });
   const writer = await publisher(publish ? remote : dryRunStore(remote), channel, initFrom);
   if (rollback) {
     await writer.commit(null,new Map(),{rollback});
