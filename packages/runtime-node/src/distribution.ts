@@ -531,22 +531,18 @@ async function collectReferencedArchives(releaseDir: string, keep: Set<string>):
   };
   const v1Raw = await readOptional(join(releaseDir, "preview.json"));
   if (v1Raw) {
-    try {
-      const v1 = JSON.parse(v1Raw.toString("utf8")) as Record<string, unknown>;
-      for (const [key, value] of Object.entries(v1)) {
-        if (key.includes("-")) addHash(value);
-      }
-    } catch {}
+    const v1 = JSON.parse(v1Raw.toString("utf8")) as Record<string, unknown>;
+    for (const [key, value] of Object.entries(v1)) {
+      if (key.includes("-")) addHash(value);
+    }
   }
   const v2Raw = await readOptional(join(releaseDir, "release-v2.json"));
   if (v2Raw) {
-    try {
-      const v2 = JSON.parse(v2Raw.toString("utf8")) as Record<string, unknown>;
-      addHash(v2.ui_archive_sha256, "tar.gz");
-      for (const part of ["node", "git", "cli"]) {
-        addHash(v2[part]);
-      }
-    } catch {}
+    const v2 = JSON.parse(v2Raw.toString("utf8")) as Record<string, unknown>;
+    addHash(v2.ui_archive_sha256, "tar.gz");
+    for (const part of ["node", "git", "cli"]) {
+      addHash(v2[part]);
+    }
   }
   return count;
 }
@@ -559,22 +555,16 @@ async function pruneManagedRoot(
   discover: () => Promise<Awaited<ReturnType<typeof getDaemonStatus>>>,
 ): Promise<void> {
   const keepDirs = new Set<string>([canonicalPath(activeRelease)]);
-  let stateRaw: Buffer | undefined;
   try {
-    stateRaw = await readOptional(join(previewRoot, "update-state.json"));
+    const stateRaw = await readOptional(join(previewRoot, "update-state.json"));
+    if (stateRaw) {
+      const tx = JSON.parse(stateRaw.toString("utf8")) as UpdateTransactionState;
+      if (tx.state !== "committed" && tx.state !== "rolled_back") return;
+      if (tx.from_release) keepDirs.add(canonicalPath(tx.from_release));
+      if (tx.state === "committed" && tx.to_release) keepDirs.add(canonicalPath(tx.to_release));
+    }
   } catch {
     return;
-  }
-  if (stateRaw) {
-    let tx: UpdateTransactionState;
-    try {
-      tx = JSON.parse(stateRaw.toString("utf8")) as UpdateTransactionState;
-    } catch {
-      return;
-    }
-    if (tx.state !== "committed" && tx.state !== "rolled_back") return;
-    if (tx.from_release) keepDirs.add(canonicalPath(tx.from_release));
-    if (tx.state === "committed" && tx.to_release) keepDirs.add(canonicalPath(tx.to_release));
   }
   let runningReleaseId: string | undefined;
   try {
@@ -599,6 +589,7 @@ async function pruneManagedRoot(
     try {
       await rm(fullPath, { recursive: true, force: true });
     } catch {
+      // Best-effort: retain busy/locked release (e.g. Windows EBUSY) and its cache refs for next update.
       survivingReleases.push(fullPath);
     }
   }
@@ -622,7 +613,9 @@ async function pruneManagedRoot(
     if (keepArchives.has(entry.name)) continue;
     try {
       await rm(join(cacheDir, entry.name), { force: true });
-    } catch {}
+    } catch {
+      // Best-effort: skip locked cache entry and retry on next update.
+    }
   }
 }
 
