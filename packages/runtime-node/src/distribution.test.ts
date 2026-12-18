@@ -809,3 +809,142 @@ test("channel precedence, digest changes, corrupt metadata and independent Skill
   await assert.rejects(check(), /Invalid channel/);
   assert.equal(calls, 0);
 });
+
+test("runSelfUpdate prunes stale release dirs and unreferenced cache archives safely", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "qbase-prune-"));
+  const prevDataHome = process.env.QBASE_DATA_HOME;
+  process.env.QBASE_DATA_HOME = join(root, "data");
+  t.after(async () => {
+    if (prevDataHome === undefined) delete process.env.QBASE_DATA_HOME;
+    else process.env.QBASE_DATA_HOME = prevDataHome;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const previewRoot = join(root, "preview");
+  const cacheDir = join(previewRoot, "cache");
+  const activeRelease = join(previewRoot, "release.active111111");
+  const prevRelease = join(previewRoot, "release.prev22222222");
+  const staleRelease = join(previewRoot, "release.stale3333333");
+  const runningRelease = join(previewRoot, "release.live44444444");
+  const launcherPath = join(root, process.platform === "win32" ? "qbase.cmd" : "qbase");
+
+  await mkdir(cacheDir, { recursive: true });
+  for (const dir of [activeRelease, prevRelease, staleRelease, runningRelease]) {
+    await mkdir(dir, { recursive: true });
+  }
+
+  const platform = `${process.platform}-${process.arch}`;
+  const ext = process.platform === "win32" ? "zip" : "tar.gz";
+  const activeHash = "a".repeat(64);
+  const prevHash = "b".repeat(64);
+  const staleHash = "c".repeat(64);
+  const uiHash = "d".repeat(64);
+
+  const makeManifest = (version: string, hash: string) => ({
+    schema_version: 1,
+    channel: "preview",
+    version,
+    [`${platform}-node`]: hash,
+    [`${platform}-git`]: hash,
+    [`${platform}-cli`]: hash,
+  });
+
+  const activeManifest = makeManifest("0.1.0-preview.active", activeHash);
+  await writeFile(join(activeRelease, "preview.json"), JSON.stringify(activeManifest));
+  await writeFile(join(activeRelease, "install.json"), formatInstallMetadata("managed", previewRoot, "preview"));
+  await writeFile(join(prevRelease, "preview.json"), JSON.stringify(makeManifest("0.1.0-preview.prev", prevHash)));
+  await writeFile(join(prevRelease, "release-v2.json"), JSON.stringify({
+    schema_version: 2,
+    components: { ui: { sha256: uiHash, format: "tar.gz" } },
+  }));
+  await writeFile(join(staleRelease, "preview.json"), JSON.stringify(makeManifest("0.1.0-preview.stale", staleHash)));
+  await writeFile(join(runningRelease, "preview.json"), JSON.stringify(makeManifest("0.1.0-preview.live", staleHash)));
+
+  const launcherBody = process.platform === "win32"
+    ? `@"${join(activeRelease, "node.exe")}" "${join(activeRelease, "cli.mjs")}" %*\r\n`
+    : `#!/bin/sh\n# qbase-preview\ndir="${activeRelease}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`;
+  await writeFile(launcherPath, launcherBody, { mode: 0o755 });
+
+  await writeFile(join(previewRoot, "update-state.json"), JSON.stringify({
+    schema_version: 1,
+    transaction_id: "tx-1",
+    state: "committed",
+    from_version: "0.1.0-preview.prev",
+    to_version: "0.1.0-preview.active",
+    from_release: prevRelease,
+    to_release: activeRelease,
+    launcher_path: launcherPath,
+    previous_launcher: launcherBody,
+    daemon_was_running: false,
+    started_at: new Date().toISOString(),
+    finished_at: new Date().toISOString(),
+  }));
+
+  await writeFile(join(cacheDir, `${activeHash}.${ext}`), "active");
+  await writeFile(join(cacheDir, `${prevHash}.${ext}`), "prev");
+  await writeFile(join(cacheDir, `${staleHash}.${ext}`), "stale");
+  await writeFile(join(cacheDir, `${uiHash}.tar.gz`), "ui");
+  await writeFile(join(cacheDir, "keep-non-hash.txt"), "user");
+
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("/channels/v2/")) return new Response(null, { status: 404 });
+    if (url.endsWith("/manifest.json")) return new Response(null, { status: 404 });
+    return Response.json(activeManifest);
+  });
+
+  // 1. Unknown daemon state must abort pruning completely
+  const resUnknown = await runSelfUpdate({
+    installDir: activeRelease,
+    launcherPath,
+    getDaemonStatus: async () => ({ state: "unknown", running: false }),
+  });
+  assert.equal(resUnknown.updated, false);
+  assert.ok(existsSync(staleRelease), "unknown daemon state must not prune stale release");
+  assert.ok(existsSync(join(cacheDir, `${staleHash}.${ext}`)), "unknown daemon state must not prune cache");
+
+  // 2. Running daemon pins its own release even outside {active, prev}; stale release is pruned
+  const liveId = resolveInstallIdentity(runningRelease);
+  const resRunning = await runSelfUpdate({
+    installDir: activeRelease,
+    launcherPath,
+    getDaemonStatus: async () => ({
+      state: "running",
+      running: true,
+      info: {
+        pid: process.pid,
+        instance_id: "live-1",
+        install_id: liveId.installId,
+        release_id: liveId.releaseId,
+        channel: "preview",
+        daemon_version: "0.1.0-preview.live",
+        ipc_protocol_version: 1,
+        capabilities: [],
+        ipc_path: "/tmp/unused",
+        token: "tok",
+        started_at: new Date().toISOString(),
+      },
+    }),
+  });
+  assert.equal(resRunning.updated, false);
+  assert.ok(existsSync(activeRelease));
+  assert.ok(existsSync(prevRelease));
+  assert.ok(existsSync(runningRelease), "running daemon release must be preserved");
+  assert.ok(!existsSync(staleRelease), "unreferenced stale release must be pruned");
+  assert.ok(existsSync(join(cacheDir, `${staleHash}.${ext}`)), "cache referenced by surviving runningRelease must stay");
+
+  // 3. Once daemon is absent, runningRelease and its now-unreferenced cache archive are pruned
+  const resAbsent = await runSelfUpdate({
+    installDir: activeRelease,
+    launcherPath,
+    getDaemonStatus: async () => ({ state: "absent", running: false }),
+  });
+  assert.equal(resAbsent.updated, false);
+  assert.ok(existsSync(activeRelease));
+  assert.ok(existsSync(prevRelease));
+  assert.ok(!existsSync(runningRelease));
+  assert.ok(existsSync(join(cacheDir, `${activeHash}.${ext}`)));
+  assert.ok(existsSync(join(cacheDir, `${prevHash}.${ext}`)));
+  assert.ok(existsSync(join(cacheDir, `${uiHash}.tar.gz`)));
+  assert.ok(existsSync(join(cacheDir, "keep-non-hash.txt")));
+  assert.ok(!existsSync(join(cacheDir, `${staleHash}.${ext}`)), "unreferenced cache archive must be pruned");
+});

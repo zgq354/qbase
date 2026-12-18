@@ -7,7 +7,7 @@ import { ownedFile } from "./managed-launcher.js";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -518,6 +518,112 @@ function updateTransaction(root: string, launcher: string, options: SelfUpdateOp
   return { discover, start, recover, failed };
 }
 
+async function collectReferencedArchives(releaseDir: string, keep: Set<string>): Promise<number> {
+  let count = 0;
+  const addHash = (hash: unknown, format?: string) => {
+    if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) return;
+    if (format === "tar.gz" || format === "zip") keep.add(`${hash}.${format}`);
+    else {
+      keep.add(`${hash}.tar.gz`);
+      keep.add(`${hash}.zip`);
+    }
+    count++;
+  };
+  const v1Raw = await readOptional(join(releaseDir, "preview.json"));
+  if (v1Raw) {
+    try {
+      const v1 = JSON.parse(v1Raw.toString("utf8")) as Record<string, unknown>;
+      for (const [key, value] of Object.entries(v1)) {
+        if (key.includes("-")) addHash(value);
+      }
+    } catch {}
+  }
+  const v2Raw = await readOptional(join(releaseDir, "release-v2.json"));
+  if (v2Raw) {
+    try {
+      const v2 = JSON.parse(v2Raw.toString("utf8")) as {
+        components?: {
+          ui?: { sha256?: unknown; format?: string };
+          platforms?: Record<string, Record<string, { sha256?: unknown; format?: string }>>;
+        };
+      };
+      addHash(v2.components?.ui?.sha256, v2.components?.ui?.format ?? "tar.gz");
+      for (const plat of Object.values(v2.components?.platforms ?? {})) {
+        for (const comp of Object.values(plat ?? {})) {
+          addHash(comp?.sha256, comp?.format);
+        }
+      }
+    } catch {}
+  }
+  return count;
+}
+
+// Best-effort post-commit GC under installer/update/startup locks.
+// Preserves active release, previous rollback release, and any running daemon's release.
+async function pruneManagedRoot(
+  previewRoot: string,
+  activeRelease: string,
+  discover: () => Promise<Awaited<ReturnType<typeof getDaemonStatus>>>,
+): Promise<void> {
+  const keepDirs = new Set<string>([canonicalPath(activeRelease)]);
+  const stateRaw = await readOptional(join(previewRoot, "update-state.json"));
+  if (stateRaw) {
+    let tx: UpdateTransactionState;
+    try {
+      tx = JSON.parse(stateRaw.toString("utf8")) as UpdateTransactionState;
+    } catch {
+      return;
+    }
+    if (tx.state !== "committed" && tx.state !== "rolled_back") return;
+    if (tx.from_release) keepDirs.add(canonicalPath(tx.from_release));
+    if (tx.state === "committed" && tx.to_release) keepDirs.add(canonicalPath(tx.to_release));
+  }
+  let runningReleaseId: string | undefined;
+  try {
+    const status = await discover();
+    if (status.state === "unknown") return;
+    if (status.running) runningReleaseId = status.info.release_id;
+  } catch {
+    return;
+  }
+
+  const entries = await readdir(previewRoot, { withFileTypes: true }).catch(() => null);
+  if (!entries) return;
+  const survivingReleases: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !/^release\.[\w-]+$/.test(entry.name)) continue;
+    const fullPath = join(previewRoot, entry.name);
+    const canon = canonicalPath(fullPath);
+    if (keepDirs.has(canon) || (runningReleaseId && digest(Buffer.from(canon)) === runningReleaseId)) {
+      survivingReleases.push(fullPath);
+      continue;
+    }
+    try {
+      await rm(fullPath, { recursive: true, force: true });
+    } catch {
+      survivingReleases.push(fullPath);
+    }
+  }
+
+  const keepArchives = new Set<string>();
+  const activeCount = await collectReferencedArchives(activeRelease, keepArchives);
+  if (activeCount === 0) return;
+  for (const dir of survivingReleases) {
+    if (canonicalPath(dir) === canonicalPath(activeRelease)) continue;
+    await collectReferencedArchives(dir, keepArchives);
+  }
+  const cacheDir = join(previewRoot, "cache");
+  const cacheEntries = await readdir(cacheDir, { withFileTypes: true }).catch(() => null);
+  if (!cacheEntries) return;
+  for (const entry of cacheEntries) {
+    if (!entry.isFile() || !/^[a-f0-9]{64}\.(tar\.gz|zip)$/.test(entry.name)) continue;
+    if (keepArchives.has(entry.name)) continue;
+    try {
+      await rm(join(cacheDir, entry.name), { force: true });
+    } catch {}
+  }
+}
+
 export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUpdateResult> {
   const step = options?.onStep ?? (() => {});
   const platform = supportedPreviewPlatform();
@@ -587,6 +693,9 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
     const { v2, report, manifestBytes, hashes, outdatedSkills } = await planUpdate(installDir, routing);
     const { version: fromVersion, available: toVersion } = report;
     if (!report.needsUpdate) {
+      // Transitional catch-up patch: prune legacy pre-GC leftovers even when already up to date.
+      // May be retired once pre-GC installations have aged out.
+      await pruneManagedRoot(previewRoot, installDir, transaction.discover);
       return { ...routing, updated: false, fromVersion, toVersion, downloaded: [], cached: [...parts], launcherPath, outdatedSkills };
     }
 
@@ -676,6 +785,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
       step("7/7 确认升级完成并保留上一可用版本...");
       if (v2) await markMigrated(previewRoot,stageDir,v2.receipt.release_plan_id);
       await writeUpdateState(previewRoot, { ...tx, state: "committed", finished_at: new Date().toISOString() });
+      await pruneManagedRoot(previewRoot, stageDir, transaction.discover);
       return {
         ...routing,
         updated: true,
