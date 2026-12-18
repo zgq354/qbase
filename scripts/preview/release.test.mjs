@@ -63,7 +63,9 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
     assert.notEqual(child.status, 0);
     assert.match(child.stderr, /Unauthorized publish source/);
   }
-  for (const channel of ["stable", "canary"]) assert.throws(() => authorizePublish("cli", channel), /Unauthorized/);
+  for (const channel of ["stable", "canary", "preview"]) {
+    assert.throws(() => authorizePublish("cli", channel, {}), /Unauthorized/);
+  }
 
   mkdirSync("build", { recursive: true });
   const cwd = process.cwd();
