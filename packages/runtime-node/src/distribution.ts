@@ -263,7 +263,7 @@ async function planUpdate(installDir: string, routing: ReturnType<typeof route>)
   } catch {
     components.skill = "unavailable";
   }
-  return { v2, manifestBytes, hashes, outdatedSkills, report: { ...routing, needsUpdate, components, skillSha256,
+  return { v2, manifestBytes, hashes, outdatedSkills, report: { ...routing, needsUpdate, components, outdatedSkills, skillSha256,
     version: installed?.version ?? version, available: manifest.version as string, channel: routing.targetChannel } };
 }
 

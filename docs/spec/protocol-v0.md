@@ -120,7 +120,7 @@ my-qbase/
   - **首装与卸载**。受管入口丢失时，若 `preview/` 下仍有 `release.*` 目录或 `update-state.json`，首装须拒绝并提示先卸载，仅有 `cache/` 时允许重试。`install.sh --uninstall` 与 `install.ps1 -Uninstall` 不依赖旧 CLI 可用。Unix 以完整的直接入口或转发脚本模板及 0755 权限、Windows 以 D1d 单行 `qbase.cmd` 模板确认入口归属，遇链接或自定义入口拒删。有受管入口时限时尝试 `qbase daemon stop`。Unix 核对当前数据根下的 `runtime/daemon.json`，PID 存活时拒删并提示 PID 与手工停服命令，无法确认时保留现场。确认陈旧后只清理该元数据和经 `lstat` 确认为 socket 的 `runtime/daemon.sock`。Windows 文件占用时提示停服后重试。卸载只移除受管入口和 `preview/` 程序目录，保留所有知识库、`<DATA_HOME>/backups/`、`runtime/registry.yaml`、配置与 Skill。
   - **静态 UI（D3a）**。Daemon 从当前 release 的 `ui/` 提供静态页面，校验目录链、`ui-manifest.json` 和资源大小、摘要。仅允许根页面和清单内的静态资源，页面与错误响应禁止缓存。私有 IPC 健康检查报告 `ui_mode`、`ui_version`、`api_compat` 与 `max_scope`。完整 UI 缺失或损坏时只提供只读探针，已签发的读写会话不得静默降级到探针。浏览器票据仍只授予读权限。
   - **双清单发布（D3b）**。主线 `push` 自动串行发布 `canary`（`dl-qbase-canary-channel`），`preview` 仅通过手动 `workflow_dispatch` 串行发布与回滚（`dl-qbase-preview-channel`）。平铺 v1 `channels/<channel>.json` 保留 `objects/` 引用，v2 `channels/v2/<channel>.json` 按平台列出 Node、Git、CLI、可选 GUI 和 Windows portable，共享静态 UI。v2 组件位于 `blobs/<module>/<aa>/<sha256>.<ext>`。发布器核验旧对象，上传并回读组件和不可变计划 `channels/history/<channel>/<release_plan_id>.json`，再依次切换 v2、v1。两份清单共享计划 ID。回滚复用已校验历史组件生成新计划，首次切换前的纯 v1 摘要不能用作计划 ID。
-  - **检查与切轨**。`qbase update [check] [--channel <name>] [--json]` 按参数、`QBASE_CHANNEL`、已装通道依次选择 `stable | preview | canary`，报告来源。优先从 `https://dl-qbase.zgq.me` 读取目标通道 v2，仅当明确返回 HTTP 404、当前 release 无 `release-v2.json` 且受管根无 `v2-migrated.json` 时允许回退 v1。损坏或冲突不得视为未迁移。通道、版本或本平台组件摘要变化均触发更新，版本只比较相等性。Skill 摘要独立报告。
+  - **检查与切轨**。`qbase update [check] [--channel <name>] [--json]` 按参数、`QBASE_CHANNEL`、已装通道依次选择 `stable | preview | canary`，报告来源。优先从 `https://dl-qbase.zgq.me` 读取目标通道 v2，仅当明确返回 HTTP 404、当前 release 无 `release-v2.json` 且受管根无 `v2-migrated.json` 时允许回退 v1。损坏或冲突不得视为未迁移。通道、版本或本平台组件摘要变化均触发更新，版本只比较相等性。Skill 摘要与待同步客户端列表（`outdatedSkills`）独立报告，存在待同步 Skill 时在文本输出末尾给出同步提示。
   - **两跳迁移与收据**。D1d 首次更新经 v1 获得桥接 CLI，第二次更新经 v2 补齐 UI。官网脚本按 v1 首装后也需更新才能取得完整 UI。校验归档大小、SHA-256 和解压边界后，以 v2 的 `ui_manifest_sha256` 核验 UI 清单原始字节，再逐项校验资源。同版本也可修复 UI。每版写入 `release-v2.json` 并投影兼容的 `preview.json`，受管根保留持久迁移标记 `v2-migrated.json`，回滚至桥接版也不得清除。
   - **Option B 入口与安装锁**。Unix 首装探测 `--distribution-capabilities`，仅当 `internal_launcher: true` 时写入 `<managedRoot>/bin/qbase` 和外部 `~/.local/bin/qbase` 转发脚本（`# qbase-preview-forwarder`）。旧 CLI 保留外部直接入口（`# qbase-preview`）。桥接更新器在锁内先创建内部入口再替换外部入口，中断后可重试。Windows 沿用内部 `bin/qbase.cmd`。安装脚本、更新器与桌面引导共用稳定父目录的 `<managedRoot>/../preview.install.lock`，先取安装锁再取更新锁，卸载持锁至清理结束。Unix 依赖 Perl。历史更新器未参与安装锁，首跳前建议停服，避免并发安装、卸载和更新。
   - **Shell 更新与 Desktop-first**。纯 CLI 默认不安装壳或启用 HTTP。`qbase gui install | update | status` 通过独立的 Shell 私有控制 IPC（`shell.json`、Unix socket 或 Windows 命名管道）查询 `status`。更新时 `quit_for_update` 绑定事务、壳实例与安装身份，撤销会话并退出壳，保留 Daemon。更新器核验签名、确认退出后原子替换，按 `gui-update-state.json` 与磁盘状态恢复。Desktop-first 仅允许受信本地安装页的 `install` WebView 调用 `bootstrap_managed_core`，仅接受 `channel` 和 `enable_cli`，校验 v2 组件与 UI 后提交内部入口，按需启用外部 CLI。
@@ -130,3 +130,32 @@ my-qbase/
   - **本机目录所有权与受管目录有界清理**。本机目录按三类所有权严格分层：① **用户资产**（`<DATA_HOME>/backups/`、`<DATA_HOME>/runtime/registry.yaml` 与用户配置，永不自动清理且卸载保留）；② **运行态与锁**（`<DATA_HOME>/runtime/{daemon,shell}.{json,sock}` 与各类锁/事务文件，进程或事务级生命周期）；③ **受管程序与缓存**（单一固定受管根 `<managedRoot>` 下的 `release.*` 与 `cache/`，所有通道共享该安装根原地切轨，卸载整体移除）。受管根内由更新器在持安装锁、更新锁与启动门锁状态下执行有界 GC，仅在事务已终态（`update-state.json` 缺失、`committed` 或已闭环 `rolled_back`）且 Daemon 探测非 `unknown` 时生效：始终保留当前生效 release、上一可用回滚 release（若存在）及当前存活 Daemon 的 release（常规至多保留 2 版），并同步修剪 `cache/` 中未被保留 release 的 `preview.json` / `release-v2.json` 引用的悬空归档。主触发点为更新提交完成后，过渡期在检查无新版本时同步执行一次以收敛历史堆积（存量收敛后可按需移除）；单条删除容错，遇文件占用不阻断更新。
 - **对外分发的 Agent Skill**：核心协作方法论与 CLI / Daemon 联动纪律封装在 `skills/qbase-vault/SKILL.md`，用户仓库根只需保留极简单屏 `AGENTS.md`。
 - **核心底座开源**：协议 Spec、Core、CLI、本机 Daemon 与基础插件全部保持开源，以软件透明性与个人可控换取长期信任。
+
+## 9. 面向非技术用户的表达契约（预制）
+
+### 9.1 双层受众与分层表达
+
+`qbase` 同时服务两类受众，底层工程原语保持精准，所有面向用户的交互面（Onboarding、Skill 回复、Desktop UI、报错提示）统一走白话层：
+
+- **开发者 / 技术用户**：可直接阅读与操作目录结构、CLI 命令、Git 历史与协议字段，保留完整的可控性与高 DIY 上限。
+- **专业非技术用户**（如运营、产品、研究、写作者）：不应被迫理解终端、Git、沙箱机制或 `~/` 路径符号即可顺畅上手并完成日常积累。
+
+### 9.2 工程原语 ↔ 日常白话术语映射（种子表）
+
+作为后续全产品易懂术语体系的种子，面向非技术用户的交互面应优先使用右侧白话表达，仅在排障或用户主动追问底层细节时展开左侧工程原语：
+
+| 工程原语 | 日常白话表达 | 表达约束 |
+|---|---|---|
+| `vault` / `~/my-qbase` | 知识库文件夹 | 首次介绍避免直接裸抛 `~/` 路径符号，说清位置（如「个人目录下的 `my-qbase` 文件夹」） |
+| `snapshot save` / commit hash | 存档并自动备份 | 日常回复说清「记到了哪里、已自动存档备份」，不裸抛 7 位 commit hash |
+| `assets/blobs/` / `asset ingest` | 附件库 / 整理图片与文件 | 不要求用户理解内容寻址或 `sha256` |
+| `Binary Guard` | 大文件自动分流保护 | 触发时用白话说明原因与一键整理选项，不直接甩原始拦截术语 |
+| `daemon` | 后台助手 | 仅在排障或手动启停时露出技术名 |
+| sandbox 拦截 | 客户端安全限制，需在界面放开访问权限 | 先用人话解释为什么被拦以及在界面哪里点允许，不甩终端报错栈 |
+| `Obsidian` | 可选的免费本地笔记软件 | 首次提及须明确「可选、非必装」，不作为使用 `qbase` 的前置条件 |
+
+### 9.3 跨面交互护栏
+
+1. **权限前置不甩终端**：当客户端沙箱或审批策略拦截联网或仓库外写入时，先用人话说明触发原因与界面放行路径，由 Agent 在权限放开后一站式代劳；仅在用户主动选择手动执行时才提供终端命令。
+2. **首轮闭环必交接日常用法与绑定项目目录**：首次跑通不得停留在「已保存快照」即结束，必须完成日常使用方式说明，并引导用户将新建或接入的知识库目录绑定为客户端项目 / 工作目录，确保新开会话可直接接续。
+3. **渐进披露**：默认每次只暴露 1–2 个当下可感知、可立即执行的动作，不一次性倾倒完整目录规范、全部 CLI 子命令或高阶配置项。

@@ -1,13 +1,14 @@
 import {stageUi} from "./ui-fixture.js";
 import {fingerprint} from "./http-business.js";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { requestHttp, startDaemonServer, stopDaemon, type DaemonInfo, type StartDaemonBackgroundOptions } from "./daemon.js";
 import {
   acquireUpdateLock,
@@ -63,7 +64,9 @@ test("Skill installs verify bytes, skip unchanged files and preserve local edits
   await installSkill([]);
   await installSkill(["--target", "codex"]);
   assert.equal(downloads, 1);
-  assert.equal((await checkUpdates()).components["skill:codex"], "current");
+  const initialCheck = await checkUpdates();
+  assert.equal(initialCheck.components["skill:codex"], "current");
+  assert.deepEqual(initialCheck.outdatedSkills, []);
   text = "next";
   corrupt = true;
   await assert.rejects(installSkill([]), /SHA-256 mismatch/);
@@ -78,13 +81,14 @@ test("Skill installs verify bytes, skip unchanged files and preserve local edits
   await installSkill(["--target", "pi"]);
   await installSkill(["--target", "dsh"]);
   if (!process.stdin.isTTY) await assert.rejects(installSkill([]), /Specify/);
-  const { components } = await checkUpdates();
+  const { components, outdatedSkills } = await checkUpdates();
   assert.equal(components.cli, "unknown");
   assert.equal(components["skill:claude"], "current");
   assert.equal(components["skill:agy"], "current");
   assert.equal(components["skill:pi"], "current");
   assert.equal(components["skill:dsh"], "current");
   assert.equal(components["skill:codex"], "different");
+  assert.deepEqual(outdatedSkills, ["codex"]);
   assert.equal(await readFile(file, "utf8"), "custom");
 });
 
@@ -976,4 +980,101 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
   });
   assert.equal(resUnreadable.updated, false);
   assert.ok(existsSync(join(cacheDir, `${staleHash}.${ext}`)), "unreadable receipt must conservatively skip cache pruning");
+});
+
+test("CLI qbase update check prints skill sync hint and exposes outdatedSkills in JSON", async context => {
+  const root = await mkdtemp(join(tmpdir(), "qbase-update-check-cli-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+
+  const codexSkill = join(root, "codex", "skills", "qbase-vault", "SKILL.md");
+  const claudeSkill = join(root, "claude", "skills", "qbase-vault", "SKILL.md");
+  await mkdir(join(root, "codex", "skills", "qbase-vault"), { recursive: true });
+  await mkdir(join(root, "claude", "skills", "qbase-vault"), { recursive: true });
+
+  const latestSkillText = "latest-skill-body";
+  const latestSkillHash = createHash("sha256").update(latestSkillText).digest("hex");
+  await writeFile(codexSkill, "outdated-skill-body", "utf8");
+  await writeFile(claudeSkill, latestSkillText, "utf8");
+
+  const preloadPath = join(root, "mock-fetch.mjs");
+  const platform = `${process.platform}-${process.arch}`;
+  const dummyHash = "a".repeat(64);
+  await writeFile(
+    preloadPath,
+    `globalThis.fetch = async (url) => {
+  const target = String(url);
+  if (target.includes("/channels/v2/")) return new Response(null, { status: 404 });
+  if (target === "https://dl-qbase.zgq.me/channels/preview.json") {
+    return Response.json({
+      schema_version: 1,
+      channel: "preview",
+      version: "0.1.0",
+      "${platform}-node": "${dummyHash}",
+      "${platform}-git": "${dummyHash}",
+      "${platform}-cli": "${dummyHash}",
+    });
+  }
+  if (target === "https://qbase.zgq.me/manifest.json") {
+    return Response.json({
+      schema_version: 1,
+      skill: {
+        name: "qbase-vault",
+        url: "https://qbase.zgq.me/skills/qbase-vault/SKILL.md",
+        sha256: "${latestSkillHash}",
+      },
+    });
+  }
+  throw new Error("Unexpected fetch: " + target);
+};
+`,
+    "utf8",
+  );
+
+  const runCli = (...args: string[]) =>
+    spawnSync(process.execPath, ["--import", pathToFileURL(preloadPath).href, join(import.meta.dirname, "cli.js"), ...args], {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        QBASE_DATA_HOME: join(root, "data"),
+        CODEX_HOME: join(root, "codex"),
+        CLAUDE_CONFIG_DIR: join(root, "claude"),
+        AGY_HOME: join(root, "agy"),
+        PI_CODING_AGENT_DIR: join(root, "pi"),
+        DSH_HOME: join(root, "dsh"),
+        WORKBUDDY_HOME: join(root, "workbuddy"),
+      },
+    });
+
+  // 1. Outdated codex skill -> text output includes sync hint, JSON includes outdatedSkills: ["codex"]
+  const textOutdated = runCli("update", "check");
+  assert.equal(textOutdated.status, 0, textOutdated.stderr + textOutdated.stdout);
+  assert.match(textOutdated.stdout, /skill:codex: different/);
+  assert.match(textOutdated.stdout, /skill:claude: current/);
+  assert.ok(
+    textOutdated.stdout.includes("Skill updates available for: codex. Run `qbase skill install --target <name>` to sync."),
+    `Expected skill hint in output:\n${textOutdated.stdout}`,
+  );
+
+  const jsonOutdated = runCli("update", "check", "--json");
+  assert.equal(jsonOutdated.status, 0, jsonOutdated.stderr + jsonOutdated.stdout);
+  const parsedOutdated = JSON.parse(jsonOutdated.stdout);
+  assert.deepEqual(parsedOutdated.outdatedSkills, ["codex"]);
+  assert.equal(parsedOutdated.components["skill:codex"], "different");
+  assert.equal(parsedOutdated.components["skill:claude"], "current");
+
+  // 2. All skills up to date -> text output omits sync hint, JSON has outdatedSkills: []
+  await writeFile(codexSkill, latestSkillText, "utf8");
+  const textCurrent = runCli("update", "check");
+  assert.equal(textCurrent.status, 0, textCurrent.stderr + textCurrent.stdout);
+  assert.match(textCurrent.stdout, /skill:codex: current/);
+  assert.ok(
+    !textCurrent.stdout.includes("Skill updates available for:"),
+    `Did not expect skill hint when all skills are current:\n${textCurrent.stdout}`,
+  );
+
+  const jsonCurrent = runCli("update", "check", "--json");
+  assert.equal(jsonCurrent.status, 0, jsonCurrent.stderr + jsonCurrent.stdout);
+  const parsedCurrent = JSON.parse(jsonCurrent.stdout);
+  assert.deepEqual(parsedCurrent.outdatedSkills, []);
 });
