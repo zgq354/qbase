@@ -173,6 +173,11 @@ async function main(): Promise<void> {
       if (json) return console.log(JSON.stringify(result, null, 2));
       console.log(`qbase ${result.version} (${result.currentChannel} -> ${result.targetChannel} via ${result.channelSource}: ${result.available}, needsUpdate=${result.needsUpdate})`);
       for (const [name, status] of Object.entries(result.components)) console.log(`${name}: ${status}`);
+      if (result.outdatedSkills.length > 0) {
+        console.log(
+          `Skill updates available for: ${result.outdatedSkills.join(", ")}. Run \`qbase skill install --target <name>\` to sync.`,
+        );
+      }
       return;
     }
     const result = await runSelfUpdate({ ...options, ...(!json && { onStep: (msg: string) => console.log(`[qbase] ${msg}`) }) });
