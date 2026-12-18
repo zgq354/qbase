@@ -1,0 +1,16 @@
+{
+  "productName": "qbase",
+  "identifier": "me.zgq.qbase.tray",
+  "build": { "frontendDist": "pages" },
+  "app": { "windows": [] },
+  "bundle": {
+    "active": true,
+    "icon": ["icon.png", "icon.icns", "icon.ico"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icon.ico"
+      }
+    }
+  }
+}

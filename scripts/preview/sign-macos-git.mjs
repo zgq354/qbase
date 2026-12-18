@@ -1,3 +1,4 @@
+import {publisher,remoteStore} from "./release.mjs";
 import { authorizePublish } from "./release.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -242,6 +243,12 @@ async function verifyUpstreamNodeSignature(currentManifest, workDir) {
   console.log(`[macos-git] Verified upstream darwin-arm64-node signature (${nodeDigest.slice(0, 12)}) without re-signing.`);
 }
 
+export async function gitPublisher(store) {
+  const writer = await publisher(store, "preview");
+  if (!writer.active) throw new Error("macOS Git publish requires an active v2 release plan (run CLI publish first)");
+  return writer;
+}
+
 async function main() {
   const { publish, outDir } = parseArgs(process.argv.slice(2));
   if (publish) authorizePublish("macos", "preview");
@@ -254,13 +261,11 @@ async function main() {
   const issuerId = process.env.APPLE_NOTARY_ISSUER_ID ?? "";
 
   console.log(`[macos-git] Fetching current channel manifest from ${BASE_URL}/${CHANNEL_KEY}...`);
-  const currentManifest = JSON.parse((await fetchVerified(`${BASE_URL}/${CHANNEL_KEY}`)).toString("utf8"));
-  if (currentManifest.schema_version !== 1 || currentManifest.channel !== "preview") {
-    throw new Error("Invalid remote preview.json");
-  }
-
   const work = mkdtempSync(join(tmpdir(), "qbase-macos-git-"));
   try {
+    const writer = publish && await gitPublisher(remoteStore(work));
+    const currentManifest = writer ? writer.base : JSON.parse(await fetchVerified(BASE_URL+"/"+CHANNEL_KEY));
+    if (currentManifest.schema_version !== 1 || currentManifest.channel !== "preview") throw Error("Invalid preview manifest");
     // 1. Verify official upstream darwin-arm64-node signature (read-only check, never re-sign)
     await verifyUpstreamNodeSignature(currentManifest, work);
 
@@ -339,55 +344,8 @@ async function main() {
     }
 
     const objectKey = `objects/${archiveSha}.tar.gz`;
-    console.log(`[macos-git] Uploading ${objectKey}...`);
-    execFileSync(
-      "wrangler",
-      [
-        "r2",
-        "object",
-        "put",
-        `dl-qbase/${objectKey}`,
-        "--remote",
-        "--file",
-        archivePath,
-        "--content-type",
-        "application/octet-stream",
-        "--cache-control",
-        "public, max-age=31536000, immutable",
-      ],
-      { stdio: "inherit" },
-    );
-    await fetchVerified(`${BASE_URL}/${objectKey}`, archiveSha);
-    console.log(`[macos-git] Verified HTTPS readback: ${BASE_URL}/${objectKey}`);
-
-    // Re-read the latest channel manifest immediately before updating to avoid stale writes after notarization
-    console.log(`[macos-git] Refreshing latest channel manifest from ${BASE_URL}/${CHANNEL_KEY}...`);
-    const latestManifest = JSON.parse((await fetchVerified(`${BASE_URL}/${CHANNEL_KEY}`)).toString("utf8"));
-    const nextManifest = buildNextManifest(latestManifest, archiveSha);
-    const manifestFile = join(work, "preview.json");
-    writeFileSync(manifestFile, JSON.stringify(nextManifest, null, 2) + "\n", "utf8");
-
-    console.log(`[macos-git] Uploading ${CHANNEL_KEY}...`);
-    execFileSync(
-      "wrangler",
-      [
-        "r2",
-        "object",
-        "put",
-        `dl-qbase/${CHANNEL_KEY}`,
-        "--remote",
-        "--file",
-        manifestFile,
-        "--content-type",
-        "application/json",
-        "--cache-control",
-        "no-store",
-      ],
-      { stdio: "inherit" },
-    );
-    await fetchVerified(`${BASE_URL}/${CHANNEL_KEY}`, shaFile(manifestFile));
-    console.log(`[macos-git] Verified HTTPS readback: ${BASE_URL}/${CHANNEL_KEY}`);
-    console.log(`[macos-git] Published signed darwin-arm64-git (${archiveSha}) to ${BASE_URL}/${CHANNEL_KEY}`);
+    await writer.commit(buildNextManifest(currentManifest,archiveSha),
+      new Map([[objectKey,readFileSync(archivePath)]]),{gitOnly:true});
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

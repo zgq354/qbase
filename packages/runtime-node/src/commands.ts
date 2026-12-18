@@ -1,3 +1,4 @@
+import { checkDerived, pinnedRoot } from "./pinned-root.js";
 import { git, hasGitHead } from "./git.js";
 import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
@@ -513,6 +514,7 @@ export async function runCheck(
   return execute();
 }
 
+export class BinaryGuardError extends Error {}
 export interface SnapshotStatusEntry {
   status: string;
   path: string;
@@ -525,16 +527,19 @@ export interface SnapshotStatusResult {
 
 export async function runSnapshotStatus(cwd: string): Promise<SnapshotStatusResult> {
   const repoRoot = await findQbaseRoot(cwd);
-  const { stdout } = await git(repoRoot, ["-c", "core.quotepath=false", "status", "--porcelain", "-uall"]);
-  const entries: SnapshotStatusEntry[] = stdout
-    .split("\n")
-    .filter((line) => line.length >= 4)
-    .map((line) => ({
-      status: line.slice(0, 2).trim(),
-      path: line.slice(3).trim().replace(/^"|"$/g, ""),
-    }))
-    .filter((entry) => entry.path !== ".qbase/local" && !entry.path.startsWith(".qbase/local/"));
-  return { clean: entries.length === 0, entries };
+  const { stdout } = await git(repoRoot, ["-c", "core.quotepath=false", "status", "--porcelain", "-z", "-uall"]);
+  const fields = stdout.split("\0");
+  const entries: SnapshotStatusEntry[] = [];
+  let staged = 0;
+  for (let i=0;i<fields.length;i++) {
+    const line = fields[i]!;
+    if (line.length < 4) continue;
+    const status = line.slice(0,2).trim();
+    const path = line.slice(3);
+    if (/[RC]/.test(status)) i++;
+    if (path !== ".qbase/local" && !path.startsWith(".qbase/local/")) { entries.push({status,path}); if (![" ","?","!"].includes(line[0]!)) staged++; }
+  }
+  return { clean: entries.length === 0, entries, ...(pinnedRoot.getStore()?{staged,untracked:entries.filter(e=>e.status==="??").length}:{}) };
 }
 
 const BINARY_GUARD_MAX_BYTES = 1024 * 1024; // 1 MiB
@@ -552,7 +557,8 @@ async function detectBlockedBinaries(
   const blocked: BlockedBinaryEntry[] = [];
   for (const entry of entries) {
     if (entry.status === "D") continue;
-    const relPath = entry.path.includes(" -> ") ? entry.path.split(" -> ").pop() ?? entry.path : entry.path;
+    const relPath = entry.path;
+    if (pinnedRoot.getStore()) await checkDerived(repoRoot,relPath);
     const absPath = join(repoRoot, relPath);
     let info;
     try {
@@ -612,7 +618,7 @@ export async function runSnapshotSave(
     const blocked = await detectBlockedBinaries(repoRoot, status.entries);
     if (blocked.length > 0) {
       const details = blocked.map((b) => `  - ${b.path} (${b.reason}, ${b.sizeBytes} bytes)`).join("\n");
-      throw new Error(
+      throw new BinaryGuardError(
         `Binary Guard blocked ${blocked.length} non-text/oversized file(s) from entering Git:\n${details}\n` +
           `Fix: run \`qbase asset ingest\` (or \`qbase snapshot save --auto-ingest\`) for Markdown attachments, ` +
           `\`qbase asset add <file>\` for standalone binaries, or pass \`--allow-binary\` to override.`,

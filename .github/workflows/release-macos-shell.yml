@@ -1,6 +1,14 @@
 name: Sign and notarize qbase tray
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish this signed macOS GUI to preview from main
+        type: boolean
+        default: false
+concurrency:
+  group: ${{ inputs.publish && 'dl-qbase-preview-channel' || 'macos-shell-verification' }}
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -20,6 +28,8 @@ jobs:
           npx --yes @tauri-apps/cli@2 build --bundles app
           mkdir image
           mv target/release/bundle/macos/qbase.app image/
+          mkdir -p image/qbase.app/Contents/Helpers
+          clang -arch arm64 -Os -Wall -Werror swap-helper.c -o image/qbase.app/Contents/Helpers/qbase-swap-helper
           test -z "$(find image -type f \( -name node -o -name git \) -print)"
       - name: Import Developer ID certificate into ephemeral keychain
         env:
@@ -88,11 +98,14 @@ jobs:
             codesign --verify --deep --strict --verbose=2 "$2"
           }
           app=image/qbase.app
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$app/Contents/Helpers/qbase-swap-helper"
           codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" "$app"
           ditto -c -k --keepParent "$app" submit.zip
           notarize submit.zip "$app"
           mkdir signed
           ditto -c -k --keepParent "$app" signed/qbase.app.zip
+          echo "QBASE_GUI_SHA256=$(shasum -a 256 signed/qbase.app.zip | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          echo "QBASE_GUI_REVISION=$GITHUB_SHA" >> "$GITHUB_ENV"
           hdiutil create -volname qbase -srcfolder image -format UDZO signed/qbase.dmg
           codesign --timestamp --sign "$IDENTITY" signed/qbase.dmg
           notarize signed/qbase.dmg signed/qbase.dmg
@@ -101,6 +114,13 @@ jobs:
           name: qbase-tray-macos-arm64
           path: packages/shell-tauri/signed/
           if-no-files-found: error
+      - name: Add verified shell to the active release plan
+        if: github.ref == 'refs/heads/main' && inputs.publish
+        env:
+          QBASE_TEAM_ID: ${{ vars.QBASE_TEAM_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npm install -g wrangler@4 && node scripts/preview/publish-shell.mjs
       - name: Clean up ephemeral keychain and credentials
         if: always()
         run: |

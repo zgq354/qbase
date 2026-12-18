@@ -1,0 +1,521 @@
+use crate::{paths, transport};
+use anyhow::{ensure, Result};
+use serde_json::{json, Value};
+use std::{fs, thread::sleep, time::Duration};
+
+pub enum Unknown {
+    Foreign,
+    Unverified,
+}
+pub enum State {
+    Absent,
+    ConfirmedDead,
+    Running(Daemon),
+    Unknown(Unknown),
+}
+impl State {
+    pub fn startable(&self) -> bool {
+        matches!(self, Self::Absent | Self::ConfirmedDead)
+    }
+}
+pub struct Daemon(Value);
+fn active(info: &Value) -> Result<()> {
+    let release = paths::launcher()?;
+    ensure!(
+        info["install_id"] == release.install_id
+            && info["release_id"] == release.release_id
+            && info["channel"] == release.channel
+    );
+    Ok(())
+}
+fn capability(v: &Value) -> Result<(bool, bool)> {
+    if ["api_compat", "ui_version", "ui_mode", "max_scope"]
+        .iter()
+        .all(|k| v.get(*k).is_none())
+    {
+        return Ok((false, false));
+    }
+    ensure!(v["api_compat"] == 1);
+    let full = v["ui_mode"] == "full" && v["ui_version"].as_str().is_some_and(|s| !s.is_empty());
+    ensure!(full || (v["ui_mode"] == "probe" && v.get("ui_version") == Some(&Value::Null)));
+    ensure!(v["max_scope"] == "read" || (full && v["max_scope"] == "read_write"));
+    Ok((true, v["max_scope"] == "read_write"))
+}
+fn secret(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+fn matches_health(info: &Value, data: &Value) -> bool {
+    data["draining"] == false
+        && [
+            "pid",
+            "instance_id",
+            "install_id",
+            "release_id",
+            "channel",
+            "daemon_version",
+            "ipc_protocol_version",
+        ]
+        .iter()
+        .all(|&k| info[k] == data[k])
+}
+fn missing(path: &std::path::Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e.into()),
+    }
+}
+pub fn probe() -> State {
+    discover().unwrap_or(State::Unknown(Unknown::Unverified))
+}
+fn discover() -> Result<State> {
+    let dir = paths::runtime()?;
+    let file = dir.join("daemon.json");
+    let lock = || -> Result<rusqlite::Connection> {
+        let path = dir.join("daemon.lock.sqlite");
+        if !missing(&path)? {
+            ensure!(fs::symlink_metadata(&path)?.is_file());
+        }
+        let db = rusqlite::Connection::open(path)?;
+        db.busy_timeout(Duration::ZERO)?;
+        db.execute_batch("BEGIN IMMEDIATE")?;
+        Ok(db)
+    };
+    if missing(&file)? {
+        let _guard = lock()?;
+        ensure!(missing(&file)?);
+        return Ok(State::Absent);
+    }
+    let bytes = transport::record(&file)?;
+    let info: Value = serde_json::from_slice(&bytes)?;
+    let endpoint = paths::endpoint(&dir)?;
+    ensure!(info["ipc_path"] == endpoint.to_string_lossy().as_ref());
+    let owner = paths::install()?;
+    let id = info["install_id"].as_str().unwrap_or("");
+    ensure!(id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    if owner.as_deref() != Some(id) {
+        return Ok(State::Unknown(Unknown::Foreign));
+    }
+    ensure!(info["ipc_protocol_version"] == 1);
+    for key in ["instance_id", "release_id", "daemon_version"] {
+        ensure!(info[key].as_str().is_some_and(|s| !s.is_empty()));
+    }
+    ensure!(matches!(
+        info["channel"].as_str(),
+        Some("preview" | "stable" | "canary")
+    ));
+    ensure!(info["token"].as_str().is_some_and(secret));
+    let pid = info["pid"].as_u64().unwrap_or(0);
+    ensure!((1..=i32::MAX as u64).contains(&pid));
+    if transport::dead(pid as u32) {
+        let _guard = lock()?;
+        ensure!(bytes == transport::record(&file)? && transport::dead(pid as u32));
+        return Ok(State::ConfirmedDead);
+    }
+    active(&info)?;
+    let mut daemon = Daemon(info);
+    let health = daemon.call("health", json!({}))?;
+    ensure!(matches_health(&daemon.0, &health));
+    capability(&health)?;
+    daemon.0["health"] = health;
+    Ok(State::Running(daemon))
+}
+fn http() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(Duration::from_secs(2))
+        .build()
+}
+fn valid_origin(s: &str) -> bool {
+    s.strip_prefix("http://127.0.0.1:")
+        .and_then(|p| p.parse::<u16>().ok().map(|n| n > 0 && n.to_string() == p))
+        == Some(true)
+}
+pub struct Session {
+    pub origin: String,
+    pub token: String,
+    pub instance: String,
+    pub scope: String,
+    pub modern: bool,
+    owner: Daemon,
+}
+impl Session {
+    pub fn reachable(&self) -> bool {
+        self.health(false)
+    }
+    fn health(&self, authenticated: bool) -> bool {
+        let mut req = http().get(&format!("{}/v1/health", self.origin));
+        if authenticated {
+            req = req.set("Authorization", &format!("Bearer {}", self.token));
+        }
+        req.call()
+            .ok()
+            .filter(|r| r.status() == 200)
+            .and_then(|r| r.into_json::<Value>().ok())
+            .is_some_and(|v| {
+                v["data"]["instance_id"] == self.instance
+                    && (!authenticated || v["data"]["draining"] == false)
+            })
+    }
+    pub fn logout(&self) {
+        let _ = self.revoke();
+    }
+    pub fn revoke(&self) -> bool {
+        // Recheck the issuing endpoint even if the active launcher has since changed.
+        if let Ok(h) = self.owner.call("health", json!({})) {
+            if matches_health(&self.owner.0, &h) && h["instance_id"] == self.instance {
+                return self
+                    .owner
+                    .call(
+                        "http.revoke_session",
+                        json!({"expectedInstanceId":self.instance,"session_token":self.token}),
+                    )
+                    .is_ok_and(|v| v["revoked"] == true);
+            }
+        }
+        false
+    }
+}
+impl Daemon {
+    pub fn instance(&self) -> Value {
+        self.0["instance_id"].clone()
+    }
+    fn call(&self, op: &str, payload: Value) -> Result<Value> {
+        let mut input = serde_json::to_vec(
+            &json!({"id":"tray","token":self.0["token"],"op":op,"payload":payload}),
+        )?;
+        input.push(b'\n');
+        let mut response: Value = serde_json::from_slice(&transport::exchange(
+            self.0["ipc_path"].as_str().unwrap(),
+            &input,
+        )?)?;
+        ensure!(response["id"] == "tray" && response["ok"] == true);
+        Ok(response["data"].take())
+    }
+    pub fn current(&self, s: &Session) -> bool {
+        self.0["instance_id"] == s.instance
+            && self.0["pid"] == s.owner.0["pid"]
+            && self.0["token"] == s.owner.0["token"]
+            && self.0["health"]["ui_mode"] == s.owner.0["health"]["ui_mode"]
+            && (s.scope == "read" || self.0["health"]["max_scope"] == "read_write")
+            && self.0["http_origin"] == s.origin
+            && s.reachable()
+            && s.health(true)
+    }
+    pub fn issue(&self, browser: bool) -> Result<Session> {
+        active(&self.0)?;
+        let (modern, writable) = capability(&self.0["health"])?;
+        let scope = if writable && !browser {
+            "read_write"
+        } else {
+            "read"
+        };
+        let mut payload = json!({"scope":scope,"api_compat":1});
+        for key in ["instance_id", "install_id", "release_id", "channel"] {
+            payload[key] = self.0[key].clone()
+        }
+        let data = self.call(
+            if browser {
+                "http.issue_ticket"
+            } else {
+                "http.issue_session"
+            },
+            payload,
+        )?;
+        ensure!(data["instance_id"] == self.0["instance_id"]);
+        let origin = data["origin"].as_str().unwrap_or("");
+        let token = data[if browser { "ticket" } else { "session_token" }]
+            .as_str()
+            .unwrap_or("");
+        ensure!(valid_origin(origin) && secret(token));
+        let session = Session {
+            origin: origin.into(),
+            token: token.into(),
+            instance: self.0["instance_id"].as_str().unwrap().into(),
+            owner: Daemon(self.0.clone()),
+            scope: data["scope"].as_str().unwrap_or("").into(),
+            modern,
+        };
+        let valid = (session.scope == "read" || session.scope == scope)
+            && (browser
+                || (capability(&data).ok() == Some((modern, writable))
+                    && data["ui_mode"] == self.0["health"]["ui_mode"]
+                    && data["ui_version"] == self.0["health"]["ui_version"]))
+            && matches!(probe(), State::Running(d) if d.0["instance_id"] == session.instance
+                && d.0["http_origin"] == session.origin && d.0["token"] == self.0["token"]
+                && d.0["health"]["ui_mode"] == self.0["health"]["ui_mode"]
+                && d.0["pid"] == self.0["pid"]);
+        if !valid && !browser {
+            session.logout();
+        }
+        ensure!(valid);
+        Ok(session)
+    }
+    fn shutdown(&self) -> Result<()> {
+        let data = self.call(
+            "shutdown",
+            json!({"expectedInstanceId":self.0["instance_id"],"drainTimeoutMs":3000}),
+        )?;
+        ensure!(data["drained"] == true);
+        for _ in 0..50 {
+            if transport::dead(self.0["pid"].as_u64().unwrap() as u32) {
+                return Ok(());
+            }
+            sleep(Duration::from_millis(100));
+        }
+        anyhow::bail!("still exiting")
+    }
+}
+pub fn quit() -> bool {
+    match probe() {
+        State::Running(d) => d.shutdown().is_ok(),
+        State::Unknown(reason) => matches!(reason, Unknown::Foreign),
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn strict_origin() {
+        assert!(valid_origin("http://127.0.0.1:3333"));
+        for p in ["0", "80/", "80@evil", "65536", "080", "80#x"] {
+            assert!(!valid_origin(&format!("http://127.0.0.1:{p}")))
+        }
+    }
+    #[test]
+    fn health() {
+        let v = json!({"pid":22,"instance_id":"a","release_id":"b","channel":"preview","install_id":"i","daemon_version":"v","ipc_protocol_version":1,"draining":false});
+        assert!(matches_health(&v, &v));
+        for key in v.as_object().unwrap().keys() {
+            let mut bad = v.clone();
+            bad[key] = Value::Null;
+            assert!(!matches_health(&v, &bad));
+        }
+        assert!(!State::Unknown(Unknown::Unverified).startable());
+        assert!(State::Absent.startable());
+        assert!(State::ConfirmedDead.startable());
+    }
+    #[test]
+    #[ignore = "invoked by smoke.mjs in a disposable installation"]
+    fn managed_cli() -> Result<()> {
+        let root = std::env::var("QBASE_SMOKE")?;
+        ensure!(paths::runtime()?.starts_with(dunce::canonicalize(root)?));
+        ensure!(matches!(probe(), State::Absent));
+        let release = paths::launcher()?;
+        ensure!(release.release_id.len() == 64);
+        let launcher = release.launcher_path;
+        ensure!(launcher.starts_with(dunce::canonicalize(std::env::var("QBASE_SMOKE")?)?));
+        let text = fs::read_to_string(&launcher)?;
+        fs::write(&launcher, format!("{text}echo extra"))?;
+        ensure!(paths::launcher().is_err());
+        fs::write(&launcher, text)?;
+        ensure!(paths::start(paths::launcher()?)?.wait()?.success());
+        let State::Running(d) = probe() else {
+            anyhow::bail!("missing healthy managed daemon")
+        };
+        let s = d.issue(false)?;
+        ensure!(s.reachable() && s.modern && s.scope == "read_write");
+        let page = http()
+            .get(&format!("{}/", s.origin))
+            .call()?
+            .into_string()?;
+        ensure!(page.contains("./assets/"));
+        ensure!(d.issue(true)?.reachable());
+        let get = |path: &str| -> Result<Value> {
+            Ok(http()
+                .get(&format!("{}/v1/{path}", s.origin))
+                .set("Authorization", &format!("Bearer {}", s.token))
+                .call()?
+                .into_json()?)
+        };
+        let list = get("vaults")?;
+        let vaults = list["data"].as_array().unwrap();
+        ensure!(vaults.len() == 2);
+        for vault in vaults {
+            let base = format!("vaults/{}", vault["vaultKey"].as_str().unwrap());
+            let status = get(&format!("{base}/status"))?;
+            ensure!(status["data"]["clean"] == false);
+            ensure!(get(&format!("{base}/check"))?["ok"] == true);
+            ensure!(get(&format!("{base}/backups"))?["ok"] == true);
+            let post = |op: &str, id: &str| -> Result<Value> {
+                Ok(http()
+                    .post(&format!("{}/v1/{base}/{op}", s.origin))
+                    // Git writes can outlast the two-second liveness probe on Windows.
+                    .timeout(Duration::from_secs(60))
+                    .set("Authorization", &format!("Bearer {}", s.token))
+                    .send_json(
+                        json!({"requestId":format!("{id}-{}",vault["vaultKey"].as_str().unwrap()),
+                        "expectedVaultFingerprint":vault["vaultFingerprint"]}),
+                    )?
+                    .into_json()?)
+            };
+            ensure!(post("snapshot", "save")?["data"]["created"] == true);
+            ensure!(get(&format!("{base}/snapshots?limit=20"))?["data"].is_array());
+            ensure!(post("backup/sync", "sync")?["data"]["targets"].is_array());
+        }
+        let auth = || {
+            http()
+                .get(&format!("{}/v1/health", s.origin))
+                .set("Authorization", &format!("Bearer {}", s.token))
+                .call()
+        };
+        let State::Running(bound) = probe() else {
+            anyhow::bail!("missing HTTP origin")
+        };
+        ensure!(bound.current(&s));
+        ensure!(auth().is_ok());
+        let client = d.issue(false)?;
+        let (exit, wait) = std::sync::mpsc::channel();
+        crate::control::start(
+            move |quit, reply| {
+                let _ = reply.send((true, !quit || client.revoke()));
+            },
+            move || {
+                let _ = exit.send(());
+            },
+        )?;
+        let shell: Value =
+            serde_json::from_slice(&transport::record(&paths::runtime()?.join("shell.json"))?)?;
+        let send = |op: &str, payload: Value| -> Result<Value> {
+            let mut bytes = serde_json::to_vec(
+                &json!({"id":"smoke","op":op,"token":shell["token"],"payload":payload}),
+            )?;
+            bytes.push(b'\n');
+            Ok(serde_json::from_slice(&transport::exchange(
+                shell["ipc_path"].as_str().unwrap(),
+                &bytes,
+            )?)?)
+        };
+        let status = send("status", json!({}))?;
+        ensure!(
+            status["data"]["has_window"] == true
+                && status["data"]["daemon_instance_id"] == d.instance()
+        );
+        let quit_reply = send(
+            "quit_for_update",
+            json!({"transaction_id":"smoke","expected_install_id":shell["install_id"],"expected_shell_instance_id":shell["shell_instance_id"]}),
+        )?;
+        ensure!(quit_reply["data"]["session_revoked"] == true);
+        wait.recv_timeout(Duration::from_secs(5))?;
+        ensure!(auth().is_ok());
+        s.logout();
+        ensure!(matches!(auth(), Err(ureq::Error::Status(401, _))));
+        ensure!(s.reachable() && !bound.current(&s));
+        fs::write(release.release_dir.join("ui/ui-manifest.json"), "{}")?;
+        let State::Running(fallback) = probe() else {
+            anyhow::bail!("missing probe")
+        };
+        let read = fallback.issue(false)?;
+        ensure!(read.scope == "read" && read.modern);
+        read.logout();
+        let record = paths::runtime()?.join("daemon.json");
+        let original = fs::read(&record)?;
+        let mut modified: Value = serde_json::from_slice(&original)?;
+        modified["install_id"] = json!("aaaaaaaaaaaa");
+        fs::write(&record, serde_json::to_vec(&modified)?)?;
+        ensure!(matches!(probe(), State::Unknown(Unknown::Foreign)));
+        ensure!(quit() && s.reachable());
+        modified["install_id"] = d.0["install_id"].clone();
+        modified["ipc_path"] = json!("untrusted");
+        fs::write(&record, serde_json::to_vec(&modified)?)?;
+        ensure!(matches!(probe(), State::Unknown(Unknown::Unverified)));
+        fs::write(&record, &original)?;
+        ensure!(quit());
+        fs::write(&record, &original)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&record, fs::Permissions::from_mode(0o600))?;
+        }
+        ensure!(matches!(probe(), State::ConfirmedDead));
+        let preview = if cfg!(windows) {
+            launcher.parent().unwrap().parent().unwrap().to_path_buf()
+        } else {
+            std::path::PathBuf::from(std::env::var("QBASE_SMOKE")?)
+                .join(".local/share/qbase/preview")
+        };
+        fs::rename(&preview, preview.with_extension("removed"))?;
+        ensure!(matches!(probe(), State::Unknown(Unknown::Foreign)));
+        ensure!(quit());
+        Ok(())
+    }
+    #[test]
+    fn legacy_and_scoped() {
+        assert_eq!(capability(&json!({})).unwrap(), (false, false));
+        assert!(capability(&json!({"api_compat":1})).is_err());
+        assert_eq!(
+            capability(
+                &json!({"api_compat":1,"ui_mode":"full","ui_version":"1","max_scope":"read_write"})
+            )
+            .unwrap(),
+            (true, true)
+        );
+    }
+    #[test]
+    fn logout_never_contacts_reused_port() -> Result<()> {
+        let server = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let address = server.local_addr()?;
+        Session {
+            origin: format!("http://{address}"),
+            token: "a".repeat(64),
+            instance: "test".into(),
+            scope: "read".into(),
+            modern: false,
+            owner: Daemon(json!({"ipc_path":r"\\.\pipe\qbase-absent-test"})),
+        }
+        .logout();
+        server.set_nonblocking(true)?;
+        assert_eq!(
+            server.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        Ok(())
+    }
+    #[cfg(unix)]
+    #[test]
+    fn shutdown_requires_drain_and_process_exit() -> Result<()> {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            os::unix::{fs::DirBuilderExt, net::UnixListener},
+        };
+        let base = std::env::temp_dir();
+        let dir = base.join(format!("qb-{}", std::process::id()));
+        let dir = if dir.as_os_str().len() > 92 {
+            std::path::Path::new("/tmp").join(dir.file_name().unwrap())
+        } else {
+            dir
+        };
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let socket = dir.join("ipc");
+        let listener = UnixListener::bind(&socket)?;
+        let server = std::thread::spawn(move || {
+            for drained in [false, true] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = String::new();
+                BufReader::new(&stream).read_line(&mut request).unwrap();
+                let v: Value = serde_json::from_str(&request).unwrap();
+                assert_eq!(v["op"], "shutdown");
+                assert_eq!(
+                    v["payload"],
+                    json!({"expectedInstanceId":"first","drainTimeoutMs":3000})
+                );
+                writeln!(
+                    stream,
+                    "{}",
+                    json!({"id":v["id"],"ok":true,"data":{"drained":drained}})
+                )
+                .unwrap();
+            }
+        });
+        let d = Daemon(json!({"instance_id":"first","ipc_path":socket,"pid":std::process::id()}));
+        assert!(d.shutdown().is_err());
+        // A positive drain acknowledgement alone cannot authorize tray exit.
+        assert!(d.shutdown().is_err());
+        server.join().unwrap();
+        fs::remove_file(socket)?;
+        fs::remove_dir(dir)?;
+        Ok(())
+    }
+}

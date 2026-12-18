@@ -45,7 +45,7 @@ test("workflows share the channel writer and all publish entrypoints reject non-
     assert.match(workflow(file), /dl-qbase-preview-channel/);
   }
   assert.match(workflow("release-preview"), /publish-cli.mjs --publish --channel preview/);
-  for (const [file, mode] of [["publish-cli", "--publish"], ["stage", "--publish-reviewed-preview"], ["sign-macos-git", "--publish"]]) {
+  for (const [file, mode] of [["publish-shell", "--publish"], ["publish-cli", "--publish"], ["stage", "--publish-reviewed-preview"], ["sign-macos-git", "--publish"]]) {
     const child = spawnSync(process.execPath, ["scripts/preview/" + file + ".mjs", mode], {
       encoding: "utf8", env: { ...process.env, GITHUB_REF: "refs/heads/desktop-v0" },
     });

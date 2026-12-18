@@ -34,6 +34,8 @@ jobs:
 
       - name: Verify build, typecheck, and tests
         run: pnpm verify
+      - name: Verify static UI manifest and CSP
+        run: pnpm --filter @qbase/ui exec node bundle.mjs --verify
 
       - name: Verify release policy and packaging
         run: node --test scripts/preview/release.test.mjs scripts/preview/sign-macos-git.test.mjs
@@ -45,8 +47,9 @@ jobs:
 
   migration:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -59,4 +62,98 @@ jobs:
         with:
           node-version: 24
       - run: pnpm install --frozen-lockfile --config.strict-dep-builds=false
+      - name: Verify daemon isolation across standard Windows users
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pnpm build
+          ./scripts/daemon-windows.ps1
+      - run: pnpm --filter @qbase/ui... build
       - run: node --test scripts/preview/migration.test.mjs
+
+  daemon-baseline:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile --config.strict-dep-builds=false
+      - run: pnpm build
+      - run: node scripts/daemon-baseline.mjs
+
+  shell-paths:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.paths.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if ! git diff --quiet "$BASE...$HEAD_SHA" -- packages/shell-tauri packages/ui packages/core/src/daemon-protocol.ts packages/runtime-node/src .github/workflows; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  shell-tauri:
+    needs: shell-paths
+    if: needs.shell-paths.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, bundle: deb }
+          - { os: windows-latest, bundle: nsis }
+          - { os: macos-latest, bundle: app }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: packages/shell-tauri
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/shell-tauri
+          cache-on-failure: true
+      - run: cargo check --locked
+      - run: cargo test --locked
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11
+      - name: Exercise managed launcher and daemon IPC
+        run: |
+          cd ../..
+          pnpm install --frozen-lockfile --config.strict-dep-builds=false
+          pnpm build
+          cd packages/shell-tauri
+          node smoke.mjs
+      - run: npx --yes @tauri-apps/cli@2 build --debug --bundles ${{ matrix.bundle }}
+
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qbase-tray-win32-x64
+          path: packages/shell-tauri/target/debug/qbase-tray.exe
+          if-no-files-found: error
+      - if: runner.os == 'macOS'
+        run: |
+          mkdir -p target/debug/bundle/macos/qbase.app/Contents/Helpers
+          clang -Os -Wall -Werror swap-helper.c -o target/debug/bundle/macos/qbase.app/Contents/Helpers/qbase-swap-helper

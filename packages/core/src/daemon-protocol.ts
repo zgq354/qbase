@@ -1,0 +1,232 @@
+export type Scope = "read" | "read_write";
+export const errorStatus = {
+  LOCK_BUSY: 409,
+  BINARY_GUARD_BLOCKED: 422,
+  VAULT_IDENTITY_MISMATCH: 409,
+  VAULT_IDENTITY_UNAVAILABLE: 409,
+  BACKUP_TARGET_NOT_FOUND: 404,
+  BAD_REQUEST: 400,
+  UNAUTHORIZED: 401,
+  FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  METHOD: 405,
+  CONFLICT: 409,
+  OUTCOME_UNKNOWN: 409,
+  TOO_LARGE: 413,
+  CONTENT_TYPE: 415,
+  LIMIT: 429,
+  EXEC_FAILED: 500,
+  DRAINING: 503,
+} as const;
+export type ErrorCode = keyof typeof errorStatus;
+export type Reply = { ok: true; exitCode: 0 | 1; data: unknown } | { ok: false; code: ErrorCode; error: string };
+const types = [
+  "ready",
+  "vault.dirty",
+  "vault.mutated",
+  "vaults.changed",
+  "watch.degraded",
+  "daemon.draining",
+] as const;
+export type DaemonEvent = {
+  v: 1;
+  type: (typeof types)[number];
+  ts: number;
+  vaultKey?: string;
+  payload: Record<string, unknown>;
+};
+export const vaultKeyPattern = /^vk_[0-9a-f]{16}$/;
+
+export function decodeReply(source: string): Reply {
+  const r = JSON.parse(source);
+  if (r?.ok === true && (r.exitCode === 0 || r.exitCode === 1) && "data" in r) return r;
+  if (
+    r?.ok === false &&
+    typeof r.code === "string" &&
+    Object.hasOwn(errorStatus, r.code) &&
+    typeof r.error === "string"
+  )
+    return r;
+  throw new Error("Invalid v1 reply");
+}
+
+export function decodeEvent(source: string): DaemonEvent {
+  const e = JSON.parse(source);
+  if (
+    e?.v !== 1 ||
+    !types.includes(e.type) ||
+    !Number.isSafeInteger(e.ts) ||
+    !e.payload ||
+    typeof e.payload !== "object" ||
+    Array.isArray(e.payload) ||
+    ("vaultKey" in e && (typeof e.vaultKey !== "string" || !vaultKeyPattern.test(e.vaultKey))) ||
+    (e.type === "ready" && (typeof e.payload.instance_id !== "string" || typeof e.payload.watch !== "string")) ||
+    (e.type === "watch.degraded" && !["preempted", "os_limit"].includes(e.payload.reason)) ||
+    ((e.type.startsWith("vault.") || e.type === "watch.degraded") && !e.vaultKey)
+  )
+    throw new Error("Invalid v1 event");
+  return e;
+}
+
+export function encode(message: DaemonEvent | Reply): string {
+  const source = JSON.stringify(message);
+  if ("v" in message) decodeEvent(source);
+  else decodeReply(source);
+  return source;
+}
+
+export const fingerprintPattern = /^vfp1_[a-f0-9]{64}$/;
+export type GuiUpdate = { state: "unavailable" | "up_to_date" | "available" };
+export type Warning = { code: string; message: string };
+export type Vault = {
+  vaultKey: string;
+  name: string;
+  status: "ready" | "missing" | "conflict" | "unavailable";
+  writable: boolean;
+  warnings: Warning[];
+  vaultFingerprint: string | null;
+};
+export type Status = {
+  clean: boolean;
+  entries: { path: string; status: string }[];
+  staged: number;
+  untracked: number;
+  vaultFingerprint: string;
+};
+export type Snapshot = { commit: string; date: string; message: string };
+export type BackupTarget = { name: string; online: boolean; autoOnSnapshot: boolean };
+export type BackupTargetSyncResult = {
+  name: string;
+  status: "synced" | "offline" | "no-commits" | "failed";
+  detail: string;
+};
+export type WriteIntent = { requestId: string; expectedVaultFingerprint: string };
+export type SnapshotRequest = WriteIntent & { message?: string };
+export type SyncRequest = WriteIntent & { targetName?: string };
+export type SnapshotResult = {
+  created: boolean;
+  commit: string | null;
+  changedFiles: number;
+  backups: BackupTargetSyncResult[];
+  warnings: Warning[];
+};
+export type SyncResult = { targets: BackupTargetSyncResult[] };
+export type CheckResult = {
+  report: import("./check.js").CheckReport;
+  systemJunkFiles: string[];
+  cleanedJunkFiles: string[];
+  fixedLinks: unknown[];
+};
+export type Outcome =
+  | { outcome: "succeeded" | "partial_success"; data: SnapshotResult | SyncResult }
+  | { outcome: "failed"; code: ErrorCode }
+  | { outcome: "unknown" };
+
+const string = (x: unknown): x is string => typeof x === "string";
+const bool = (x: unknown) => typeof x === "boolean";
+const count = (x: unknown) => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
+const list = (x: unknown, valid: (value: any) => boolean) => Array.isArray(x) && x.every(valid);
+const warning = (x: any) => string(x?.code) && string(x.message);
+const target = (x: any) =>
+  string(x?.name) && string(x.detail) && ["synced", "offline", "no-commits", "failed"].includes(x.status);
+function checked<T>(x: unknown, valid: boolean): T {
+  if (!valid) throw Error("Invalid business data");
+  return x as T;
+}
+export function decodeVaults(x: unknown) {
+  return checked<Vault[]>(
+    x,
+    list(
+      x,
+      (v) =>
+        string(v?.vaultKey) &&
+        vaultKeyPattern.test(v.vaultKey) &&
+        string(v.name) &&
+        bool(v.writable) &&
+        ["ready", "missing", "conflict", "unavailable"].includes(v.status) &&
+        list(v.warnings, warning) &&
+        (v.vaultFingerprint === null ||
+          (string(v.vaultFingerprint) && fingerprintPattern.test(v.vaultFingerprint))),
+    ),
+  );
+}
+export function decodeStatus(x: any) {
+  return checked<Status>(
+    x,
+    bool(x?.clean) &&
+      count(x.staged) &&
+      count(x.untracked) &&
+      string(x.vaultFingerprint) &&
+      fingerprintPattern.test(x.vaultFingerprint) &&
+      list(x.entries, (e) => string(e?.path) && string(e.status)),
+  );
+}
+export function decodeHistory(x: unknown) {
+  return checked<Snapshot[]>(
+    x,
+    list(x, (s) => string(s?.commit) && string(s.date) && string(s.message)),
+  );
+}
+export function decodeBackups(x: unknown) {
+  return checked<BackupTarget[]>(
+    x,
+    list(x, (t) => string(t?.name) && bool(t.online) && bool(t.autoOnSnapshot)),
+  );
+}
+export function decodeCheck(x: any) {
+  const r = x?.report;
+  return checked<CheckResult>(
+    x,
+    bool(r?.ok) &&
+      list(r.missingBlobs, string) &&
+      list(r.orphanBlobs, string) &&
+      list(
+        r.brokenBlobLinks,
+        (b) => string(b?.markdownPath) && string(b.rawTarget) && string(b.expectedTarget) && string(b.sha256),
+      ) &&
+      list(
+        r.unmanagedAttachments,
+        (a) => string(a?.markdownPath) && string(a.rawTarget) && string(a.resolvedPath) && bool(a.existsOnDisk),
+      ) &&
+      list(x.systemJunkFiles, string) &&
+      list(x.cleanedJunkFiles, string) &&
+      Array.isArray(x.fixedLinks),
+  );
+}
+export function decodeWrite(x: any, operation: "snapshot" | "backup/sync") {
+  if (operation === "backup/sync") return checked<SyncResult>(x, list(x?.targets, target));
+  return checked<SnapshotResult>(
+    x,
+    bool(x?.created) &&
+      (x.created ? string(x.commit) && !!x.commit : x.commit === null) &&
+      count(x.changedFiles) &&
+      list(x.backups, target) &&
+      list(x.warnings, warning),
+  );
+}
+export function decodeOutcome(
+  status: number,
+  source: string,
+  operation: "snapshot" | "backup/sync",
+  lookup = false,
+): Outcome {
+  const unknown = { outcome: "unknown" } as const;
+  try {
+    const outer = decodeReply(source);
+    if (lookup && (status !== 200 || !outer.ok || outer.exitCode !== 0)) return unknown;
+    const reply = lookup && outer.ok ? decodeReply(JSON.stringify(outer.data)) : outer;
+    if (!reply.ok)
+      return reply.code === "OUTCOME_UNKNOWN" ||
+        reply.code === "UNAUTHORIZED" ||
+        (!lookup && errorStatus[reply.code] !== status)
+        ? unknown
+        : { outcome: "failed", code: reply.code };
+    if (status !== 200) return unknown;
+    return {
+      outcome: reply.exitCode === 1 ? "partial_success" : "succeeded",
+      data: decodeWrite(reply.data, operation),
+    };
+  } catch {
+    return unknown;
+  }
+}

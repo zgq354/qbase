@@ -31,6 +31,10 @@ jobs:
         with:
           node-version: 24
 
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11
+      - run: pnpm install --frozen-lockfile --config.strict-dep-builds=false && pnpm build
       - name: Run packaging and manifest unit tests
         run: node --test scripts/preview/sign-macos-git.test.mjs
 

@@ -1,3 +1,4 @@
+import { lstatSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -61,7 +62,20 @@ export function assertLauncher(text: string, dir: string) {
 }
 
 export function launcherPathFor(root: string) {
-  return windowsHost ? join(root, "bin", "qbase.cmd") : join(homedir(), ".local", "bin", "qbase");
+  const path = join(root, "bin", windowsHost ? "qbase.cmd" : "qbase");
+  const bin=lstatSync(join(root,"bin"),{throwIfNoEntry:false});
+  if(bin&&!bin.isDirectory()) throw Error("Unsafe launcher directory");
+  if (ownedFile(path)||windowsHost) return path;
+  const legacy = join(homedir(), ".local", "bin", "qbase");
+  ownedFile(legacy);
+  return legacy;
+}
+
+export function ownedFile(path: string) {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return false;
+  if (!stat.isFile() || (!windowsHost && (stat.mode & 0o7777) !== 0o755)) throw Error("Unsafe launcher");
+  return true;
 }
 
 // Prevent a delayed foreground child from starting a release superseded

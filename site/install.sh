@@ -20,14 +20,40 @@ esac
 root="$HOME/.local/share/qbase/preview"
 bin="$HOME/.local/bin"
 [ ! -L "$root" ] || { echo "Refusing linked $root" >&2; exit 1; }
-if [ -L "$bin/qbase" ] || { [ -e "$bin/qbase" ] && { [ ! -f "$bin/qbase" ] || ! grep -q '^# qbase-preview$' "$bin/qbase"; }; }; then
-  echo "Refusing to modify an unmanaged $bin/qbase" >&2
+mkdir -p "$(dirname "$root")"
+lock="$root.install.lock"
+[ ! -L "$lock" ] && [ ! -L "$root/bin" ] || exit 1
+exec 9>>"$lock"
+perl -e 'open my $fh, ">>&=", 9 or die; flock($fh, 6) or die "Installation lock busy\n"'
+internal="$root/bin/qbase"
+owned() {
+  perl -e '
+    my ($path,$root,$external)=@ARGV;
+    exit 1 if -l $path || !-f $path || ((stat $path)[2]&07777)!=0755 || -s $path>16384;
+    open my $f,"<",$path or die;
+    local $/; my $s=<$f>;
+    $root =~ s/([\\\x22\x24\x60])/\\$1/g;
+    for my $base ($root, "\$HOME/.local/share/qbase/preview") {
+      exit 0 if $external && $s eq "#!/bin/sh\n# qbase-preview-forwarder\nexec \"$base/bin/qbase\" \"\$\@\"\n";
+      exit 0 if $s =~ /dir=".*\/(release\.[a-zA-Z0-9_-]+)"/ &&
+        $s eq "#!/bin/sh\n# qbase-preview\ndir=\"$base/$1\"\nexec \"\$dir/bin/node\" \"\$dir/cli.mjs\" \"\$\@\"\n";
+    }
+    exit 1;
+  ' "$1" "$root" "$2"
+}
+active="$bin/qbase"
+if [ -e "$internal" ] || [ -L "$internal" ]; then
+  owned "$internal" 0 || exit 1
+  active="$internal"
+  [ "$source_dir" = --uninstall ] || { echo 'Managed installation detected. Use qbase update or --uninstall.' >&2; exit 1; }
+elif [ -L "$active" ] || { [ -e "$active" ] && ! owned "$active" 1; }; then
+  echo "Refusing to modify an unmanaged $active" >&2
   exit 1
 fi
 if [ "$source_dir" = --uninstall ]; then
   unset NODE_OPTIONS NODE_PATH
   # System Perl also works when the bundled Node or launcher is missing.
-  perl -MJSON::PP -MCwd=abs_path - "$bin/qbase" "$platform" "$root" <<'PERL'
+  perl -MJSON::PP -MCwd=abs_path - "$active" "$platform" "$root" <<'PERL'
 use strict;
 use warnings;
 my ($launcher, $platform, $root) = @ARGV;
@@ -73,7 +99,9 @@ if (lstat($socket) && -S _) {
   unlink $socket or die "$socket: $!";
 }
 PERL
-  rm -f "$bin/qbase"
+  if owned "$bin/qbase" 1; then
+    rm -f "$bin/qbase"
+  fi
   rm -rf "$root"
   step '已卸载 qbase 程序，所有知识库与 backups/ 完整保留。如需重装，直接运行安装脚本。'
   exit 0
@@ -98,9 +126,9 @@ else
     fi
   done
 fi
-mkdir -p "$root/cache" "$bin"
+mkdir -p "$root/bin" "$root/cache" "$bin"
 stage=$(mktemp -d "$root/release.XXXXXXXX")
-launcher=$(mktemp "$bin/.qbase.XXXXXXXX")
+launcher=''
 trap 'rm -f "$launcher"; if [ -n "$stage" ]; then rm -rf "$stage"; fi' EXIT
 trap 'exit 1' HUP INT TERM
 
@@ -156,6 +184,13 @@ actual=$("$stage/bin/node" "$stage/cli.mjs" --version)
 QBASE_DATA_HOME="$stage/probe/data" "$stage/bin/node" "$stage/cli.mjs" init "$stage/probe/vault" --json >/dev/null
 rm -rf "$stage/probe"
 "$stage/bin/node" -e 'process.stdout.write(JSON.stringify({schema_version:1,install_kind:"managed",channel:"preview",install_root:process.argv[1]},null,2)+"\n")' "$root" > "$stage/install.json"
+dir=$stage
+target=$bin
+if capabilities=$("$dir/bin/node" "$dir/cli.mjs" --distribution-capabilities 2>/dev/null) &&
+   "$dir/bin/node" -e 'process.exit(JSON.parse(process.argv[1])?.internal_launcher === true ? 0 : 1)' "$capabilities" 2>/dev/null; then
+  target="$root/bin"
+fi
+launcher=$(mktemp "$target/.qbase.XXXXXXXX")
 cat > "$launcher" <<EOF
 #!/bin/sh
 # qbase-preview
@@ -164,6 +199,16 @@ exec "\$dir/bin/node" "\$dir/cli.mjs" "\$@"
 EOF
 chmod 755 "$launcher"
 stage=''
+if [ "$target" = "$root/bin" ]; then
+  mv -f "$launcher" "$internal"
+  launcher=$(mktemp "$bin/.qbase.XXXXXXXX")
+  cat > "$launcher" <<'EOF'
+#!/bin/sh
+# qbase-preview-forwarder
+exec "$HOME/.local/share/qbase/preview/bin/qbase" "$@"
+EOF
+  chmod 755 "$launcher"
+fi
 mv -f "$launcher" "$bin/qbase"
 echo "$actual installed: $bin/qbase"
 case ":$PATH:" in *":$bin:"*) ;; *) echo 'Add to PATH: export PATH="$HOME/.local/bin:$PATH"' ;; esac

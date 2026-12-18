@@ -1,3 +1,5 @@
+import {stageUi} from "./ui-fixture.js";
+import {fingerprint} from "./http-business.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -6,7 +8,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { DaemonInfo, StartDaemonBackgroundOptions } from "./daemon.js";
+import { requestHttp, startDaemonServer, stopDaemon, type DaemonInfo, type StartDaemonBackgroundOptions } from "./daemon.js";
 import {
   acquireUpdateLock,
   checkUpdates,
@@ -45,6 +47,7 @@ test("Skill installs verify bytes, skip unchanged files and preserve local edits
   let corrupt = false;
   let downloads = 0;
   context.mock.method(globalThis, "fetch", async (path: string) => {
+    if (path.includes("/channels/v2/")) return new Response(null,{status:404});
     const sha256 = createHash("sha256").update(text).digest("hex");
     if (path === url) {
       downloads++;
@@ -167,6 +170,7 @@ test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and sw
   let corruptCli = true;
   let serveOld = false;
   context.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("/channels/v2/")) return new Response(null,{status:404});
     if (url === "https://dl-qbase.zgq.me/channels/preview.json") {
       return Response.json(serveOld ? oldManifest : newManifest);
     }
@@ -326,6 +330,7 @@ test("D1c install-level update lock serializes concurrent updates and renameWith
 
 test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, and post-swap rollback", async context => {
   if (process.platform === "win32") return; // tar-based fixture runs on Unix
+  const localFetch = globalThis.fetch;
   const root = await mkdtemp(join(tmpdir(), "qbase-d1c-state-"));
   const prevEnv = process.env;
   process.env = {
@@ -408,6 +413,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   };
 
   context.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("/channels/v2/")) return new Response(null,{status:404});
     if (url === "https://dl-qbase.zgq.me/channels/preview.json") return Response.json(newManifest);
     if (url === `https://dl-qbase.zgq.me/objects/${cliArc.sha}.tar.gz`) return new Response(cliArc.bytes);
     if (url === "https://qbase.zgq.me/manifest.json") {
@@ -441,25 +447,73 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   // Scenario B: Owned daemon fails to drain -> aborts cleanly without swapping launcher
   let stopCalls = 0;
   let startCalls: StartDaemonBackgroundOptions[] = [];
-  await assert.rejects(
-    runSelfUpdate({
-      installDir: oldRelease,
-      launcherPath,
-      getDaemonStatus: async () => ({ state: "running", running: true, info: makeDaemonInfo({}) }),
-      stopDaemon: async (_, expected) => {
-        assert.equal(expected, "inst-1");
-        assert.equal((await readState()).previous_launcher, oldLauncherText);
-        assert.equal((await readState()).state, "swapping");
-        stopCalls += 1;
-        return { stopped: false, wasRunning: true, drained: false };
-      },
-      startDaemon: async (opts) => {
-        startCalls.push(opts);
-        return makeDaemonInfo({ daemon_version: newManifest.version });
-      },
-    }),
-    (err: unknown) => err instanceof DaemonDrainFailedError && err.code === "DAEMON_DRAIN_FAILED",
-  );
+  // Use a real locked HTTP write and IPC stop. Only the managed release receipt is synthetic.
+  const { runInit, runSnapshotStatus } = await import("./commands.js");
+  const { registerVault } = await import("./runtime-registry.js");
+  const { getActiveCommandContext } = await import("./vault-lock.js");
+  const vault = join(root, "live");
+  await runInit(vault, { skipBackup: true });
+  const { entry } = await registerVault(vault);
+  await writeFile(join(vault, "pending.md"), "pending");
+  const locked = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const live = await startDaemonServer({uiReleaseDir:await stageUi(root),
+    onBeforeExec: async () => {
+      assert.ok(getActiveCommandContext()?.lockHeld);
+      locked.resolve();
+      await resume.promise;
+    },
+  });
+  try {
+    const { origin, session_token } = await requestHttp("http.issue_session", "read_write",1);
+    const write = localFetch(origin + "/v1/vaults/" + entry!.vaultKey + "/snapshot", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + session_token, "Content-Type": "application/json" },
+      body: JSON.stringify({ requestId: "during-update",expectedVaultFingerprint:await fingerprint(entry!.path) }),
+    });
+    await Promise.race([
+      locked.promise,
+      write.then(() => {
+        throw Error("Write never reached lock");
+      }),
+    ]);
+    try {
+      await assert.rejects(
+        runSelfUpdate({
+          installDir: oldRelease,
+          launcherPath,
+          drainTimeoutMs: 50,
+          getDaemonStatus: async () => ({
+            state: "running",
+            running: true,
+            info: makeDaemonInfo({ instance_id: live.info.instance_id }),
+          }),
+          stopDaemon: async (timeout, expected) => {
+            assert.equal(expected, live.info.instance_id);
+            assert.equal((await readState()).previous_launcher, oldLauncherText);
+            assert.equal((await readState()).state, "swapping");
+            stopCalls++;
+            const status = await stopDaemon(timeout, expected);
+            assert.equal(status.drained, false);
+            return status;
+          },
+          startDaemon: async (opts) => {
+            startCalls.push(opts);
+            return makeDaemonInfo({ daemon_version: newManifest.version });
+          },
+        }),
+        (err: unknown) => err instanceof DaemonDrainFailedError && err.code === "DAEMON_DRAIN_FAILED",
+      );
+      await assert.rejects(startDaemonServer(), /already running/);
+    } finally {
+      resume.resolve();
+      assert.equal((await write).status, 200);
+    }
+  } finally {
+    resume.resolve();
+    await live.close();
+  }
+  assert.ok((await runSnapshotStatus(vault)).clean);
   assert.equal(stopCalls, 1);
   assert.equal(startCalls.length, 0);
   assert.equal(await readFile(launcherPath, "utf8"), oldLauncherText);
@@ -723,6 +777,7 @@ test("channel precedence, digest changes, corrupt metadata and independent Skill
   let calls = 0;
   let wrong = false;
   t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("/channels/v2/")) return new Response(null,{status:404});
     calls++;
     if (url.endsWith("/manifest.json")) throw new Error("offline");
     const channel = url.match(/channels\/(stable|preview|canary)\.json$/)?.[1];
