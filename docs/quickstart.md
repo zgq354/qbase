@@ -71,7 +71,8 @@ qbase --help
 - 只有 `update check` 的早期版本（如 `c889898`）可以重跑安装脚本。已有受管更新器的安装会被脚本拦截。
 - 首次升级由手中的旧 CLI 执行。D1b 用户先执行 `qbase daemon stop`，确认退出后再运行 `qbase update`。只有 `preview.json` 的新版目录也能继续升级。
 - D1c 用户可直接更新。若旧更新器因健康检查超时跳过停服，请先用 `qbase daemon status --json` 核对实例，等待写入完成，再执行 `qbase daemon stop`，确认退出后从当前入口运行 `qbase daemon start`。归属不明时保留两个版本和 `update-state.json`，不要手动删锁或改入口。
-- D1d 受管版先用 `qbase update check --json` 查看 `currentChannel`、`targetChannel`、`channelSource` 和 `needsUpdate`。`--channel` 优先于 `QBASE_CHANNEL`，其余情况跟随当前安装。只有 `preview` 已获公开分发授权。指定该轨可用 `qbase update --channel preview`。中断后从当前入口重试，更新器会先检查并恢复未完成事务。
+- D1d 及之后受管版先用 `qbase update check --json` 查看 `currentChannel`、`targetChannel`、`channelSource` 和 `needsUpdate`。`--channel` 优先于 `QBASE_CHANNEL`，其余情况跟随当前安装。对外默认推荐 **`preview`** 通道（手动发版；指定该轨可用 `qbase update --channel preview`）；`canary` 为 `main` 自动构建轨，仅供开发与前沿自测，不作为普通用户默认推荐。中断后从当前入口重试，更新器会先检查并恢复未完成事务。
+- **D3b 两跳升级（补齐 v2 静态 UI）**：历史 D1d 客户端首次升级经 v1 清单取得桥接版 CLI，或通过官网 v1 安装脚本首装后，需要**再运行一次 `qbase update`**（第二跳）才能经 `schema_version: 2` 清单补齐静态 Web UI 等 v2 组件。
 
 ### 卸载与重装排障
 
@@ -83,7 +84,7 @@ qbase --help
 sh qbase-install.sh --uninstall
 ```
 
-断网且脚本不可用，或系统缺少 Perl 的 JSON::PP 模块时，确认 Daemon 已退出、入口是带有 `# qbase-preview` 的普通文件后，才可手工执行：
+断网且脚本不可用，或系统缺少 Perl 的 JSON::PP 模块时，确认 Daemon 已退出、入口是带有 `# qbase-preview-forwarder`（Option B 转发脚本）或 `# qbase-preview`（旧版直接入口）的普通文件后，才可手工执行：
 
 ```bash
 rm -f "$HOME/.local/bin/qbase"

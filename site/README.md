@@ -16,7 +16,7 @@
 - **官网（`qbase.zgq.me`）**：通过 Cloudflare Pages 原生 Git 集成直连 `main` 分支：
   - **Build command**：`node scripts/sync-site.mjs`
   - **Build output directory**：`site`
-- **Preview CLI（`dl-qbase.zgq.me`）**：由 `.github/workflows/release-preview.yml` 在 `packages/**` 等变更推送至 `main` 后自动验证并发布到 R2。
+- **CLI 分发通道（`dl-qbase.zgq.me`）**：由 `.github/workflows/release-canary.yml` 随 `main` 分支 push 自动验证并发布 `canary`（供开发与前沿自测），由 `.github/workflows/release-preview.yml` 通过手动 `workflow_dispatch` 验证、发布与回滚对外默认的 `preview` 通道至 R2。
 
 本地修改文档或 Skill 后，运行以下命令同步 `site/`：
 

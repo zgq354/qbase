@@ -1,6 +1,6 @@
 # Preview 合流前加固
 
-- Status — Proposed
+- Status — Verified & reconciled (merged into `main` via PR #20)
 - Target Spec — protocol-v0.md §8
 
 ## MODIFIED

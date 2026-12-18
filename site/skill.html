@@ -60,7 +60,7 @@
   <main>
     <p class="eyebrow">CLI &amp; SKILL · 确定性工具面与 Agent 协作入口</p>
     <h1>CLI &amp; Skill</h1>
-    <p class="lead">Skill 负责方法论与协作节奏，CLI 负责确定性操作与安全底线。两者合在一起构成完整的日常与升级闭环，并为未来的本机 Daemon 与桌面 GUI 预留透明接入层。</p>
+    <p class="lead">Skill 负责方法论与协作节奏，CLI 负责确定性操作与安全底线。两者合在一起构成完整的日常与升级闭环，并与本机 Daemon 及可选的实验性桌面 UI / GUI 透明联动。</p>
 
 <h2>1. <code>qbase-vault</code> Agent Skill</h2>
 
@@ -113,12 +113,15 @@ Changelog: https://qbase.zgq.me/changelog.md</code></pre>
 <tr><td><strong>备份</strong></td><td><code>qbase backup list</code> / <code>add &lt;dir&gt; --name &lt;名&gt;</code> / <code>sync</code></td><td>管理本机备份目标；失败返回退出码 1 但保留本地快照，排除故障后重跑 <code>sync</code> 即可</td></tr>
 <tr><td><strong>工作区</strong></td><td><code>qbase workspace init &lt;slug&gt;</code> / <code>list</code> / <code>archive &lt;slug&gt;</code></td><td>在仓库外生成、登记并归档代码/草稿工作区</td></tr>
 <tr><td><strong>导出</strong></td><td><code>qbase eject &lt;out-dir&gt;</code></td><td>无损导出人类可读文件名与普通目录结构的脱离 qbase 快照</td></tr>
-<tr><td><strong>Skill 与升级</strong></td><td><code>qbase skill install</code> / <code>qbase update [check] [--channel &lt;name&gt;] [--json]</code></td><td>安装或更新 Skill，检查或原地原子升级 CLI</td></tr>
+<tr><td><strong>本机 Daemon</strong></td><td><code>qbase daemon start [--foreground] [--json]</code> / <code>stop [--json]</code> / <code>status [--json]</code></td><td>启停或查看用户级本机常驻 Daemon 状态</td></tr>
+<tr><td><strong>多仓登记</strong></td><td><code>qbase vault list [--json]</code> / <code>register [dir] [--json]</code> / `unregister &lt;vaultKey\</td><td>path&gt; [--json]`</td><td>查看、登记或退订本机多仓发现登记簿中的仓库</td></tr>
+<tr><td><strong>Skill 与升级</strong></td><td><code>qbase skill install</code> / <code>qbase update [check] [--channel &lt;name&gt;] [--json]</code></td><td>安装或更新 Skill，检查或原地原子升级 CLI（对外默认 <code>preview</code>）</td></tr>
+<tr><td><strong>桌面界面（实验）</strong></td><td><code>qbase ui [--no-open] (experimental)</code> / `qbase gui install \</td><td>update \</td><td>status [--json] (experimental)`</td><td>可选实验能力：通过受保护的本机 Loopback HTTP 打开静态 Web UI，或管理瘦身托盘壳</td></tr>
 </tbody></table></div>
 
-<h2>4. 面向未来的演进分层</h2>
+<h2>4. 演进分层与本机 Daemon 联动</h2>
 
-<p>当前起步只需 <strong>CLI + Skill</strong> 两层即可完整运转；未来引入可选的<strong>本机用户级常驻 Daemon（配合 <code>registry.yaml</code> 统一托管多仓）与轻量图形界面（GUI）</strong>时，CLI 写操作会自动探测全局 <code>daemon.sock</code> 透明转发（未启动则回退单仓文件锁），现有仓库结构、Skill 习惯与命令面无需迁移。</p>
+<p>日常使用只需 <strong>CLI + Skill</strong> 两层即可完整运转；本机<strong>用户级常驻 Daemon（配合 <code>registry.yaml</code> 统一托管多仓）</strong>已随 CLI 落地，CLI 写操作会自动探测全局 <code>daemon.sock</code> 透明转发（未启动则无感回退单仓文件锁），现有仓库结构、Skill 习惯与命令面无需迁移。基于同一本机 Daemon 提供的静态 Web UI（<code>qbase ui (experimental)</code>）与瘦身托盘壳（<code>qbase gui (experimental)</code>）当前作为可选实验能力提供，不作为普通用户默认必需组件。</p>
 
     <div class="actions" style="margin-top: 1.8rem;">
       <a class="btn btn-primary" href="/skills/qbase-vault/SKILL.md">打开 SKILL.md 原文</a>

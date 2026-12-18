@@ -1,6 +1,6 @@
 # Delta: UI D3a — Pure Static Web UI, Trusted Static Hosting & Write-Scope Negotiation
 
-- **Status**: Approved (Rev 2.1) — ready for implementation (target integration branch: `desktop-v0`; zero impact on `main` / `preview` channel)
+- **Status**: Verified & reconciled (merged into `main` via PR #20; user-facing UI marked `(experimental)`)
 - **Date**: 2026-12-17
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 

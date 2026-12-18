@@ -1,6 +1,6 @@
 # Delta: Distribution D3b — `schema_version: 2`, Option B Internal Launcher, Atomic Shell Swap & Desktop-First Bootstrap
 
-- **Status**: Approved (Rev 3) — ready for implementation (target integration branch: `desktop-v0`; zero impact on `main` / `preview` channel)
+- **Status**: Verified & reconciled (merged into `main` via PR #20)
 - **Date**: 2026-12-17
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 

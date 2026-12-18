@@ -1,6 +1,6 @@
 # Delta: Daemon D2a — Protected Loopback HTTP/SSE, Tracked Command Execution & Budgeted Vault Watching
 
-- **Status**: Verified & reconciled (target integration branch: `desktop-v0`; no production `preview` release impact)
+- **Status**: Verified & reconciled (merged into `main` via PR #20)
 - **Date**: 2026-12-17
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 
