@@ -243,6 +243,12 @@ async function verifyUpstreamNodeSignature(currentManifest, workDir) {
   console.log(`[macos-git] Verified upstream darwin-arm64-node signature (${nodeDigest.slice(0, 12)}) without re-signing.`);
 }
 
+export async function gitPublisher(store) {
+  const writer = await publisher(store, "preview");
+  if (!writer.active) throw new Error("macOS Git publish requires an active v2 release plan (run CLI publish first)");
+  return writer;
+}
+
 async function main() {
   const { publish, outDir } = parseArgs(process.argv.slice(2));
   if (publish) authorizePublish("macos", "preview");
@@ -257,7 +263,7 @@ async function main() {
   console.log(`[macos-git] Fetching current channel manifest from ${BASE_URL}/${CHANNEL_KEY}...`);
   const work = mkdtempSync(join(tmpdir(), "qbase-macos-git-"));
   try {
-    const writer = publish && await publisher(remoteStore(work),"preview");
+    const writer = publish && await gitPublisher(remoteStore(work));
     const currentManifest = writer ? writer.base : JSON.parse(await fetchVerified(BASE_URL+"/"+CHANNEL_KEY));
     if (currentManifest.schema_version !== 1 || currentManifest.channel !== "preview") throw Error("Invalid preview manifest");
     // 1. Verify official upstream darwin-arm64-node signature (read-only check, never re-sign)

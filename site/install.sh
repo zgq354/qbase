@@ -128,7 +128,7 @@ else
 fi
 mkdir -p "$root/bin" "$root/cache" "$bin"
 stage=$(mktemp -d "$root/release.XXXXXXXX")
-launcher=$(mktemp "$root/bin/.qbase.XXXXXXXX")
+launcher=''
 trap 'rm -f "$launcher"; if [ -n "$stage" ]; then rm -rf "$stage"; fi' EXIT
 trap 'exit 1' HUP INT TERM
 
@@ -184,6 +184,13 @@ actual=$("$stage/bin/node" "$stage/cli.mjs" --version)
 QBASE_DATA_HOME="$stage/probe/data" "$stage/bin/node" "$stage/cli.mjs" init "$stage/probe/vault" --json >/dev/null
 rm -rf "$stage/probe"
 "$stage/bin/node" -e 'process.stdout.write(JSON.stringify({schema_version:1,install_kind:"managed",channel:"preview",install_root:process.argv[1]},null,2)+"\n")' "$root" > "$stage/install.json"
+dir=$stage
+target=$bin
+if capabilities=$("$dir/bin/node" "$dir/cli.mjs" --distribution-capabilities 2>/dev/null) &&
+   "$dir/bin/node" -e 'process.exit(JSON.parse(process.argv[1])?.internal_launcher === true ? 0 : 1)' "$capabilities" 2>/dev/null; then
+  target="$root/bin"
+fi
+launcher=$(mktemp "$target/.qbase.XXXXXXXX")
 cat > "$launcher" <<EOF
 #!/bin/sh
 # qbase-preview
@@ -192,14 +199,16 @@ exec "\$dir/bin/node" "\$dir/cli.mjs" "\$@"
 EOF
 chmod 755 "$launcher"
 stage=''
-mv -f "$launcher" "$internal"
-launcher=$(mktemp "$bin/.qbase.XXXXXXXX")
-cat > "$launcher" <<'EOF'
+if [ "$target" = "$root/bin" ]; then
+  mv -f "$launcher" "$internal"
+  launcher=$(mktemp "$bin/.qbase.XXXXXXXX")
+  cat > "$launcher" <<'EOF'
 #!/bin/sh
 # qbase-preview-forwarder
 exec "$HOME/.local/share/qbase/preview/bin/qbase" "$@"
 EOF
-chmod 755 "$launcher"
+  chmod 755 "$launcher"
+fi
 mv -f "$launcher" "$bin/qbase"
 echo "$actual installed: $bin/qbase"
 case ":$PATH:" in *":$bin:"*) ;; *) echo 'Add to PATH: export PATH="$HOME/.local/bin:$PATH"' ;; esac

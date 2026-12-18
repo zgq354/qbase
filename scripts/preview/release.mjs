@@ -153,6 +153,15 @@ export function remoteStore(work) {
   };
 }
 
+// Include recovery writes in the simulation. Only the read capability crosses this boundary.
+export function dryRunStore({read}) {
+  const overlay = new Map();
+  return {
+    read: key => overlay.get(key) ?? read(key),
+    write: (key, bytes) => { overlay.set(key, bytes); },
+  };
+}
+
 // All remote callers run in the protected channel concurrency group.
 export async function publisher(store,channel,initFrom) {
   const one = "channels/"+channel+".json";

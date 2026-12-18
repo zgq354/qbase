@@ -1,4 +1,4 @@
-import { publisher, remoteStore, resolveBase, checkGitPackage, authorizePublish, parsePublishArgs, validateManifest, packPortable } from "./release.mjs";
+import { publisher, remoteStore, dryRunStore, checkGitPackage, authorizePublish, parsePublishArgs, validateManifest, packPortable } from "./release.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -10,7 +10,6 @@ import metadata from "../../packages/runtime-node/package.json" with { type: "js
 const { publish, channel, initFrom, rollback } = parsePublishArgs(process.argv.slice(2));
 if (publish) authorizePublish("cli", channel);
 const baseUrl = "https://dl-qbase.zgq.me";
-const channelKey = `channels/${channel}.json`;
 const shaBytes = (buf) => createHash("sha256").update(buf).digest("hex");
 const shaFile = (path) => shaBytes(readFileSync(path));
 
@@ -27,16 +26,15 @@ async function fetchVerified(url, expectedSha) {
 const revision = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
 const version = `${metadata.version}-${channel}.${revision}`;
 
-const url = `${baseUrl}/${channelKey}`;
 const work = mkdtempSync(join(tmpdir(), "qbase-preview-cli-"));
 try {
-  const writer = publish && await publisher(remoteStore(work),channel,initFrom);
+  if (rollback && (!publish || initFrom)) throw Error("Rollback needs --publish and an existing channel");
+  const remote = remoteStore(work);
+  const writer = await publisher(publish ? remote : dryRunStore(remote), channel, initFrom);
   if (rollback) {
-    if (!writer || initFrom) throw Error("Rollback needs --publish and an existing channel");
     await writer.commit(null,new Map(),{rollback});
   } else {
-  const currentManifest = writer ? writer.base : await resolveBase(channel, initFrom, () =>
-    fetch(url, { redirect: "error", signal: AbortSignal.timeout(15000) }));
+  const currentManifest = writer.base;
   // 1. Bundle CLI with esbuild (matching scripts/preview/build.mjs)
   const cliFile = join(work, "cli.mjs");
   await build({
@@ -108,22 +106,12 @@ try {
     }
   }
   validateManifest(nextManifest, channel);
-  const manifestFile = join(work, "preview.json");
-  writeFileSync(manifestFile, JSON.stringify(nextManifest, null, 2) + "\n", "utf8");
-
-  const uploads = [
-    { key: `objects/${unixCliHash}.tar.gz`, file: unixCliTar, contentType: "application/octet-stream", cache: "public, max-age=31536000, immutable" },
-    { key: `objects/${winCliHash}.zip`, file: winCliZip, contentType: "application/octet-stream", cache: "public, max-age=31536000, immutable" },
-    { key: `objects/${portableHash}.zip`, file: portableZip, contentType: "application/octet-stream", cache: "public, max-age=31536000, immutable" },
-    { key: channelKey, file: manifestFile, contentType: "application/json", cache: "no-store" },
-  ];
-
-  if (!publish) {
-    console.log(`[preview-cli] DRY RUN OK for ${version}:`);
-    for (const u of uploads) console.log(`  would upload ${u.key} (${readFileSync(u.file).length} bytes)`);
-  } else {
-    await writer.commit(nextManifest,new Map(uploads.slice(0,-1).map(u=>[u.key,readFileSync(u.file)])));
-  }
+  const plan = await writer.commit(nextManifest, new Map([
+    [`objects/${unixCliHash}.tar.gz`, readFileSync(unixCliTar)],
+    [`objects/${winCliHash}.zip`, readFileSync(winCliZip)],
+    [`objects/${portableHash}.zip`, readFileSync(portableZip)],
+  ]));
+  if (!publish) console.log(`[preview-cli] DRY RUN OK for ${version}: ${plan.release_plan_id}`);
   }
 } finally {
   rmSync(work, { recursive: true, force: true });
