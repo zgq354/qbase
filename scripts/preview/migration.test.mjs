@@ -189,6 +189,9 @@ test("historical updater migration, installer exclusion and live bidirectional c
         assert.notEqual(active(),bridge);
         assert.equal(JSON.parse(cli("--verify-ui")).ui_mode,"full");
         const first = active();
+        rmSync(pointer);
+        assert.throws(()=>invoke(bridge,"update","check"),/404/);
+        publishV2();
         const file = join(first,"ui/ui-manifest.json");
         const manifest = read(file);
         const js = manifest.files.find(f=>f.path.endsWith(".js"));
@@ -200,9 +203,10 @@ test("historical updater migration, installer exclusion and live bidirectional c
         assert.equal(JSON.parse(cli("update","check","--json")).needsUpdate,true);
         assert.equal(JSON.parse(cli("update","--json")).updated,true);
         assert.notEqual(active(),first);
+        assert.equal(existsSync(first),true);
+        assert.equal(existsSync(bridge),false);
         rmSync(pointer);
         assert.throws(()=>cli("update","check"),/404/);
-        assert.throws(()=>invoke(bridge,"update","check"),/404/);
       } finally { cli("daemon","stop"); }
       continue;
     }
