@@ -559,7 +559,12 @@ async function pruneManagedRoot(
   discover: () => Promise<Awaited<ReturnType<typeof getDaemonStatus>>>,
 ): Promise<void> {
   const keepDirs = new Set<string>([canonicalPath(activeRelease)]);
-  const stateRaw = await readOptional(join(previewRoot, "update-state.json"));
+  let stateRaw: Buffer | undefined;
+  try {
+    stateRaw = await readOptional(join(previewRoot, "update-state.json"));
+  } catch {
+    return;
+  }
   if (stateRaw) {
     let tx: UpdateTransactionState;
     try {
@@ -599,11 +604,15 @@ async function pruneManagedRoot(
   }
 
   const keepArchives = new Set<string>();
-  const activeCount = await collectReferencedArchives(activeRelease, keepArchives);
-  if (activeCount === 0) return;
-  for (const dir of survivingReleases) {
-    if (canonicalPath(dir) === canonicalPath(activeRelease)) continue;
-    await collectReferencedArchives(dir, keepArchives);
+  try {
+    const activeCount = await collectReferencedArchives(activeRelease, keepArchives);
+    if (activeCount === 0) return;
+    for (const dir of survivingReleases) {
+      if (canonicalPath(dir) === canonicalPath(activeRelease)) continue;
+      await collectReferencedArchives(dir, keepArchives);
+    }
+  } catch {
+    return;
   }
   const cacheDir = join(previewRoot, "cache");
   const cacheEntries = await readdir(cacheDir, { withFileTypes: true }).catch(() => null);

@@ -955,4 +955,16 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
   assert.ok(existsSync(join(cacheDir, `${uiHash}.tar.gz`)));
   assert.ok(existsSync(join(cacheDir, "keep-non-hash.txt")));
   assert.ok(!existsSync(join(cacheDir, `${staleHash}.${ext}`)), "unreferenced cache archive must be pruned");
+
+  // 4. Unreadable receipt (EISDIR) on a surviving release must not fail update and must skip cache pruning
+  await rm(join(prevRelease, "preview.json"), { force: true });
+  await mkdir(join(prevRelease, "preview.json"), { recursive: true });
+  await writeFile(join(cacheDir, `${staleHash}.${ext}`), "stale-again");
+  const resUnreadable = await runSelfUpdate({
+    installDir: activeRelease,
+    launcherPath,
+    getDaemonStatus: async () => ({ state: "absent", running: false }),
+  });
+  assert.equal(resUnreadable.updated, false);
+  assert.ok(existsSync(join(cacheDir, `${staleHash}.${ext}`)), "unreadable receipt must conservatively skip cache pruning");
 });
