@@ -62,9 +62,9 @@ CLI 内置隔离的私有 Node 与精简原生 Git，不依赖用户系统 Git �
 | **工作区** | `qbase workspace init <slug>` / `list` / `archive <slug>` | 在仓库外生成、登记并归档代码/草稿工作区 |
 | **导出** | `qbase eject <out-dir>` | 无损导出人类可读文件名与普通目录结构的脱离 qbase 快照 |
 | **本机 Daemon** | `qbase daemon start [--foreground] [--json]` / `stop [--json]` / `status [--json]` | 启停或查看用户级本机常驻 Daemon 状态 |
-| **多仓登记** | `qbase vault list [--json]` / `register [dir] [--json]` / `unregister <vaultKey\|path> [--json]` | 查看、登记或退订本机多仓发现登记簿中的仓库 |
+| **多仓登记** | `qbase vault list [--json]` / `register [dir] [--json]` / `unregister <vaultKey / path> [--json]` | 查看、登记或退订本机多仓发现登记簿中的仓库 |
 | **Skill 与升级** | `qbase skill install` / `qbase update [check] [--channel <name>] [--json]` | 安装或更新 Skill，检查或原地原子升级 CLI（对外默认 `preview`） |
-| **桌面界面（实验）** | `qbase ui [--no-open] (experimental)` / `qbase gui install \| update \| status [--json] (experimental)` | 可选实验能力：通过受保护的本机 Loopback HTTP 打开静态 Web UI，或管理瘦身托盘壳 |
+| **桌面界面（实验）** | `qbase ui [--no-open]` (experimental) / `qbase gui install` / `update` / `status [--json]` (experimental) | 可选实验能力：通过受保护的本机 Loopback HTTP 打开静态 Web UI，或管理瘦身托盘壳 |
 
 ## 4. 演进分层与本机 Daemon 联动
 
