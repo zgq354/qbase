@@ -117,3 +117,29 @@ export async function hasGitHead(cwd: string): Promise<boolean> {
     return false;
   }
 }
+
+export async function inspectBareRepo(
+  mirror: string,
+): Promise<{ snapshotCount: number; noteFileCount: number } | null> {
+  try {
+    checkLocalPath(mirror);
+    const env = environment();
+    await checkRepository(mirror, env);
+    const countRes = await execute(
+      executable,
+      [`--git-dir=${mirror}`, "rev-list", "--count", "refs/heads/main"],
+      { cwd: mirror, env, timeout: 4000 },
+    );
+    const snapshotCount = Number.parseInt(countRes.stdout.trim(), 10);
+    if (!Number.isInteger(snapshotCount) || snapshotCount < 0) return null;
+    const filesRes = await execute(
+      executable,
+      [`--git-dir=${mirror}`, "ls-tree", "-r", "--name-only", "-z", "refs/heads/main"],
+      { cwd: mirror, env, timeout: 4000, maxBuffer: 16 * 1024 * 1024 },
+    );
+    const noteFileCount = filesRes.stdout ? filesRes.stdout.split("\0").filter(Boolean).length : 0;
+    return { snapshotCount, noteFileCount };
+  } catch {
+    return null;
+  }
+}

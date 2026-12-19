@@ -17,9 +17,9 @@ impl Gate {
         }
     }
 }
-pub fn script(origin: &str, token: &str, scope: &str, modern: bool) -> String {
+pub fn script(origin: &str, token: &str, scope: &str, surface: &str, modern: bool) -> String {
     let grant = if modern {
-        serde_json::json!({"token":token,"scope":scope,"gui_update":crate::bootstrap::hint()})
+        serde_json::json!({"token":token,"scope":scope,"surface":surface,"gui_update":crate::bootstrap::hint()})
     } else {
         serde_json::json!(token)
     };
@@ -33,13 +33,16 @@ mod tests {
     #[test]
     fn injection_is_scoped_and_legacy_safe() {
         for modern in [false, true] {
-            let js = script("http://127.0.0.1:1", "secret", "read", modern);
-            assert!(js.contains("window===window.top"));
-            assert!(js.contains(r#"location.href==="http://127.0.0.1:1/""#));
-            assert!(js.contains(r#"type!=="reload""#));
-            assert_eq!(js.contains(r#"qbaseSession="secret""#), !modern);
-            assert_eq!(js.contains(r#""scope":"read""#), modern);
-            assert_eq!(js.contains(r#""token":"secret""#), modern);
+            for surface in ["main", "settings"] {
+                let js = script("http://127.0.0.1:1", "secret", "read", surface, modern);
+                assert!(js.contains("window===window.top"));
+                assert!(js.contains(r#"location.href==="http://127.0.0.1:1/""#));
+                assert!(js.contains(r#"type!=="reload""#));
+                assert_eq!(js.contains(r#"qbaseSession="secret""#), !modern);
+                assert_eq!(js.contains(r#""scope":"read""#), modern);
+                assert_eq!(js.contains(r#""token":"secret""#), modern);
+                assert_eq!(js.contains(&format!(r#""surface":"{surface}""#)), modern);
+            }
         }
     }
     #[test]

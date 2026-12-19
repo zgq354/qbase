@@ -305,6 +305,19 @@ test("default local-data backup, custom bound backup, offline skip, and bare rep
     assert.equal(secondSync[0]?.blobsCopied, 0);
     assert.equal(secondSync[0]?.blobsSkipped, 1);
 
+    const listedAfter = await runBackupList(vaultDir);
+    const usbTarget = listedAfter.find((t) => t.name === "usb");
+    assert.ok(usbTarget?.stats);
+    assert.equal(usbTarget.stats.initialized, true);
+    assert.ok(usbTarget.stats.totalBytes > 0);
+    assert.ok(usbTarget.stats.repoBytes > 0);
+    assert.equal(usbTarget.stats.blobCount, 1);
+    assert.ok(usbTarget.stats.blobBytes > 0);
+    assert.ok((usbTarget.stats.snapshotCount ?? 0) >= 2);
+    assert.ok((usbTarget.stats.noteFileCount ?? 0) >= 1);
+    assert.ok(typeof usbTarget.stats.lastBackupAt === "string");
+    assert.equal(listedAfter.find((t) => t.name === "offline-usb")?.stats, undefined);
+
     // Verify bare repo restore via git clone + blob existence
     const restoredDir = join(sandbox, "restored");
     await execFileAsync("git", ["clone", join(extraBackup, "repo.git"), restoredDir]);

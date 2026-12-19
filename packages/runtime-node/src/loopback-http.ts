@@ -1,4 +1,5 @@
 import { StaticUi } from "./static-ui.js";
+import { checkUpdates } from "./distribution.js";
 import { verifiedEntry, vaults, businessCode, compatible } from "./http-business.js";
 import { VaultEvents } from "./vault-events.js";
 import { resolveRegisteredVaultStrict } from "./runtime-registry.js";
@@ -70,6 +71,7 @@ const routes = {
   backups: "backup.list",
   snapshot: "snapshot.save",
   "backup/sync": "backup.sync",
+  "backup/open": "backup.open",
 } as const;
 
 async function body(request: Request) {
@@ -125,6 +127,21 @@ export async function application(request: Request, context: DaemonRequestContex
     return success(null);
   }
   if (path === "/v1/health") return post ? fail("METHOD") : success(context.health());
+  if (path === "/v1/update/check") {
+    if (post) return fail("METHOD");
+    try {
+      const report = await checkUpdates();
+      return success({
+        version: report.version,
+        available: report.available,
+        channel: report.channel,
+        needsUpdate: report.needsUpdate,
+        outdatedSkills: report.outdatedSkills,
+      });
+    } catch {
+      return fail("EXEC_FAILED");
+    }
+  }
   if (path === "/v1/vaults") return post ? fail("METHOD") : success(await vaults(session.scope === "read_write"));
   if (path === "/v1/events") {
     if (post) return fail("METHOD");
@@ -150,7 +167,7 @@ export async function application(request: Request, context: DaemonRequestContex
   const match = /^\/v1\/vaults\/(vk_[a-f0-9]{16})\/(.+)$/.exec(path);
   if (!match || !Object.hasOwn(routes, match[2]!)) return fail("NOT_FOUND");
   const command = routes[match[2] as keyof typeof routes];
-  if (post !== (command === "snapshot.save" || command === "backup.sync")) return fail("METHOD");
+  if (post !== (command === "snapshot.save" || command === "backup.sync" || command === "backup.open")) return fail("METHOD");
   if (post && session.scope !== "read_write") return fail("FORBIDDEN");
   const input = post ? await body(request) : {};
   if (input instanceof Response) return input;
@@ -159,10 +176,19 @@ export async function application(request: Request, context: DaemonRequestContex
     if (search && !/^\?limit=([1-9]\d?|100)$/.test(search)) return fail("BAD_REQUEST");
     args.limit = search ? Number(search.slice(7)) : 10;
   }
-  if (post && (typeof expectedVaultFingerprint !== "string" || !fingerprintPattern.test(expectedVaultFingerprint)))
+  if (command === "backup.open") {
+    if (
+      Object.keys(input).length !== 1 ||
+      typeof args.targetName !== "string" ||
+      !args.targetName.trim() ||
+      args.targetName.includes("\0")
+    )
+      return fail("BAD_REQUEST");
+  } else if (post && (typeof expectedVaultFingerprint !== "string" || !fingerprintPattern.test(expectedVaultFingerprint)))
     return fail("BAD_REQUEST");
   if (
     post &&
+    command !== "backup.open" &&
     (typeof requestId !== "string" ||
       !/^[\w-]{1,96}$/.test(requestId) ||
       Object.entries(args).some(
@@ -189,7 +215,7 @@ export async function application(request: Request, context: DaemonRequestContex
         cwd: entry.path,
         vaultRoot: entry.path,
         cliVersion: "v1",
-        isWrite: post,
+        isWrite: post && command !== "backup.open",
       },
       session.id,
       entry.vaultFingerprint,

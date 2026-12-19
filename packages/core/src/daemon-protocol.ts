@@ -94,7 +94,32 @@ export type Status = {
   vaultFingerprint: string;
 };
 export type Snapshot = { commit: string; date: string; message: string };
-export type BackupTarget = { name: string; online: boolean; autoOnSnapshot: boolean };
+export type BackupTargetStats = {
+  initialized: boolean;
+  totalBytes: number;
+  repoBytes: number;
+  blobBytes: number;
+  blobCount: number;
+  snapshotCount: number | null;
+  noteFileCount: number | null;
+  lastBackupAt: string | null;
+};
+
+export type BackupTarget = {
+  name: string;
+  online: boolean;
+  autoOnSnapshot: boolean;
+  isDefault?: boolean;
+  displayPath?: string;
+  stats?: BackupTargetStats;
+};
+export type UpdateCheckReport = {
+  version: string;
+  available: string;
+  channel: string;
+  needsUpdate: boolean;
+  outdatedSkills: string[];
+};
 export type BackupTargetSyncResult = {
   name: string;
   status: "synced" | "offline" | "no-commits" | "failed";
@@ -167,10 +192,51 @@ export function decodeHistory(x: unknown) {
     list(x, (s) => string(s?.commit) && string(s.date) && string(s.message)),
   );
 }
+function validBackupStats(s: any): boolean {
+  return (
+    s !== null &&
+    typeof s === "object" &&
+    bool(s.initialized) &&
+    typeof s.totalBytes === "number" &&
+    Number.isFinite(s.totalBytes) &&
+    s.totalBytes >= 0 &&
+    typeof s.repoBytes === "number" &&
+    Number.isFinite(s.repoBytes) &&
+    s.repoBytes >= 0 &&
+    typeof s.blobBytes === "number" &&
+    Number.isFinite(s.blobBytes) &&
+    s.blobBytes >= 0 &&
+    typeof s.blobCount === "number" &&
+    Number.isInteger(s.blobCount) &&
+    s.blobCount >= 0 &&
+    (s.snapshotCount === null || (typeof s.snapshotCount === "number" && Number.isInteger(s.snapshotCount) && s.snapshotCount >= 0)) &&
+    (s.noteFileCount === null || (typeof s.noteFileCount === "number" && Number.isInteger(s.noteFileCount) && s.noteFileCount >= 0)) &&
+    (s.lastBackupAt === null || string(s.lastBackupAt))
+  );
+}
 export function decodeBackups(x: unknown) {
   return checked<BackupTarget[]>(
     x,
-    list(x, (t) => string(t?.name) && bool(t.online) && bool(t.autoOnSnapshot)),
+    list(
+      x,
+      (t) =>
+        string(t?.name) &&
+        bool(t.online) &&
+        bool(t.autoOnSnapshot) &&
+        (t.isDefault === undefined || bool(t.isDefault)) &&
+        (t.displayPath === undefined || string(t.displayPath)) &&
+        (t.stats === undefined || validBackupStats(t.stats)),
+    ),
+  );
+}
+export function decodeUpdateCheck(x: any) {
+  return checked<UpdateCheckReport>(
+    x,
+    string(x?.version) &&
+      string(x?.available) &&
+      string(x?.channel) &&
+      bool(x?.needsUpdate) &&
+      list(x?.outdatedSkills, string),
   );
 }
 export function decodeCheck(x: any) {

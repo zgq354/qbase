@@ -666,6 +666,10 @@ test("fingerprint, strict limits and sanitized business receipts", async (t) => 
     if (id !== "missing") assert.deepEqual((await (await get("/v1/requests/" + id)).json()).data, failure);
   };
   await write("backup/sync", "target", { targetName: "none" }, 404, "BACKUP_TARGET_NOT_FOUND");
+  assert.equal((await get(base + "backup/open", { targetName: "none", extra: "1" })).status, 400);
+  assert.equal((await get(base + "backup/open", { targetName: "none" })).status, 404);
+  const readOnly = client(grant.origin, (await requestHttp("http.issue_session", "read", 1)).session_token);
+  assert.equal((await readOnly(base + "backup/open", { targetName: "local-default" })).status, 403);
   await writeFile(join(v.path, "large.png"), Buffer.from([0, 1, 2]));
   await write("snapshot", "blocked", {}, 422, "BINARY_GUARD_BLOCKED");
   await rename(v.path, v.path + "-old");

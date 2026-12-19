@@ -1,6 +1,7 @@
-import { git, hasGitHead, checkLocalPath, pushMirror } from "./git.js";
+import { git, hasGitHead, checkLocalPath, pushMirror, inspectBareRepo } from "./git.js";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, copyFile, mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse, stringify } from "yaml";
@@ -164,17 +165,144 @@ export async function runBackupRemove(cwd: string, name: string): Promise<boolea
   });
 }
 
+export interface BackupTargetStats {
+  initialized: boolean;
+  totalBytes: number;
+  repoBytes: number;
+  blobBytes: number;
+  blobCount: number;
+  snapshotCount: number | null;
+  noteFileCount: number | null;
+  lastBackupAt: string | null;
+}
+
 export interface BackupListItem extends BackupTarget {
   online: boolean;
+  stats?: BackupTargetStats;
+}
+
+const MAX_STAT_ENTRIES = 50_000;
+
+async function measureTree(root: string): Promise<{ bytes: number; files: number; maxMtimeMs: number }> {
+  let bytes = 0;
+  let files = 0;
+  let maxMtimeMs = 0;
+  let visited = 0;
+
+  async function walk(dir: string): Promise<void> {
+    if (visited >= MAX_STAT_ENTRIES) return;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (visited >= MAX_STAT_ENTRIES) return;
+      visited++;
+      if (entry.isSymbolicLink()) continue;
+      const abs = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(abs);
+      } else if (entry.isFile()) {
+        try {
+          const info = await lstat(abs);
+          if (info.isSymbolicLink() || !info.isFile()) continue;
+          bytes += info.size;
+          files++;
+          if (info.mtimeMs > maxMtimeMs) maxMtimeMs = info.mtimeMs;
+        } catch {}
+      }
+    }
+  }
+
+  try {
+    const rootInfo = await lstat(root);
+    if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
+      return { bytes: 0, files: 0, maxMtimeMs: 0 };
+    }
+    await walk(root);
+  } catch {
+    return { bytes: 0, files: 0, maxMtimeMs: 0 };
+  }
+  return { bytes, files, maxMtimeMs };
+}
+
+async function inspectBackupStats(targetPath: string, blobsDir: string): Promise<BackupTargetStats> {
+  const bareRepoDir = join(targetPath, "repo.git");
+  const dstBlobsDir = join(targetPath, blobsDir);
+
+  let initialized = false;
+  try {
+    const headInfo = await lstat(join(bareRepoDir, "HEAD"));
+    initialized = !headInfo.isSymbolicLink() && headInfo.isFile();
+  } catch {}
+
+  if (!initialized) {
+    return {
+      initialized: false,
+      totalBytes: 0,
+      repoBytes: 0,
+      blobBytes: 0,
+      blobCount: 0,
+      snapshotCount: null,
+      noteFileCount: null,
+      lastBackupAt: null,
+    };
+  }
+
+  const [repoTree, blobTree, gitCounts] = await Promise.all([
+    measureTree(bareRepoDir),
+    measureTree(dstBlobsDir),
+    inspectBareRepo(bareRepoDir),
+  ]);
+  const maxMtimeMs = Math.max(repoTree.maxMtimeMs, blobTree.maxMtimeMs);
+  return {
+    initialized: true,
+    totalBytes: repoTree.bytes + blobTree.bytes,
+    repoBytes: repoTree.bytes,
+    blobBytes: blobTree.bytes,
+    blobCount: blobTree.files,
+    snapshotCount: gitCounts?.snapshotCount ?? null,
+    noteFileCount: gitCounts?.noteFileCount ?? null,
+    lastBackupAt: maxMtimeMs > 0 ? new Date(maxMtimeMs).toISOString() : null,
+  };
+}
+
+export function formatDisplayPath(targetPath: string): string {
+  const home = homedir();
+  if (home && (targetPath === home || targetPath.startsWith(home + sep))) {
+    return "~" + targetPath.slice(home.length);
+  }
+  return targetPath;
+}
+
+export async function runBackupOpen(cwd: string, targetName: string): Promise<{ opened: true }> {
+  const repoRoot = await findQbaseRoot(cwd);
+  const config = await loadBackupConfig(repoRoot);
+  const target = config.targets.find((t) => t.name === targetName);
+  if (!target) throw new BackupTargetNotFound();
+  checkLocalPath(target.path);
+  const info = await lstat(target.path);
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw new Error("Backup directory is unavailable or invalid");
+  }
+  const canonical = await realpath(target.path);
+  const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open";
+  const child = spawn(cmd, [canonical], { stdio: "ignore", detached: true });
+  child.on("error", () => {});
+  child.unref();
+  return { opened: true };
 }
 
 export async function runBackupList(cwd: string): Promise<BackupListItem[]> {
   const repoRoot = await findQbaseRoot(cwd);
-  const config = await loadBackupConfig(repoRoot);
+  const [qbaseConfig, config] = await Promise.all([loadConfig(repoRoot), loadBackupConfig(repoRoot)]);
   const items: BackupListItem[] = [];
   for (const t of config.targets) {
     const online = t.isDefault ? true : (await pathExists(t.path)) || (await pathExists(dirname(t.path)));
-    items.push({ ...t, online });
+    const stats = online ? await inspectBackupStats(t.path, qbaseConfig.assets.blobsDir) : undefined;
+    items.push({ ...t, online, ...(stats ? { stats } : {}) });
   }
   return items;
 }

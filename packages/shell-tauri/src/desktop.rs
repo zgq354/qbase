@@ -42,38 +42,96 @@ async fn bootstrap_managed_core(
     .map_err(|e| e.to_string())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Surface {
+    Main,
+    Settings,
+}
+
+impl Surface {
+    fn as_str(self) -> &'static str {
+        match self {
+            Surface::Main => "main",
+            Surface::Settings => "settings",
+        }
+    }
+    fn title(self) -> &'static str {
+        match self {
+            Surface::Main => "qbase",
+            Surface::Settings => "qbase · 设置",
+        }
+    }
+    fn default_size(self) -> Option<(f64, f64)> {
+        match self {
+            Surface::Main => Some((1040.0, 720.0)),
+            Surface::Settings => Some((680.0, 560.0)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowTarget {
+    Surface(Surface),
+    Aux,
+}
+
 enum Event {
     Boot,
     Remote(bool, crate::control::Reply),
-    Open,
+    Open(Surface),
     Browser,
-    Reconnect,
-    Close,
+    Reconnect(Surface),
+    Close(WindowTarget),
     Quit,
 }
+
 #[derive(Clone)]
 struct Control {
     gate: Gate,
     tx: Sender<(u64, Event)>,
 }
+
 impl Control {
     fn send(&self, event: Event) {
-        if matches!(event, Event::Close | Event::Quit | Event::Remote(true, _)) {
+        if matches!(event, Event::Quit | Event::Remote(true, _)) {
             self.gate.cancel()
         }
         let _ = self.tx.send((self.gate.generation(), event));
     }
 }
+
+#[derive(Default)]
+struct WindowSlot {
+    window: Option<WebviewWindow>,
+    session: Option<Session>,
+    geometry: Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>,
+}
+
+impl WindowSlot {
+    fn destroy(&mut self) {
+        if let Some(w) = self.window.take() {
+            if let (Ok(pos), Ok(size)) = (w.outer_position(), w.inner_size()) {
+                self.geometry = Some((pos, size))
+            }
+            let _ = w.destroy();
+        }
+        if let Some(s) = self.session.take() {
+            s.logout();
+        }
+    }
+}
+
 struct Shell {
     app: AppHandle,
     control: Control,
     status: MenuItem<tauri::Wry>,
-    window: Option<WebviewWindow>,
-    session: Option<Session>,
+    main: WindowSlot,
+    settings: WindowSlot,
+    aux: Option<WebviewWindow>,
     serial: u64,
     starting: Option<std::process::Child>,
-    geometry: Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>,
 }
+
 impl Shell {
     fn status(&self, text: &str) {
         let _ = self.status.set_text(format!("Status · {text}"));
@@ -81,92 +139,163 @@ impl Shell {
     fn active(&self, id: u64) -> bool {
         self.control.gate.generation() == id
     }
-    fn destroy(&mut self) {
-        if let Some(w) = self.window.take() {
-            if let (Ok(pos), Ok(size)) = (w.outer_position(), w.inner_size()) {
-                self.geometry = Some((pos, size))
-            }
-            let _ = w.destroy();
-            #[cfg(target_os = "macos")]
-            let _ = self
-                .app
-                .set_activation_policy(tauri::ActivationPolicy::Accessory);
-        }
-        if let Some(s) = self.session.take() {
-            s.logout()
+    fn slot(&self, surface: Surface) -> &WindowSlot {
+        match surface {
+            Surface::Main => &self.main,
+            Surface::Settings => &self.settings,
         }
     }
-    fn show(&mut self, id: u64, page: &str, session: Option<Session>) {
-        self.destroy();
-        self.session = session;
+    fn slot_mut(&mut self, surface: Surface) -> &mut WindowSlot {
+        match surface {
+            Surface::Main => &mut self.main,
+            Surface::Settings => &mut self.settings,
+        }
+    }
+    fn has_any_window(&self) -> bool {
+        self.main.window.is_some() || self.settings.window.is_some() || self.aux.is_some()
+    }
+    fn sync_activation_policy(&self) {
+        #[cfg(target_os = "macos")]
+        {
+            let policy = if self.has_any_window() {
+                tauri::ActivationPolicy::Regular
+            } else {
+                tauri::ActivationPolicy::Accessory
+            };
+            let _ = self.app.set_activation_policy(policy);
+        }
+    }
+    fn destroy_aux(&mut self) {
+        if let Some(w) = self.aux.take() {
+            let _ = w.destroy();
+        }
+        self.sync_activation_policy();
+    }
+    fn destroy_surface(&mut self, surface: Surface) {
+        self.slot_mut(surface).destroy();
+        self.sync_activation_policy();
+    }
+    fn destroy_all(&mut self) {
+        self.main.destroy();
+        self.settings.destroy();
+        if let Some(w) = self.aux.take() {
+            let _ = w.destroy();
+        }
+        self.sync_activation_policy();
+    }
+    fn show_aux(&mut self, id: u64, page: &str) {
+        self.destroy_aux();
         if !self.active(id) {
-            self.destroy();
             return;
         }
-        if let Some(s) = &self.session {
-            if !matches!(daemon::probe(), State::Running(d) if d.current(s)) {
-                self.destroy();
-                self.control.send(Event::Reconnect);
-                return;
-            }
-        }
         self.serial += 1;
-        let url = match &self.session {
-            Some(s) => WebviewUrl::External(s.origin.parse().unwrap()),
-            None => WebviewUrl::App(page.into()),
-        };
-        let mut builder = WebviewWindowBuilder::new(
-            &self.app,
-            if page == "install.html" {
-                "install".to_string()
-            } else {
-                format!("view-{}", self.serial)
-            },
-            url,
-        )
-        .title("qbase")
-        .background_color(tauri::webview::Color(248, 250, 252, 255))
-        .visible(false)
-        .on_new_window(|_, _| NewWindowResponse::Deny);
-        if let Some(s) = &self.session {
-            let target = format!("{}/", s.origin);
-            let used = AtomicBool::new(false);
-            builder = builder
-                .initialization_script(script(&s.origin, &s.token, &s.scope, s.modern))
-                .on_navigation(move |url| {
-                    url.as_str() == target && !used.swap(true, Ordering::SeqCst)
-                });
+        let label = if page == "install.html" {
+            "install".to_string()
         } else {
-            let path = format!("/{page}");
-            builder = builder.on_navigation(move |url| {
+            format!("aux-{}", self.serial)
+        };
+        let path = format!("/{page}");
+        let builder = WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App(page.into()))
+            .title("qbase")
+            .background_color(tauri::webview::Color(248, 250, 252, 255))
+            .visible(false)
+            .on_new_window(|_, _| NewWindowResponse::Deny)
+            .on_navigation(move |url| {
                 matches!(url.host_str(), Some("localhost" | "tauri.localhost"))
                     && url.path() == path
             });
-        }
         let Ok(w) = builder.build() else {
-            self.destroy();
             self.status("建窗失败，请重试");
             return;
         };
         if matches!(w.theme(), Ok(tauri::Theme::Dark)) {
-            let _ = w.set_background_color(Some(tauri::webview::Color(17, 24, 39, 255)));
+            let _ = w.set_background_color(Some(tauri::webview::Color(15, 23, 42, 255)));
         }
         let control = self.control.clone();
         w.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                control.send(Event::Close);
+                control.send(Event::Close(WindowTarget::Aux));
             }
         });
-        if let Some((pos, size)) = self.geometry {
+        self.aux = Some(w.clone());
+        self.sync_activation_policy();
+        let gate = self.control.gate.clone();
+        let _ = self.app.run_on_main_thread(move || {
+            if gate.generation() == id {
+                let _ = w.show();
+                let _ = w.set_focus();
+            } else {
+                let _ = w.destroy();
+            }
+        });
+    }
+    fn show_surface(&mut self, id: u64, surface: Surface, session: Session) {
+        self.destroy_aux();
+        self.slot_mut(surface).destroy();
+        self.slot_mut(surface).session = Some(session);
+        if !self.active(id) {
+            self.destroy_surface(surface);
+            return;
+        }
+        if let Some(s) = &self.slot(surface).session {
+            if !matches!(daemon::probe(), State::Running(d) if d.current(s)) {
+                self.destroy_surface(surface);
+                self.control.send(Event::Reconnect(surface));
+                return;
+            }
+        }
+        self.serial += 1;
+        let s = self.slot(surface).session.as_ref().unwrap();
+        let url = WebviewUrl::External(s.origin.parse().unwrap());
+        let label = format!("{}-{}", surface.as_str(), self.serial);
+        let target = format!("{}/", s.origin);
+        let settings_trigger = format!("{}/#surface=settings", s.origin);
+        let used = AtomicBool::new(false);
+        let nav_control = self.control.clone();
+
+        let mut builder = WebviewWindowBuilder::new(&self.app, label, url)
+            .title(surface.title())
+            .background_color(tauri::webview::Color(246, 248, 250, 255))
+            .visible(false)
+            .initialization_script(script(&s.origin, &s.token, &s.scope, surface.as_str(), s.modern))
+            .on_new_window(move |req_url, _| {
+                if surface == Surface::Main && req_url.as_str() == settings_trigger.as_str() {
+                    nav_control.send(Event::Open(Surface::Settings));
+                }
+                NewWindowResponse::Deny
+            })
+            .on_navigation(move |nav_url| {
+                nav_url.as_str() == target && !used.swap(true, Ordering::SeqCst)
+            });
+
+        if self.slot(surface).geometry.is_none() {
+            if let Some((width, height)) = surface.default_size() {
+                builder = builder.inner_size(width, height);
+            }
+        }
+
+        let Ok(w) = builder.build() else {
+            self.destroy_surface(surface);
+            self.status("建窗失败，请重试");
+            return;
+        };
+        if matches!(w.theme(), Ok(tauri::Theme::Dark)) {
+            let _ = w.set_background_color(Some(tauri::webview::Color(15, 23, 42, 255)));
+        }
+        let control = self.control.clone();
+        w.on_window_event(move |event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                control.send(Event::Close(WindowTarget::Surface(surface)));
+            }
+        });
+        if let Some((pos, size)) = self.slot(surface).geometry {
             let _ = w.set_size(size);
             let _ = w.set_position(pos);
         }
-        #[cfg(target_os = "macos")]
-        let _ = self
-            .app
-            .set_activation_policy(tauri::ActivationPolicy::Regular);
-        self.window = Some(w.clone());
+        self.slot_mut(surface).window = Some(w.clone());
+        self.sync_activation_policy();
         let gate = self.control.gate.clone();
         let _ = self.app.run_on_main_thread(move || {
             if gate.generation() == id {
@@ -180,23 +309,31 @@ impl Shell {
     fn connect(&mut self, id: u64, event: Event) {
         let boot = matches!(event, Event::Boot);
         let browser = matches!(event, Event::Browser);
-        let reconnect = matches!(event, Event::Reconnect);
-        if !boot && !browser && !reconnect && self.session.is_some() {
-            if let Some(w) = &self.window {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
+        let (target_surface, reconnect) = match event {
+            Event::Open(s) => (Some(s), false),
+            Event::Reconnect(s) => (Some(s), true),
+            _ => (None, false),
+        };
+
+        if let Some(surface) = target_surface {
+            if !reconnect && self.slot(surface).session.is_some() {
+                if let Some(w) = &self.slot(surface).window {
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                }
+                return;
             }
-            return;
         }
+
         if paths::launcher().is_err() && !reconnect {
             self.status("请安装受管 CLI");
             if !browser && !boot {
-                self.show(id, "install.html", None)
+                self.show_aux(id, "install.html")
             }
             return;
         }
-        if !boot && !browser {
-            self.show(id, "wait.html", None);
+        if !boot && !browser && !self.has_any_window() {
+            self.show_aux(id, "wait.html");
         }
         self.status("正在连接");
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -247,8 +384,10 @@ impl Shell {
                         if browser {
                             let _ =
                                 open::that_detached(format!("{}/#ticket={}", s.origin, s.token));
+                        } else if let Some(surface) = target_surface {
+                            self.show_surface(id, surface, s);
                         } else {
-                            self.show(id, "", Some(s))
+                            s.logout();
                         }
                         return;
                     }
@@ -262,7 +401,7 @@ impl Shell {
         if self.active(id) {
             self.status("无法连接，请重试");
             if !boot && !browser {
-                self.show(id, "retry.html", None)
+                self.show_aux(id, "retry.html")
             }
         }
     }
@@ -272,20 +411,25 @@ impl Shell {
             match rx.recv_timeout(Duration::from_secs(2)) {
                 Ok((id, event)) if self.active(id) => match event {
                     Event::Remote(quit, reply) => {
-                        let had = self.window.is_some();
-                        let revoked = !quit || self.session.as_ref().is_none_or(|s| s.revoke());
+                        let had = self.has_any_window();
+                        let main_ok = !quit || self.main.session.as_ref().is_none_or(|s| s.revoke());
+                        let settings_ok =
+                            !quit || self.settings.session.as_ref().is_none_or(|s| s.revoke());
+                        let revoked = main_ok && settings_ok;
                         if quit && revoked {
-                            self.session = None;
-                            self.destroy();
+                            self.main.session = None;
+                            self.settings.session = None;
+                            self.destroy_all();
                         }
                         let _ = reply.send((had, revoked));
                         if quit && revoked {
                             return;
                         }
                     }
-                    Event::Close => self.destroy(),
+                    Event::Close(WindowTarget::Surface(surface)) => self.destroy_surface(surface),
+                    Event::Close(WindowTarget::Aux) => self.destroy_aux(),
                     Event::Quit => {
-                        self.destroy();
+                        self.destroy_all();
                         // A just-spawned launcher may not have published daemon.json yet.
                         if let Some(child) = self.starting.as_mut() {
                             if !matches!(child.try_wait(), Ok(Some(_))) {
@@ -303,11 +447,14 @@ impl Shell {
                     event => self.connect(id, event),
                 },
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if let Some(s) = &self.session {
-                        if !matches!(daemon::probe(),State::Running(d) if d.current(s))
-                            && self.active(id)
-                        {
-                            self.connect(id, Event::Reconnect)
+                    for surface in [Surface::Main, Surface::Settings] {
+                        let stale = self
+                            .slot(surface)
+                            .session
+                            .as_ref()
+                            .is_some_and(|s| !matches!(daemon::probe(), State::Running(d) if d.current(s)));
+                        if stale && self.active(id) {
+                            self.connect(id, Event::Reconnect(surface))
                         }
                     }
                 }
@@ -317,6 +464,7 @@ impl Shell {
         }
     }
 }
+
 pub fn run() {
     if !crate::control::launch_allowed().unwrap_or(false) {
         return;
@@ -335,7 +483,7 @@ pub fn run() {
             if !args.iter().any(|arg| arg == "--background")
                 && crate::control::launch_allowed().unwrap_or(false)
             {
-                second.send(Event::Open)
+                second.send(Event::Open(Surface::Main))
             }
         }))
         .setup(move |app| {
@@ -347,6 +495,13 @@ pub fn run() {
                 app,
                 "open",
                 "Open qbase",
+                true,
+                None::<&str>,
+            )?)?;
+            menu.append(&MenuItem::with_id(
+                app,
+                "settings",
+                "Settings…",
                 true,
                 None::<&str>,
             )?)?;
@@ -375,7 +530,8 @@ pub fn run() {
             }
             tray.menu(&menu)
                 .on_menu_event(move |_, event| match event.id.as_ref() {
-                    "open" => clicks.send(Event::Open),
+                    "open" => clicks.send(Event::Open(Surface::Main)),
+                    "settings" => clicks.send(Event::Open(Surface::Settings)),
                     "browser" => clicks.send(Event::Browser),
                     "quit" => clicks.send(Event::Quit),
                     _ => {}
@@ -391,17 +547,17 @@ pub fn run() {
             control.send(if std::env::args().any(|arg| arg == "--background") {
                 Event::Boot
             } else {
-                Event::Open
+                Event::Open(Surface::Main)
             });
             let shell = Shell {
                 app: app.handle().clone(),
                 control,
                 status,
-                window: None,
-                session: None,
+                main: WindowSlot::default(),
+                settings: WindowSlot::default(),
+                aux: None,
                 serial: 0,
                 starting: None,
-                geometry: None,
             };
             thread::spawn(move || shell.worker(rx));
             Ok(())
@@ -411,7 +567,7 @@ pub fn run() {
         .run(move |_, event| {
             #[cfg(target_os = "macos")]
             if matches!(&event, tauri::RunEvent::Reopen { .. }) {
-                reopen.send(Event::Open)
+                reopen.send(Event::Open(Surface::Main))
             }
             if let tauri::RunEvent::ExitRequested {
                 api, code: None, ..

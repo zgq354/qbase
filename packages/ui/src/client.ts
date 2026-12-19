@@ -2,31 +2,104 @@ import {
   decodeReply,
   decodeEvent,
   decodeOutcome,
+  decodeUpdateCheck,
   type GuiUpdate,
   type Scope,
   type Outcome,
   type DaemonEvent,
+  type UpdateCheckReport,
 } from "@qbase/core/daemon-protocol";
-type Grant = { token: string; scope: Scope; gui_update?: GuiUpdate };
+
+export type Surface = "main" | "settings";
+
+export type DaemonHealth = {
+  pid?: number;
+  instance_id?: string;
+  install_id?: string;
+  release_id?: string;
+  channel?: string;
+  daemon_version?: string;
+  ui_mode?: string;
+  ui_version?: string | null;
+  max_scope?: string;
+  draining?: boolean;
+  in_flight?: number;
+};
+
+type Grant = {
+  token: string;
+  scope: Scope;
+  gui_update?: GuiUpdate;
+  surface?: Surface;
+};
+
 declare global {
   interface Window {
     qbaseSession?: string | Grant;
   }
 }
+
+function parseSurfaceFromHash(hash: string): Surface {
+  const trimmed = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (trimmed === "/settings" || trimmed.startsWith("/settings?") || trimmed === "surface=settings") {
+    return "settings";
+  }
+  const params = new URLSearchParams(trimmed);
+  return params.get("surface") === "settings" ? "settings" : "main";
+}
+
 let injected = window.qbaseSession;
 delete window.qbaseSession;
-export const guiUpdate: GuiUpdate = typeof injected === "object" && injected?.gui_update?.state === "available"
-  ? { state: "available" } : { state: "unavailable" };
-const ticket = new URLSearchParams(location.hash.slice(1)).get("ticket");
-history.replaceState(null, "", "/");
+
 export const desktop = !!injected;
+export const guiUpdate: GuiUpdate =
+  typeof injected === "object" && injected?.gui_update?.state === "available"
+    ? { state: "available" }
+    : { state: "unavailable" };
+
+const rawHash = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
+const ticket = new URLSearchParams(rawHash).get("ticket");
+
+export const initialSurface: Surface =
+  typeof injected === "object" && injected?.surface === "settings"
+    ? "settings"
+    : desktop
+      ? "main"
+      : parseSurfaceFromHash(location.hash);
+
+history.replaceState(null, "", !desktop && initialSurface === "settings" ? "#/settings" : "/");
+
+export function subscribeBrowserSurface(onChange: (surface: Surface) => void): () => void {
+  if (desktop) return () => {};
+  const handler = () => onChange(parseSurfaceFromHash(location.hash));
+  window.addEventListener("hashchange", handler);
+  return () => window.removeEventListener("hashchange", handler);
+}
+
+export function openSurface(surface: Surface): void {
+  if (desktop) {
+    if (surface === "settings") {
+      window.open(location.origin + "/#surface=settings", "_blank");
+    }
+    return;
+  }
+  location.hash = surface === "settings" ? "#/settings" : "";
+}
+
 export const expired = desktop ? "会话失效，等待桌面端重新连接" : "会话失效，请重新运行 qbase ui";
+
 async function identity(signal?: AbortSignal) {
   const r = await fetch("/v1/health", { redirect: "error", signal: signal ?? null });
   const id = (await r.json()).data.instance_id;
   if (!r.ok || typeof id !== "string" || !id) throw Error();
   return id;
 }
+
+function decodeHealth(value: unknown): DaemonHealth {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Invalid health payload");
+  return value as DaemonHealth;
+}
+
 export async function connect(stop: () => void) {
   const instance = await identity(AbortSignal.timeout(5000));
   let grant: Grant | undefined = typeof injected === "string" ? { token: injected, scope: "read" } : injected;
@@ -75,6 +148,25 @@ export async function connect(stop: () => void) {
       );
       if (!reply.ok) throw Error(reply.code);
       return decode(reply.data);
+    },
+    async readHealth(signal: AbortSignal): Promise<DaemonHealth> {
+      const reply = decodeReply(
+        await (await request("health", AbortSignal.any([signal, AbortSignal.timeout(15000)]))).text(),
+      );
+      if (!reply.ok) throw Error(reply.code);
+      return decodeHealth(reply.data);
+    },
+    async checkUpdates(signal: AbortSignal): Promise<UpdateCheckReport> {
+      const reply = decodeReply(
+        await (await request("update/check", AbortSignal.any([signal, AbortSignal.timeout(20000)]))).text(),
+      );
+      if (!reply.ok) throw Error(reply.code);
+      return decodeUpdateCheck(reply.data);
+    },
+    async openBackupDir(key: string, targetName: string): Promise<void> {
+      const res = await request("vaults/" + key + "/backup/open", AbortSignal.timeout(10000), { targetName });
+      const reply = decodeReply(await res.text());
+      if (!reply.ok) throw Error(reply.code);
     },
     async write(
       key: string,
