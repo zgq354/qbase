@@ -409,7 +409,11 @@ impl Shell {
         loop {
             let id = self.control.gate.generation();
             match rx.recv_timeout(Duration::from_secs(2)) {
-                Ok((id, event)) if self.active(id) => match event {
+                Ok((id, event))
+                    if self.active(id)
+                        || matches!(event, Event::Close(_) | Event::Quit | Event::Remote(_, _)) =>
+                {
+                    match event {
                     Event::Remote(quit, reply) => {
                         let had = self.has_any_window();
                         let main_ok = !quit || self.main.session.as_ref().is_none_or(|s| s.revoke());
@@ -445,7 +449,8 @@ impl Shell {
                         self.status("服务忙或身份未确认，请稍后重试退出");
                     }
                     event => self.connect(id, event),
-                },
+                }
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     for surface in [Surface::Main, Surface::Settings] {
                         let stale = self

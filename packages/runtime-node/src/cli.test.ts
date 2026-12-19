@@ -296,10 +296,20 @@ test("default local-data backup, custom bound backup, offline skip, and bare rep
     assert.equal(targets.find((t) => t.name === "offline-usb")?.online, false);
 
     // Add a binary asset and a note, then save snapshot -> auto-syncs default + usb, gracefully skips offline-usb
+    const initialDefaultStats = (await runBackupList(vaultDir)).find((t) => t.name === "local-default")?.stats;
+    assert.ok(initialDefaultStats?.initialized);
+    const initialDocs = initialDefaultStats.noteFileCount!;
+    // Tracked metadata (.gitignore, .qbase/config.yaml, .qbase/data/assets/*) must not be counted as documents
+    const rawTracked = (await execFileAsync("git", ["-C", vaultDir, "ls-files"])).stdout.trim().split("\n").filter(Boolean);
+    const hiddenTracked = rawTracked.filter((p) => p.split("/").some((s) => s.startsWith(".")));
+    assert.ok(hiddenTracked.length >= 4);
+    assert.equal(initialDocs, rawTracked.length - hiddenTracked.length);
+
     const sampleImg = join(sandbox, "chart.png");
     await writeFile(sampleImg, Buffer.from("backup-blob-bytes-777"));
     const added = await runAssetAdd(vaultDir, sampleImg, { fromMarkdown: "wiki/chart.md" });
     await writeFile(join(vaultDir, "wiki/chart.md"), `![chart](${added.markdownPath})\n`, "utf8");
+    await writeFile(join(vaultDir, ".extra-meta"), "metadata-only\n", "utf8");
 
     const snap = await runSnapshotSave(vaultDir, { message: "add chart note" });
     assert.equal(snap.created, true);
@@ -323,7 +333,7 @@ test("default local-data backup, custom bound backup, offline skip, and bare rep
     assert.equal(usbTarget.stats.blobCount, 1);
     assert.ok((usbTarget.stats.blobBytes ?? 0) > 0);
     assert.ok((usbTarget.stats.snapshotCount ?? 0) >= 2);
-    assert.ok((usbTarget.stats.noteFileCount ?? 0) >= 1);
+    assert.equal(usbTarget.stats.noteFileCount, initialDocs + 1);
     assert.ok(typeof usbTarget.stats.lastBackupAt === "string");
     assert.equal(listedAfter.find((t) => t.name === "offline-usb")?.stats, undefined);
 

@@ -118,6 +118,13 @@ export async function hasGitHead(cwd: string): Promise<boolean> {
   }
 }
 
+function isDocumentPath(relPath: string): boolean {
+  const segments = relPath.split("/");
+  if (segments.some((s) => !s || s.startsWith("."))) return false;
+  if (relPath.startsWith("assets/blobs/")) return false;
+  return true;
+}
+
 export async function inspectBareRepo(
   mirror: string,
 ): Promise<{ snapshotCount: number; noteFileCount: number } | null> {
@@ -137,7 +144,9 @@ export async function inspectBareRepo(
       [`--git-dir=${mirror}`, "ls-tree", "-r", "--name-only", "-z", "refs/heads/main"],
       { cwd: mirror, env, timeout: 4000, maxBuffer: 16 * 1024 * 1024 },
     );
-    const noteFileCount = filesRes.stdout ? filesRes.stdout.split("\0").filter(Boolean).length : 0;
+    const noteFileCount = filesRes.stdout
+      ? filesRes.stdout.split("\0").filter((p) => p && isDocumentPath(p)).length
+      : 0;
     return { snapshotCount, noteFileCount };
   } catch {
     return null;
