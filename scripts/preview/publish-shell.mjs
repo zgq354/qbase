@@ -2,10 +2,11 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { authorizePublish, publisher, remoteStore } from "./release.mjs";
+import { authorizePublish, parseShellArgs, publisher, remoteStore } from "./release.mjs";
 import { reference, sha256 } from "./ui.mjs";
 
-authorizePublish("shell", "preview");
+const { channel } = parseShellArgs(process.argv.slice(2));
+authorizePublish("shell", channel);
 const { QBASE_TEAM_ID: team, QBASE_GUI_REVISION: revision, QBASE_GUI_SHA256: digest, GITHUB_SHA } = process.env;
 if (
   process.platform !== "darwin" ||
@@ -16,7 +17,7 @@ if (
   throw Error("Invalid signing configuration or artifact source revision");
 const dir = mkdtempSync(join(tmpdir(), "qbase-shell-"));
 try {
-  const writer = await publisher(remoteStore(dir), "preview");
+  const writer = await publisher(remoteStore(dir), channel);
   if (!writer.active) throw Error("Publish the v2 bridge first");
   const archive = resolve("packages/shell-tauri/signed/qbase.app.zip");
   const bytes = readFileSync(archive);

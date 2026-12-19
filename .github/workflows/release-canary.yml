@@ -90,6 +90,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          if [ -z "$ROLLBACK_PLAN_ID" ] && [ -z "${QBASE_TEAM_ID:-}" ]; then
+            echo "::warning::Repository variable QBASE_TEAM_ID is empty; published macOS CLI will reject 'qbase gui install/update' until configured."
+          fi
           npm i -g wrangler@4
           if [ -n "$ROLLBACK_PLAN_ID" ]; then
             node scripts/preview/publish-cli.mjs --publish --channel canary --rollback "$ROLLBACK_PLAN_ID"

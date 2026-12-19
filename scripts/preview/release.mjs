@@ -20,17 +20,33 @@ export function parsePublishArgs(args) {
   return { channel, rollback: values.get("--rollback"), publish: values.has("--publish"), initFrom: values.get("--init-from") };
 }
 
-// Preview workflows share dl-qbase-preview-channel; canary CLI uses dl-qbase-canary-channel.
-// Preview is manual-only (workflow_dispatch); only canary CLI may publish on main push.
+export function parseShellArgs(args) {
+  let channel;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--channel" && channel === undefined && args[i + 1]?.trim() && !args[i + 1].startsWith("-")) {
+      channel = args[++i];
+    } else {
+      throw new Error(`Invalid argument: ${args[i]}`);
+    }
+  }
+  const resolved = channel ?? "preview";
+  if (resolved !== "preview" && resolved !== "canary") {
+    throw new Error(`Invalid shell publish channel: ${resolved}`);
+  }
+  return { channel: resolved };
+}
+
+// Preview workflows share dl-qbase-preview-channel; canary CLI and macOS shell share dl-qbase-canary-channel.
+// Preview is manual-only (workflow_dispatch); canary CLI and macOS shell may publish on main push.
 export function authorizePublish(source, channel, env = process.env) {
   const workflow = source === "shell" ? "release-macos-shell"
     : source === "macos" ? "release-macos-native"
     : channel === "canary" ? "release-canary"
     : "release-preview";
   const ref = "refs/heads/main";
-  const channelAllowed = channel === "preview" || (channel === "canary" && source === "cli");
+  const channelAllowed = channel === "preview" || (channel === "canary" && (source === "cli" || source === "shell"));
   const eventAllowed = env.GITHUB_EVENT_NAME === "workflow_dispatch" ||
-    (source === "cli" && channel === "canary" && env.GITHUB_EVENT_NAME === "push");
+    ((source === "cli" || source === "shell") && channel === "canary" && env.GITHUB_EVENT_NAME === "push");
   if (!["cli", "stage", "macos", "shell"].includes(source) || !channelAllowed ||
       env.GITHUB_ACTIONS !== "true" || env.GITHUB_REPOSITORY !== "zgq354/qbase" ||
       env.GITHUB_REF !== ref || env.GITHUB_WORKFLOW_REF !== `zgq354/qbase/.github/workflows/${workflow}.yml@${ref}` ||
