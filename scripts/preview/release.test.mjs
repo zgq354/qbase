@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { authorizePublish, checkGitPackage, packPortable, parsePublishArgs, remoteStore, resolveBase, validateManifest } from "./release.mjs";
+import { authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest } from "./release.mjs";
 import manifest from "./fixtures/e608a4c.json" with { type: "json" };
 
 test("channel flags and bootstrap never default a missing track to preview", async t => {
@@ -13,6 +13,12 @@ test("channel flags and bootstrap never default a missing track to preview", asy
     assert.throws(() => parsePublishArgs(args));
   }
   assert.equal(parsePublishArgs(["--dry-run", "--channel", "canary"]).channel, "canary");
+  assert.equal(parseShellArgs([]).channel, "preview");
+  assert.equal(parseShellArgs(["--channel", "canary"]).channel, "canary");
+  assert.equal(parseShellArgs(["--channel", "preview"]).channel, "preview");
+  for (const args of [["--unknown"], ["--channel"], ["--channel", "stable"], ["--channel", "beta"], ["--channel", "canary", "--channel", "preview"]]) {
+    assert.throws(() => parseShellArgs(args));
+  }
   for (const key of Object.keys(manifest).filter(k => k.includes("-"))) {
     assert.throws(() => validateManifest({ ...manifest, [key]: "bad" }, "preview"), /digest/);
   }
@@ -56,8 +62,22 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
   assert.match(canary, /publish-cli.mjs --publish --channel canary/);
   assert.match(canary, /--init-from "\$INIT_FROM"/);
 
-  for (const [file, mode] of [["publish-shell", "--publish"], ["publish-cli", "--publish"], ["stage", "--publish-reviewed-preview"], ["sign-macos-git", "--publish"]]) {
-    const child = spawnSync(process.execPath, ["scripts/preview/" + file + ".mjs", mode], {
+  const macosShell = workflow("release-macos-shell");
+  assert.match(macosShell, /if: github.ref == 'refs\/heads\/desktop-v0' \|\| github.ref == 'refs\/heads\/main'/);
+  assert.match(macosShell, /^\s*push:\s*\n\s*branches:\s*\n\s*-\s*main/m);
+  assert.match(macosShell, /workflow_dispatch:/);
+  assert.match(macosShell, /dl-qbase-canary-channel/);
+  assert.match(macosShell, /format\('dl-qbase-\{0\}-channel', inputs\.channel\)/);
+  assert.match(macosShell, /publish-shell\.mjs --channel "\$TARGET_CHANNEL"/);
+
+  for (const [file, args] of [
+    ["publish-shell", ["--channel", "canary"]],
+    ["publish-shell", ["--channel", "preview"]],
+    ["publish-cli", ["--publish"]],
+    ["stage", ["--publish-reviewed-preview"]],
+    ["sign-macos-git", ["--publish"]],
+  ]) {
+    const child = spawnSync(process.execPath, ["scripts/preview/" + file + ".mjs", ...args], {
       encoding: "utf8", env: { ...process.env, GITHUB_REF: "refs/heads/desktop-v0" },
     });
     assert.notEqual(child.status, 0);
@@ -89,10 +109,15 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
   authorizePublish("cli", "preview", baseEnv("release-preview", "workflow_dispatch"));
   authorizePublish("cli", "canary", baseEnv("release-canary", "push"));
   authorizePublish("cli", "canary", baseEnv("release-canary", "workflow_dispatch"));
+  authorizePublish("shell", "canary", baseEnv("release-macos-shell", "push"));
+  authorizePublish("shell", "canary", baseEnv("release-macos-shell", "workflow_dispatch"));
+  authorizePublish("shell", "preview", baseEnv("release-macos-shell", "workflow_dispatch"));
   assert.throws(() => authorizePublish("cli", "preview", baseEnv("release-preview", "push")), /Unauthorized/);
   assert.throws(() => authorizePublish("cli", "canary", baseEnv("release-preview", "workflow_dispatch")), /Unauthorized/);
   assert.throws(() => authorizePublish("cli", "preview", baseEnv("release-canary", "push")), /Unauthorized/);
-  assert.throws(() => authorizePublish("shell", "canary", baseEnv("release-macos-shell", "workflow_dispatch")), /Unauthorized/);
+  assert.throws(() => authorizePublish("shell", "preview", baseEnv("release-macos-shell", "push")), /Unauthorized/);
+  assert.throws(() => authorizePublish("shell", "canary", baseEnv("release-canary", "push")), /Unauthorized/);
+  assert.throws(() => authorizePublish("shell", "stable", baseEnv("release-macos-shell", "workflow_dispatch")), /Unauthorized/);
   assert.throws(() => authorizePublish("cli", "stable", baseEnv("release-preview", "workflow_dispatch")), /Unauthorized/);
 });
 

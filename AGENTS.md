@@ -16,7 +16,7 @@
 - `examples/minimal-vault/` — 最小可跑示例仓，须保证在 Obsidian 与普通编辑器中开箱可读。
 - `site/` — 公开官网与 Skill 分发站产物（`qbase.zgq.me`），由 `scripts/sync-site.mjs` 单源同步生成；修改 `docs/`、`skills/` 或 `CHANGELOG.md` 后须运行 `pnpm site:sync`。
 - `scripts/` — `sync-site.mjs`（Cloudflare Pages 构建入口，路径保持不变）与 `preview/`（多通道运行时与 CLI/UI 打包、校验、发布脚本）。
-- `.github/workflows/` — CI 与发布工作流：`ci.yml`（PR 必填 `verify`、迁移回归与站点漂移检查）、`release-canary.yml`（合入 `main` 后自动发布 `canary` CLI）、`release-preview.yml`（仅手动 `workflow_dispatch` 发布与回滚 `preview` CLI）、`release-macos-native.yml` / `release-macos-shell.yml`（受保护 `macos-signing` 环境下的 macOS 原生组件与桌面壳签名公证）与 `release-windows-shell.yml`（手动构建 Windows 桌面壳）。
+- `.github/workflows/` — CI 与发布工作流：`ci.yml`（PR 必填 `verify`、迁移回归与站点漂移检查）、`release-canary.yml`（合入 `main` 后自动发布 `canary` CLI/UI）、`release-preview.yml`（仅手动 `workflow_dispatch` 发布与回滚 `preview` CLI/UI）、`release-macos-native.yml` / `release-macos-shell.yml`（受保护 `macos-signing` 环境下的 macOS 原生组件与桌面壳签名公证；桌面壳命中 `packages/shell-tauri/**` 等路径合入 `main` 后自动串行发布至 `canary`，亦支持手动 `workflow_dispatch` 选 `canary` / `preview` 发布）与 `release-windows-shell.yml`（手动构建 Windows 桌面壳）。
 
 ## 3. 分支保护、Trunk-Based 协作与发布兼容原则
 
