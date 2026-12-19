@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { inspectBackupStats, resolveDefaultBackupDir, runBackupAdd, runBackupList, runBackupRemove, runBackupSync } from "./backup.js";
+import {
+  inspectBackupStats,
+  launchDirectoryOpener,
+  resolveDefaultBackupDir,
+  runBackupAdd,
+  runBackupList,
+  runBackupRemove,
+  runBackupSync,
+} from "./backup.js";
 import {
   runAssetAdd,
   runAssetIngest,
@@ -321,11 +329,26 @@ test("default local-data backup, custom bound backup, offline skip, and bare rep
 
     // Bounded walk marks truncated scans explicitly instead of publishing partial sums as exact totals
     const truncatedStats = await inspectBackupStats(extraBackup, "assets/blobs", 2);
+    assert.ok(truncatedStats);
     assert.equal(truncatedStats.initialized, true);
     assert.equal(truncatedStats.truncated, true);
     assert.equal(truncatedStats.totalBytes, null);
     assert.equal(truncatedStats.repoBytes, null);
     assert.equal(truncatedStats.lastBackupAt, null);
+
+    // Symlinked ancestor inside backup target must be rejected instead of traversing outside directory
+    const outsideDir = join(sandbox, "outside-secret");
+    await mkdir(join(outsideDir, "blobs"), { recursive: true });
+    await writeFile(join(outsideDir, "blobs", "secret.bin"), Buffer.from("outside-bytes"));
+    const linkedBackup = join(sandbox, "linked-backup");
+    await mkdir(join(linkedBackup, "repo.git"), { recursive: true });
+    await writeFile(join(linkedBackup, "repo.git", "HEAD"), "ref: refs/heads/main\n");
+    await symlink(outsideDir, join(linkedBackup, "assets"), process.platform === "win32" ? "junction" : "dir");
+    assert.equal(await inspectBackupStats(linkedBackup, "assets/blobs"), undefined);
+    assert.equal(await inspectBackupStats(extraBackup, "../outside-secret"), undefined);
+
+    // Missing directory opener propagates launch failure instead of falsely reporting success
+    await assert.rejects(launchDirectoryOpener(extraBackup, "qbase-nonexistent-opener-binary-xyz"));
 
     // Verify bare repo restore via git clone + blob existence
     const restoredDir = join(sandbox, "restored");

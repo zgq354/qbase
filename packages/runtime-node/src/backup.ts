@@ -237,51 +237,99 @@ async function measureTree(
   return { bytes, files, maxMtimeMs, truncated };
 }
 
+async function rejectRelativeLinks(baseDir: string, rel: string): Promise<void> {
+  if (!rel || rel.split(/[\\/]/).some((s) => !s || s === "." || s === ".." || s.includes(":"))) {
+    throw new Error("Unsafe derived path");
+  }
+  let current = baseDir;
+  for (const segment of rel.split(/[\\/]/)) {
+    current = join(current, segment);
+    const item = await lstat(current).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "ENOENT") throw err;
+    });
+    if (!item) return;
+    if (item.isSymbolicLink()) throw new Error("Linked backup path");
+  }
+}
+
 export async function inspectBackupStats(
   targetPath: string,
   blobsDir: string,
   maxEntries = MAX_STAT_ENTRIES,
-): Promise<BackupTargetStats> {
-  const bareRepoDir = join(targetPath, "repo.git");
-  const dstBlobsDir = join(targetPath, blobsDir);
-
-  let initialized = false;
+): Promise<BackupTargetStats | undefined> {
   try {
-    const headInfo = await lstat(join(bareRepoDir, "HEAD"));
-    initialized = !headInfo.isSymbolicLink() && headInfo.isFile();
-  } catch {}
+    checkLocalPath(targetPath);
+    if (resolve(targetPath) !== targetPath) return undefined;
+    if (pinnedRoot.getStore()) {
+      for (const rel of ["repo.git", "repo.git/HEAD", blobsDir]) {
+        await checkDerived(targetPath, rel);
+      }
+    }
+    const targetInfo = await lstat(targetPath).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT") return null;
+      throw err;
+    });
+    if (!targetInfo) {
+      return {
+        initialized: false,
+        totalBytes: 0,
+        repoBytes: 0,
+        blobBytes: 0,
+        blobCount: 0,
+        snapshotCount: null,
+        noteFileCount: null,
+        lastBackupAt: null,
+      };
+    }
+    if (targetInfo.isSymbolicLink() || !targetInfo.isDirectory()) return undefined;
+    const baseDir = await realpath(targetPath);
+    for (const rel of ["repo.git", "repo.git/HEAD", blobsDir]) {
+      await rejectRelativeLinks(baseDir, rel);
+    }
 
-  if (!initialized) {
+    const bareRepoDir = join(baseDir, "repo.git");
+    const dstBlobsDir = join(baseDir, blobsDir);
+
+    let initialized = false;
+    try {
+      const headInfo = await lstat(join(bareRepoDir, "HEAD"));
+      initialized = !headInfo.isSymbolicLink() && headInfo.isFile();
+    } catch {}
+
+    if (!initialized) {
+      return {
+        initialized: false,
+        totalBytes: 0,
+        repoBytes: 0,
+        blobBytes: 0,
+        blobCount: 0,
+        snapshotCount: null,
+        noteFileCount: null,
+        lastBackupAt: null,
+      };
+    }
+
+    const [repoTree, blobTree, gitCounts] = await Promise.all([
+      measureTree(bareRepoDir, maxEntries),
+      measureTree(dstBlobsDir, maxEntries),
+      inspectBareRepo(bareRepoDir),
+    ]);
+    const truncated = repoTree.truncated || blobTree.truncated;
+    const maxMtimeMs = Math.max(repoTree.maxMtimeMs, blobTree.maxMtimeMs);
     return {
-      initialized: false,
-      totalBytes: 0,
-      repoBytes: 0,
-      blobBytes: 0,
-      blobCount: 0,
-      snapshotCount: null,
-      noteFileCount: null,
-      lastBackupAt: null,
+      initialized: true,
+      ...(truncated ? { truncated: true } : {}),
+      totalBytes: truncated ? null : repoTree.bytes + blobTree.bytes,
+      repoBytes: repoTree.truncated ? null : repoTree.bytes,
+      blobBytes: blobTree.truncated ? null : blobTree.bytes,
+      blobCount: blobTree.truncated ? null : blobTree.files,
+      snapshotCount: gitCounts?.snapshotCount ?? null,
+      noteFileCount: gitCounts?.noteFileCount ?? null,
+      lastBackupAt: truncated ? null : maxMtimeMs > 0 ? new Date(maxMtimeMs).toISOString() : null,
     };
+  } catch {
+    return undefined;
   }
-
-  const [repoTree, blobTree, gitCounts] = await Promise.all([
-    measureTree(bareRepoDir, maxEntries),
-    measureTree(dstBlobsDir, maxEntries),
-    inspectBareRepo(bareRepoDir),
-  ]);
-  const truncated = repoTree.truncated || blobTree.truncated;
-  const maxMtimeMs = Math.max(repoTree.maxMtimeMs, blobTree.maxMtimeMs);
-  return {
-    initialized: true,
-    ...(truncated ? { truncated: true } : {}),
-    totalBytes: truncated ? null : repoTree.bytes + blobTree.bytes,
-    repoBytes: repoTree.truncated ? null : repoTree.bytes,
-    blobBytes: blobTree.truncated ? null : blobTree.bytes,
-    blobCount: blobTree.truncated ? null : blobTree.files,
-    snapshotCount: gitCounts?.snapshotCount ?? null,
-    noteFileCount: gitCounts?.noteFileCount ?? null,
-    lastBackupAt: truncated ? null : maxMtimeMs > 0 ? new Date(maxMtimeMs).toISOString() : null,
-  };
 }
 
 export function formatDisplayPath(targetPath: string): string {
@@ -292,21 +340,49 @@ export function formatDisplayPath(targetPath: string): string {
   return targetPath;
 }
 
+export async function launchDirectoryOpener(dirPath: string, command?: string): Promise<void> {
+  const cmd =
+    command ?? (process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open");
+  await new Promise<void>((resolveOp, rejectOp) => {
+    let settled = false;
+    const done = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) rejectOp(err);
+      else resolveOp();
+    };
+    const child = spawn(cmd, [dirPath], { stdio: "ignore", detached: true });
+    child.once("error", (err) => done(err));
+    child.once("exit", (code, signal) => {
+      if (process.platform === "win32") return done();
+      if (code === 0) return done();
+      done(new Error(`Directory opener exited with code=${code ?? "null"}, signal=${signal ?? "null"}`));
+    });
+    const timer = setTimeout(() => {
+      child.unref();
+      done();
+    }, 1500);
+    timer.unref?.();
+  });
+}
+
 export async function runBackupOpen(cwd: string, targetName: string): Promise<{ opened: true }> {
   const repoRoot = await findQbaseRoot(cwd);
   const config = await loadBackupConfig(repoRoot);
   const target = config.targets.find((t) => t.name === targetName);
   if (!target) throw new BackupTargetNotFound();
   checkLocalPath(target.path);
+  if (pinnedRoot.getStore()) {
+    if (resolve(target.path) !== target.path) throw new Error("Unsafe backup target");
+    await rejectLinks(target.path);
+  }
   const info = await lstat(target.path);
   if (info.isSymbolicLink() || !info.isDirectory()) {
     throw new Error("Backup directory is unavailable or invalid");
   }
   const canonical = await realpath(target.path);
-  const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open";
-  const child = spawn(cmd, [canonical], { stdio: "ignore", detached: true });
-  child.on("error", () => {});
-  child.unref();
+  await launchDirectoryOpener(canonical);
   return { opened: true };
 }
 
