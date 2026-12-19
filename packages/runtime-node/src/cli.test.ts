@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { resolveDefaultBackupDir, runBackupAdd, runBackupList, runBackupRemove, runBackupSync } from "./backup.js";
+import { inspectBackupStats, resolveDefaultBackupDir, runBackupAdd, runBackupList, runBackupRemove, runBackupSync } from "./backup.js";
 import {
   runAssetAdd,
   runAssetIngest,
@@ -309,14 +309,23 @@ test("default local-data backup, custom bound backup, offline skip, and bare rep
     const usbTarget = listedAfter.find((t) => t.name === "usb");
     assert.ok(usbTarget?.stats);
     assert.equal(usbTarget.stats.initialized, true);
-    assert.ok(usbTarget.stats.totalBytes > 0);
-    assert.ok(usbTarget.stats.repoBytes > 0);
+    assert.equal(usbTarget.stats.truncated, undefined);
+    assert.ok((usbTarget.stats.totalBytes ?? 0) > 0);
+    assert.ok((usbTarget.stats.repoBytes ?? 0) > 0);
     assert.equal(usbTarget.stats.blobCount, 1);
-    assert.ok(usbTarget.stats.blobBytes > 0);
+    assert.ok((usbTarget.stats.blobBytes ?? 0) > 0);
     assert.ok((usbTarget.stats.snapshotCount ?? 0) >= 2);
     assert.ok((usbTarget.stats.noteFileCount ?? 0) >= 1);
     assert.ok(typeof usbTarget.stats.lastBackupAt === "string");
     assert.equal(listedAfter.find((t) => t.name === "offline-usb")?.stats, undefined);
+
+    // Bounded walk marks truncated scans explicitly instead of publishing partial sums as exact totals
+    const truncatedStats = await inspectBackupStats(extraBackup, "assets/blobs", 2);
+    assert.equal(truncatedStats.initialized, true);
+    assert.equal(truncatedStats.truncated, true);
+    assert.equal(truncatedStats.totalBytes, null);
+    assert.equal(truncatedStats.repoBytes, null);
+    assert.equal(truncatedStats.lastBackupAt, null);
 
     // Verify bare repo restore via git clone + blob existence
     const restoredDir = join(sandbox, "restored");

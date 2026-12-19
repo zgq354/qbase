@@ -305,10 +305,14 @@ export default function OverviewHealthModule({
                         <span>目标离线</span>
                       ) : !st || !st.initialized ? (
                         <span>尚未首次备份</span>
+                      ) : st.truncated ? (
+                        <span>
+                          目录项过多，容量统计已跳过 · {st.snapshotCount ?? "—"} 版本 · {st.noteFileCount ?? "—"} 文档
+                        </span>
                       ) : (
                         <span>
                           {formatRelativeTime(st.lastBackupAt)} · {formatBytes(st.totalBytes)} ·{" "}
-                          {st.snapshotCount ?? "—"} 版本 · {st.noteFileCount ?? "—"} 文档 · {st.blobCount} 素材
+                          {st.snapshotCount ?? "—"} 版本 · {st.noteFileCount ?? "—"} 文档 · {st.blobCount ?? "—"} 素材
                         </span>
                       )}
                     </div>

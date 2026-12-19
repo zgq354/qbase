@@ -96,10 +96,11 @@ export type Status = {
 export type Snapshot = { commit: string; date: string; message: string };
 export type BackupTargetStats = {
   initialized: boolean;
-  totalBytes: number;
-  repoBytes: number;
-  blobBytes: number;
-  blobCount: number;
+  truncated?: boolean;
+  totalBytes: number | null;
+  repoBytes: number | null;
+  blobBytes: number | null;
+  blobCount: number | null;
   snapshotCount: number | null;
   noteFileCount: number | null;
   lastBackupAt: string | null;
@@ -192,25 +193,24 @@ export function decodeHistory(x: unknown) {
     list(x, (s) => string(s?.commit) && string(s.date) && string(s.message)),
   );
 }
+function nullableNonNegNumber(v: unknown): boolean {
+  return v === null || (typeof v === "number" && Number.isFinite(v) && v >= 0);
+}
+function nullableNonNegInt(v: unknown): boolean {
+  return v === null || (typeof v === "number" && Number.isInteger(v) && v >= 0);
+}
 function validBackupStats(s: any): boolean {
   return (
     s !== null &&
     typeof s === "object" &&
     bool(s.initialized) &&
-    typeof s.totalBytes === "number" &&
-    Number.isFinite(s.totalBytes) &&
-    s.totalBytes >= 0 &&
-    typeof s.repoBytes === "number" &&
-    Number.isFinite(s.repoBytes) &&
-    s.repoBytes >= 0 &&
-    typeof s.blobBytes === "number" &&
-    Number.isFinite(s.blobBytes) &&
-    s.blobBytes >= 0 &&
-    typeof s.blobCount === "number" &&
-    Number.isInteger(s.blobCount) &&
-    s.blobCount >= 0 &&
-    (s.snapshotCount === null || (typeof s.snapshotCount === "number" && Number.isInteger(s.snapshotCount) && s.snapshotCount >= 0)) &&
-    (s.noteFileCount === null || (typeof s.noteFileCount === "number" && Number.isInteger(s.noteFileCount) && s.noteFileCount >= 0)) &&
+    (s.truncated === undefined || bool(s.truncated)) &&
+    nullableNonNegNumber(s.totalBytes) &&
+    nullableNonNegNumber(s.repoBytes) &&
+    nullableNonNegNumber(s.blobBytes) &&
+    nullableNonNegInt(s.blobCount) &&
+    nullableNonNegInt(s.snapshotCount) &&
+    nullableNonNegInt(s.noteFileCount) &&
     (s.lastBackupAt === null || string(s.lastBackupAt))
   );
 }

@@ -213,12 +213,16 @@ export default function BackupSyncModule({
                             <span className="split-title">素材库</span>
                             <div className="split-stat">
                               <strong>{formatBytes(st.blobBytes)}</strong>
-                              <span className="muted-copy">{st.blobCount} 个素材文件</span>
+                              <span className="muted-copy">
+                                {st.blobCount !== null ? `${st.blobCount} 个素材文件` : "文件数统计超限"}
+                              </span>
                             </div>
                           </div>
                         </div>
                         <div className="backup-card-foot muted-copy">
-                          <span>最近备份：{formatRelativeTime(st.lastBackupAt)}</span>
+                          <span>
+                            最近备份：{st.truncated ? "统计超限" : formatRelativeTime(st.lastBackupAt)}
+                          </span>
                           <span>总占用：{formatBytes(st.totalBytes)}</span>
                         </div>
                       </>

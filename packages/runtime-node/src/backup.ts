@@ -167,10 +167,11 @@ export async function runBackupRemove(cwd: string, name: string): Promise<boolea
 
 export interface BackupTargetStats {
   initialized: boolean;
-  totalBytes: number;
-  repoBytes: number;
-  blobBytes: number;
-  blobCount: number;
+  truncated?: boolean;
+  totalBytes: number | null;
+  repoBytes: number | null;
+  blobBytes: number | null;
+  blobCount: number | null;
   snapshotCount: number | null;
   noteFileCount: number | null;
   lastBackupAt: string | null;
@@ -183,14 +184,18 @@ export interface BackupListItem extends BackupTarget {
 
 const MAX_STAT_ENTRIES = 50_000;
 
-async function measureTree(root: string): Promise<{ bytes: number; files: number; maxMtimeMs: number }> {
+async function measureTree(
+  root: string,
+  maxEntries = MAX_STAT_ENTRIES,
+): Promise<{ bytes: number; files: number; maxMtimeMs: number; truncated: boolean }> {
   let bytes = 0;
   let files = 0;
   let maxMtimeMs = 0;
   let visited = 0;
+  let truncated = false;
 
   async function walk(dir: string): Promise<void> {
-    if (visited >= MAX_STAT_ENTRIES) return;
+    if (truncated) return;
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
@@ -198,12 +203,16 @@ async function measureTree(root: string): Promise<{ bytes: number; files: number
       return;
     }
     for (const entry of entries) {
-      if (visited >= MAX_STAT_ENTRIES) return;
+      if (visited >= maxEntries) {
+        truncated = true;
+        return;
+      }
       visited++;
       if (entry.isSymbolicLink()) continue;
       const abs = join(dir, entry.name);
       if (entry.isDirectory()) {
         await walk(abs);
+        if (truncated) return;
       } else if (entry.isFile()) {
         try {
           const info = await lstat(abs);
@@ -219,16 +228,20 @@ async function measureTree(root: string): Promise<{ bytes: number; files: number
   try {
     const rootInfo = await lstat(root);
     if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
-      return { bytes: 0, files: 0, maxMtimeMs: 0 };
+      return { bytes: 0, files: 0, maxMtimeMs: 0, truncated: false };
     }
     await walk(root);
   } catch {
-    return { bytes: 0, files: 0, maxMtimeMs: 0 };
+    return { bytes: 0, files: 0, maxMtimeMs: 0, truncated: false };
   }
-  return { bytes, files, maxMtimeMs };
+  return { bytes, files, maxMtimeMs, truncated };
 }
 
-async function inspectBackupStats(targetPath: string, blobsDir: string): Promise<BackupTargetStats> {
+export async function inspectBackupStats(
+  targetPath: string,
+  blobsDir: string,
+  maxEntries = MAX_STAT_ENTRIES,
+): Promise<BackupTargetStats> {
   const bareRepoDir = join(targetPath, "repo.git");
   const dstBlobsDir = join(targetPath, blobsDir);
 
@@ -252,20 +265,22 @@ async function inspectBackupStats(targetPath: string, blobsDir: string): Promise
   }
 
   const [repoTree, blobTree, gitCounts] = await Promise.all([
-    measureTree(bareRepoDir),
-    measureTree(dstBlobsDir),
+    measureTree(bareRepoDir, maxEntries),
+    measureTree(dstBlobsDir, maxEntries),
     inspectBareRepo(bareRepoDir),
   ]);
+  const truncated = repoTree.truncated || blobTree.truncated;
   const maxMtimeMs = Math.max(repoTree.maxMtimeMs, blobTree.maxMtimeMs);
   return {
     initialized: true,
-    totalBytes: repoTree.bytes + blobTree.bytes,
-    repoBytes: repoTree.bytes,
-    blobBytes: blobTree.bytes,
-    blobCount: blobTree.files,
+    ...(truncated ? { truncated: true } : {}),
+    totalBytes: truncated ? null : repoTree.bytes + blobTree.bytes,
+    repoBytes: repoTree.truncated ? null : repoTree.bytes,
+    blobBytes: blobTree.truncated ? null : blobTree.bytes,
+    blobCount: blobTree.truncated ? null : blobTree.files,
     snapshotCount: gitCounts?.snapshotCount ?? null,
     noteFileCount: gitCounts?.noteFileCount ?? null,
-    lastBackupAt: maxMtimeMs > 0 ? new Date(maxMtimeMs).toISOString() : null,
+    lastBackupAt: truncated ? null : maxMtimeMs > 0 ? new Date(maxMtimeMs).toISOString() : null,
   };
 }
 
