@@ -344,6 +344,8 @@ test("default local-data backup, custom bound backup, offline skip, and bare rep
     assert.equal(truncatedStats.truncated, true);
     assert.equal(truncatedStats.totalBytes, null);
     assert.equal(truncatedStats.repoBytes, null);
+    assert.equal(truncatedStats.snapshotCount, null);
+    assert.equal(truncatedStats.noteFileCount, null);
     assert.equal(truncatedStats.lastBackupAt, null);
 
     // Symlinked ancestor inside backup target must be rejected instead of traversing outside directory

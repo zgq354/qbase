@@ -316,11 +316,11 @@ export async function inspectBackupStats(
       };
     }
 
-    const [repoTree, blobTree, gitCounts] = await Promise.all([
+    const [repoTree, blobTree] = await Promise.all([
       measureTree(bareRepoDir, maxEntries),
       measureTree(dstBlobsDir, maxEntries),
-      inspectBareRepo(bareRepoDir),
     ]);
+    const gitCounts = repoTree.incomplete ? null : await inspectBareRepo(bareRepoDir, maxEntries);
     const truncated = repoTree.incomplete || blobTree.incomplete;
     const maxMtimeMs = Math.max(repoTree.maxMtimeMs, blobTree.maxMtimeMs);
     return {

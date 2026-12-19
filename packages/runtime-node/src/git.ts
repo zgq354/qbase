@@ -49,16 +49,19 @@ const allowedKey = /^(?:core\.(?:repositoryformatversion|filemode|bare|logallref
 
 // Both local Git and receive-pack can create files below arbitrary object,
 // ref and reflog subdirectories. Walk without following directory links.
-async function checkGitStorage(dir: string): Promise<void> {
+async function checkGitStorage(dir: string, budget?: { visited: number; limit: number }): Promise<void> {
   for (const item of await readdir(dir, { withFileTypes: true })) {
-    if (item.isDirectory()) await checkGitStorage(join(dir, item.name));
+    if (budget && ++budget.visited > budget.limit) throw new Error("Git storage inspection limit exceeded");
+    if (item.isDirectory()) await checkGitStorage(join(dir, item.name), budget);
     else if (!item.isFile()) throw new Error("Unsupported linked or special Git storage");
   }
 }
 
-async function checkRepository(dir: string, env: NodeJS.ProcessEnv): Promise<void> {
+async function checkRepository(dir: string, env: NodeJS.ProcessEnv, maxEntries?: number): Promise<void> {
   if (!(await lstat(dir)).isDirectory()) throw new Error("Expected a local Git directory");
-  if (pinnedRoot.getStore()) await checkGitStorage(dir);
+  if (pinnedRoot.getStore()) {
+    await checkGitStorage(dir, maxEntries === undefined ? undefined : { visited: 0, limit: maxEntries });
+  }
   for (const name of ["commondir", "objects/info/alternates", "config.worktree"]) {
     const entry = await lstat(join(dir, name)).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
@@ -127,11 +130,12 @@ function isDocumentPath(relPath: string): boolean {
 
 export async function inspectBareRepo(
   mirror: string,
+  maxEntries?: number,
 ): Promise<{ snapshotCount: number; noteFileCount: number } | null> {
   try {
     checkLocalPath(mirror);
     const env = environment();
-    await checkRepository(mirror, env);
+    await checkRepository(mirror, env, maxEntries);
     const countRes = await execute(
       executable,
       [`--git-dir=${mirror}`, "rev-list", "--count", "refs/heads/main"],
