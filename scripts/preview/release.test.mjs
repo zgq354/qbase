@@ -115,10 +115,13 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
   assert.throws(() => authorizePublish("cli", "preview", baseEnv("release-preview", "push")), /Unauthorized/);
   assert.throws(() => authorizePublish("cli", "canary", baseEnv("release-preview", "workflow_dispatch")), /Unauthorized/);
   assert.throws(() => authorizePublish("cli", "preview", baseEnv("release-canary", "push")), /Unauthorized/);
-  assert.throws(() => authorizePublish("shell", "preview", baseEnv("release-macos-shell", "push")), /Unauthorized/);
-  assert.throws(() => authorizePublish("shell", "canary", baseEnv("release-canary", "push")), /Unauthorized/);
-  assert.throws(() => authorizePublish("shell", "stable", baseEnv("release-macos-shell", "workflow_dispatch")), /Unauthorized/);
+  assert.throws(() => authorizePublish("shell", "preview", baseEnv("release-macos-shell", "push")), /Unauthorized.*event=push/);
+  assert.throws(() => authorizePublish("shell", "canary", baseEnv("release-canary", "push")), /Unauthorized.*workflow_ref=/);
+  assert.throws(() => authorizePublish("shell", "stable", baseEnv("release-macos-shell", "workflow_dispatch")), /Unauthorized.*channel=shell:stable/);
   assert.throws(() => authorizePublish("cli", "stable", baseEnv("release-preview", "workflow_dispatch")), /Unauthorized/);
+  writeFileSync("README.md", "dirty\n");
+  assert.throws(() => authorizePublish("shell", "canary", baseEnv("release-macos-shell", "push")), /Unauthorized.*dirty=\[M README\.md\]/);
+  writeFileSync("README.md", "ok\n");
 });
 
 test("portable ZIP includes install.json and rejects kind, channel and self-reference corruption", t => {

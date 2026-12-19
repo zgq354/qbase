@@ -32,28 +32,35 @@ jobs:
     environment: macos-signing
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - name: Validate signing publish configuration
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
         env:
+          TARGET_CHANNEL: ${{ github.event_name == 'push' && 'canary' || inputs.channel }}
           QBASE_TEAM_ID: ${{ vars.QBASE_TEAM_ID }}
         run: |
           if ! [[ "$QBASE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
             echo "::error::Missing or invalid repository variable QBASE_TEAM_ID (expected 10-character Apple Team ID)"
             exit 1
           fi
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
+          node --input-type=module -e 'import { authorizePublish } from "./scripts/preview/release.mjs"; authorizePublish("shell", process.env.TARGET_CHANNEL);'
       - name: Build standalone arm64 app
         working-directory: packages/shell-tauri
         run: |
           test "$(uname -m)" = arm64
-          npx --yes @tauri-apps/cli@2 build --bundles app
+          npx --yes @tauri-apps/cli@2 build --bundles app -- --locked
           mkdir image
           mv target/release/bundle/macos/qbase.app image/
           mkdir -p image/qbase.app/Contents/Helpers
           clang -arch arm64 -Os -Wall -Werror swap-helper.c -o image/qbase.app/Contents/Helpers/qbase-swap-helper
           test -z "$(find image -type f \( -name node -o -name git \) -print)"
+          dirty="$(git status --porcelain --untracked-files=no)"
+          if [ -n "$dirty" ]; then
+            echo "::error::Build modified tracked files: $dirty"
+            exit 1
+          fi
       - name: Import Developer ID certificate into ephemeral keychain
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}

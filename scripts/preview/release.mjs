@@ -47,13 +47,23 @@ export function authorizePublish(source, channel, env = process.env) {
   const channelAllowed = channel === "preview" || (channel === "canary" && (source === "cli" || source === "shell"));
   const eventAllowed = env.GITHUB_EVENT_NAME === "workflow_dispatch" ||
     ((source === "cli" || source === "shell") && channel === "canary" && env.GITHUB_EVENT_NAME === "push");
-  if (!["cli", "stage", "macos", "shell"].includes(source) || !channelAllowed ||
-      env.GITHUB_ACTIONS !== "true" || env.GITHUB_REPOSITORY !== "zgq354/qbase" ||
-      env.GITHUB_REF !== ref || env.GITHUB_WORKFLOW_REF !== `zgq354/qbase/.github/workflows/${workflow}.yml@${ref}` ||
-      !eventAllowed ||
-      env.GITHUB_SHA !== execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim() ||
-      execFileSync("git", ["status", "--porcelain", "--untracked-files=no"]).length) {
-    throw new Error("Unauthorized publish source or channel");
+  const expectedWorkflowRef = `zgq354/qbase/.github/workflows/${workflow}.yml@${ref}`;
+  const reasons = [];
+  if (!["cli", "stage", "macos", "shell"].includes(source)) reasons.push(`source=${source}`);
+  if (!channelAllowed) reasons.push(`channel=${source}:${channel}`);
+  if (env.GITHUB_ACTIONS !== "true") reasons.push("not-actions");
+  if (env.GITHUB_REPOSITORY !== "zgq354/qbase") reasons.push(`repo=${env.GITHUB_REPOSITORY ?? ""}`);
+  if (env.GITHUB_REF !== ref) reasons.push(`ref=${env.GITHUB_REF ?? ""}`);
+  if (env.GITHUB_WORKFLOW_REF !== expectedWorkflowRef) reasons.push(`workflow_ref=${env.GITHUB_WORKFLOW_REF ?? ""}`);
+  if (!eventAllowed) reasons.push(`event=${env.GITHUB_EVENT_NAME ?? ""}`);
+  if (!reasons.length) {
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    if (env.GITHUB_SHA !== head) reasons.push(`sha=${env.GITHUB_SHA ?? ""}!=HEAD(${head})`);
+    const dirty = execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" }).trim();
+    if (dirty) reasons.push(`dirty=[${dirty.replace(/\r?\n/g, "; ")}]`);
+  }
+  if (reasons.length) {
+    throw new Error(`Unauthorized publish source or channel (${reasons.join(", ")})`);
   }
 }
 
