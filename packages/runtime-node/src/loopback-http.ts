@@ -1,5 +1,4 @@
 import { StaticUi } from "./static-ui.js";
-import { checkUpdates } from "./distribution.js";
 import { verifiedEntry, vaults, businessCode, compatible } from "./http-business.js";
 import { VaultEvents } from "./vault-events.js";
 import { resolveRegisteredVaultStrict } from "./runtime-registry.js";
@@ -130,6 +129,7 @@ export async function application(request: Request, context: DaemonRequestContex
   if (path === "/v1/update/check") {
     if (post) return fail("METHOD");
     try {
+      const { checkUpdates } = await import("./distribution.js");
       const report = await checkUpdates();
       return success({
         version: report.version,

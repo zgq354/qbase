@@ -46,7 +46,9 @@ export function MainWindowSurface({
   onOpenSettings,
 }: MainWindowSurfaceProps) {
   const [revision, bump] = useState(0);
-  const refresh = () => bump((n) => n + 1);
+  const refresh = () => {
+    if (!sessionExpired) bump((n) => n + 1);
+  };
   const [subscription, restart] = useState(0);
   const [selected, select] = useState("");
   const [activeNav, setActiveNav] = useState<NavKey>("overview");
@@ -91,12 +93,13 @@ export function MainWindowSurface({
   }, [switcherOpen]);
 
   useEffect(() => {
+    if (sessionExpired) return;
     const c = new AbortController();
     let timer: number | undefined;
     function queue() {
       timer ??= window.setTimeout(() => {
         timer = undefined;
-        refresh();
+        bump((n) => n + 1);
       }, 180);
     }
     window.addEventListener("focus", queue, { signal: c.signal });
@@ -117,14 +120,14 @@ export function MainWindowSurface({
       c.abort();
       clearTimeout(timer);
     };
-  }, [client, key, subscription]);
+  }, [client, key, subscription, sessionExpired]);
 
   async function submit(
     op: "snapshot" | "backup/sync",
     fingerprint: string,
     options: object,
   ): Promise<Outcome | undefined> {
-    if (busy.current || !key) return undefined;
+    if (sessionExpired || busy.current || !key) return undefined;
     busy.current = true;
     setPending(key);
     try {

@@ -93,7 +93,10 @@ struct Control {
 
 impl Control {
     fn send(&self, event: Event) {
-        if matches!(event, Event::Quit | Event::Remote(true, _)) {
+        if matches!(
+            event,
+            Event::Close(WindowTarget::Aux) | Event::Quit | Event::Remote(true, _)
+        ) {
             self.gate.cancel()
         }
         let _ = self.tx.send((self.gate.generation(), event));
