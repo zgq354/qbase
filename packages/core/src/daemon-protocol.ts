@@ -94,7 +94,33 @@ export type Status = {
   vaultFingerprint: string;
 };
 export type Snapshot = { commit: string; date: string; message: string };
-export type BackupTarget = { name: string; online: boolean; autoOnSnapshot: boolean };
+export type BackupTargetStats = {
+  initialized: boolean;
+  truncated?: boolean;
+  totalBytes: number | null;
+  repoBytes: number | null;
+  blobBytes: number | null;
+  blobCount: number | null;
+  snapshotCount: number | null;
+  noteFileCount: number | null;
+  lastBackupAt: string | null;
+};
+
+export type BackupTarget = {
+  name: string;
+  online: boolean;
+  autoOnSnapshot: boolean;
+  isDefault?: boolean;
+  displayPath?: string;
+  stats?: BackupTargetStats;
+};
+export type UpdateCheckReport = {
+  version: string;
+  available: string;
+  channel: string;
+  needsUpdate: boolean;
+  outdatedSkills: string[];
+};
 export type BackupTargetSyncResult = {
   name: string;
   status: "synced" | "offline" | "no-commits" | "failed";
@@ -167,10 +193,50 @@ export function decodeHistory(x: unknown) {
     list(x, (s) => string(s?.commit) && string(s.date) && string(s.message)),
   );
 }
+function nullableNonNegNumber(v: unknown): boolean {
+  return v === null || (typeof v === "number" && Number.isFinite(v) && v >= 0);
+}
+function nullableNonNegInt(v: unknown): boolean {
+  return v === null || (typeof v === "number" && Number.isInteger(v) && v >= 0);
+}
+function validBackupStats(s: any): boolean {
+  return (
+    s !== null &&
+    typeof s === "object" &&
+    bool(s.initialized) &&
+    (s.truncated === undefined || bool(s.truncated)) &&
+    nullableNonNegNumber(s.totalBytes) &&
+    nullableNonNegNumber(s.repoBytes) &&
+    nullableNonNegNumber(s.blobBytes) &&
+    nullableNonNegInt(s.blobCount) &&
+    nullableNonNegInt(s.snapshotCount) &&
+    nullableNonNegInt(s.noteFileCount) &&
+    (s.lastBackupAt === null || string(s.lastBackupAt))
+  );
+}
 export function decodeBackups(x: unknown) {
   return checked<BackupTarget[]>(
     x,
-    list(x, (t) => string(t?.name) && bool(t.online) && bool(t.autoOnSnapshot)),
+    list(
+      x,
+      (t) =>
+        string(t?.name) &&
+        bool(t.online) &&
+        bool(t.autoOnSnapshot) &&
+        (t.isDefault === undefined || bool(t.isDefault)) &&
+        (t.displayPath === undefined || string(t.displayPath)) &&
+        (t.stats === undefined || validBackupStats(t.stats)),
+    ),
+  );
+}
+export function decodeUpdateCheck(x: any) {
+  return checked<UpdateCheckReport>(
+    x,
+    string(x?.version) &&
+      string(x?.available) &&
+      string(x?.channel) &&
+      bool(x?.needsUpdate) &&
+      list(x?.outdatedSkills, string),
   );
 }
 export function decodeCheck(x: any) {

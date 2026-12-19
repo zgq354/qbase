@@ -10,7 +10,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
-import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync } from "./backup.js";
+import { formatDisplayPath, runBackupAdd, runBackupList, runBackupOpen, runBackupRemove, runBackupSync } from "./backup.js";
 import {
   runAssetAdd,
   runAssetIngest,
@@ -49,6 +49,7 @@ export const DAEMON_CAPABILITIES = [
   "check",
   "backup.add",
   "backup.list",
+  "backup.open",
   "backup.remove",
   "backup.sync",
   "workspace.init",
@@ -397,7 +398,22 @@ async function executeVaultCommandInDaemon(
         });
         break;
       case "backup.list":
-        {const list=await runBackupList(cwd); data=verified?list.map(({name,online,autoOnSnapshot})=>({name,online,autoOnSnapshot})):list;}
+        {
+          const list = await runBackupList(cwd);
+          data = verified
+            ? list.map(({ name, path, online, autoOnSnapshot, isDefault, stats }) => ({
+                name,
+                online,
+                autoOnSnapshot,
+                displayPath: formatDisplayPath(path),
+                ...(isDefault !== undefined ? { isDefault } : {}),
+                ...(stats ? { stats } : {}),
+              }))
+            : list;
+        }
+        break;
+      case "backup.open":
+        data = await runBackupOpen(cwd, String(args.targetName ?? ""));
         break;
       case "backup.remove":
         data = await runBackupRemove(cwd, String(args.name ?? ""));
@@ -546,7 +562,7 @@ export async function startDaemonServer(options?: {
           ? Boolean(args.fix || args.cleanJunk)
           : command === "asset.ingest"
             ? !args.dryRun
-            : !["snapshot.status", "snapshot.log", "backup.list", "workspace.list", "asset.path"].includes(command);
+            : !["snapshot.status", "snapshot.log", "backup.list", "backup.open", "workspace.list", "asset.path"].includes(command);
       const key = JSON.stringify([owner ?? null, requestId]);
       if (isWrite && (pendingWrites.has(key) || recentResults.has(key)))
         throw Object.assign(Error("Duplicate request"), { code: "OUTCOME_UNKNOWN" });

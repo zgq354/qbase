@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { resolveDefaultBackupDir, runBackupAdd, runBackupList, runBackupRemove, runBackupSync } from "./backup.js";
+import {
+  inspectBackupStats,
+  launchDirectoryOpener,
+  resolveDefaultBackupDir,
+  runBackupAdd,
+  runBackupList,
+  runBackupRemove,
+  runBackupSync,
+} from "./backup.js";
 import {
   runAssetAdd,
   runAssetIngest,
@@ -288,10 +296,20 @@ test("default local-data backup, custom bound backup, offline skip, and bare rep
     assert.equal(targets.find((t) => t.name === "offline-usb")?.online, false);
 
     // Add a binary asset and a note, then save snapshot -> auto-syncs default + usb, gracefully skips offline-usb
+    const initialDefaultStats = (await runBackupList(vaultDir)).find((t) => t.name === "local-default")?.stats;
+    assert.ok(initialDefaultStats?.initialized);
+    const initialDocs = initialDefaultStats.noteFileCount!;
+    // Tracked metadata (.gitignore, .qbase/config.yaml, .qbase/data/assets/*) must not be counted as documents
+    const rawTracked = (await execFileAsync("git", ["-C", vaultDir, "ls-files"])).stdout.trim().split("\n").filter(Boolean);
+    const hiddenTracked = rawTracked.filter((p) => p.split("/").some((s) => s.startsWith(".")));
+    assert.ok(hiddenTracked.length >= 4);
+    assert.equal(initialDocs, rawTracked.length - hiddenTracked.length);
+
     const sampleImg = join(sandbox, "chart.png");
     await writeFile(sampleImg, Buffer.from("backup-blob-bytes-777"));
     const added = await runAssetAdd(vaultDir, sampleImg, { fromMarkdown: "wiki/chart.md" });
     await writeFile(join(vaultDir, "wiki/chart.md"), `![chart](${added.markdownPath})\n`, "utf8");
+    await writeFile(join(vaultDir, ".extra-meta"), "metadata-only\n", "utf8");
 
     const snap = await runSnapshotSave(vaultDir, { message: "add chart note" });
     assert.equal(snap.created, true);
@@ -304,6 +322,65 @@ test("default local-data backup, custom bound backup, offline skip, and bare rep
     const secondSync = await runBackupSync(vaultDir, { targetName: "usb" });
     assert.equal(secondSync[0]?.blobsCopied, 0);
     assert.equal(secondSync[0]?.blobsSkipped, 1);
+
+    const listedAfter = await runBackupList(vaultDir);
+    const usbTarget = listedAfter.find((t) => t.name === "usb");
+    assert.ok(usbTarget?.stats);
+    assert.equal(usbTarget.stats.initialized, true);
+    assert.equal(usbTarget.stats.truncated, undefined);
+    assert.ok((usbTarget.stats.totalBytes ?? 0) > 0);
+    assert.ok((usbTarget.stats.repoBytes ?? 0) > 0);
+    assert.equal(usbTarget.stats.blobCount, 1);
+    assert.ok((usbTarget.stats.blobBytes ?? 0) > 0);
+    assert.ok((usbTarget.stats.snapshotCount ?? 0) >= 2);
+    assert.equal(usbTarget.stats.noteFileCount, initialDocs + 1);
+    assert.ok(typeof usbTarget.stats.lastBackupAt === "string");
+    assert.equal(listedAfter.find((t) => t.name === "offline-usb")?.stats, undefined);
+
+    // Bounded walk marks truncated scans explicitly instead of publishing partial sums as exact totals
+    const truncatedStats = await inspectBackupStats(extraBackup, "assets/blobs", 2);
+    assert.ok(truncatedStats);
+    assert.equal(truncatedStats.initialized, true);
+    assert.equal(truncatedStats.truncated, true);
+    assert.equal(truncatedStats.totalBytes, null);
+    assert.equal(truncatedStats.repoBytes, null);
+    assert.equal(truncatedStats.snapshotCount, null);
+    assert.equal(truncatedStats.noteFileCount, null);
+    assert.equal(truncatedStats.lastBackupAt, null);
+
+    // Symlinked ancestor inside backup target must be rejected instead of traversing outside directory
+    const outsideDir = join(sandbox, "outside-secret");
+    await mkdir(join(outsideDir, "blobs"), { recursive: true });
+    await writeFile(join(outsideDir, "blobs", "secret.bin"), Buffer.from("outside-bytes"));
+    const linkedBackup = join(sandbox, "linked-backup");
+    await mkdir(join(linkedBackup, "repo.git"), { recursive: true });
+    await writeFile(join(linkedBackup, "repo.git", "HEAD"), "ref: refs/heads/main\n");
+    await symlink(outsideDir, join(linkedBackup, "assets"), process.platform === "win32" ? "junction" : "dir");
+    assert.equal(await inspectBackupStats(linkedBackup, "assets/blobs"), undefined);
+    assert.equal(await inspectBackupStats(extraBackup, "../outside-secret"), undefined);
+
+    // Missing directory opener propagates launch failure instead of falsely reporting success
+    await assert.rejects(launchDirectoryOpener(extraBackup, "qbase-nonexistent-opener-binary-xyz"));
+
+    // Unreadable subdirectory inside backup marks stats incomplete instead of returning partial sums
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      const lockedSub = join(extraBackup, "assets/blobs", "locked-sub");
+      await mkdir(lockedSub, { recursive: true });
+      await chmod(lockedSub, 0o000);
+      try {
+        const failedStats = await inspectBackupStats(extraBackup, "assets/blobs");
+        assert.ok(failedStats);
+        assert.equal(failedStats.initialized, true);
+        assert.equal(failedStats.truncated, true);
+        assert.equal(failedStats.totalBytes, null);
+        assert.equal(failedStats.blobBytes, null);
+        assert.equal(failedStats.blobCount, null);
+        assert.equal(failedStats.lastBackupAt, null);
+      } finally {
+        await chmod(lockedSub, 0o700);
+        await rm(lockedSub, { recursive: true, force: true });
+      }
+    }
 
     // Verify bare repo restore via git clone + blob existence
     const restoredDir = join(sandbox, "restored");
