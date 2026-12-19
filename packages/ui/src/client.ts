@@ -142,6 +142,7 @@ export async function connect(stop: () => void) {
   }
   return {
     scope: grant.scope,
+    isActive: () => Boolean(token),
     async read<T>(path: string, decode: (value: unknown) => T, signal: AbortSignal) {
       const reply = decodeReply(
         await (await request(path, AbortSignal.any([signal, AbortSignal.timeout(15000)]))).text(),

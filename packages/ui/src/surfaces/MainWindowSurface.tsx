@@ -47,7 +47,7 @@ export function MainWindowSurface({
 }: MainWindowSurfaceProps) {
   const [revision, bump] = useState(0);
   const refresh = () => {
-    if (!sessionExpired) bump((n) => n + 1);
+    if (!sessionExpired && client.isActive()) bump((n) => n + 1);
   };
   const [subscription, restart] = useState(0);
   const [selected, select] = useState("");
@@ -127,7 +127,7 @@ export function MainWindowSurface({
     fingerprint: string,
     options: object,
   ): Promise<Outcome | undefined> {
-    if (sessionExpired || busy.current || !key) return undefined;
+    if (sessionExpired || !client.isActive() || busy.current || !key) return undefined;
     busy.current = true;
     setPending(key);
     try {

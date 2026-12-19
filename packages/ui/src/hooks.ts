@@ -56,14 +56,16 @@ export function useTheme(): [ThemeMode, (mode: ThemeMode) => void] {
 export function useRead<T>(client: Client, path: string, decode: (value: unknown) => T, revision: number) {
   const [state, set] = useState<{ path: string; data?: T; error?: string }>({ path: "" });
   useEffect(() => {
-    if (!path) return;
+    if (!path || !client.isActive()) return;
     const c = new AbortController();
     client.read(path, decode, c.signal).then(
       (data) => {
         if (!c.signal.aborted) set({ path, data });
       },
       (e) => {
-        if (!c.signal.aborted) set({ path, error: String(e) });
+        if (!c.signal.aborted) {
+          set((prev) => (prev.path === path && prev.data !== undefined && !client.isActive() ? prev : { path, error: String(e) }));
+        }
       },
     );
     return () => c.abort();

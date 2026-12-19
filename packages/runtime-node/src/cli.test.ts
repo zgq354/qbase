@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
@@ -359,6 +359,26 @@ test("default local-data backup, custom bound backup, offline skip, and bare rep
 
     // Missing directory opener propagates launch failure instead of falsely reporting success
     await assert.rejects(launchDirectoryOpener(extraBackup, "qbase-nonexistent-opener-binary-xyz"));
+
+    // Unreadable subdirectory inside backup marks stats incomplete instead of returning partial sums
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      const lockedSub = join(extraBackup, "assets/blobs", "locked-sub");
+      await mkdir(lockedSub, { recursive: true });
+      await chmod(lockedSub, 0o000);
+      try {
+        const failedStats = await inspectBackupStats(extraBackup, "assets/blobs");
+        assert.ok(failedStats);
+        assert.equal(failedStats.initialized, true);
+        assert.equal(failedStats.truncated, true);
+        assert.equal(failedStats.totalBytes, null);
+        assert.equal(failedStats.blobBytes, null);
+        assert.equal(failedStats.blobCount, null);
+        assert.equal(failedStats.lastBackupAt, null);
+      } finally {
+        await chmod(lockedSub, 0o700);
+        await rm(lockedSub, { recursive: true, force: true });
+      }
+    }
 
     // Verify bare repo restore via git clone + blob existence
     const restoredDir = join(sandbox, "restored");

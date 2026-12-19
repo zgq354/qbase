@@ -187,24 +187,25 @@ const MAX_STAT_ENTRIES = 50_000;
 async function measureTree(
   root: string,
   maxEntries = MAX_STAT_ENTRIES,
-): Promise<{ bytes: number; files: number; maxMtimeMs: number; truncated: boolean }> {
+): Promise<{ bytes: number; files: number; maxMtimeMs: number; incomplete: boolean }> {
   let bytes = 0;
   let files = 0;
   let maxMtimeMs = 0;
   let visited = 0;
-  let truncated = false;
+  let incomplete = false;
 
   async function walk(dir: string): Promise<void> {
-    if (truncated) return;
+    if (incomplete) return;
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
     } catch {
+      incomplete = true;
       return;
     }
     for (const entry of entries) {
       if (visited >= maxEntries) {
-        truncated = true;
+        incomplete = true;
         return;
       }
       visited++;
@@ -212,7 +213,7 @@ async function measureTree(
       const abs = join(dir, entry.name);
       if (entry.isDirectory()) {
         await walk(abs);
-        if (truncated) return;
+        if (incomplete) return;
       } else if (entry.isFile()) {
         try {
           const info = await lstat(abs);
@@ -220,7 +221,10 @@ async function measureTree(
           bytes += info.size;
           files++;
           if (info.mtimeMs > maxMtimeMs) maxMtimeMs = info.mtimeMs;
-        } catch {}
+        } catch {
+          incomplete = true;
+          return;
+        }
       }
     }
   }
@@ -228,13 +232,16 @@ async function measureTree(
   try {
     const rootInfo = await lstat(root);
     if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
-      return { bytes: 0, files: 0, maxMtimeMs: 0, truncated: false };
+      return { bytes: 0, files: 0, maxMtimeMs: 0, incomplete: true };
     }
     await walk(root);
-  } catch {
-    return { bytes: 0, files: 0, maxMtimeMs: 0, truncated: false };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+      return { bytes: 0, files: 0, maxMtimeMs: 0, incomplete: false };
+    }
+    return { bytes: 0, files: 0, maxMtimeMs: 0, incomplete: true };
   }
-  return { bytes, files, maxMtimeMs, truncated };
+  return { bytes, files, maxMtimeMs, incomplete };
 }
 
 async function rejectRelativeLinks(baseDir: string, rel: string): Promise<void> {
@@ -314,15 +321,15 @@ export async function inspectBackupStats(
       measureTree(dstBlobsDir, maxEntries),
       inspectBareRepo(bareRepoDir),
     ]);
-    const truncated = repoTree.truncated || blobTree.truncated;
+    const truncated = repoTree.incomplete || blobTree.incomplete;
     const maxMtimeMs = Math.max(repoTree.maxMtimeMs, blobTree.maxMtimeMs);
     return {
       initialized: true,
       ...(truncated ? { truncated: true } : {}),
       totalBytes: truncated ? null : repoTree.bytes + blobTree.bytes,
-      repoBytes: repoTree.truncated ? null : repoTree.bytes,
-      blobBytes: blobTree.truncated ? null : blobTree.bytes,
-      blobCount: blobTree.truncated ? null : blobTree.files,
+      repoBytes: repoTree.incomplete ? null : repoTree.bytes,
+      blobBytes: blobTree.incomplete ? null : blobTree.bytes,
+      blobCount: blobTree.incomplete ? null : blobTree.files,
       snapshotCount: gitCounts?.snapshotCount ?? null,
       noteFileCount: gitCounts?.noteFileCount ?? null,
       lastBackupAt: truncated ? null : maxMtimeMs > 0 ? new Date(maxMtimeMs).toISOString() : null,
