@@ -109,17 +109,12 @@ export function useVaultBackupsQuery(
   });
 }
 
-export function useVaultCheckQuery(
-  client: Client,
-  vaultKey: string,
-  requested: boolean,
-  active: boolean,
-): UseQueryResult<CheckData, Error> {
+export function useVaultCheckQuery(client: Client, vaultKey: string): UseQueryResult<CheckData, Error> {
   return useQuery({
     queryKey: qbaseKeys.check(vaultKey),
     queryFn: ({ signal }) => client.read(`vaults/${vaultKey}/check`, decodeCheck, signal),
-    enabled: Boolean(vaultKey) && requested && active && client.isActive(),
-    staleTime: 60_000,
+    enabled: false,
+    staleTime: 0,
   });
 }
 

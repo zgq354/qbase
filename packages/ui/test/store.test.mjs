@@ -1,0 +1,40 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { useAppStore } from "../src/store/app-store.ts";
+
+test("useAppStore isolates multi-vault feedback, records SSE state, and marks session expiry", () => {
+  useAppStore.getState().resetForTest();
+
+  useAppStore.getState().recordDaemonEvent({ type: "ready", payload: { watch: "ok" } }, "v1");
+  assert.equal(useAppStore.getState().connection, "已连接");
+  assert.equal(useAppStore.getState().degraded, false);
+  assert.equal(useAppStore.getState().lastEventByVault.v1?.type, "ready");
+
+  useAppStore.getState().recordDaemonEvent({ type: "watch.degraded", vaultKey: "v2", payload: {} }, "v1");
+  assert.equal(useAppStore.getState().degraded, true);
+  assert.equal(useAppStore.getState().lastEventByVault.v2?.type, "watch.degraded");
+
+  useAppStore.getState().setVaultFeedback("v1", {
+    op: "snapshot",
+    outcome: { outcome: "succeeded" },
+    message: "ok",
+  });
+  useAppStore.getState().setVaultFeedback("v2", {
+    op: "backup/sync",
+    outcome: { outcome: "failed" },
+    message: "err",
+  });
+  assert.equal(useAppStore.getState().feedbacksByVault.v1?.message, "ok");
+  assert.equal(useAppStore.getState().feedbacksByVault.v2?.message, "err");
+
+  useAppStore.getState().dismissVaultFeedback("v1");
+  assert.equal(useAppStore.getState().feedbacksByVault.v1, undefined);
+  assert.equal(useAppStore.getState().feedbacksByVault.v2?.message, "err");
+
+  useAppStore.getState().requestResubscribe();
+  assert.equal(useAppStore.getState().subscriptionNonce, 1);
+
+  useAppStore.getState().markSessionExpired();
+  assert.equal(useAppStore.getState().sessionExpired, true);
+  useAppStore.getState().resetForTest();
+});

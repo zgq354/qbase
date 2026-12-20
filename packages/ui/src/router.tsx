@@ -18,7 +18,6 @@ export type AppShellContextValue = {
   guiUpdate: GuiUpdate;
   desktop: boolean;
   initialSurface: Surface;
-  sessionExpired: boolean;
   expiredMessage: string;
   theme: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
@@ -80,7 +79,6 @@ function RootShell() {
         onThemeChange={props.onThemeChange}
         guiUpdate={props.guiUpdate}
         desktop={props.desktop}
-        sessionExpired={props.sessionExpired}
         expiredMessage={props.expiredMessage}
         onBackToMain={
           props.desktop
@@ -98,7 +96,6 @@ function RootShell() {
       client={props.client}
       guiUpdate={props.guiUpdate}
       desktop={props.desktop}
-      sessionExpired={props.sessionExpired}
       expiredMessage={props.expiredMessage}
       routeVaultKey={routeMatch.vaultKey}
       routeNav={routeMatch.section}

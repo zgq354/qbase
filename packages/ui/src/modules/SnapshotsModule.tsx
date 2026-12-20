@@ -3,16 +3,17 @@ import type { Vault } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { useVaultSnapshotsQuery } from "../data/queries";
 import { formatRelativeTime } from "../format";
+import { useAppStore } from "../store/app-store";
 
 export type SnapshotsProps = {
   client: Client;
   vault: Vault;
-  active: boolean;
   showHeader?: boolean;
 };
 
-export default function SnapshotsModule({ client, vault, active, showHeader = true }: SnapshotsProps) {
-  const history = useVaultSnapshotsQuery(client, vault.vaultKey, active);
+export default function SnapshotsModule({ client, vault, showHeader = true }: SnapshotsProps) {
+  const sessionExpired = useAppStore((s) => s.sessionExpired);
+  const history = useVaultSnapshotsQuery(client, vault.vaultKey, !sessionExpired && client.isActive());
   const [copiedCommit, setCopiedCommit] = useState("");
 
   function handleCopyCommit(commit: string) {

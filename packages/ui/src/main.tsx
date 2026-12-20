@@ -6,13 +6,15 @@ import { connect, desktop, expired, guiUpdate, initialSurface, openSurface, type
 import { createDaemonQueryClient } from "./data/queries";
 import { useTheme } from "./hooks";
 import { AppShellContext, createAppRouter } from "./router";
+import { useAppStore } from "./store/app-store";
 import "./style.css";
 
 const queryClient = createDaemonQueryClient();
 const router = createAppRouter();
 
-function App({ client, sessionExpired }: { client: Client; sessionExpired: boolean }) {
+function App({ client }: { client: Client }) {
   const [theme, setTheme] = useTheme();
+  const sessionExpired = useAppStore((s) => s.sessionExpired);
 
   useEffect(() => {
     if (sessionExpired) {
@@ -28,7 +30,6 @@ function App({ client, sessionExpired }: { client: Client; sessionExpired: boole
           guiUpdate,
           desktop,
           initialSurface,
-          sessionExpired,
           expiredMessage: expired,
           theme,
           onThemeChange: setTheme,
@@ -42,14 +43,12 @@ function App({ client, sessionExpired }: { client: Client; sessionExpired: boole
 }
 
 const root = createRoot(document.getElementById("app")!);
-let mountedClient: Client | undefined;
+let mounted = false;
 
 const onExpired = () => {
   void queryClient.cancelQueries();
-  if (mountedClient) {
-    root.render(<App client={mountedClient} sessionExpired={true} />);
-    return;
-  }
+  useAppStore.getState().markSessionExpired();
+  if (mounted) return;
   root.render(
     <main className="expired-screen">
       <div className="card empty-card">
@@ -62,7 +61,7 @@ const onExpired = () => {
 
 connect(onExpired)
   .then((client) => {
-    mountedClient = client;
-    root.render(<App client={client} sessionExpired={false} />);
+    mounted = true;
+    root.render(<App client={client} />);
   })
   .catch(onExpired);

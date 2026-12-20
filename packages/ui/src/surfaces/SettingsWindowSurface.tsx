@@ -2,6 +2,7 @@ import { Suspense, lazy } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import type { ThemeMode } from "../hooks";
+import { useAppStore } from "../store/app-store";
 
 const SettingsModule = lazy(() => import("../modules/SettingsModule"));
 
@@ -11,7 +12,6 @@ export type SettingsWindowSurfaceProps = {
   onThemeChange: (mode: ThemeMode) => void;
   guiUpdate: GuiUpdate;
   desktop: boolean;
-  sessionExpired: boolean;
   expiredMessage: string;
   onBackToMain?: (() => void) | undefined;
 };
@@ -22,10 +22,11 @@ export function SettingsWindowSurface({
   onThemeChange,
   guiUpdate,
   desktop,
-  sessionExpired,
   expiredMessage,
   onBackToMain,
 }: SettingsWindowSurfaceProps) {
+  const sessionExpired = useAppStore((s) => s.sessionExpired);
+
   return (
     <div className="settings-shell">
       {!desktop && onBackToMain && (

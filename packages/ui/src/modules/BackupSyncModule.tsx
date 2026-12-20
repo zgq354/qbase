@@ -3,35 +3,35 @@ import type { Outcome, Vault } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { useOpenBackupDirMutation, useVaultBackupsQuery, useVaultStatusQuery } from "../data/queries";
 import { compactPath, formatBytes, formatRelativeTime } from "../format";
-import type { WriteFeedback } from "./OverviewHealthModule";
+import { useAppStore } from "../store/app-store";
 
 export type BackupSyncProps = {
   client: Client;
   vault: Vault;
-  active: boolean;
-  connection: string;
-  saving: boolean;
-  feedback?: WriteFeedback | undefined;
   showHeader?: boolean;
-  onDismissFeedback: () => void;
   onSubmit: (op: "snapshot" | "backup/sync", fingerprint: string, options: object) => Promise<Outcome | undefined>;
 };
 
 export default function BackupSyncModule({
   client,
   vault,
-  active,
-  connection,
-  saving,
-  feedback,
   showHeader = true,
-  onDismissFeedback,
   onSubmit,
 }: BackupSyncProps) {
+  const sessionExpired = useAppStore((s) => s.sessionExpired);
+  const connection = useAppStore((s) => (s.sessionExpired ? "已断开" : s.connection));
+  const saving = useAppStore((s) => s.pendingVaultKey === vault.vaultKey);
+  const feedback = useAppStore((s) => s.feedbacksByVault[vault.vaultKey]);
+
+  const active = !sessionExpired && client.isActive();
   const status = useVaultStatusQuery(client, vault.vaultKey, active);
   const backups = useVaultBackupsQuery(client, vault.vaultKey, active);
   const openDirMutation = useOpenBackupDirMutation(client, vault.vaultKey);
   const [dirFeedback, setDirFeedback] = useState<{ target: string; text: string } | null>(null);
+
+  function onDismissFeedback() {
+    useAppStore.getState().dismissVaultFeedback(vault.vaultKey);
+  }
 
   const fp = status.data?.vaultFingerprint;
   const isWritable =

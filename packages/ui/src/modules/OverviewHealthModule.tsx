@@ -8,22 +8,14 @@ import {
   useVaultStatusQuery,
 } from "../data/queries";
 import { formatBytes, formatRelativeTime } from "../format";
+import { useAppStore, type WriteFeedback } from "../store/app-store";
 
-export type WriteFeedback = {
-  op: "snapshot" | "backup/sync";
-  outcome: Outcome;
-  message: string;
-};
+export type { WriteFeedback };
 
 export type OverviewHealthProps = {
   client: Client;
   vault: Vault;
-  active: boolean;
-  connection: string;
-  saving: boolean;
-  feedback?: WriteFeedback | undefined;
   showHeader?: boolean;
-  onDismissFeedback: () => void;
   onRefresh: () => void;
   onSubmit: (op: "snapshot" | "backup/sync", fingerprint: string, options: object) => Promise<Outcome | undefined>;
   onNavigateVersions?: (() => void) | undefined;
@@ -70,22 +62,23 @@ function feedbackTitle(fb: WriteFeedback): string {
 export default function OverviewHealthModule({
   client,
   vault,
-  active,
-  connection,
-  saving,
-  feedback,
   showHeader = true,
-  onDismissFeedback,
   onRefresh,
   onSubmit,
   onNavigateVersions,
   onNavigateBackupSync,
 }: OverviewHealthProps) {
+  const sessionExpired = useAppStore((s) => s.sessionExpired);
+  const connection = useAppStore((s) => (s.sessionExpired ? "已断开" : s.connection));
+  const saving = useAppStore((s) => s.pendingVaultKey === vault.vaultKey);
+  const feedback = useAppStore((s) => s.feedbacksByVault[vault.vaultKey]);
+  const checkVisible = useAppStore((s) => Boolean(s.checkVisibleByVault[vault.vaultKey]));
+
+  const active = !sessionExpired && client.isActive();
   const status = useVaultStatusQuery(client, vault.vaultKey, active);
   const latest = useVaultSnapshotsQuery(client, vault.vaultKey, active);
   const backups = useVaultBackupsQuery(client, vault.vaultKey, active);
-  const [checkRequested, setCheckRequested] = useState(false);
-  const report = useVaultCheckQuery(client, vault.vaultKey, checkRequested, active);
+  const report = useVaultCheckQuery(client, vault.vaultKey);
   const [message, setMessage] = useState("");
   const [expandedFiles, setExpandedFiles] = useState(false);
   const [showRawReport, setShowRawReport] = useState(false);
@@ -96,11 +89,12 @@ export default function OverviewHealthModule({
 
   function handleRunCheck() {
     if (!active || !client.isActive()) return;
-    if (!checkRequested) {
-      setCheckRequested(true);
-    } else {
-      void report.refetch();
-    }
+    useAppStore.getState().setCheckVisible(vault.vaultKey, true);
+    void report.refetch();
+  }
+
+  function onDismissFeedback() {
+    useAppStore.getState().dismissVaultFeedback(vault.vaultKey);
   }
 
   const s = status.data;
@@ -340,10 +334,10 @@ export default function OverviewHealthModule({
         <div className="card-head">
           <h2>健康体检</h2>
           <button type="button" className="mini-btn" disabled={!active || report.isFetching} onClick={handleRunCheck}>
-            {report.isFetching ? "检查中…" : checkRequested ? "重新体检" : "立即体检"}
+            {report.isFetching ? "检查中…" : checkVisible ? "重新体检" : "立即体检"}
           </button>
         </div>
-        {!checkRequested ? (
+        {!checkVisible ? (
           <p className="muted-copy">扫描断链、未纳管附件与素材索引一致性。</p>
         ) : report.data ? (
           <div className="check-result">

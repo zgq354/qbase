@@ -1,4 +1,4 @@
-import { lazy, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { GuiUpdate, Outcome } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
@@ -11,7 +11,7 @@ import {
   useVaultsQuery,
 } from "../data/queries";
 import { describe } from "../result";
-import type { WriteFeedback } from "../modules/OverviewHealthModule";
+import { useAppStore } from "../store/app-store";
 
 const OverviewHealthModule = lazy(() => import("../modules/OverviewHealthModule"));
 const SnapshotsModule = lazy(() => import("../modules/SnapshotsModule"));
@@ -46,7 +46,6 @@ export type MainWindowSurfaceProps = {
   client: Client;
   guiUpdate: GuiUpdate;
   desktop: boolean;
-  sessionExpired: boolean;
   expiredMessage: string;
   routeVaultKey: string;
   routeNav: NavKey;
@@ -58,7 +57,6 @@ export function MainWindowSurface({
   client,
   guiUpdate,
   desktop,
-  sessionExpired,
   expiredMessage,
   routeVaultKey,
   routeNav,
@@ -66,13 +64,13 @@ export function MainWindowSurface({
   onOpenSettings,
 }: MainWindowSurfaceProps) {
   const queryClient = useQueryClient();
-  const [subscription, restart] = useState(0);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [connection, setConnection] = useState("连接中");
-  const [degraded, degrade] = useState(false);
-  const [feedbacks, setFeedbacks] = useState<Record<string, WriteFeedback | undefined>>({});
-  const [pending, setPending] = useState("");
+  const sessionExpired = useAppStore((s) => s.sessionExpired);
+  const connection = useAppStore((s) => s.connection);
+  const degraded = useAppStore((s) => s.degraded);
+  const subscription = useAppStore((s) => s.subscriptionNonce);
+  const drawerOpen = useAppStore((s) => s.drawerOpen);
+  const switcherOpen = useAppStore((s) => s.switcherOpen);
+
   const busy = useRef(false);
   const switcherRef = useRef<HTMLDivElement>(null);
 
@@ -89,16 +87,16 @@ export function MainWindowSurface({
     }
   }, [vault, routeVaultKey, routeNav, onNavigate]);
 
-  const refresh = () => {
-    if (!sessionExpired && client.isActive()) {
+  const refresh = useCallback(() => {
+    if (!useAppStore.getState().sessionExpired && client.isActive()) {
       invalidateAllOperational(queryClient, key);
     }
-  };
+  }, [client, queryClient, key]);
 
   useEffect(() => {
     if (!drawerOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDrawerOpen(false);
+      if (e.key === "Escape") useAppStore.getState().setDrawerOpen(false);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -108,11 +106,11 @@ export function MainWindowSurface({
     if (!switcherOpen) return;
     const onPointerDown = (e: MouseEvent) => {
       if (switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
-        setSwitcherOpen(false);
+        useAppStore.getState().setSwitcherOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSwitcherOpen(false);
+      if (e.key === "Escape") useAppStore.getState().setSwitcherOpen(false);
     };
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -123,6 +121,7 @@ export function MainWindowSurface({
   }, [switcherOpen]);
 
   useEffect(() => {
+    useAppStore.getState().setWatchedVault(key);
     if (sessionExpired) return;
     const c = new AbortController();
     let timer: number | undefined;
@@ -131,7 +130,7 @@ export function MainWindowSurface({
 
     function flush() {
       timer = undefined;
-      if (!client.isActive()) return;
+      if (!client.isActive() || useAppStore.getState().sessionExpired) return;
       if (pendingFull || !pendingEvent) {
         invalidateAllOperational(queryClient, key);
       } else {
@@ -154,17 +153,15 @@ export function MainWindowSurface({
       key,
       c.signal,
       (e) => {
+        useAppStore.getState().recordDaemonEvent(e, key);
         if (e.type === "ready") {
-          setConnection("已连接");
-          degrade(["disabled", "os_limit", "preempted"].includes(String(e.payload.watch)));
           if (connectedOnce) queue();
           connectedOnce = true;
           return;
         }
-        if (e.type === "watch.degraded") degrade(true);
         if (!e.vaultKey || e.vaultKey === key) queue(e);
       },
-      () => setConnection("重新连接中"),
+      () => useAppStore.getState().setConnection("重新连接中"),
     );
     return () => {
       c.abort();
@@ -172,36 +169,29 @@ export function MainWindowSurface({
     };
   }, [client, key, subscription, sessionExpired, queryClient]);
 
-  async function submit(
-    op: "snapshot" | "backup/sync",
-    fingerprint: string,
-    options: object,
-  ): Promise<Outcome | undefined> {
-    if (sessionExpired || !client.isActive() || busy.current || !key) return undefined;
-    busy.current = true;
-    setPending(key);
-    try {
-      const outcome = await writeMutation.mutateAsync({ vaultKey: key, op, fingerprint, options });
-      const message = describe(outcome);
-      setFeedbacks((prev) => ({ ...prev, [key]: { op, outcome, message } }));
-      return outcome;
-    } finally {
-      busy.current = false;
-      setPending("");
-      if (!sessionExpired && client.isActive()) {
-        invalidateVaultOperational(queryClient, key);
+  const submit = useCallback(
+    async (op: "snapshot" | "backup/sync", fingerprint: string, options: object): Promise<Outcome | undefined> => {
+      if (useAppStore.getState().sessionExpired || !client.isActive() || busy.current || !key) return undefined;
+      busy.current = true;
+      useAppStore.getState().setPendingVault(key);
+      try {
+        const outcome = await writeMutation.mutateAsync({ vaultKey: key, op, fingerprint, options });
+        const message = describe(outcome);
+        useAppStore.getState().setVaultFeedback(key, { op, outcome, message });
+        return outcome;
+      } finally {
+        busy.current = false;
+        useAppStore.getState().setPendingVault("");
+        if (!useAppStore.getState().sessionExpired && client.isActive()) {
+          invalidateVaultOperational(queryClient, key);
+        }
       }
-    }
-  }
-
-  function dismissFeedback() {
-    if (!key) return;
-    setFeedbacks((prev) => ({ ...prev, [key]: undefined }));
-  }
+    },
+    [client, key, queryClient, writeMutation],
+  );
 
   const activeTitle = navItems.find((n) => n.key === routeNav)?.label ?? "概览";
   const effectiveConnection = sessionExpired ? "已断开" : connection;
-  const activeVaultFeedback = vault ? feedbacks[vault.vaultKey] : undefined;
 
   const tabs = useMemo<ReadonlyArray<KeepAliveTab<NavKey>>>(() => {
     if (!vault || !key) return [];
@@ -212,12 +202,7 @@ export function MainWindowSurface({
           <OverviewHealthModule
             client={client}
             vault={vault}
-            active={activeSession}
-            connection={effectiveConnection}
-            saving={pending === key}
-            feedback={activeVaultFeedback}
             showHeader={false}
-            onDismissFeedback={dismissFeedback}
             onRefresh={refresh}
             onSubmit={submit}
             onNavigateVersions={() => onNavigate(vault.vaultKey, "versions")}
@@ -231,34 +216,28 @@ export function MainWindowSurface({
       },
       {
         key: "versions",
-        render: () => <SnapshotsModule client={client} vault={vault} active={activeSession} showHeader={false} />,
+        render: () => <SnapshotsModule client={client} vault={vault} showHeader={false} />,
       },
       {
         key: "backup",
-        render: () => (
-          <BackupSyncModule
-            client={client}
-            vault={vault}
-            active={activeSession}
-            connection={effectiveConnection}
-            saving={pending === key}
-            feedback={activeVaultFeedback}
-            showHeader={false}
-            onDismissFeedback={dismissFeedback}
-            onSubmit={submit}
-          />
-        ),
+        render: () => <BackupSyncModule client={client} vault={vault} showHeader={false} onSubmit={submit} />,
       },
       {
         key: "integrations",
         render: () => <IntegrationsPlaceholderModule vaultName={vault.name} showHeader={false} />,
       },
     ];
-  }, [vault, key, client, activeSession, effectiveConnection, pending, activeVaultFeedback, onNavigate]);
+  }, [vault, key, client, refresh, submit, onNavigate]);
 
   return (
     <div className="desk">
-      {drawerOpen && <div className="drawer-backdrop" onClick={() => setDrawerOpen(false)} aria-hidden="true" />}
+      {drawerOpen && (
+        <div
+          className="drawer-backdrop"
+          onClick={() => useAppStore.getState().setDrawerOpen(false)}
+          aria-hidden="true"
+        />
+      )}
       <aside className={drawerOpen ? "sidebar open" : "sidebar"}>
         <div className="sidebar-top">
           <div className="brand-row">
@@ -269,7 +248,7 @@ export function MainWindowSurface({
               type="button"
               className="drawer-close icon-btn"
               aria-label="关闭导航栏"
-              onClick={() => setDrawerOpen(false)}
+              onClick={() => useAppStore.getState().setDrawerOpen(false)}
             >
               ×
             </button>
@@ -281,43 +260,38 @@ export function MainWindowSurface({
               className="switcher-trigger"
               aria-expanded={switcherOpen}
               aria-haspopup="listbox"
-              onClick={() => setSwitcherOpen((open) => !open)}
+              onClick={() => useAppStore.getState().toggleSwitcher()}
             >
               <span className="switcher-info">
-                <span className="switcher-name">
-                  {vault?.name ?? (list.data ? "未登记知识库" : "正在读取…")}
-                </span>
-                {vault && (
-                  <span className="switcher-meta">
-                    <span className={vault.status === "ready" ? "dot dot-ok" : "dot dot-warn"} />
-                    {statusLabels[vault.status]}
-                  </span>
-                )}
+                <span className={vault?.status === "ready" ? "dot dot-ok" : "dot dot-warn"} />
+                <span className="switcher-name">{vault ? vault.name : list.data ? "暂无知识库" : "正在读取…"}</span>
               </span>
               <span className="switcher-caret" aria-hidden="true">
-                ▾
+                {switcherOpen ? "▴" : "▾"}
               </span>
             </button>
 
             {switcherOpen && (
-              <div className="switcher-popover" role="listbox" aria-label="切换知识库">
+              <div className="switcher-menu" role="listbox" aria-label="切换知识库">
                 {list.data?.length ? (
                   list.data.map((item) => (
                     <button
-                      key={item.vaultKey}
                       type="button"
                       role="option"
                       aria-selected={item.vaultKey === vault?.vaultKey}
-                      className={item.vaultKey === vault?.vaultKey ? "switcher-option active" : "switcher-option"}
+                      className={item.vaultKey === vault?.vaultKey ? "switcher-item active" : "switcher-item"}
+                      key={item.vaultKey}
                       onClick={() => {
                         onNavigate(item.vaultKey, routeNav);
-                        setSwitcherOpen(false);
-                        setDrawerOpen(false);
+                        useAppStore.getState().setSwitcherOpen(false);
+                        useAppStore.getState().setDrawerOpen(false);
                       }}
                     >
-                      <span className={item.status === "ready" ? "dot dot-ok" : "dot dot-warn"} />
-                      <span className="switcher-option-name">{item.name}</span>
-                      <span className="switcher-option-status">{statusLabels[item.status]}</span>
+                      <span className="switcher-item-title">{item.name}</span>
+                      <span className="switcher-item-meta">
+                        {statusLabels[item.status]} · {item.writable ? "可写" : "只读"}
+                        {item.warnings.length > 0 ? ` · ${item.warnings.map((w) => w.code).join(", ")}` : ""}
+                      </span>
                     </button>
                   ))
                 ) : (
@@ -326,31 +300,31 @@ export function MainWindowSurface({
               </div>
             )}
           </div>
-
-          <nav className="sidebar-nav" aria-label="主导航">
-            {navItems.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                aria-current={routeNav === item.key ? "page" : undefined}
-                className={routeNav === item.key ? "nav-item active" : "nav-item"}
-                onClick={() => {
-                  onNavigate(vault?.vaultKey ?? "", item.key);
-                  setDrawerOpen(false);
-                }}
-              >
-                <span>{item.label}</span>
-              </button>
-            ))}
-          </nav>
         </div>
+
+        <nav className="sidebar-nav" aria-label="主导航">
+          {navItems.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              aria-current={routeNav === item.key ? "page" : undefined}
+              className={routeNav === item.key ? "nav-item active" : "nav-item"}
+              onClick={() => {
+                onNavigate(vault?.vaultKey ?? "", item.key);
+                useAppStore.getState().setDrawerOpen(false);
+              }}
+            >
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </nav>
 
         <div className="sidebar-footer">
           <button
             type="button"
             className="nav-item"
             onClick={() => {
-              setDrawerOpen(false);
+              useAppStore.getState().setDrawerOpen(false);
               onOpenSettings();
             }}
           >
@@ -367,7 +341,7 @@ export function MainWindowSurface({
               className="drawer-toggle mini-btn"
               aria-label="打开导航栏"
               aria-expanded={drawerOpen}
-              onClick={() => setDrawerOpen(true)}
+              onClick={() => useAppStore.getState().setDrawerOpen(true)}
             >
               ☰
             </button>
@@ -389,7 +363,11 @@ export function MainWindowSurface({
             {degraded && !sessionExpired && (
               <>
                 <span className="muted-copy">自动监视受限</span>
-                <button type="button" className="mini-btn" onClick={() => restart((n) => n + 1)}>
+                <button
+                  type="button"
+                  className="mini-btn"
+                  onClick={() => useAppStore.getState().requestResubscribe()}
+                >
                   重新订阅
                 </button>
               </>

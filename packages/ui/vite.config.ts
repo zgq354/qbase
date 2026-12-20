@@ -16,13 +16,18 @@ export default {
           if (id.includes("node_modules/react") || id.includes("node_modules/scheduler")) {
             return "vendor-react";
           }
-          if (id.includes("node_modules/@tanstack/") || id.includes("node_modules/tiny-invariant")) {
+          if (
+            id.includes("node_modules/@tanstack/") ||
+            id.includes("node_modules/tiny-invariant") ||
+            id.includes("node_modules/zustand")
+          ) {
             return "vendor-fwa";
           }
           if (
             id.includes("/packages/core/") ||
             id.includes("/src/client.ts") ||
             id.includes("/src/data/") ||
+            id.includes("/src/store/") ||
             id.includes("/src/hooks.ts") ||
             id.includes("/src/format.ts") ||
             id.includes("/src/result.ts")
