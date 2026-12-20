@@ -341,6 +341,11 @@ export default function OverviewHealthModule({
           <p className="muted-copy">扫描断链、未纳管附件与素材索引一致性。</p>
         ) : report.data ? (
           <div className="check-result">
+            {reportError && (
+              <div className="inline-alert">
+                <span className="muted-copy">重新体检失败：{reportError}（以下为上次体检结果）</span>
+              </div>
+            )}
             <div className="check-summary-row">
               <span className={report.data.report.ok ? "pill pill-ok" : "pill pill-warn"}>
                 {report.data.report.ok ? "检查通过" : "发现需要处理的问题"}

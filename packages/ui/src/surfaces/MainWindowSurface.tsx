@@ -146,7 +146,6 @@ export function MainWindowSurface({
       timer ??= window.setTimeout(flush, 180);
     }
 
-    let connectedOnce = false;
     const onFocus = () => queue();
     window.addEventListener("focus", onFocus, { signal: c.signal });
     void client.events(
@@ -155,8 +154,7 @@ export function MainWindowSurface({
       (e) => {
         useAppStore.getState().recordDaemonEvent(e, key);
         if (e.type === "ready") {
-          if (connectedOnce) queue();
-          connectedOnce = true;
+          queue();
           return;
         }
         if (!e.vaultKey || e.vaultKey === key) queue(e);
