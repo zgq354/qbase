@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { QueryClient } from "@tanstack/react-query";
-import { invalidateForDaemonEvent, qbaseKeys } from "../src/data/queries.ts";
+import { createDaemonQueryClient, invalidateForDaemonEvent, qbaseKeys } from "../src/data/queries.ts";
+
+test("createDaemonQueryClient sets networkMode: always so loopback operations work offline", () => {
+  const qc = createDaemonQueryClient();
+  assert.equal(qc.getDefaultOptions().queries?.networkMode, "always");
+  assert.equal(qc.getDefaultOptions().mutations?.networkMode, "always");
+});
 
 test("invalidateForDaemonEvent invalidates vault operational queries without clobbering manual check", async () => {
   const qc = new QueryClient();

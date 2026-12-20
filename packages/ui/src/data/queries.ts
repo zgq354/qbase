@@ -32,6 +32,8 @@ export function createDaemonQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
+        // Daemon runs on local loopback (127.0.0.1) and must keep working when the device is offline.
+        networkMode: "always",
         staleTime: 10_000,
         gcTime: 10 * 60_000,
         retry: false,
@@ -39,6 +41,7 @@ export function createDaemonQueryClient(): QueryClient {
         refetchOnReconnect: false,
       },
       mutations: {
+        networkMode: "always",
         retry: false,
       },
     },
