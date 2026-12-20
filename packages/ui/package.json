@@ -10,8 +10,11 @@
   },
   "dependencies": {
     "@qbase/core": "workspace:*",
+    "@tanstack/react-query": "^5.108.9",
+    "@tanstack/react-router": "^1.171.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@types/react": "^19",

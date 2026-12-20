@@ -1,31 +1,21 @@
 import { useState } from "react";
-import {
-  decodeBackups,
-  decodeCheck,
-  decodeHistory,
-  decodeStatus,
-  type Outcome,
-  type Vault,
-} from "@qbase/core/daemon-protocol";
+import type { Outcome, Vault } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
+import {
+  useVaultBackupsQuery,
+  useVaultCheckQuery,
+  useVaultSnapshotsQuery,
+  useVaultStatusQuery,
+} from "../data/queries";
 import { formatBytes, formatRelativeTime } from "../format";
-import { useRead } from "../hooks";
+import { useAppStore, type WriteFeedback } from "../store/app-store";
 
-export type WriteFeedback = {
-  op: "snapshot" | "backup/sync";
-  outcome: Outcome;
-  message: string;
-};
+export type { WriteFeedback };
 
 export type OverviewHealthProps = {
   client: Client;
   vault: Vault;
-  revision: number;
-  connection: string;
-  saving: boolean;
-  feedback?: WriteFeedback | undefined;
   showHeader?: boolean;
-  onDismissFeedback: () => void;
   onRefresh: () => void;
   onSubmit: (op: "snapshot" | "backup/sync", fingerprint: string, options: object) => Promise<Outcome | undefined>;
   onNavigateVersions?: (() => void) | undefined;
@@ -72,33 +62,48 @@ function feedbackTitle(fb: WriteFeedback): string {
 export default function OverviewHealthModule({
   client,
   vault,
-  revision,
-  connection,
-  saving,
-  feedback,
   showHeader = true,
-  onDismissFeedback,
   onRefresh,
   onSubmit,
   onNavigateVersions,
   onNavigateBackupSync,
 }: OverviewHealthProps) {
-  const path = "vaults/" + vault.vaultKey + "/";
-  const status = useRead(client, path + "status", decodeStatus, revision);
-  const latest = useRead(client, path + "snapshots?limit=1", decodeHistory, revision);
-  const backups = useRead(client, path + "backups", decodeBackups, revision);
-  const [checkRun, setCheckRun] = useState(0);
-  const report = useRead(client, checkRun ? path + "check" : "", decodeCheck, checkRun);
+  const sessionExpired = useAppStore((s) => s.sessionExpired);
+  const connection = useAppStore((s) => (s.sessionExpired ? "已断开" : s.connection));
+  const saving = useAppStore((s) => s.pendingVaultKey === vault.vaultKey);
+  const feedback = useAppStore((s) => s.feedbacksByVault[vault.vaultKey]);
+  const checkVisible = useAppStore((s) => Boolean(s.checkVisibleByVault[vault.vaultKey]));
+
+  const active = !sessionExpired && client.isActive();
+  const status = useVaultStatusQuery(client, vault.vaultKey, active);
+  const latest = useVaultSnapshotsQuery(client, vault.vaultKey, active);
+  const backups = useVaultBackupsQuery(client, vault.vaultKey, active);
+  const report = useVaultCheckQuery(client, vault.vaultKey);
   const [message, setMessage] = useState("");
   const [expandedFiles, setExpandedFiles] = useState(false);
   const [showRawReport, setShowRawReport] = useState(false);
+
+  const statusError = status.error ? String(status.error) : "";
+  const backupsError = backups.error ? String(backups.error) : "";
+  const reportError = report.error ? String(report.error) : "";
+
+  function handleRunCheck() {
+    if (!active || !client.isActive()) return;
+    useAppStore.getState().setCheckVisible(vault.vaultKey, true);
+    void report.refetch();
+  }
+
+  function onDismissFeedback() {
+    useAppStore.getState().dismissVaultFeedback(vault.vaultKey);
+  }
 
   const s = status.data;
   const fp = s?.vaultFingerprint;
   const latestVersion = latest.data?.[0];
   const isReadOnlyScope = client.scope !== "read_write";
   const isDisconnected = connection !== "已连接";
-  const isWritable = !isReadOnlyScope && vault.writable && !isDisconnected && !!fp && fp === vault.vaultFingerprint;
+  const isWritable =
+    !isReadOnlyScope && vault.writable && !isDisconnected && !statusError && !!fp && fp === vault.vaultFingerprint;
 
   const backupItems = backups.data ?? [];
   const onlineBackups = backupItems.filter((b) => b.online);
@@ -113,6 +118,7 @@ export default function OverviewHealthModule({
 
   let readonlyReason = "";
   if (isDisconnected) readonlyReason = "服务连接中断，正在重新连接…";
+  else if (statusError) readonlyReason = "状态刷新失败，请先重试刷新后再保存。";
   else if (isReadOnlyScope) readonlyReason = "当前为只读模式，请在桌面端保存版本。";
   else if (!vault.writable) readonlyReason = "当前知识库不可写，请检查目录权限。";
 
@@ -150,20 +156,20 @@ export default function OverviewHealthModule({
       <section className="card">
         <div className="card-head">
           <h2>未保存变动</h2>
-          {s ? (
+          {statusError ? (
+            <span className="pill pill-warn">{s ? "刷新失败" : "读取失败"}</span>
+          ) : s ? (
             <span className={s.clean ? "pill pill-ok" : "pill pill-warn"}>
               {s.clean ? "均已保存" : `${s.entries.length} 项未保存`}
             </span>
-          ) : !status.error ? (
-            <span className="skeleton-pill" aria-hidden="true" />
           ) : (
-            <span className="pill pill-warn">读取失败</span>
+            <span className="skeleton-pill" aria-hidden="true" />
           )}
         </div>
 
         <div className="changes-body">
           {/* S0: Loading */}
-          {!s && !status.error && (
+          {!s && !statusError && (
             <div className="clean-summary" aria-busy="true">
               <div className="skeleton-bar narrow" />
               <div className="latest-version-bar">
@@ -172,10 +178,14 @@ export default function OverviewHealthModule({
             </div>
           )}
 
-          {/* S1: Load Error */}
-          {!s && status.error && (
+          {/* S1: Load or Refresh Error (shown independently of retained cached data) */}
+          {statusError && (
             <div className="inline-alert">
-              <span className="muted-copy">无法读取工作区变动：{status.error}</span>
+              <span className="muted-copy">
+                {s
+                  ? `无法刷新工作区变动：${statusError}（以下为上次读取结果，可能已过期）`
+                  : `无法读取工作区变动：${statusError}`}
+              </span>
               <button type="button" className="mini-btn" onClick={onRefresh}>
                 重试
               </button>
@@ -185,7 +195,9 @@ export default function OverviewHealthModule({
           {/* S2: Clean */}
           {s && s.clean && (
             <div className="clean-summary">
-              <p className="muted-copy">当前没有未保存的变动。</p>
+              <p className="muted-copy">
+                {statusError ? "上次读取时无未保存的变动（当前状态待重新刷新）。" : "当前没有未保存的变动。"}
+              </p>
               <div className="latest-version-bar">
                 {latestVersion ? (
                   <>
@@ -203,6 +215,8 @@ export default function OverviewHealthModule({
                   </>
                 ) : latest.data ? (
                   <span className="muted-copy">尚无历史版本记录</span>
+                ) : latest.error ? (
+                  <span className="muted-copy">无法读取最近版本：{String(latest.error)}</span>
                 ) : (
                   <div className="skeleton-bar wide" aria-hidden="true" />
                 )}
@@ -279,15 +293,25 @@ export default function OverviewHealthModule({
           </div>
         </div>
         <div className="backup-summary-box">
+          {backupsError && (
+            <div className="inline-alert">
+              <span className="muted-copy">
+                {backups.data
+                  ? `无法刷新备份状态：${backupsError}（以下为上次读取结果，可能已过期）`
+                  : `无法读取备份状态：${backupsError}`}
+              </span>
+              <button type="button" className="mini-btn" onClick={() => void backups.refetch()}>
+                重试
+              </button>
+            </div>
+          )}
           {!backups.data ? (
-            backups.error ? (
-              <p className="muted-copy">{backups.error}</p>
-            ) : (
+            !backupsError ? (
               <div className="skeleton-stack" aria-busy="true">
                 <div className="skeleton-bar wide" />
                 <div className="skeleton-bar narrow" />
               </div>
-            )
+            ) : null
           ) : backupItems.length > 0 ? (
             <div className="backup-mini-list">
               {backupItems.map((b) => {
@@ -329,14 +353,19 @@ export default function OverviewHealthModule({
       <section className="card">
         <div className="card-head">
           <h2>健康体检</h2>
-          <button type="button" className="mini-btn" onClick={() => setCheckRun((n) => n + 1)}>
-            {checkRun > 0 ? "重新体检" : "立即体检"}
+          <button type="button" className="mini-btn" disabled={!active || report.isFetching} onClick={handleRunCheck}>
+            {report.isFetching ? "检查中…" : checkVisible ? "重新体检" : "立即体检"}
           </button>
         </div>
-        {checkRun === 0 ? (
+        {!checkVisible ? (
           <p className="muted-copy">扫描断链、未纳管附件与素材索引一致性。</p>
         ) : report.data ? (
           <div className="check-result">
+            {reportError && (
+              <div className="inline-alert">
+                <span className="muted-copy">重新体检失败：{reportError}（以下为上次体检结果）</span>
+              </div>
+            )}
             <div className="check-summary-row">
               <span className={report.data.report.ok ? "pill pill-ok" : "pill pill-warn"}>
                 {report.data.report.ok ? "检查通过" : "发现需要处理的问题"}
@@ -353,7 +382,9 @@ export default function OverviewHealthModule({
             {showRawReport && <pre className="code-block">{JSON.stringify(report.data, null, 2)}</pre>}
           </div>
         ) : (
-          <p className="muted-copy">{report.error ?? "正在检查…"}</p>
+          <p className="muted-copy">
+            {report.isFetching ? "正在检查…" : reportError || "体检未完成，请点击重新体检。"}
+          </p>
         )}
       </section>
     </div>

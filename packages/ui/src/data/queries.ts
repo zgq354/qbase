@@ -1,0 +1,161 @@
+import { QueryClient, useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import {
+  decodeBackups,
+  decodeCheck,
+  decodeHistory,
+  decodeStatus,
+  decodeVaults,
+  type BackupTarget,
+  type DaemonEvent,
+  type Outcome,
+  type Status,
+  type UpdateCheckReport,
+  type Vault,
+} from "@qbase/core/daemon-protocol";
+import type { Client, DaemonHealth } from "../client";
+
+export type CheckData = ReturnType<typeof decodeCheck>;
+export type HistoryEntry = ReturnType<typeof decodeHistory>[number];
+
+export const qbaseKeys = {
+  vaults: ["vaults"] as const,
+  vaultRoot: (vaultKey: string) => ["vault", vaultKey] as const,
+  status: (vaultKey: string) => ["vault", vaultKey, "status"] as const,
+  snapshots: (vaultKey: string) => ["vault", vaultKey, "snapshots"] as const,
+  backups: (vaultKey: string) => ["vault", vaultKey, "backups"] as const,
+  check: (vaultKey: string) => ["vault", vaultKey, "check"] as const,
+  health: ["health"] as const,
+  updateCheck: ["update-check"] as const,
+};
+
+export function createDaemonQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        // Daemon runs on local loopback (127.0.0.1) and must keep working when the device is offline.
+        networkMode: "always",
+        staleTime: 10_000,
+        gcTime: 10 * 60_000,
+        retry: false,
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
+      },
+      mutations: {
+        networkMode: "always",
+        retry: false,
+      },
+    },
+  });
+}
+
+export function invalidateVaultOperational(queryClient: QueryClient, vaultKey: string): void {
+  if (!vaultKey) return;
+  void queryClient.invalidateQueries({ queryKey: qbaseKeys.status(vaultKey) });
+  void queryClient.invalidateQueries({ queryKey: qbaseKeys.snapshots(vaultKey) });
+  void queryClient.invalidateQueries({ queryKey: qbaseKeys.backups(vaultKey) });
+}
+
+export function invalidateAllOperational(queryClient: QueryClient, activeVaultKey: string): void {
+  void queryClient.invalidateQueries({ queryKey: qbaseKeys.vaults });
+  if (activeVaultKey) invalidateVaultOperational(queryClient, activeVaultKey);
+}
+
+export function invalidateForDaemonEvent(
+  queryClient: QueryClient,
+  event: DaemonEvent,
+  activeVaultKey: string,
+): void {
+  if (!event.vaultKey) {
+    invalidateAllOperational(queryClient, activeVaultKey);
+    return;
+  }
+  invalidateVaultOperational(queryClient, event.vaultKey);
+}
+
+export function useVaultsQuery(client: Client, active: boolean): UseQueryResult<Vault[], Error> {
+  return useQuery({
+    queryKey: qbaseKeys.vaults,
+    queryFn: ({ signal }) => client.read("vaults", decodeVaults, signal),
+    enabled: active && client.isActive(),
+  });
+}
+
+export function useVaultStatusQuery(client: Client, vaultKey: string, active: boolean): UseQueryResult<Status, Error> {
+  return useQuery({
+    queryKey: qbaseKeys.status(vaultKey),
+    queryFn: ({ signal }) => client.read(`vaults/${vaultKey}/status`, decodeStatus, signal),
+    enabled: Boolean(vaultKey) && active && client.isActive(),
+  });
+}
+
+export function useVaultSnapshotsQuery(
+  client: Client,
+  vaultKey: string,
+  active: boolean,
+): UseQueryResult<HistoryEntry[], Error> {
+  return useQuery({
+    queryKey: qbaseKeys.snapshots(vaultKey),
+    queryFn: ({ signal }) => client.read(`vaults/${vaultKey}/snapshots?limit=50`, decodeHistory, signal),
+    enabled: Boolean(vaultKey) && active && client.isActive(),
+  });
+}
+
+export function useVaultBackupsQuery(
+  client: Client,
+  vaultKey: string,
+  active: boolean,
+): UseQueryResult<BackupTarget[], Error> {
+  return useQuery({
+    queryKey: qbaseKeys.backups(vaultKey),
+    queryFn: ({ signal }) => client.read(`vaults/${vaultKey}/backups`, decodeBackups, signal),
+    enabled: Boolean(vaultKey) && active && client.isActive(),
+  });
+}
+
+export function useVaultCheckQuery(client: Client, vaultKey: string): UseQueryResult<CheckData, Error> {
+  return useQuery({
+    queryKey: qbaseKeys.check(vaultKey),
+    // Explicit user-triggered health check should complete across <Activity mode="hidden"> tab switches
+    // instead of aborting when the observer unsubscribes.
+    queryFn: () => client.read(`vaults/${vaultKey}/check`, decodeCheck, AbortSignal.timeout(30_000)),
+    enabled: false,
+    staleTime: 0,
+  });
+}
+
+export function useDaemonHealthQuery(client: Client, active: boolean): UseQueryResult<DaemonHealth, Error> {
+  return useQuery({
+    queryKey: qbaseKeys.health,
+    queryFn: ({ signal }) => client.readHealth(signal),
+    enabled: active && client.isActive(),
+    staleTime: 30_000,
+  });
+}
+
+export function useUpdateCheckQuery(client: Client): UseQueryResult<UpdateCheckReport, Error> {
+  return useQuery({
+    queryKey: qbaseKeys.updateCheck,
+    queryFn: ({ signal }) => client.checkUpdates(signal),
+    enabled: false,
+    staleTime: 60_000,
+  });
+}
+
+export function useOpenBackupDirMutation(client: Client, vaultKey: string) {
+  return useMutation({
+    mutationFn: (targetName: string) => client.openBackupDir(vaultKey, targetName),
+  });
+}
+
+export type VaultWriteVariables = {
+  vaultKey: string;
+  op: "snapshot" | "backup/sync";
+  fingerprint: string;
+  options: object;
+};
+
+export function useVaultWriteMutation(client: Client) {
+  return useMutation<Outcome, Error, VaultWriteVariables>({
+    mutationFn: ({ vaultKey, op, fingerprint, options }) => client.write(vaultKey, op, fingerprint, options),
+  });
+}

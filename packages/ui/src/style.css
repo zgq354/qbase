@@ -15,6 +15,16 @@
   --ok-bg: #dcfce7;
   --ok-text: #166534;
   --shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  /* DS semantic token aliases (incremental alignment) */
+  --background: var(--bg);
+  --foreground: var(--text);
+  --card: var(--paper);
+  --muted-foreground: var(--muted);
+  --border: var(--line);
+  --primary: var(--accent);
+  --ring: rgba(15, 118, 110, 0.45);
+  --radius-md: 8px;
+  --radius-lg: 12px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -35,6 +45,7 @@
     --ok-bg: #123426;
     --ok-text: #6ee7b7;
     --shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    --ring: rgba(43, 202, 197, 0.5);
   }
 }
 
@@ -56,6 +67,7 @@
   --ok-bg: #123426;
   --ok-text: #6ee7b7;
   --shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  --ring: rgba(43, 202, 197, 0.5);
 }
 
 :root[data-theme="light"] {
@@ -310,6 +322,29 @@ body,
 
 .content-scroll {
   flex: 1;
+  overflow-y: auto;
+  padding: 20px clamp(20px, 4vw, 48px) 40px;
+}
+
+.content-region {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.keep-alive-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.tab-pane-scroll {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 20px clamp(20px, 4vw, 48px) 40px;
 }
@@ -804,6 +839,7 @@ h2 {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  gap: 10px;
 }
 
 .dirty-body {
@@ -851,6 +887,7 @@ h2 {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  gap: 10px;
 }
 
 .backup-mini-list {
@@ -1082,6 +1119,17 @@ input {
 button {
   cursor: pointer;
   font-weight: 500;
+}
+
+button:focus,
+input:focus {
+  outline: none;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 2px;
 }
 
 button:disabled {

@@ -1,64 +1,54 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  connect,
-  desktop,
-  expired,
-  guiUpdate,
-  initialSurface,
-  openSurface,
-  subscribeBrowserSurface,
-  type Client,
-  type Surface,
-} from "./client";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { RouterProvider } from "@tanstack/react-router";
+import { connect, desktop, expired, guiUpdate, initialSurface, openSurface, type Client } from "./client";
+import { createDaemonQueryClient } from "./data/queries";
 import { useTheme } from "./hooks";
-import { MainWindowSurface } from "./surfaces/MainWindowSurface";
-import { SettingsWindowSurface } from "./surfaces/SettingsWindowSurface";
+import { AppShellContext, createAppRouter } from "./router";
+import { useAppStore } from "./store/app-store";
 import "./style.css";
 
-function App({ client, sessionExpired }: { client: Client; sessionExpired: boolean }) {
-  const [surface, setSurface] = useState<Surface>(initialSurface);
+const queryClient = createDaemonQueryClient();
+const router = createAppRouter();
+
+function App({ client }: { client: Client }) {
   const [theme, setTheme] = useTheme();
+  const sessionExpired = useAppStore((s) => s.sessionExpired);
 
   useEffect(() => {
-    return subscribeBrowserSurface(setSurface);
-  }, []);
-
-  if (surface === "settings") {
-    return (
-      <SettingsWindowSurface
-        client={client}
-        theme={theme}
-        onThemeChange={setTheme}
-        guiUpdate={guiUpdate}
-        desktop={desktop}
-        sessionExpired={sessionExpired}
-        expiredMessage={expired}
-        onBackToMain={desktop ? undefined : () => openSurface("main")}
-      />
-    );
-  }
+    if (sessionExpired) {
+      void queryClient.cancelQueries();
+    }
+  }, [sessionExpired]);
 
   return (
-    <MainWindowSurface
-      client={client}
-      guiUpdate={guiUpdate}
-      desktop={desktop}
-      sessionExpired={sessionExpired}
-      expiredMessage={expired}
-      onOpenSettings={() => openSurface("settings")}
-    />
+    <QueryClientProvider client={queryClient}>
+      <AppShellContext.Provider
+        value={{
+          client,
+          guiUpdate,
+          desktop,
+          initialSurface,
+          expiredMessage: expired,
+          theme,
+          onThemeChange: setTheme,
+          onOpenDesktopSettings: () => openSurface("settings"),
+        }}
+      >
+        <RouterProvider router={router} />
+      </AppShellContext.Provider>
+    </QueryClientProvider>
   );
 }
 
 const root = createRoot(document.getElementById("app")!);
-let mountedClient: Client | undefined;
+let mounted = false;
 
 const onExpired = () => {
-  if (mountedClient) {
-    root.render(<App client={mountedClient} sessionExpired={true} />);
-    return;
-  }
+  void queryClient.cancelQueries();
+  useAppStore.getState().markSessionExpired();
+  if (mounted) return;
   root.render(
     <main className="expired-screen">
       <div className="card empty-card">
@@ -71,7 +61,7 @@ const onExpired = () => {
 
 connect(onExpired)
   .then((client) => {
-    mountedClient = client;
-    root.render(<App client={client} sessionExpired={false} />);
+    mounted = true;
+    root.render(<App client={client} />);
   })
   .catch(onExpired);

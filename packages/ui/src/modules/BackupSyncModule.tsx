@@ -1,47 +1,54 @@
 import { useState } from "react";
-import { decodeBackups, decodeStatus, type Outcome, type Vault } from "@qbase/core/daemon-protocol";
+import type { Outcome, Vault } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
+import { useOpenBackupDirMutation, useVaultBackupsQuery, useVaultStatusQuery } from "../data/queries";
 import { compactPath, formatBytes, formatRelativeTime } from "../format";
-import { useRead } from "../hooks";
-import type { WriteFeedback } from "./OverviewHealthModule";
+import { useAppStore } from "../store/app-store";
 
 export type BackupSyncProps = {
   client: Client;
   vault: Vault;
-  revision: number;
-  connection: string;
-  saving: boolean;
-  feedback?: WriteFeedback | undefined;
   showHeader?: boolean;
-  onDismissFeedback: () => void;
   onSubmit: (op: "snapshot" | "backup/sync", fingerprint: string, options: object) => Promise<Outcome | undefined>;
 };
 
 export default function BackupSyncModule({
   client,
   vault,
-  revision,
-  connection,
-  saving,
-  feedback,
   showHeader = true,
-  onDismissFeedback,
   onSubmit,
 }: BackupSyncProps) {
-  const path = "vaults/" + vault.vaultKey + "/";
-  const status = useRead(client, path + "status", decodeStatus, revision);
-  const backups = useRead(client, path + "backups", decodeBackups, revision);
+  const sessionExpired = useAppStore((s) => s.sessionExpired);
+  const connection = useAppStore((s) => (s.sessionExpired ? "已断开" : s.connection));
+  const saving = useAppStore((s) => s.pendingVaultKey === vault.vaultKey);
+  const feedback = useAppStore((s) => s.feedbacksByVault[vault.vaultKey]);
+
+  const active = !sessionExpired && client.isActive();
+  const status = useVaultStatusQuery(client, vault.vaultKey, active);
+  const backups = useVaultBackupsQuery(client, vault.vaultKey, active);
+  const openDirMutation = useOpenBackupDirMutation(client, vault.vaultKey);
   const [dirFeedback, setDirFeedback] = useState<{ target: string; text: string } | null>(null);
 
+  function onDismissFeedback() {
+    useAppStore.getState().dismissVaultFeedback(vault.vaultKey);
+  }
+
   const fp = status.data?.vaultFingerprint;
+  const statusError = status.error ? String(status.error) : "";
+  const backupsError = backups.error ? String(backups.error) : "";
   const isWritable =
-    client.scope === "read_write" && vault.writable && connection === "已连接" && !!fp && fp === vault.vaultFingerprint;
+    client.scope === "read_write" &&
+    vault.writable &&
+    connection === "已连接" &&
+    !statusError &&
+    !!fp &&
+    fp === vault.vaultFingerprint;
   const items = backups.data ?? [];
   const onlineCount = items.filter((b) => b.online).length;
 
   async function handleOpenDir(targetName: string) {
     try {
-      await client.openBackupDir(vault.vaultKey, targetName);
+      await openDirMutation.mutateAsync(targetName);
       setDirFeedback({ target: targetName, text: "已打开目录" });
       window.setTimeout(() => setDirFeedback((cur) => (cur?.target === targetName ? null : cur)), 2000);
     } catch {
@@ -100,7 +107,13 @@ export default function BackupSyncModule({
           <div>
             <h2>本地镜像备份</h2>
             <p className="muted-copy">
-              {backups.data ? `共 ${items.length} 个目标 · 当前 ${onlineCount} 个在线` : "正在读取备份目标…"}
+              {backupsError
+                ? backups.data
+                  ? `上次读取共 ${items.length} 个目标（刷新失败，可能已过期）`
+                  : "读取备份目标失败"
+                : backups.data
+                  ? `共 ${items.length} 个目标 · 当前 ${onlineCount} 个在线`
+                  : "正在读取备份目标…"}
             </p>
           </div>
           {isWritable && items.length > 0 && (
@@ -115,15 +128,26 @@ export default function BackupSyncModule({
           )}
         </div>
 
+        {backupsError && (
+          <div className="inline-alert">
+            <span className="muted-copy">
+              {backups.data
+                ? `无法刷新备份目标：${backupsError}（以下为上次读取结果，可能已过期）`
+                : `无法读取备份目标：${backupsError}`}
+            </span>
+            <button type="button" className="mini-btn" onClick={() => void backups.refetch()}>
+              重试
+            </button>
+          </div>
+        )}
+
         {!backups.data ? (
-          backups.error ? (
-            <p className="muted-copy">{backups.error}</p>
-          ) : (
+          !backupsError ? (
             <div className="skeleton-stack" aria-busy="true">
               <div className="skeleton-bar narrow" />
               <div className="skeleton-bar wide" />
             </div>
-          )
+          ) : null
         ) : items.length === 0 ? (
           <p className="muted-copy">
             尚未配置本地备份目标。可通过命令行添加本地目录或外接硬盘（D4b 将支持桌面端可视化配置）。
@@ -236,7 +260,9 @@ export default function BackupSyncModule({
               <div className="readonly-note">
                 {connection !== "已连接"
                   ? "服务连接中断，正在重新连接…"
-                  : "当前为只读模式，请在桌面端触发备份或直接打开本地目录。"}
+                  : statusError
+                    ? `工作区状态刷新失败：${statusError}，请稍后重试刷新。`
+                    : "当前为只读模式，请在桌面端触发备份或直接打开本地目录。"}
               </div>
             )}
           </>
