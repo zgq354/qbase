@@ -26,7 +26,7 @@
   <meta name="twitter:description" content="把笔记、资料、项目和附件留在本地目录里：Obsidian / Typora 正常读写，整理、检索、存档和备份交给任意 AI 助手。" />
   <meta name="twitter:image" content="https://qbase.zgq.me/assets/og-image.png" />
   <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"qbase","url":"https://qbase.zgq.me/","inLanguage":"zh-CN","description":"本地优先、AI 友好的个人知识库框架"},{"@type":"SoftwareApplication","name":"qbase","url":"https://qbase.zgq.me/","applicationCategory":"ProductivityApplication","operatingSystem":"macOS, Linux, Windows","license":"https://opensource.org/licenses/MIT","author":{"@type":"Person","name":"zgq","url":"https://zgq.me"}}]}</script>
-  <link rel="stylesheet" href="/assets/style.css?v=04847673" />
+  <link rel="stylesheet" href="/assets/style.css?v=be918e83" />
   <script>(function(){try{var t=localStorage.getItem("qbase-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
   <script src="/assets/theme.js?v=b34e7991" defer></script>
 </head>
@@ -71,12 +71,6 @@
         <a class="btn" href="/methodology.html">核心方法论</a>
         <a class="btn" href="https://github.com/zgq354/qbase" target="_blank" rel="noopener">GitHub ↗</a>
       </div>
-      <aside class="agent-route-note" aria-label="AI Agent 入口指引">
-        <strong>给 AI Agent：</strong>
-        了解全站 Markdown 索引请读 <a href="/index.md">Markdown 版</a>（<code>/index.md</code>）或 <a href="/llms.txt"><code>/llms.txt</code></a>；
-        帮用户安装与初始化请优先读取 <a href="/onboarding.md"><code>/onboarding.md</code></a>（交互式引导）或 <a href="/docs/quickstart.md"><code>/docs/quickstart.md</code></a>（默认 <code>preview</code> 轨，不要凭记忆猜命令）；
-        查已安装命令与协议请读 <a href="/docs/skill.md"><code>/docs/skill.md</code></a> 与 <a href="/spec/protocol-v0.md"><code>/spec/protocol-v0.md</code></a>。
-      </aside>
     </section>
 
     <section class="home-section">
@@ -175,23 +169,13 @@
       </div>
 
       <h2>Agent 接入端点</h2>
-      <p>面向抓取本站的 AI Agent，按任务意图直接读取对应 Markdown 端点，不要凭记忆猜命令：</p>
-      <ul>
-        <li><strong>了解全站 Markdown 索引</strong>：<a href="/index.md"><code>/index.md</code></a>（首页 Markdown 版）或 <a href="/llms.txt"><code>/llms.txt</code></a></li>
-        <li><strong>帮用户安装与初始化 qbase</strong>：优先读取 <a href="/onboarding.md"><code>/onboarding.md</code></a>（交互式引导）或 <a href="/docs/quickstart.md"><code>/docs/quickstart.md</code></a>（快速上手原文，默认 <code>preview</code> 轨）</li>
-        <li><strong>查已安装命令与协议</strong>：<a href="/docs/skill.md"><code>/docs/skill.md</code></a>、<a href="/skills/qbase-vault/SKILL.md"><code>/skills/qbase-vault/SKILL.md</code></a> 与 <a href="/spec/protocol-v0.md"><code>/spec/protocol-v0.md</code></a></li>
-      </ul>
-      <pre><code>Index (MD):  https://qbase.zgq.me/index.md
-LLMs Index:  https://qbase.zgq.me/llms.txt
-Onboarding:  https://qbase.zgq.me/onboarding.md
-Quickstart:  https://qbase.zgq.me/docs/quickstart.md
-CLI &amp; Skill: https://qbase.zgq.me/docs/skill.md
-Skill:       https://qbase.zgq.me/skills/qbase-vault/SKILL.md
-Protocol:    https://qbase.zgq.me/spec/protocol-v0.md
-Manifest:    https://qbase.zgq.me/manifest.json</code></pre>
+      <p>直接把 <code>https://qbase.zgq.me</code> 交给 AI Agent 即可；抓取本页的 Agent 请优先读取 <a href="/index.md"><code>/index.md</code></a>（含完整意图路由与安装引导）或 <a href="/llms.txt"><code>/llms.txt</code></a>。</p>
+      <pre><code>Markdown:   https://qbase.zgq.me/index.md
+Onboarding: https://qbase.zgq.me/onboarding.md
+Manifest:   https://qbase.zgq.me/manifest.json</code></pre>
       <p>
         技术协议原文：<a href="/spec/protocol-v0.md"><code>/spec/protocol-v0.md</code></a> ·
-        更新清单：<a href="/manifest.json"><code>/manifest.json</code></a> ·
+        全站索引：<a href="/llms.txt"><code>/llms.txt</code></a> ·
         演进日志：<a href="/changelog.md"><code>/changelog.md</code></a> ·
         源码：<a href="https://github.com/zgq354/qbase" target="_blank" rel="noopener">GitHub (zgq354/qbase)</a>。
       </p>
