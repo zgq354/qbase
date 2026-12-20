@@ -387,6 +387,15 @@ export function MainWindowSurface({
           </div>
         )}
 
+        {list.error && vault && !sessionExpired && (
+          <div className="session-notice" role="status">
+            <span>无法刷新知识库列表：{String(list.error)}（当前显示上次结果）</span>
+            <button type="button" className="mini-btn" onClick={refresh}>
+              重试
+            </button>
+          </div>
+        )}
+
         <main className="content-region">
           {!vault ? (
             <div className="tab-pane-scroll">

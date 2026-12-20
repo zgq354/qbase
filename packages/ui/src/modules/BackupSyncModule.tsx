@@ -34,8 +34,15 @@ export default function BackupSyncModule({
   }
 
   const fp = status.data?.vaultFingerprint;
+  const statusError = status.error ? String(status.error) : "";
+  const backupsError = backups.error ? String(backups.error) : "";
   const isWritable =
-    client.scope === "read_write" && vault.writable && connection === "已连接" && !!fp && fp === vault.vaultFingerprint;
+    client.scope === "read_write" &&
+    vault.writable &&
+    connection === "已连接" &&
+    !statusError &&
+    !!fp &&
+    fp === vault.vaultFingerprint;
   const items = backups.data ?? [];
   const onlineCount = items.filter((b) => b.online).length;
 
@@ -100,7 +107,13 @@ export default function BackupSyncModule({
           <div>
             <h2>本地镜像备份</h2>
             <p className="muted-copy">
-              {backups.data ? `共 ${items.length} 个目标 · 当前 ${onlineCount} 个在线` : "正在读取备份目标…"}
+              {backupsError
+                ? backups.data
+                  ? `上次读取共 ${items.length} 个目标（刷新失败，可能已过期）`
+                  : "读取备份目标失败"
+                : backups.data
+                  ? `共 ${items.length} 个目标 · 当前 ${onlineCount} 个在线`
+                  : "正在读取备份目标…"}
             </p>
           </div>
           {isWritable && items.length > 0 && (
@@ -115,15 +128,26 @@ export default function BackupSyncModule({
           )}
         </div>
 
+        {backupsError && (
+          <div className="inline-alert">
+            <span className="muted-copy">
+              {backups.data
+                ? `无法刷新备份目标：${backupsError}（以下为上次读取结果，可能已过期）`
+                : `无法读取备份目标：${backupsError}`}
+            </span>
+            <button type="button" className="mini-btn" onClick={() => void backups.refetch()}>
+              重试
+            </button>
+          </div>
+        )}
+
         {!backups.data ? (
-          backups.error ? (
-            <p className="muted-copy">{String(backups.error)}</p>
-          ) : (
+          !backupsError ? (
             <div className="skeleton-stack" aria-busy="true">
               <div className="skeleton-bar narrow" />
               <div className="skeleton-bar wide" />
             </div>
-          )
+          ) : null
         ) : items.length === 0 ? (
           <p className="muted-copy">
             尚未配置本地备份目标。可通过命令行添加本地目录或外接硬盘（D4b 将支持桌面端可视化配置）。
@@ -236,7 +260,9 @@ export default function BackupSyncModule({
               <div className="readonly-note">
                 {connection !== "已连接"
                   ? "服务连接中断，正在重新连接…"
-                  : "当前为只读模式，请在桌面端触发备份或直接打开本地目录。"}
+                  : statusError
+                    ? `工作区状态刷新失败：${statusError}，请稍后重试刷新。`
+                    : "当前为只读模式，请在桌面端触发备份或直接打开本地目录。"}
               </div>
             )}
           </>

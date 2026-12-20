@@ -49,7 +49,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
   const releaseId = info?.release_id ?? "";
   const isLongRelease = releaseId.length > 18;
   const updateReport = updateCheck.data;
-  const hasCoreUpdate = Boolean(updateReport?.needsUpdate);
+  const hasCoreUpdate = !updateCheck.isError && Boolean(updateReport?.needsUpdate);
   const hasGuiUpdate = guiUpdate.state === "available";
 
   return (
@@ -92,8 +92,20 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
           <h2>运行状态与版本</h2>
           <span className="pill">{client.scope === "read_write" ? "可读写会话" : "只读会话"}</span>
         </div>
+        {health.error && (
+          <div className="inline-alert">
+            <span className="muted-copy">
+              {info
+                ? `无法刷新服务信息：${String(health.error)}（以下为上次读取结果）`
+                : `无法读取服务信息：${String(health.error)}`}
+            </span>
+            <button type="button" className="mini-btn" onClick={() => void health.refetch()}>
+              重试
+            </button>
+          </div>
+        )}
         {!info ? (
-          <p className="muted-copy">{health.error ? String(health.error) : "正在读取服务信息…"}</p>
+          !health.error ? <p className="muted-copy">正在读取服务信息…</p> : null
         ) : (
           <dl className="kv-grid">
             <dt>Daemon 版本</dt>
@@ -152,7 +164,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
           </div>
         )}
 
-        {updateReport && !hasCoreUpdate && !hasGuiUpdate && (
+        {!updateCheck.isError && updateReport && !hasCoreUpdate && !hasGuiUpdate && (
           <div className="status-banner banner-ok">
             <div className="banner-body">
               <strong className="banner-title">已是最新版本</strong>

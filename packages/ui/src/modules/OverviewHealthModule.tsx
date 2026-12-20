@@ -102,7 +102,8 @@ export default function OverviewHealthModule({
   const latestVersion = latest.data?.[0];
   const isReadOnlyScope = client.scope !== "read_write";
   const isDisconnected = connection !== "已连接";
-  const isWritable = !isReadOnlyScope && vault.writable && !isDisconnected && !!fp && fp === vault.vaultFingerprint;
+  const isWritable =
+    !isReadOnlyScope && vault.writable && !isDisconnected && !statusError && !!fp && fp === vault.vaultFingerprint;
 
   const backupItems = backups.data ?? [];
   const onlineBackups = backupItems.filter((b) => b.online);
@@ -117,6 +118,7 @@ export default function OverviewHealthModule({
 
   let readonlyReason = "";
   if (isDisconnected) readonlyReason = "服务连接中断，正在重新连接…";
+  else if (statusError) readonlyReason = "状态刷新失败，请先重试刷新后再保存。";
   else if (isReadOnlyScope) readonlyReason = "当前为只读模式，请在桌面端保存版本。";
   else if (!vault.writable) readonlyReason = "当前知识库不可写，请检查目录权限。";
 
@@ -154,14 +156,14 @@ export default function OverviewHealthModule({
       <section className="card">
         <div className="card-head">
           <h2>未保存变动</h2>
-          {s ? (
+          {statusError ? (
+            <span className="pill pill-warn">{s ? "刷新失败" : "读取失败"}</span>
+          ) : s ? (
             <span className={s.clean ? "pill pill-ok" : "pill pill-warn"}>
               {s.clean ? "均已保存" : `${s.entries.length} 项未保存`}
             </span>
-          ) : !status.error ? (
-            <span className="skeleton-pill" aria-hidden="true" />
           ) : (
-            <span className="pill pill-warn">读取失败</span>
+            <span className="skeleton-pill" aria-hidden="true" />
           )}
         </div>
 
@@ -176,10 +178,14 @@ export default function OverviewHealthModule({
             </div>
           )}
 
-          {/* S1: Load Error */}
-          {!s && statusError && (
+          {/* S1: Load or Refresh Error (shown independently of retained cached data) */}
+          {statusError && (
             <div className="inline-alert">
-              <span className="muted-copy">无法读取工作区变动：{statusError}</span>
+              <span className="muted-copy">
+                {s
+                  ? `无法刷新工作区变动：${statusError}（以下为上次读取结果，可能已过期）`
+                  : `无法读取工作区变动：${statusError}`}
+              </span>
               <button type="button" className="mini-btn" onClick={onRefresh}>
                 重试
               </button>
@@ -189,7 +195,9 @@ export default function OverviewHealthModule({
           {/* S2: Clean */}
           {s && s.clean && (
             <div className="clean-summary">
-              <p className="muted-copy">当前没有未保存的变动。</p>
+              <p className="muted-copy">
+                {statusError ? "上次读取时无未保存的变动（当前状态待重新刷新）。" : "当前没有未保存的变动。"}
+              </p>
               <div className="latest-version-bar">
                 {latestVersion ? (
                   <>
@@ -207,6 +215,8 @@ export default function OverviewHealthModule({
                   </>
                 ) : latest.data ? (
                   <span className="muted-copy">尚无历史版本记录</span>
+                ) : latest.error ? (
+                  <span className="muted-copy">无法读取最近版本：{String(latest.error)}</span>
                 ) : (
                   <div className="skeleton-bar wide" aria-hidden="true" />
                 )}
@@ -283,15 +293,25 @@ export default function OverviewHealthModule({
           </div>
         </div>
         <div className="backup-summary-box">
+          {backupsError && (
+            <div className="inline-alert">
+              <span className="muted-copy">
+                {backups.data
+                  ? `无法刷新备份状态：${backupsError}（以下为上次读取结果，可能已过期）`
+                  : `无法读取备份状态：${backupsError}`}
+              </span>
+              <button type="button" className="mini-btn" onClick={() => void backups.refetch()}>
+                重试
+              </button>
+            </div>
+          )}
           {!backups.data ? (
-            backupsError ? (
-              <p className="muted-copy">{backupsError}</p>
-            ) : (
+            !backupsError ? (
               <div className="skeleton-stack" aria-busy="true">
                 <div className="skeleton-bar wide" />
                 <div className="skeleton-bar narrow" />
               </div>
-            )
+            ) : null
           ) : backupItems.length > 0 ? (
             <div className="backup-mini-list">
               {backupItems.map((b) => {

@@ -40,6 +40,18 @@ export default function SnapshotsModule({ client, vault, showHeader = true }: Sn
           <h2>最近版本</h2>
           {history.data && <span className="muted-copy">共 {history.data.length} 条</span>}
         </div>
+        {history.error && (
+          <div className="inline-alert">
+            <span className="muted-copy">
+              {history.data
+                ? `无法刷新版本历史：${String(history.error)}（以下为上次读取结果，可能已过期）`
+                : `无法读取版本历史：${String(history.error)}`}
+            </span>
+            <button type="button" className="mini-btn" onClick={() => void history.refetch()}>
+              重试
+            </button>
+          </div>
+        )}
         {history.data?.length ? (
           <div className="list-stack">
             {history.data.map((item) => (
@@ -64,11 +76,11 @@ export default function SnapshotsModule({ client, vault, showHeader = true }: Sn
               </div>
             ))}
           </div>
-        ) : (
-          <p className="muted-copy">
-            {history.error ? String(history.error) : history.data ? "暂无历史版本" : "正在读取版本历史…"}
-          </p>
-        )}
+        ) : history.data ? (
+          <p className="muted-copy">暂无历史版本</p>
+        ) : !history.error ? (
+          <p className="muted-copy">正在读取版本历史…</p>
+        ) : null}
       </section>
 
       <section className="card">

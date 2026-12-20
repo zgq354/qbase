@@ -839,6 +839,7 @@ h2 {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  gap: 10px;
 }
 
 .dirty-body {
@@ -886,6 +887,7 @@ h2 {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  gap: 10px;
 }
 
 .backup-mini-list {
