@@ -4,6 +4,7 @@
 
 ## Core Documentation (Markdown)
 
+- [首页 Markdown 版 (index.md)](https://qbase.zgq.me/index.md): 首页核心内容纯文本版与面向 AI Agent 的意图路由表。
 - [Agent 交互式上手指南 (onboarding.md)](https://qbase.zgq.me/onboarding.md): 面向 AI Agent 的一站式引导脚本——向用户介绍 qbase，探测环境，交互式完成 CLI 安装、Skill 装入与首次初始化。
 - [核心方法论](https://qbase.zgq.me/docs/methodology.md): 从自我管理体系走向个人数字基建：个体有限性下的三个聚焦、Page 粒度、五区 + 纯人类空间与 LLM-Wiki 轻量闭环。
 - [快速上手](https://qbase.zgq.me/docs/quickstart.md): 安装 qbase CLI 与 qbase-vault Skill，初始化目录并跑通人 + Agent 协作闭环。

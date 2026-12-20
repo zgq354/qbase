@@ -1,3 +1,9 @@
+# AI Agents & LLM Crawlers:
+# Full site Markdown index: https://qbase.zgq.me/llms.txt
+# Markdown homepage & agent routing: https://qbase.zgq.me/index.md
+# Interactive Agent onboarding (install & init): https://qbase.zgq.me/onboarding.md
+# Machine-readable manifest: https://qbase.zgq.me/manifest.json
+
 User-agent: *
 Allow: /
 
