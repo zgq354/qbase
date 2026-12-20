@@ -51,17 +51,19 @@ export function SettingsWindowSurface({
           )}
         </div>
       )}
-      <main className="content-scroll settings-content">
-        <Suspense fallback={<div className="module-loading">正在加载设置…</div>}>
-          <SettingsModule
-            client={client}
-            active={!sessionExpired}
-            theme={theme}
-            onThemeChange={onThemeChange}
-            guiUpdate={guiUpdate}
-            desktop={desktop}
-          />
-        </Suspense>
+      <main className="content-scroll">
+        <div className="settings-content">
+          <Suspense fallback={<div className="module-loading">正在加载设置…</div>}>
+            <SettingsModule
+              client={client}
+              active={!sessionExpired}
+              theme={theme}
+              onThemeChange={onThemeChange}
+              guiUpdate={guiUpdate}
+              desktop={desktop}
+            />
+          </Suspense>
+        </div>
       </main>
     </div>
   );

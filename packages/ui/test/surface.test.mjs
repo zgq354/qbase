@@ -1,5 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const uiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 test("browser mode strips one-time ticket while preserving settings surface hash", async (t) => {
   let replacedUrl = "";
@@ -73,4 +78,28 @@ test("browser mode preserves hash route path when no one-time ticket is present"
   assert.equal(mod.desktop, false);
   assert.equal(mod.initialSurface, "main");
   assert.equal(replacedUrl, "#/v/vault-demo/versions");
+});
+
+test("scroll containers stay flush with pane boundaries without shell padding", () => {
+  const html = readFileSync(resolve(uiRoot, "index.html"), "utf8");
+  const css = readFileSync(resolve(uiRoot, "src/style.css"), "utf8");
+  const settingsTsx = readFileSync(resolve(uiRoot, "src/surfaces/SettingsWindowSurface.tsx"), "utf8");
+
+  // Initial document shell skeleton must not leak padding onto mounted <main> or <aside class="sidebar">.
+  assert.match(html, /main\{[^}]*padding:0[^}]*\}/);
+  assert.match(html, /main\[aria-busy="true"\]\{[^}]*padding:/);
+  assert.match(html, /aside:not\(\.sidebar\)\{[^}]*padding:/);
+  assert.match(html, /aside:not\(\.sidebar\)\{display:none\}/);
+
+  // Every scroll container / host boundary must remain edge-to-edge (padding: 0); inner content owns padding.
+  for (const selector of [".sidebar", ".content-scroll", ".content-region", ".keep-alive-host", ".tab-pane-scroll"]) {
+    const escaped = selector.replace(".", "\\.");
+    const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+    assert.ok(match, `Expected CSS rule for ${selector}`);
+    assert.match(match[1], /\bpadding:\s*0\s*;/, `${selector} must keep padding: 0 so scrollbars hug pane edges`);
+  }
+
+  // Settings window scrollport must remain full-width while centering inner content wrapper.
+  assert.doesNotMatch(settingsTsx, /className="[^"]*content-scroll[^"]*settings-content/);
+  assert.match(settingsTsx, /<main className="content-scroll">[\s\S]*<div className="settings-content">/);
 });
