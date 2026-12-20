@@ -45,7 +45,7 @@ try {
     join(app, "Contents/Helpers/qbase-swap-helper"),
   ]);
   execFileSync("xcrun", ["stapler", "validate", app]);
-  execFileSync("lipo", ["-verify_arch", "arm64", join(app, "Contents/MacOS/qbase-tray")]);
+  execFileSync("lipo", [join(app, "Contents/MacOS/qbase-tray"), "-verify_arch", "arm64"]);
   const gui_version = execFileSync(
     "/usr/libexec/PlistBuddy",
     ["-c", "Print :CFBundleShortVersionString", join(app, "Contents/Info.plist")],
