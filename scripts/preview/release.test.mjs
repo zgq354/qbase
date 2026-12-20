@@ -71,6 +71,7 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
   assert.match(macosShell, /publish-shell\.mjs --channel "\$TARGET_CHANNEL"/);
   const publishShell = readFileSync("scripts/preview/publish-shell.mjs", "utf8");
   assert.match(publishShell, /'=anchor apple generic and certificate leaf\[subject\.OU\] = "/);
+  assert.match(publishShell, /execFileSync\("lipo", \[join\(app, "Contents\/MacOS\/qbase-tray"\), "-verify_arch", "arm64"\]\)/);
 
   for (const [file, args] of [
     ["publish-shell", ["--channel", "canary"]],
