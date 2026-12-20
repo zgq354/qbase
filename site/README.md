@@ -2,14 +2,15 @@
 
 面向使用者的 `qbase` 官网文档、安装脚本与 Skill 分发站（托管于 Cloudflare Pages）：
 
-- `index.html` — 首页与核心定位入口
+- `index.html` — 首页与核心定位入口（`<head>` 与 `_headers` 声明 `/index.md` Markdown 替代入口）
+- `index.md` — 首页 Markdown 版与顶部 AI Agent 路由表（由 `pnpm site:sync` 确定性生成）
 - `methodology.html` — 核心方法论（单源：`docs/methodology.md`）
 - `quickstart.html` — 快速上手步骤（单源：`docs/quickstart.md`）
 - `skill.html` — CLI & Skill 使用参考（单源：`docs/skill.md`）
 - `favicon.svg` / `assets/og-image.png` — 站点 SVG 图标与 Open Graph / Twitter 社交分享图（1200×630）
 - `robots.txt` / `sitemap.xml` / `llms.txt` — 搜索引擎抓取规则、站点地图与 LLM 索引入口（`sitemap.xml` 与 `llms.txt` 由 `pnpm site:sync` 自动生成）
 - `install.sh` / `install.ps1` — macOS / Linux 与 Windows preview 安装引导脚本
-- `manifest.json`、`onboarding.md`、`changelog.md`、`docs/*.md`、`skills/qbase-vault/SKILL.md`、`spec/protocol-v0.md`（单源：`docs/spec/protocol-v0.md`）— 由 `pnpm site:sync` 从仓内单源同步的原始文本与版本清单端点（`_headers` 声明 UTF-8 与 CORS）。
+- `manifest.json`、`onboarding.md`、`changelog.md`、`docs/*.md`、`skills/qbase-vault/SKILL.md`、`spec/protocol-v0.md`（单源：`docs/spec/protocol-v0.md`）— 由 `pnpm site:sync` 从仓内单源同步的原始文本与版本清单端点（`_headers` 声明 UTF-8、CORS 与 `/` 的 `Link` 响应头）。
 
 ## 自动部署与本地同步
 
