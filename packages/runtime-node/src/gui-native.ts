@@ -118,18 +118,16 @@ async function verifyArm64MachO(path: string) {
     await fh.close();
   }
 }
+export function codesignRequirement(teamId: string): string {
+  guard(/^[A-Z0-9]{10}$/.test(teamId), "Missing pinned Team ID");
+  return (
+    '=anchor apple generic and certificate leaf[subject.OU] = "' +
+    teamId +
+    '" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+  );
+}
 async function codesign(path: string) {
-  guard(/^[A-Z0-9]{10}$/.test(team), "Missing pinned Team ID");
-  await run("/usr/bin/codesign", [
-    "--verify",
-    "--deep",
-    "--strict",
-    "-R",
-    'anchor apple generic and certificate leaf[subject.OU] = "' +
-      team +
-      '" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists',
-    path,
-  ]);
+  await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", codesignRequirement(team), path]);
   await verifyArm64MachO(path);
 }
 export async function inspect(path: string) {

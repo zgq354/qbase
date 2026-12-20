@@ -26,7 +26,7 @@ try {
   const app = join(dir, "qbase.app");
   const bundle_id = "me.zgq.qbase.tray";
   const requirement =
-    'anchor apple generic and certificate leaf[subject.OU] = "' +
+    '=anchor apple generic and certificate leaf[subject.OU] = "' +
     team +
     '" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists';
   execFileSync("codesign", [

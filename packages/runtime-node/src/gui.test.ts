@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decide, type GuiTransaction } from "./gui.js";
-import { hasArm64MachO, mac } from "./gui-native.js";
+import { codesignRequirement, hasArm64MachO, mac } from "./gui-native.js";
 import { component } from "./manifest-v2.js";
 
 test("GUI recovery follows verified disk content and positive process absence", () => {
@@ -77,4 +77,11 @@ test("hasArm64MachO verifies arm64 thin and universal Mach-O headers without Xco
   assert.equal(hasArm64MachO(fatUniversal), true);
 
   assert.equal(hasArm64MachO(Buffer.from("not-mach-o")), false);
+});
+test("codesignRequirement uses leading '=' for inline codesign -R syntax and validates Team ID", () => {
+  const req = codesignRequirement("ABCDE12345");
+  assert.equal(req.startsWith("=anchor apple generic "), true);
+  assert.match(req, /subject\.OU\] = "ABCDE12345"/);
+  assert.throws(() => codesignRequirement(""), /Missing pinned Team ID/);
+  assert.throws(() => codesignRequirement("bad"), /Missing pinned Team ID/);
 });
