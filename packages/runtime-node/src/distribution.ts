@@ -691,7 +691,16 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
       // Transitional catch-up patch: prune legacy pre-GC leftovers even when already up to date.
       // May be retired once pre-GC installations have aged out.
       await pruneManagedRoot(previewRoot, installDir, transaction.discover);
-      return { ...routing, updated: false, fromVersion, toVersion, downloaded: [], cached: [...parts], launcherPath, outdatedSkills };
+      return {
+        ...routing,
+        updated: false,
+        fromVersion,
+        toVersion,
+        downloaded: [],
+        cached: v2 ? [...parts, "ui"] : [...parts],
+        launcherPath,
+        outdatedSkills,
+      };
     }
 
     await mkdir(cacheDir, { recursive: true });
@@ -730,14 +739,25 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
         else await unzip(archivePath,stageDir,part);
       }
       if (v2) {
-        const {archive,receipt} = v2;
-        const bytes = await download(previewBase+"/"+archive.path,archive.size,180000);
-        if (bytes.length !== archive.size || digest(bytes) !== archive.sha256) throw Error("UI SHA-256 mismatch");
-        const file = join(cacheDir, archive.sha256+".tar.gz");
-        await replaceFile(file,bytes);
-        await extractTar(file,join(stageDir,"ui"),"ui");
-        await writeFile(join(stageDir,"release-v2.json"),JSON.stringify(receipt));
-        downloaded.push("ui");
+        const { archive, receipt } = v2;
+        const shortHash = archive.sha256.slice(0, 12);
+        const file = join(cacheDir, `${archive.sha256}.tar.gz`);
+        const existingUi = await readOptional(file);
+        if (existingUi && existingUi.length === archive.size && digest(existingUi) === archive.sha256) {
+          step(`2/7 命中本地缓存 ui (${shortHash})，正在解压...`);
+          cached.push("ui");
+        } else {
+          step(`2/7 下载组件 ui (${shortHash})...`);
+          const bytes = await download(`${previewBase}/${archive.path}`, archive.size, 180000);
+          if (bytes.length !== archive.size || digest(bytes) !== archive.sha256) {
+            throw Error("UI SHA-256 mismatch");
+          }
+          await replaceFile(file, bytes);
+          step(`2/7 校验 ui SHA-256 通过，正在解压...`);
+          downloaded.push("ui");
+        }
+        await extractTar(file, join(stageDir, "ui"), "ui");
+        await writeFile(join(stageDir, "release-v2.json"), JSON.stringify(receipt));
       }
 
       await writeFile(join(stageDir, "preview.json"), manifestBytes);
