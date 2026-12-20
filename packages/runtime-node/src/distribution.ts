@@ -691,7 +691,16 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
       // Transitional catch-up patch: prune legacy pre-GC leftovers even when already up to date.
       // May be retired once pre-GC installations have aged out.
       await pruneManagedRoot(previewRoot, installDir, transaction.discover);
-      return { ...routing, updated: false, fromVersion, toVersion, downloaded: [], cached: [...parts], launcherPath, outdatedSkills };
+      return {
+        ...routing,
+        updated: false,
+        fromVersion,
+        toVersion,
+        downloaded: [],
+        cached: v2 ? [...parts, "ui"] : [...parts],
+        launcherPath,
+        outdatedSkills,
+      };
     }
 
     await mkdir(cacheDir, { recursive: true });
@@ -707,37 +716,69 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
 
     try {
       // Step 2: Download, verify SHA-256, stage, and run offline self-test BEFORE touching daemon
-      for (const part of parts) {
+      type StagePart = {
+        name: (typeof parts)[number] | "ui";
+        hash: string;
+        url: string;
+        archivePath: string;
+        size?: number;
+        maxBytes: number;
+        targetDir: string;
+        format: "tar.gz" | "zip";
+      };
+      const stageParts: StagePart[] = parts.map((part) => {
         const hash = hashes[part]!;
-        const shortHash = hash.slice(0, 12);
-        const archivePath = join(cacheDir, `${hash}.${ext}`);
-        const existingArchive = await readOptional(archivePath);
         const ref = v2?.refs[part];
-        if ((!ref || existingArchive?.length === ref.size) && existingArchive && digest(existingArchive) === hash) {
-          step(`2/7 命中本地缓存 ${part} (${shortHash})，正在解压...`);
-          cached.push(part);
+        return {
+          name: part,
+          hash,
+          url: ref ? `${previewBase}/${ref.path}` : `${previewBase}/objects/${hash}.${ext}`,
+          archivePath: join(cacheDir, `${hash}.${ext}`),
+          ...(ref ? { size: ref.size } : {}),
+          maxBytes: ref?.size ?? 96 * 1024 * 1024,
+          targetDir: stageDir,
+          format: windows ? "zip" : "tar.gz",
+        };
+      });
+      if (v2) {
+        const { archive } = v2;
+        stageParts.push({
+          name: "ui",
+          hash: archive.sha256,
+          url: `${previewBase}/${archive.path}`,
+          archivePath: join(cacheDir, `${archive.sha256}.tar.gz`),
+          size: archive.size,
+          maxBytes: archive.size,
+          targetDir: join(stageDir, "ui"),
+          format: "tar.gz",
+        });
+      }
+
+      for (const item of stageParts) {
+        const shortHash = item.hash.slice(0, 12);
+        const existingArchive = await readOptional(item.archivePath);
+        if (
+          (item.size === undefined || existingArchive?.length === item.size) &&
+          existingArchive &&
+          digest(existingArchive) === item.hash
+        ) {
+          step(`2/7 命中本地缓存 ${item.name} (${shortHash})，正在解压...`);
+          cached.push(item.name);
         } else {
-          step(`2/7 下载组件 ${part} (${shortHash})...`);
-          const bytes = await download(ref ? previewBase + "/" + ref.path : `${previewBase}/objects/${hash}.${ext}`, ref?.size ?? 96 * 1024 * 1024, 180000);
-          if ((ref && bytes.length !== ref.size) || digest(bytes) !== hash) {
-            throw new Error(`${part} SHA-256 mismatch`);
+          step(`2/7 下载组件 ${item.name} (${shortHash})...`);
+          const bytes = await download(item.url, item.maxBytes, 180000);
+          if ((item.size !== undefined && bytes.length !== item.size) || digest(bytes) !== item.hash) {
+            throw new Error(`${item.name} SHA-256 mismatch`);
           }
-          await replaceFile(archivePath, bytes);
-          step(`2/7 校验 ${part} SHA-256 通过，正在解压...`);
-          downloaded.push(part);
+          await replaceFile(item.archivePath, bytes);
+          step(`2/7 校验 ${item.name} SHA-256 通过，正在解压...`);
+          downloaded.push(item.name);
         }
-        if (!windows) await extractTar(archivePath,stageDir,part);
-        else await unzip(archivePath,stageDir,part);
+        if (item.format === "tar.gz") await extractTar(item.archivePath, item.targetDir, item.name);
+        else await unzip(item.archivePath, item.targetDir, item.name);
       }
       if (v2) {
-        const {archive,receipt} = v2;
-        const bytes = await download(previewBase+"/"+archive.path,archive.size,180000);
-        if (bytes.length !== archive.size || digest(bytes) !== archive.sha256) throw Error("UI SHA-256 mismatch");
-        const file = join(cacheDir, archive.sha256+".tar.gz");
-        await replaceFile(file,bytes);
-        await extractTar(file,join(stageDir,"ui"),"ui");
-        await writeFile(join(stageDir,"release-v2.json"),JSON.stringify(receipt));
-        downloaded.push("ui");
+        await writeFile(join(stageDir, "release-v2.json"), JSON.stringify(v2.receipt));
       }
 
       await writeFile(join(stageDir, "preview.json"), manifestBytes);

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 import { requestHttp, startDaemonServer, stopDaemon, type DaemonInfo, type StartDaemonBackgroundOptions } from "./daemon.js";
 import {
   acquireUpdateLock,
@@ -1077,4 +1078,220 @@ test("CLI qbase update check prints skill sync hint and exposes outdatedSkills i
   assert.equal(jsonCurrent.status, 0, jsonCurrent.stderr + jsonCurrent.stdout);
   const parsedCurrent = JSON.parse(jsonCurrent.stdout);
   assert.deepEqual(parsedCurrent.outdatedSkills, []);
+});
+
+test("v2 qbase update reports UI download progress and reuses cached UI archive on subsequent updates", async context => {
+  if (process.platform === "win32") return; // tar-based unit fixture runs on Unix
+  const root = await mkdtemp(join(tmpdir(), "qbase-v2-ui-progress-"));
+  const prevEnv = process.env;
+  process.env = {
+    ...prevEnv,
+    QBASE_DATA_HOME: join(root, "data"),
+    CODEX_HOME: join(root, "codex"),
+    CLAUDE_CONFIG_DIR: join(root, "claude"),
+    AGY_HOME: join(root, "agy"),
+    PI_CODING_AGENT_DIR: join(root, "pi"),
+    DSH_HOME: join(root, "dsh"),
+    WORKBUDDY_HOME: join(root, "workbuddy"),
+  };
+  context.after(async () => {
+    process.env = prevEnv;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const platform = `${process.platform}-${process.arch}`;
+  const previewRoot = join(root, "preview");
+  const oldRelease = join(previewRoot, "release.old123456789");
+  const cacheDir = join(previewRoot, "cache");
+  const binDir = join(root, "bin");
+  const launcherPath = join(binDir, "qbase");
+  await mkdir(oldRelease, { recursive: true });
+  await mkdir(cacheDir, { recursive: true });
+  await mkdir(binDir, { recursive: true });
+
+  const packTar = async (files: Record<string, { content: string; mode?: number }>) => {
+    const dir = await mkdtemp(join(root, "pack-"));
+    for (const [rel, spec] of Object.entries(files)) {
+      const target = join(dir, rel);
+      await mkdir(join(target, ".."), { recursive: true });
+      await writeFile(target, spec.content, "utf8");
+      if (spec.mode) await chmod(target, spec.mode);
+    }
+    const tarFile = join(root, `arc-${Math.random().toString(16).slice(2)}.tar.gz`);
+    execFileSync("tar", ["-czf", tarFile, "."], { cwd: dir });
+    const bytes = await readFile(tarFile);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    return { bytes, sha, size: bytes.length };
+  };
+
+  // Pack real built packages/ui/dist into a valid strict-ustar v2 UI tar.gz archive
+  const uiDistDir = join(import.meta.dirname, "../../ui/dist");
+  const uiManifestBytes = await readFile(join(uiDistDir, "ui-manifest.json"));
+  const uiManifest = JSON.parse(uiManifestBytes.toString("utf8")) as {
+    ui_version: string;
+    files: Array<{ path: string }>;
+  };
+  const uiManifestSha = createHash("sha256").update(uiManifestBytes).digest("hex");
+  const ustarChunks: Buffer[] = [];
+  for (const rel of ["ui-manifest.json", ...uiManifest.files.map((f) => f.path)].sort()) {
+    const content = await readFile(join(uiDistDir, rel));
+    const header = Buffer.alloc(512);
+    header.write(rel);
+    header.write("0000644", 100);
+    header.write("0000000", 108);
+    header.write("0000000", 116);
+    header.write(content.length.toString(8).padStart(11, "0"), 124);
+    header.write("00000000000", 136);
+    header.fill(32, 148, 156);
+    header.write("0", 156);
+    header.write("ustar\x0000", 257);
+    header.write(
+      header
+        .reduce((a, b) => a + b, 0)
+        .toString(8)
+        .padStart(6, "0") + "\0 ",
+      148,
+    );
+    ustarChunks.push(header, content);
+    const pad = (512 - (content.length % 512)) % 512;
+    if (pad) ustarChunks.push(Buffer.alloc(pad));
+  }
+  ustarChunks.push(Buffer.alloc(1024));
+  const uiBytes = gzipSync(Buffer.concat(ustarChunks));
+  const uiArc = {
+    bytes: uiBytes,
+    sha: createHash("sha256").update(uiBytes).digest("hex"),
+    size: uiBytes.length,
+  };
+
+  const makeNodeScript = (ver: string) =>
+    `#!/bin/sh
+if [ "$2" = "--version" ]; then echo "qbase ${ver}"; exit 0; fi
+if [ "$2" = "--update-capabilities" ]; then echo '["stable","preview","canary"]'; exit 0; fi
+if [ "$2" = "--distribution-capabilities" ]; then echo '{"schema_version":1,"manifest_versions":[1,2],"ui_bundle":true,"internal_launcher":true,"gui_swap":true}'; exit 0; fi
+if [ "$2" = "--verify-ui" ]; then echo '{"ui_mode":"full"}'; exit 0; fi
+if [ "$2" = "init" ]; then echo '{"ok":true}'; exit 0; fi
+exit 1
+`;
+  const nodeArc1 = await packTar({ "bin/node": { content: makeNodeScript("0.1.0-preview.v2a"), mode: 0o755 } });
+  const nodeArc2 = await packTar({ "bin/node": { content: makeNodeScript("0.1.0-preview.v2b"), mode: 0o755 } });
+  const gitArc = await packTar({ "git/COPYING": { content: "GPL-2\n" } });
+  const cliArc1 = await packTar({ "cli.mjs": { content: "// cli v2a\n" } });
+  const cliArc2 = await packTar({ "cli.mjs": { content: "// cli v2b\n" } });
+
+  await writeFile(join(cacheDir, `${nodeArc1.sha}.tar.gz`), nodeArc1.bytes);
+  await writeFile(join(cacheDir, `${gitArc.sha}.tar.gz`), gitArc.bytes);
+  await writeFile(join(cacheDir, `${cliArc1.sha}.tar.gz`), cliArc1.bytes);
+
+  const oldManifest = {
+    schema_version: 1,
+    channel: "preview",
+    version: "0.1.0-preview.old0",
+    [`${platform}-node`]: nodeArc1.sha,
+    [`${platform}-git`]: gitArc.sha,
+    [`${platform}-cli`]: "0".repeat(64),
+  };
+  await writeFile(join(oldRelease, "preview.json"), JSON.stringify(oldManifest));
+  await writeFile(
+    launcherPath,
+    `#!/bin/sh\n# qbase-preview\ndir="${oldRelease}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`,
+    { mode: 0o755 },
+  );
+
+  const ref = (mod: string, arc: { sha: string; size: number }) => ({
+    sha256: arc.sha,
+    size: arc.size,
+    format: "tar.gz",
+    path: `blobs/${mod}/${arc.sha.slice(0, 2)}/${arc.sha}.tar.gz`,
+  });
+
+  const makeV2Manifest = (ver: string, planId: string, nodeArc: typeof nodeArc1, cliArc: typeof cliArc1) => ({
+    schema_version: 2,
+    release_plan_id: planId,
+    channel: "preview",
+    version: ver,
+    published_at: "2026-12-20T00:00:00.000Z",
+    components: {
+      ui: {
+        ...ref("ui", uiArc),
+        ui_version: uiManifest.ui_version,
+        ui_manifest_sha256: uiManifestSha,
+      },
+      platforms: {
+        [platform]: {
+          node: ref("node", nodeArc),
+          git: ref("git", gitArc),
+          cli: ref("cli", cliArc),
+        },
+      },
+    },
+  });
+
+  let currentV2 = makeV2Manifest("0.1.0-preview.v2a", "plan-v2a", nodeArc1, cliArc1);
+  let uiFetches = 0;
+  const uiPath = `blobs/ui/${uiArc.sha.slice(0, 2)}/${uiArc.sha}.tar.gz`;
+  const node2Path = ref("node", nodeArc2).path;
+  const cli2Path = ref("cli", cliArc2).path;
+  context.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url === "https://dl-qbase.zgq.me/channels/v2/preview.json") {
+      return Response.json(currentV2);
+    }
+    if (url === `https://dl-qbase.zgq.me/${uiPath}`) {
+      uiFetches++;
+      return new Response(uiArc.bytes);
+    }
+    if (url === `https://dl-qbase.zgq.me/${node2Path}`) {
+      return new Response(nodeArc2.bytes);
+    }
+    if (url === `https://dl-qbase.zgq.me/${cli2Path}`) {
+      return new Response(cliArc2.bytes);
+    }
+    if (url === "https://qbase.zgq.me/manifest.json") {
+      return new Response(null, { status: 404 });
+    }
+    return new Response("not found", { status: 404 });
+  });
+
+  // 1. First v2 update: UI is not cached yet -> must report download & verify progress and download once
+  const steps1: string[] = [];
+  const res1 = await runSelfUpdate({
+    installDir: oldRelease,
+    launcherPath,
+    onStep: (msg) => steps1.push(msg),
+    getDaemonStatus: async () => ({ state: "absent", running: false }),
+  });
+  const shortUi = uiArc.sha.slice(0, 12);
+  assert.equal(res1.updated, true);
+  assert.equal(uiFetches, 1);
+  assert.deepEqual(res1.downloaded, ["ui"]);
+  assert.deepEqual(res1.cached, ["node", "git", "cli"]);
+  assert.ok(steps1.some((m) => m.includes(`2/7 下载组件 ui (${shortUi})`)), `Expected UI download step in:\n${steps1.join("\n")}`);
+  assert.ok(steps1.some((m) => m.includes("2/7 校验 ui SHA-256 通过，正在解压...")), `Expected UI verify step in:\n${steps1.join("\n")}`);
+
+  const release1 = (await readFile(launcherPath, "utf8")).match(/dir="([^"]+)"/)![1]!;
+
+  // 2. Second v2 update (CLI/Node changed, UI unchanged) -> must reuse cached UI without re-fetching
+  currentV2 = makeV2Manifest("0.1.0-preview.v2b", "plan-v2b", nodeArc2, cliArc2);
+  const steps2: string[] = [];
+  const res2 = await runSelfUpdate({
+    installDir: release1,
+    launcherPath,
+    onStep: (msg) => steps2.push(msg),
+    getDaemonStatus: async () => ({ state: "absent", running: false }),
+  });
+  assert.equal(res2.updated, true);
+  assert.equal(uiFetches, 1, "UI tar.gz must be reused from cache when SHA-256 & size match");
+  assert.deepEqual(res2.downloaded, ["node", "cli"]);
+  assert.deepEqual(res2.cached, ["git", "ui"]);
+  assert.ok(steps2.some((m) => m.includes(`2/7 命中本地缓存 ui (${shortUi})，正在解压...`)), `Expected UI cache-hit step in:\n${steps2.join("\n")}`);
+
+  // 3. No-op update on v2 -> cached includes ui
+  const release2 = (await readFile(launcherPath, "utf8")).match(/dir="([^"]+)"/)![1]!;
+  const res3 = await runSelfUpdate({
+    installDir: release2,
+    launcherPath,
+    getDaemonStatus: async () => ({ state: "absent", running: false }),
+  });
+  assert.equal(res3.updated, false);
+  assert.deepEqual(res3.cached, ["node", "git", "cli", "ui"]);
 });
