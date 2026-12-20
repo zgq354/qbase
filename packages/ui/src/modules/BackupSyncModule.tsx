@@ -1,14 +1,14 @@
 import { useState } from "react";
-import { decodeBackups, decodeStatus, type Outcome, type Vault } from "@qbase/core/daemon-protocol";
+import type { Outcome, Vault } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
+import { useOpenBackupDirMutation, useVaultBackupsQuery, useVaultStatusQuery } from "../data/queries";
 import { compactPath, formatBytes, formatRelativeTime } from "../format";
-import { useRead } from "../hooks";
 import type { WriteFeedback } from "./OverviewHealthModule";
 
 export type BackupSyncProps = {
   client: Client;
   vault: Vault;
-  revision: number;
+  active: boolean;
   connection: string;
   saving: boolean;
   feedback?: WriteFeedback | undefined;
@@ -20,7 +20,7 @@ export type BackupSyncProps = {
 export default function BackupSyncModule({
   client,
   vault,
-  revision,
+  active,
   connection,
   saving,
   feedback,
@@ -28,9 +28,9 @@ export default function BackupSyncModule({
   onDismissFeedback,
   onSubmit,
 }: BackupSyncProps) {
-  const path = "vaults/" + vault.vaultKey + "/";
-  const status = useRead(client, path + "status", decodeStatus, revision);
-  const backups = useRead(client, path + "backups", decodeBackups, revision);
+  const status = useVaultStatusQuery(client, vault.vaultKey, active);
+  const backups = useVaultBackupsQuery(client, vault.vaultKey, active);
+  const openDirMutation = useOpenBackupDirMutation(client, vault.vaultKey);
   const [dirFeedback, setDirFeedback] = useState<{ target: string; text: string } | null>(null);
 
   const fp = status.data?.vaultFingerprint;
@@ -41,7 +41,7 @@ export default function BackupSyncModule({
 
   async function handleOpenDir(targetName: string) {
     try {
-      await client.openBackupDir(vault.vaultKey, targetName);
+      await openDirMutation.mutateAsync(targetName);
       setDirFeedback({ target: targetName, text: "已打开目录" });
       window.setTimeout(() => setDirFeedback((cur) => (cur?.target === targetName ? null : cur)), 2000);
     } catch {
@@ -117,7 +117,7 @@ export default function BackupSyncModule({
 
         {!backups.data ? (
           backups.error ? (
-            <p className="muted-copy">{backups.error}</p>
+            <p className="muted-copy">{String(backups.error)}</p>
           ) : (
             <div className="skeleton-stack" aria-busy="true">
               <div className="skeleton-bar narrow" />

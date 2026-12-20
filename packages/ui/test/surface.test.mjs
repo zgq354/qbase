@@ -47,3 +47,30 @@ test("browser mode strips one-time ticket while preserving settings surface hash
   assert.equal(observed, "settings");
   unsub();
 });
+
+test("browser mode preserves hash route path when no one-time ticket is present", async (t) => {
+  let replacedUrl = "";
+  globalThis.window = {
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.location = {
+    hash: "#/v/vault-demo/versions",
+    origin: "http://127.0.0.1:4321",
+  };
+  globalThis.history = {
+    replaceState(_state, _title, url) {
+      replacedUrl = String(url);
+    },
+  };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.location;
+    delete globalThis.history;
+  });
+
+  const mod = await import("../src/client.ts?browser-hash-route-test=" + Date.now());
+  assert.equal(mod.desktop, false);
+  assert.equal(mod.initialSurface, "main");
+  assert.equal(replacedUrl, "#/v/vault-demo/versions");
+});

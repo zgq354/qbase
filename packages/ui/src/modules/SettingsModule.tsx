@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
-import type { GuiUpdate, UpdateCheckReport } from "@qbase/core/daemon-protocol";
-import type { Client, DaemonHealth } from "../client";
+import { useState } from "react";
+import type { GuiUpdate } from "@qbase/core/daemon-protocol";
+import type { Client } from "../client";
+import { useDaemonHealthQuery, useUpdateCheckQuery } from "../data/queries";
 import type { ThemeMode } from "../hooks";
 
 export type SettingsProps = {
   client: Client;
+  active: boolean;
   theme: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
   guiUpdate: GuiUpdate;
@@ -22,28 +24,11 @@ function truncateId(value: string): string {
   return `${value.slice(0, 10)}…${value.slice(-6)}`;
 }
 
-export default function SettingsModule({ client, theme, onThemeChange, guiUpdate, desktop }: SettingsProps) {
-  const [health, setHealth] = useState<{ data?: DaemonHealth; error?: string }>({});
+export default function SettingsModule({ client, active, theme, onThemeChange, guiUpdate, desktop }: SettingsProps) {
+  const health = useDaemonHealthQuery(client, active);
+  const updateCheck = useUpdateCheckQuery(client);
   const [releaseExpanded, setReleaseExpanded] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");
-  const [updateCheck, setUpdateCheck] = useState<{
-    state: "idle" | "checking" | "done" | "error";
-    report?: UpdateCheckReport;
-    error?: string;
-  }>({ state: "idle" });
-
-  useEffect(() => {
-    const controller = new AbortController();
-    client.readHealth(controller.signal).then(
-      (data) => {
-        if (!controller.signal.aborted) setHealth({ data });
-      },
-      (err) => {
-        if (!controller.signal.aborted) setHealth({ error: String(err) });
-      },
-    );
-    return () => controller.abort();
-  }, [client]);
 
   function copyText(key: string, text: string) {
     navigator.clipboard?.writeText(text).then(
@@ -55,21 +40,16 @@ export default function SettingsModule({ client, theme, onThemeChange, guiUpdate
     );
   }
 
-  async function handleCheckUpdates() {
-    if (updateCheck.state === "checking") return;
-    setUpdateCheck({ state: "checking" });
-    try {
-      const report = await client.checkUpdates(AbortSignal.timeout(15000));
-      setUpdateCheck({ state: "done", report });
-    } catch (err) {
-      setUpdateCheck({ state: "error", error: String(err) });
-    }
+  function handleCheckUpdates() {
+    if (!active || !client.isActive() || updateCheck.isFetching) return;
+    void updateCheck.refetch();
   }
 
   const info = health.data;
   const releaseId = info?.release_id ?? "";
   const isLongRelease = releaseId.length > 18;
-  const hasCoreUpdate = updateCheck.state === "done" && Boolean(updateCheck.report?.needsUpdate);
+  const updateReport = updateCheck.data;
+  const hasCoreUpdate = Boolean(updateReport?.needsUpdate);
   const hasGuiUpdate = guiUpdate.state === "available";
 
   return (
@@ -113,7 +93,7 @@ export default function SettingsModule({ client, theme, onThemeChange, guiUpdate
           <span className="pill">{client.scope === "read_write" ? "可读写会话" : "只读会话"}</span>
         </div>
         {!info ? (
-          <p className="muted-copy">{health.error ?? "正在读取服务信息…"}</p>
+          <p className="muted-copy">{health.error ? String(health.error) : "正在读取服务信息…"}</p>
         ) : (
           <dl className="kv-grid">
             <dt>Daemon 版本</dt>
@@ -158,12 +138,12 @@ export default function SettingsModule({ client, theme, onThemeChange, guiUpdate
             <h2>关于与更新</h2>
             <p className="muted-copy">检查受管核心、桌面端与已安装 Skill 的版本状态</p>
           </div>
-          <button type="button" disabled={updateCheck.state === "checking"} onClick={handleCheckUpdates}>
-            {updateCheck.state === "checking" ? "检查中…" : "检查更新"}
+          <button type="button" disabled={!active || updateCheck.isFetching} onClick={handleCheckUpdates}>
+            {updateCheck.isFetching ? "检查中…" : "检查更新"}
           </button>
         </div>
 
-        {updateCheck.state === "error" && (
+        {updateCheck.isError && (
           <div className="status-banner banner-error">
             <div className="banner-body">
               <strong className="banner-title">检查更新失败</strong>
@@ -172,14 +152,14 @@ export default function SettingsModule({ client, theme, onThemeChange, guiUpdate
           </div>
         )}
 
-        {updateCheck.state === "done" && updateCheck.report && !hasCoreUpdate && !hasGuiUpdate && (
+        {updateReport && !hasCoreUpdate && !hasGuiUpdate && (
           <div className="status-banner banner-ok">
             <div className="banner-body">
               <strong className="banner-title">已是最新版本</strong>
               <div className="banner-detail">
-                当前版本 {updateCheck.report.version}（{updateCheck.report.channel} 通道）
-                {updateCheck.report.outdatedSkills.length > 0
-                  ? ` · 检测到待同步 Skill：${updateCheck.report.outdatedSkills.join(", ")}`
+                当前版本 {updateReport.version}（{updateReport.channel} 通道）
+                {updateReport.outdatedSkills.length > 0
+                  ? ` · 检测到待同步 Skill：${updateReport.outdatedSkills.join(", ")}`
                   : ""}
               </div>
             </div>
@@ -188,16 +168,16 @@ export default function SettingsModule({ client, theme, onThemeChange, guiUpdate
 
         {(hasCoreUpdate || hasGuiUpdate) && (
           <div className="update-result-box">
-            {hasCoreUpdate && updateCheck.report && (
+            {hasCoreUpdate && updateReport && (
               <div className="update-action-row">
                 <div className="list-main">
                   <span className="list-title">
-                    发现核心新版本：{updateCheck.report.available}
+                    发现核心新版本：{updateReport.available}
                   </span>
                   <span className="muted-copy">
-                    当前 {updateCheck.report.version} · {updateCheck.report.channel} 通道
-                    {updateCheck.report.outdatedSkills.length > 0
-                      ? ` · 需同步 Skill：${updateCheck.report.outdatedSkills.join(", ")}`
+                    当前 {updateReport.version} · {updateReport.channel} 通道
+                    {updateReport.outdatedSkills.length > 0
+                      ? ` · 需同步 Skill：${updateReport.outdatedSkills.join(", ")}`
                       : ""}
                   </span>
                 </div>

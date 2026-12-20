@@ -54,6 +54,7 @@ export function SettingsWindowSurface({
         <Suspense fallback={<div className="module-loading">正在加载设置…</div>}>
           <SettingsModule
             client={client}
+            active={!sessionExpired}
             theme={theme}
             onThemeChange={onThemeChange}
             guiUpdate={guiUpdate}

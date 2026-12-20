@@ -70,17 +70,18 @@ test("rejects circular JS chunk dependency", (t) => {
   assert.throws(() => runBundle({ distDir: dir, srcDir: "" }), /Circular asset dependency/);
 });
 
-test("enforces entry JS and total dist size budgets", (t) => {
+test("enforces entry JS gzip budget, total dist budget, and blocks external URL origins", (t) => {
+  const randomish = Array.from({ length: 400 }, (_, i) => String.fromCharCode(33 + ((i * 37) % 90))).join("");
   const dir = makeFixture(t, {
     "index.html": baseHtml,
     "assets/app.css": "body{color:black}",
     "assets/lazy.js": 'export const big = "' + "z".repeat(400) + '";',
-    "assets/entry.js": 'export const load=()=>import("./lazy.js");export const pad="' + "a".repeat(200) + '";',
+    "assets/entry.js": 'export const load=()=>import("./lazy.js");export const pad=' + JSON.stringify(randomish) + ";",
   });
 
   assert.throws(
-    () => runBundle({ distDir: dir, srcDir: "", maxEntryJsBytes: 100, maxTotalDistBytes: 10_000 }),
-    /Entry JS budget exceeded/,
+    () => runBundle({ distDir: dir, srcDir: "", maxEntryJsGzipBytes: 100, maxTotalDistBytes: 10_000 }),
+    /Entry JS gzip budget exceeded/,
   );
 
   const dir2 = makeFixture(t, {
@@ -90,7 +91,22 @@ test("enforces entry JS and total dist size budgets", (t) => {
     "assets/entry.js": 'export const load=()=>import("./lazy.js");',
   });
   assert.throws(
-    () => runBundle({ distDir: dir2, srcDir: "", maxEntryJsBytes: 10_000, maxTotalDistBytes: 500 }),
+    () => runBundle({ distDir: dir2, srcDir: "", maxEntryJsGzipBytes: 10_000, maxTotalDistBytes: 500 }),
     /Total dist budget exceeded/,
   );
+
+  const dir3 = makeFixture(t, {
+    "index.html": baseHtml,
+    "assets/app.css": "body{color:black}",
+    "assets/entry.js": 'console.log("https://evil.example/script.js");',
+  });
+  assert.throws(() => runBundle({ distDir: dir3, srcDir: "" }), /Forbidden external URL origin/);
+
+  const dir4 = makeFixture(t, {
+    "index.html": baseHtml,
+    "assets/app.css": "body{color:black}",
+    "assets/entry.js": 'export const ns = "http://www.w3.org/2000/svg"; export const base = "http://localhost";',
+  });
+  const ok = runBundle({ distDir: dir4, srcDir: "" });
+  assert(ok.entryJsGzipBytes > 0);
 });

@@ -1,7 +1,15 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
-import { decodeVaults, type GuiUpdate, type Outcome } from "@qbase/core/daemon-protocol";
+import { lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import type { GuiUpdate, Outcome } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
-import { useRead } from "../hooks";
+import { KeepAliveTabs, type KeepAliveTab } from "../components/KeepAliveTabs";
+import {
+  invalidateAllOperational,
+  invalidateForDaemonEvent,
+  invalidateVaultOperational,
+  useVaultWriteMutation,
+  useVaultsQuery,
+} from "../data/queries";
 import { describe } from "../result";
 import type { WriteFeedback } from "../modules/OverviewHealthModule";
 
@@ -11,7 +19,13 @@ const BackupSyncModule = lazy(() => import("../modules/BackupSyncModule"));
 const AssetsPlaceholderModule = lazy(() => import("../modules/AssetsPlaceholderModule"));
 const IntegrationsPlaceholderModule = lazy(() => import("../modules/IntegrationsPlaceholderModule"));
 
-type NavKey = "overview" | "assets" | "versions" | "backup" | "integrations";
+export type NavKey = "overview" | "assets" | "versions" | "backup" | "integrations";
+
+const validNavKeys = new Set<string>(["overview", "assets", "versions", "backup", "integrations"]);
+
+export function isNavKey(value: string): value is NavKey {
+  return validNavKeys.has(value);
+}
 
 const statusLabels = {
   ready: "正常",
@@ -34,6 +48,9 @@ export type MainWindowSurfaceProps = {
   desktop: boolean;
   sessionExpired: boolean;
   expiredMessage: string;
+  routeVaultKey: string;
+  routeNav: NavKey;
+  onNavigate: (vaultKey: string, section: NavKey, replace?: boolean) => void;
   onOpenSettings: () => void;
 };
 
@@ -43,15 +60,13 @@ export function MainWindowSurface({
   desktop,
   sessionExpired,
   expiredMessage,
+  routeVaultKey,
+  routeNav,
+  onNavigate,
   onOpenSettings,
 }: MainWindowSurfaceProps) {
-  const [revision, bump] = useState(0);
-  const refresh = () => {
-    if (!sessionExpired && client.isActive()) bump((n) => n + 1);
-  };
+  const queryClient = useQueryClient();
   const [subscription, restart] = useState(0);
-  const [selected, select] = useState("");
-  const [activeNav, setActiveNav] = useState<NavKey>("overview");
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [connection, setConnection] = useState("连接中");
@@ -61,9 +76,24 @@ export function MainWindowSurface({
   const busy = useRef(false);
   const switcherRef = useRef<HTMLDivElement>(null);
 
-  const list = useRead(client, "vaults", decodeVaults, revision);
-  const vault = list.data?.find((v) => v.vaultKey === selected) ?? list.data?.[0];
+  const activeSession = !sessionExpired && client.isActive();
+  const list = useVaultsQuery(client, activeSession);
+  const writeMutation = useVaultWriteMutation(client);
+
+  const vault = list.data?.find((v) => v.vaultKey === routeVaultKey) ?? list.data?.[0];
   const key = vault?.status === "ready" ? vault.vaultKey : "";
+
+  useEffect(() => {
+    if (vault && routeVaultKey !== vault.vaultKey) {
+      onNavigate(vault.vaultKey, routeNav, true);
+    }
+  }, [vault, routeVaultKey, routeNav, onNavigate]);
+
+  const refresh = () => {
+    if (!sessionExpired && client.isActive()) {
+      invalidateAllOperational(queryClient, key);
+    }
+  };
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -96,13 +126,30 @@ export function MainWindowSurface({
     if (sessionExpired) return;
     const c = new AbortController();
     let timer: number | undefined;
-    function queue() {
-      timer ??= window.setTimeout(() => {
-        timer = undefined;
-        bump((n) => n + 1);
-      }, 180);
+    let pendingEvent: Parameters<typeof invalidateForDaemonEvent>[1] | null = null;
+    let pendingFull = false;
+
+    function flush() {
+      timer = undefined;
+      if (!client.isActive()) return;
+      if (pendingFull || !pendingEvent) {
+        invalidateAllOperational(queryClient, key);
+      } else {
+        invalidateForDaemonEvent(queryClient, pendingEvent, key);
+      }
+      pendingEvent = null;
+      pendingFull = false;
     }
-    window.addEventListener("focus", queue, { signal: c.signal });
+
+    function queue(event?: Parameters<typeof invalidateForDaemonEvent>[1]) {
+      if (!event || !event.vaultKey) pendingFull = true;
+      else if (!pendingFull) pendingEvent = event;
+      timer ??= window.setTimeout(flush, 180);
+    }
+
+    let connectedOnce = false;
+    const onFocus = () => queue();
+    window.addEventListener("focus", onFocus, { signal: c.signal });
     void client.events(
       key,
       c.signal,
@@ -110,9 +157,12 @@ export function MainWindowSurface({
         if (e.type === "ready") {
           setConnection("已连接");
           degrade(["disabled", "os_limit", "preempted"].includes(String(e.payload.watch)));
+          if (connectedOnce) queue();
+          connectedOnce = true;
+          return;
         }
         if (e.type === "watch.degraded") degrade(true);
-        if (!e.vaultKey || e.vaultKey === key) queue();
+        if (!e.vaultKey || e.vaultKey === key) queue(e);
       },
       () => setConnection("重新连接中"),
     );
@@ -120,7 +170,7 @@ export function MainWindowSurface({
       c.abort();
       clearTimeout(timer);
     };
-  }, [client, key, subscription, sessionExpired]);
+  }, [client, key, subscription, sessionExpired, queryClient]);
 
   async function submit(
     op: "snapshot" | "backup/sync",
@@ -131,14 +181,16 @@ export function MainWindowSurface({
     busy.current = true;
     setPending(key);
     try {
-      const outcome = await client.write(key, op, fingerprint, options);
+      const outcome = await writeMutation.mutateAsync({ vaultKey: key, op, fingerprint, options });
       const message = describe(outcome);
       setFeedbacks((prev) => ({ ...prev, [key]: { op, outcome, message } }));
       return outcome;
     } finally {
       busy.current = false;
       setPending("");
-      refresh();
+      if (!sessionExpired && client.isActive()) {
+        invalidateVaultOperational(queryClient, key);
+      }
     }
   }
 
@@ -147,8 +199,62 @@ export function MainWindowSurface({
     setFeedbacks((prev) => ({ ...prev, [key]: undefined }));
   }
 
-  const activeTitle = navItems.find((n) => n.key === activeNav)?.label ?? "概览";
+  const activeTitle = navItems.find((n) => n.key === routeNav)?.label ?? "概览";
   const effectiveConnection = sessionExpired ? "已断开" : connection;
+  const activeVaultFeedback = vault ? feedbacks[vault.vaultKey] : undefined;
+
+  const tabs = useMemo<ReadonlyArray<KeepAliveTab<NavKey>>>(() => {
+    if (!vault || !key) return [];
+    return [
+      {
+        key: "overview",
+        render: () => (
+          <OverviewHealthModule
+            client={client}
+            vault={vault}
+            active={activeSession}
+            connection={effectiveConnection}
+            saving={pending === key}
+            feedback={activeVaultFeedback}
+            showHeader={false}
+            onDismissFeedback={dismissFeedback}
+            onRefresh={refresh}
+            onSubmit={submit}
+            onNavigateVersions={() => onNavigate(vault.vaultKey, "versions")}
+            onNavigateBackupSync={() => onNavigate(vault.vaultKey, "backup")}
+          />
+        ),
+      },
+      {
+        key: "assets",
+        render: () => <AssetsPlaceholderModule vaultName={vault.name} showHeader={false} />,
+      },
+      {
+        key: "versions",
+        render: () => <SnapshotsModule client={client} vault={vault} active={activeSession} showHeader={false} />,
+      },
+      {
+        key: "backup",
+        render: () => (
+          <BackupSyncModule
+            client={client}
+            vault={vault}
+            active={activeSession}
+            connection={effectiveConnection}
+            saving={pending === key}
+            feedback={activeVaultFeedback}
+            showHeader={false}
+            onDismissFeedback={dismissFeedback}
+            onSubmit={submit}
+          />
+        ),
+      },
+      {
+        key: "integrations",
+        render: () => <IntegrationsPlaceholderModule vaultName={vault.name} showHeader={false} />,
+      },
+    ];
+  }, [vault, key, client, activeSession, effectiveConnection, pending, activeVaultFeedback, onNavigate]);
 
   return (
     <div className="desk">
@@ -178,60 +284,66 @@ export function MainWindowSurface({
               onClick={() => setSwitcherOpen((open) => !open)}
             >
               <span className="switcher-info">
-                <span className={vault?.status === "ready" ? "dot dot-ok" : "dot dot-warn"} />
-                <span className="switcher-name">{vault ? vault.name : list.data ? "暂无知识库" : "正在读取…"}</span>
+                <span className="switcher-name">
+                  {vault?.name ?? (list.data ? "未登记知识库" : "正在读取…")}
+                </span>
+                {vault && (
+                  <span className="switcher-meta">
+                    <span className={vault.status === "ready" ? "dot dot-ok" : "dot dot-warn"} />
+                    {statusLabels[vault.status]}
+                  </span>
+                )}
               </span>
               <span className="switcher-caret" aria-hidden="true">
-                {switcherOpen ? "▴" : "▾"}
+                ▾
               </span>
             </button>
 
             {switcherOpen && (
-              <div className="switcher-menu" role="listbox" aria-label="切换知识库">
+              <div className="switcher-popover" role="listbox" aria-label="切换知识库">
                 {list.data?.length ? (
                   list.data.map((item) => (
                     <button
+                      key={item.vaultKey}
                       type="button"
                       role="option"
-                      aria-selected={item === vault}
-                      className={item === vault ? "switcher-item active" : "switcher-item"}
-                      key={item.vaultKey}
+                      aria-selected={item.vaultKey === vault?.vaultKey}
+                      className={item.vaultKey === vault?.vaultKey ? "switcher-option active" : "switcher-option"}
                       onClick={() => {
-                        select(item.vaultKey);
+                        onNavigate(item.vaultKey, routeNav);
                         setSwitcherOpen(false);
+                        setDrawerOpen(false);
                       }}
                     >
-                      <span className="switcher-item-title">{item.name}</span>
-                      <span className="switcher-item-meta">
-                        {statusLabels[item.status]} · {item.writable ? "可写" : "只读"}
-                        {item.warnings.length > 0 ? ` · ${item.warnings.map((w) => w.code).join(", ")}` : ""}
-                      </span>
+                      <span className={item.status === "ready" ? "dot dot-ok" : "dot dot-warn"} />
+                      <span className="switcher-option-name">{item.name}</span>
+                      <span className="switcher-option-status">{statusLabels[item.status]}</span>
                     </button>
                   ))
                 ) : (
-                  <div className="switcher-empty">{list.error ?? "暂无已登记知识库"}</div>
+                  <div className="switcher-empty">{list.error ? String(list.error) : "暂无已登记知识库"}</div>
                 )}
               </div>
             )}
           </div>
-        </div>
 
-        <nav className="sidebar-nav" aria-label="主导航">
-          {navItems.map((item) => (
-            <button
-              type="button"
-              key={item.key}
-              className={activeNav === item.key ? "nav-item active" : "nav-item"}
-              aria-current={activeNav === item.key ? "page" : undefined}
-              onClick={() => {
-                setActiveNav(item.key);
-                setDrawerOpen(false);
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
+          <nav className="sidebar-nav" aria-label="主导航">
+            {navItems.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                aria-current={routeNav === item.key ? "page" : undefined}
+                className={routeNav === item.key ? "nav-item active" : "nav-item"}
+                onClick={() => {
+                  onNavigate(vault?.vaultKey ?? "", item.key);
+                  setDrawerOpen(false);
+                }}
+              >
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </nav>
+        </div>
 
         <div className="sidebar-footer">
           <button
@@ -242,7 +354,7 @@ export function MainWindowSurface({
               onOpenSettings();
             }}
           >
-            设置
+            <span>设置</span>
           </button>
         </div>
       </aside>
@@ -299,64 +411,29 @@ export function MainWindowSurface({
           </div>
         )}
 
-        <main className="content-scroll">
+        <main className="content-region">
           {!vault ? (
-            <div className="module-stack">
-              <section className="card empty-card">
-                <h2>{list.error ? "读取仓库失败" : list.data ? "暂无已登记知识库" : "正在读取知识库…"}</h2>
-                <p className="muted-copy">
-                  {list.error ?? (list.data ? "可通过引导窗口或命令行创建与接入本地知识库。" : "请稍候…")}
-                </p>
-              </section>
+            <div className="tab-pane-scroll">
+              <div className="module-stack">
+                <section className="card empty-card">
+                  <h2>{list.error ? "读取仓库失败" : list.data ? "暂无已登记知识库" : "正在读取知识库…"}</h2>
+                  <p className="muted-copy">
+                    {list.error ? String(list.error) : list.data ? "可通过引导窗口或命令行创建与接入本地知识库。" : "请稍候…"}
+                  </p>
+                </section>
+              </div>
             </div>
           ) : !key ? (
-            <div className="module-stack">
-              <section className="card empty-card">
-                <h2>{vault.name}</h2>
-                <p className="muted-copy">当前状态：{statusLabels[vault.status]}，请检查仓库目录与登记信息。</p>
-              </section>
+            <div className="tab-pane-scroll">
+              <div className="module-stack">
+                <section className="card empty-card">
+                  <h2>{vault.name}</h2>
+                  <p className="muted-copy">当前状态：{statusLabels[vault.status]}，请检查仓库目录与登记信息。</p>
+                </section>
+              </div>
             </div>
           ) : (
-            <Suspense fallback={<div className="module-loading">正在加载模块…</div>}>
-              {activeNav === "overview" && (
-                <OverviewHealthModule
-                  key={key}
-                  client={client}
-                  vault={vault}
-                  revision={revision}
-                  connection={effectiveConnection}
-                  saving={pending === key}
-                  feedback={feedbacks[vault.vaultKey]}
-                  showHeader={false}
-                  onDismissFeedback={dismissFeedback}
-                  onRefresh={refresh}
-                  onSubmit={submit}
-                  onNavigateVersions={() => setActiveNav("versions")}
-                  onNavigateBackupSync={() => setActiveNav("backup")}
-                />
-              )}
-              {activeNav === "versions" && (
-                <SnapshotsModule key={key} client={client} vault={vault} revision={revision} showHeader={false} />
-              )}
-              {activeNav === "backup" && (
-                <BackupSyncModule
-                  key={key}
-                  client={client}
-                  vault={vault}
-                  revision={revision}
-                  connection={effectiveConnection}
-                  saving={pending === key}
-                  feedback={feedbacks[vault.vaultKey]}
-                  showHeader={false}
-                  onDismissFeedback={dismissFeedback}
-                  onSubmit={submit}
-                />
-              )}
-              {activeNav === "assets" && <AssetsPlaceholderModule vaultName={vault.name} showHeader={false} />}
-              {activeNav === "integrations" && (
-                <IntegrationsPlaceholderModule vaultName={vault.name} showHeader={false} />
-              )}
-            </Suspense>
+            <KeepAliveTabs key={key} activeKey={routeNav} tabs={tabs} />
           )}
         </main>
       </div>

@@ -67,7 +67,14 @@ export const initialSurface: Surface =
       ? "main"
       : parseSurfaceFromHash(location.hash);
 
-history.replaceState(null, "", !desktop && initialSurface === "settings" ? "#/settings" : "/");
+function resolveInitialBrowserUrl(): string {
+  if (desktop) return "/";
+  if (initialSurface === "settings") return "#/settings";
+  if (!ticket && rawHash.startsWith("/")) return "#" + rawHash;
+  return "/";
+}
+
+history.replaceState(null, "", resolveInitialBrowserUrl());
 
 export function subscribeBrowserSurface(onChange: (surface: Surface) => void): () => void {
   if (desktop) return () => {};

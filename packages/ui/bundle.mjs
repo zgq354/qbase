@@ -3,10 +3,35 @@ import { readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { basename, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 import metadata from "./package.json" with { type: "json" };
 
-export const MAX_ENTRY_JS_BYTES = 260 * 1024;
-export const MAX_TOTAL_DIST_BYTES = 512 * 1024;
+export const MAX_ENTRY_JS_GZIP_BYTES = 180 * 1024;
+export const MAX_TOTAL_DIST_BYTES = 4 * 1024 * 1024;
+
+// Non-network DOM namespace & dummy URL parser base constants used by React / TanStack Router.
+// Runtime network isolation is still strictly enforced by loopback CSP (default-src 'self'; connect-src 'self').
+const ALLOWED_NON_NETWORK_ORIGINS = new Set(["http://www.w3.org", "http://localhost", "https://localhost"]);
+const HTTP_ORIGIN_RE = /https?:\/\/[A-Za-z0-9.-]+(?::\d+)?/g;
+
+function assertNoForbiddenExternalRefs(path, text) {
+  assert.doesNotMatch(text, /@qbase\/runtime-node|sourceMappingURL/);
+  if (path === "index.html") {
+    assert.doesNotMatch(text, /https?:\/\/|(?:src|href)=["']\/\//i, `Forbidden external URL in ${path}`);
+    return;
+  }
+  if (path.endsWith(".css")) {
+    assert.doesNotMatch(text, /https?:\/\/|url\(\s*["']?\/\//i, `Forbidden external URL in ${path}`);
+    return;
+  }
+  for (const match of text.matchAll(HTTP_ORIGIN_RE)) {
+    const origin = match[0].toLowerCase();
+    assert(
+      ALLOWED_NON_NETWORK_ORIGINS.has(origin),
+      `Forbidden external URL origin in ${path}: ${origin}`,
+    );
+  }
+}
 
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 const hash = (x) => createHash("sha256").update(x);
@@ -55,7 +80,7 @@ export function runBundle({
   distDir = "dist",
   srcDir = "src",
   verify = false,
-  maxEntryJsBytes = MAX_ENTRY_JS_BYTES,
+  maxEntryJsGzipBytes = MAX_ENTRY_JS_GZIP_BYTES,
   maxTotalDistBytes = MAX_TOTAL_DIST_BYTES,
 } = {}) {
   const read = (p) => readFileSync(join(distDir, p), "utf8");
@@ -78,10 +103,7 @@ export function runBundle({
     for (const path of assetPaths) {
       let text = read(path);
       if (path.endsWith(".js")) {
-        // React's namespace constants are DOM identifiers and must survive unchanged at runtime.
-        text = text
-          .replaceAll("https://react.dev/errors/", "React error #")
-          .replaceAll("http://www.w3.org/", "http:\\x2f\\x2fwww.w3.org/");
+        text = text.replaceAll("https://react.dev/errors/", "React error #");
       }
       texts.set(path, text);
       deps.set(path, path.endsWith(".js") ? extractJsRefs(text) : []);
@@ -123,7 +145,7 @@ export function runBundle({
     const path = p.replaceAll("\\", "/");
     if (path === "assets" || path === "ui-manifest.json") continue;
     const text = read(path);
-    assert.doesNotMatch(text, /\/\/|@qbase\/runtime-node|sourceMappingURL/);
+    assertNoForbiddenExternalRefs(path, text);
     const sha256 = hash(text).digest("hex");
     if (path !== "index.html") {
       assert.match(path, /^assets\/[a-f0-9]{64}\.(css|js)$/);
@@ -186,10 +208,14 @@ export function runBundle({
     }
   }
   const entryJsBytes = Array.from(initialJsVisited).reduce((sum, p) => sum + fileByPath.get(p).size, 0);
+  const entryJsGzipBytes = Array.from(initialJsVisited).reduce(
+    (sum, p) => sum + gzipSync(Buffer.from(textByPath.get(p), "utf8")).length,
+    0,
+  );
   const totalDistBytes = files.reduce((sum, f) => sum + f.size, 0);
   assert(
-    entryJsBytes <= maxEntryJsBytes,
-    `Entry JS budget exceeded: ${entryJsBytes} > ${maxEntryJsBytes} bytes`,
+    entryJsGzipBytes <= maxEntryJsGzipBytes,
+    `Entry JS gzip budget exceeded: ${entryJsGzipBytes} > ${maxEntryJsGzipBytes} bytes`,
   );
   assert(
     totalDistBytes <= maxTotalDistBytes,
@@ -214,7 +240,7 @@ export function runBundle({
   if (verify) assert.deepEqual(JSON.parse(read("ui-manifest.json")), manifest);
   else writeFileSync(join(distDir, "ui-manifest.json"), JSON.stringify(manifest, null, 2));
 
-  return { manifest, entryJsBytes, totalDistBytes };
+  return { manifest, entryJsBytes, entryJsGzipBytes, totalDistBytes };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

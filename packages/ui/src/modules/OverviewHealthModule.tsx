@@ -1,15 +1,13 @@
 import { useState } from "react";
-import {
-  decodeBackups,
-  decodeCheck,
-  decodeHistory,
-  decodeStatus,
-  type Outcome,
-  type Vault,
-} from "@qbase/core/daemon-protocol";
+import type { Outcome, Vault } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
+import {
+  useVaultBackupsQuery,
+  useVaultCheckQuery,
+  useVaultSnapshotsQuery,
+  useVaultStatusQuery,
+} from "../data/queries";
 import { formatBytes, formatRelativeTime } from "../format";
-import { useRead } from "../hooks";
 
 export type WriteFeedback = {
   op: "snapshot" | "backup/sync";
@@ -20,7 +18,7 @@ export type WriteFeedback = {
 export type OverviewHealthProps = {
   client: Client;
   vault: Vault;
-  revision: number;
+  active: boolean;
   connection: string;
   saving: boolean;
   feedback?: WriteFeedback | undefined;
@@ -72,7 +70,7 @@ function feedbackTitle(fb: WriteFeedback): string {
 export default function OverviewHealthModule({
   client,
   vault,
-  revision,
+  active,
   connection,
   saving,
   feedback,
@@ -83,15 +81,27 @@ export default function OverviewHealthModule({
   onNavigateVersions,
   onNavigateBackupSync,
 }: OverviewHealthProps) {
-  const path = "vaults/" + vault.vaultKey + "/";
-  const status = useRead(client, path + "status", decodeStatus, revision);
-  const latest = useRead(client, path + "snapshots?limit=1", decodeHistory, revision);
-  const backups = useRead(client, path + "backups", decodeBackups, revision);
-  const [checkRun, setCheckRun] = useState(0);
-  const report = useRead(client, checkRun ? path + "check" : "", decodeCheck, checkRun);
+  const status = useVaultStatusQuery(client, vault.vaultKey, active);
+  const latest = useVaultSnapshotsQuery(client, vault.vaultKey, active);
+  const backups = useVaultBackupsQuery(client, vault.vaultKey, active);
+  const [checkRequested, setCheckRequested] = useState(false);
+  const report = useVaultCheckQuery(client, vault.vaultKey, checkRequested, active);
   const [message, setMessage] = useState("");
   const [expandedFiles, setExpandedFiles] = useState(false);
   const [showRawReport, setShowRawReport] = useState(false);
+
+  const statusError = status.error ? String(status.error) : "";
+  const backupsError = backups.error ? String(backups.error) : "";
+  const reportError = report.error ? String(report.error) : "";
+
+  function handleRunCheck() {
+    if (!active || !client.isActive()) return;
+    if (!checkRequested) {
+      setCheckRequested(true);
+    } else {
+      void report.refetch();
+    }
+  }
 
   const s = status.data;
   const fp = s?.vaultFingerprint;
@@ -163,7 +173,7 @@ export default function OverviewHealthModule({
 
         <div className="changes-body">
           {/* S0: Loading */}
-          {!s && !status.error && (
+          {!s && !statusError && (
             <div className="clean-summary" aria-busy="true">
               <div className="skeleton-bar narrow" />
               <div className="latest-version-bar">
@@ -173,9 +183,9 @@ export default function OverviewHealthModule({
           )}
 
           {/* S1: Load Error */}
-          {!s && status.error && (
+          {!s && statusError && (
             <div className="inline-alert">
-              <span className="muted-copy">无法读取工作区变动：{status.error}</span>
+              <span className="muted-copy">无法读取工作区变动：{statusError}</span>
               <button type="button" className="mini-btn" onClick={onRefresh}>
                 重试
               </button>
@@ -280,8 +290,8 @@ export default function OverviewHealthModule({
         </div>
         <div className="backup-summary-box">
           {!backups.data ? (
-            backups.error ? (
-              <p className="muted-copy">{backups.error}</p>
+            backupsError ? (
+              <p className="muted-copy">{backupsError}</p>
             ) : (
               <div className="skeleton-stack" aria-busy="true">
                 <div className="skeleton-bar wide" />
@@ -329,11 +339,11 @@ export default function OverviewHealthModule({
       <section className="card">
         <div className="card-head">
           <h2>健康体检</h2>
-          <button type="button" className="mini-btn" onClick={() => setCheckRun((n) => n + 1)}>
-            {checkRun > 0 ? "重新体检" : "立即体检"}
+          <button type="button" className="mini-btn" disabled={!active || report.isFetching} onClick={handleRunCheck}>
+            {report.isFetching ? "检查中…" : checkRequested ? "重新体检" : "立即体检"}
           </button>
         </div>
-        {checkRun === 0 ? (
+        {!checkRequested ? (
           <p className="muted-copy">扫描断链、未纳管附件与素材索引一致性。</p>
         ) : report.data ? (
           <div className="check-result">
@@ -353,7 +363,7 @@ export default function OverviewHealthModule({
             {showRawReport && <pre className="code-block">{JSON.stringify(report.data, null, 2)}</pre>}
           </div>
         ) : (
-          <p className="muted-copy">{report.error ?? "正在检查…"}</p>
+          <p className="muted-copy">{reportError || "正在检查…"}</p>
         )}
       </section>
     </div>

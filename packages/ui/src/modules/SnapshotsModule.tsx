@@ -1,17 +1,29 @@
-import { decodeHistory, type Vault } from "@qbase/core/daemon-protocol";
+import { useState } from "react";
+import type { Vault } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
+import { useVaultSnapshotsQuery } from "../data/queries";
 import { formatRelativeTime } from "../format";
-import { useRead } from "../hooks";
 
 export type SnapshotsProps = {
   client: Client;
   vault: Vault;
-  revision: number;
+  active: boolean;
   showHeader?: boolean;
 };
 
-export default function SnapshotsModule({ client, vault, revision, showHeader = true }: SnapshotsProps) {
-  const history = useRead(client, `vaults/${vault.vaultKey}/snapshots?limit=50`, decodeHistory, revision);
+export default function SnapshotsModule({ client, vault, active, showHeader = true }: SnapshotsProps) {
+  const history = useVaultSnapshotsQuery(client, vault.vaultKey, active);
+  const [copiedCommit, setCopiedCommit] = useState("");
+
+  function handleCopyCommit(commit: string) {
+    navigator.clipboard?.writeText(commit).then(
+      () => {
+        setCopiedCommit(commit);
+        window.setTimeout(() => setCopiedCommit((cur) => (cur === commit ? "" : cur)), 1800);
+      },
+      () => {},
+    );
+  }
 
   return (
     <div className="module-stack">
@@ -31,19 +43,48 @@ export default function SnapshotsModule({ client, vault, revision, showHeader = 
           <div className="list-stack">
             {history.data.map((item) => (
               <div className="list-row" key={item.commit}>
-                <code className="commit-hash">{item.commit.slice(0, 8)}</code>
+                <code className="commit-hash" title={item.commit}>
+                  {item.commit.slice(0, 8)}
+                </code>
                 <div className="list-main">
                   <span className="list-title">{item.message || "（无备注）"}</span>
                 </div>
                 <time className="muted-copy" title={new Date(item.date).toLocaleString()}>
                   {formatRelativeTime(item.date)}
                 </time>
+                <button
+                  type="button"
+                  className="mini-btn"
+                  title={`复制完整版本号 ${item.commit}`}
+                  onClick={() => handleCopyCommit(item.commit)}
+                >
+                  {copiedCommit === item.commit ? "已复制" : "复制版本号"}
+                </button>
               </div>
             ))}
           </div>
         ) : (
-          <p className="muted-copy">{history.error ?? (history.data ? "暂无历史版本" : "正在读取版本历史…")}</p>
+          <p className="muted-copy">
+            {history.error ? String(history.error) : history.data ? "暂无历史版本" : "正在读取版本历史…"}
+          </p>
         )}
+      </section>
+
+      <section className="card">
+        <div className="card-head">
+          <h2>版本控制说明</h2>
+        </div>
+        <ol className="plain-list">
+          <li>
+            <strong>基础版本控制</strong>：本页提供日常够用的保存版本与历史浏览（后续将补充变更文件预览与单文件安全恢复）。
+          </li>
+          <li>
+            <strong>进阶只读查看</strong>：底层兼容标准 Git 格式，如需逐行对比或按关键词检索历史改动，可使用任意 Git 工具或交由 AI 助手进行<strong>只读查看</strong>。
+          </li>
+          <li>
+            <strong>操作边界提醒</strong>：进阶工具仅建议用于只读查看，请勿直接在库内切换分支、改写历史或绕过 qbase 手动提交，以免影响素材守卫或导致自动备份分叉。
+          </li>
+        </ol>
       </section>
     </div>
   );
