@@ -112,7 +112,9 @@ export function useVaultBackupsQuery(
 export function useVaultCheckQuery(client: Client, vaultKey: string): UseQueryResult<CheckData, Error> {
   return useQuery({
     queryKey: qbaseKeys.check(vaultKey),
-    queryFn: ({ signal }) => client.read(`vaults/${vaultKey}/check`, decodeCheck, signal),
+    // Explicit user-triggered health check should complete across <Activity mode="hidden"> tab switches
+    // instead of aborting when the observer unsubscribes.
+    queryFn: () => client.read(`vaults/${vaultKey}/check`, decodeCheck, AbortSignal.timeout(30_000)),
     enabled: false,
     staleTime: 0,
   });

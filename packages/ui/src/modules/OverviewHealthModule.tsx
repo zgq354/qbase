@@ -362,7 +362,9 @@ export default function OverviewHealthModule({
             {showRawReport && <pre className="code-block">{JSON.stringify(report.data, null, 2)}</pre>}
           </div>
         ) : (
-          <p className="muted-copy">{reportError || "正在检查…"}</p>
+          <p className="muted-copy">
+            {report.isFetching ? "正在检查…" : reportError || "体检未完成，请点击重新体检。"}
+          </p>
         )}
       </section>
     </div>
