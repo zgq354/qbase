@@ -237,7 +237,8 @@ export function MainWindowSurface({
         />
       )}
       <aside className={drawerOpen ? "sidebar open" : "sidebar"}>
-        <div className="sidebar-top">
+        <div className="sidebar-inner">
+          <div className="sidebar-top">
           <div className="brand-row">
             <div className="brand">
               <strong>qbase</strong>
@@ -328,6 +329,7 @@ export function MainWindowSurface({
           >
             <span>设置</span>
           </button>
+        </div>
         </div>
       </aside>
 
