@@ -93,6 +93,37 @@ test("classifySucceededToast maps snapshot and backup/sync outcomes accurately",
   assert.equal(noopSnap.title, "当前没有需要保存的变动");
   assert.equal(noopSnap.description, undefined);
 
+  const noopSnapWithSyncedBackup = classifySucceededToast("snapshot", {
+    outcome: "succeeded",
+    data: {
+      created: false,
+      commit: null,
+      changedFiles: 0,
+      backups: [{ name: "local", status: "synced", detail: "已同步" }],
+      warnings: [],
+    },
+  });
+  assert.equal(noopSnapWithSyncedBackup.level, "info");
+  assert.equal(noopSnapWithSyncedBackup.title, "当前没有需要保存的变动");
+  assert.match(noopSnapWithSyncedBackup.description ?? "", /local · 已同步/);
+
+  const noopSnapWithOfflineBackup = classifySucceededToast("snapshot", {
+    outcome: "succeeded",
+    data: {
+      created: false,
+      commit: null,
+      changedFiles: 0,
+      backups: [
+        { name: "local", status: "synced", detail: "已同步" },
+        { name: "usb", status: "offline", detail: "目标离线" },
+      ],
+      warnings: [],
+    },
+  });
+  assert.equal(noopSnapWithOfflineBackup.level, "warning");
+  assert.equal(noopSnapWithOfflineBackup.title, "当前没有需要保存的变动");
+  assert.match(noopSnapWithOfflineBackup.description ?? "", /usb · 目标离线/);
+
   const offlineBackup = classifySucceededToast("backup/sync", {
     outcome: "succeeded",
     data: {

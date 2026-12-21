@@ -38,7 +38,16 @@ export function classifySucceededToast(
   const description = describe(outcome);
   if (op === "snapshot" && "created" in outcome.data) {
     if (!outcome.data.created) {
-      return { level: "info", title: "当前没有需要保存的变动" };
+      const backups = outcome.data.backups;
+      if (backups.length === 0) {
+        return { level: "info", title: "当前没有需要保存的变动" };
+      }
+      const hasOffline = backups.some((b) => b.status === "offline");
+      return {
+        level: hasOffline ? "warning" : "info",
+        title: "当前没有需要保存的变动",
+        description,
+      };
     }
     return { level: "success", title: "版本已保存", description };
   }
