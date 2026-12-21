@@ -1,73 +1,81 @@
 :root {
-  --bg: #f6f8fa;
-  --sidebar-bg: #f1f4f8;
+  --bg: #f5f7fa;
+  --sidebar-bg: #edf1f6;
   --paper: #ffffff;
-  --text: #111827;
-  --muted: #58677c;
-  --line: #dce3ea;
-  --ink: #0f766e;
-  --accent: #2bcac5;
-  --wash: #e2f5f2;
-  --warn-bg: #fef3c7;
-  --warn-text: #92400e;
+  --text: #121821;
+  --muted: #586477;
+  --line: #dce3ec;
+  --ink: #1e5b6b;
+  --primary: #1e5b6b;
+  --primary-hover: #174a57;
+  --primary-foreground: #f7fbfc;
+  --accent: #e4eff3;
+  --wash: #e4eff3;
+  --warn-bg: #fef3dc;
+  --warn-text: #8f5c16;
   --err-bg: #fee2e2;
   --err-text: #991b1b;
-  --ok-bg: #dcfce7;
-  --ok-text: #166534;
-  --shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
-  /* DS semantic token aliases (incremental alignment) */
+  --ok-bg: #e3f3eb;
+  --ok-text: #1d6140;
+  --shadow: 0 8px 24px rgba(18, 24, 33, 0.12);
+  /* DS semantic token aliases (C2 远山黛青) */
   --background: var(--bg);
   --foreground: var(--text);
   --card: var(--paper);
   --muted-foreground: var(--muted);
   --border: var(--line);
-  --primary: var(--accent);
-  --ring: rgba(15, 118, 110, 0.45);
+  --ring: rgba(30, 91, 107, 0.38);
   --radius-md: 8px;
   --radius-lg: 12px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0f172a;
-    --sidebar-bg: #111b2e;
-    --paper: #162135;
-    --text: #f1f5f9;
-    --muted: #9fb0c8;
-    --line: #2a364d;
-    --ink: #2bcac5;
-    --accent: #2bcac5;
-    --wash: #143936;
-    --warn-bg: #3b2d12;
-    --warn-text: #fcd34d;
+    --bg: #101419;
+    --sidebar-bg: #151a21;
+    --paper: #1a2029;
+    --text: #edf2f7;
+    --muted: #909fb3;
+    --line: #293240;
+    --ink: #58a6ba;
+    --primary: #58a6ba;
+    --primary-hover: #70b8ca;
+    --primary-foreground: #0a171c;
+    --accent: #182d35;
+    --wash: #182d35;
+    --warn-bg: #362a14;
+    --warn-text: #ecc072;
     --err-bg: #3f1515;
     --err-text: #fca5a5;
-    --ok-bg: #123426;
-    --ok-text: #6ee7b7;
+    --ok-bg: #153224;
+    --ok-text: #73ca9b;
     --shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-    --ring: rgba(43, 202, 197, 0.5);
+    --ring: rgba(88, 166, 186, 0.45);
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0f172a;
-  --sidebar-bg: #111b2e;
-  --paper: #162135;
-  --text: #f1f5f9;
-  --muted: #9fb0c8;
-  --line: #2a364d;
-  --ink: #2bcac5;
-  --accent: #2bcac5;
-  --wash: #143936;
-  --warn-bg: #3b2d12;
-  --warn-text: #fcd34d;
+  --bg: #101419;
+  --sidebar-bg: #151a21;
+  --paper: #1a2029;
+  --text: #edf2f7;
+  --muted: #909fb3;
+  --line: #293240;
+  --ink: #58a6ba;
+  --primary: #58a6ba;
+  --primary-hover: #70b8ca;
+  --primary-foreground: #0a171c;
+  --accent: #182d35;
+  --wash: #182d35;
+  --warn-bg: #362a14;
+  --warn-text: #ecc072;
   --err-bg: #3f1515;
   --err-text: #fca5a5;
-  --ok-bg: #123426;
-  --ok-text: #6ee7b7;
+  --ok-bg: #153224;
+  --ok-text: #73ca9b;
   --shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-  --ring: rgba(43, 202, 197, 0.5);
+  --ring: rgba(88, 166, 186, 0.45);
 }
 
 :root[data-theme="light"] {
@@ -127,7 +135,26 @@ body,
 }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 2px 6px;
+}
+
+.brand-mark {
+  width: 18px;
+  height: 14px;
+  color: var(--ink);
+  flex-shrink: 0;
+  display: block;
+}
+
+.brand strong {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: var(--text);
 }
 
 .drawer-toggle,
@@ -681,6 +708,16 @@ h2 {
 .action-row input {
   flex: 1;
   min-width: 12rem;
+  height: 30px;
+  padding: 0 10px;
+}
+
+.action-row .primary {
+  height: 30px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .list-stack {
@@ -1158,15 +1195,15 @@ button:hover:enabled {
 }
 
 .primary {
-  background: var(--accent);
-  color: #111827;
+  background: var(--primary);
+  color: var(--primary-foreground);
   border-color: transparent;
   font-weight: 600;
 }
 
 .primary:hover:enabled {
-  background: #23b5b0;
-  color: #111827;
+  background: var(--primary-hover);
+  color: var(--primary-foreground);
 }
 
 code {
@@ -1190,7 +1227,7 @@ code {
     position: fixed;
     inset: 0;
     z-index: 30;
-    background: rgba(15, 23, 42, 0.36);
+    background: rgba(16, 20, 25, 0.42);
   }
   .sidebar {
     position: fixed;

@@ -373,7 +373,7 @@ function renderDocPage({ slug, meta, bodyHtml, brandTag, cssVersion, jsVersion }
   <title>${escapeHtml(pageTitle)}</title>
   <meta name="description" content="${escapeHtml(pageDesc)}" />
   <meta name="robots" content="index, follow" />
-  <meta name="theme-color" content="#159A91" />
+  <meta name="theme-color" content="#1E5B6B" />
   <link rel="canonical" href="${canonicalUrl}" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <meta property="og:type" content="article" />
@@ -400,13 +400,11 @@ function renderDocPage({ slug, meta, bodyHtml, brandTag, cssVersion, jsVersion }
     <div class="header-inner">
       <a class="brand" href="/">
         <span class="brand-mark" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 100 100" fill="none">
-            <rect x="34" y="10" width="32" height="20" rx="5" fill="#2BCAC5" />
-            <rect x="14" y="40" width="32" height="20" rx="5" fill="#2BCAC5" />
-            <rect x="54" y="40" width="32" height="20" rx="5" fill="#2BCAC5" />
-            <rect x="4" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
-            <rect x="37" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
-            <rect x="70" y="70" width="26" height="20" rx="5" fill="#2BCAC5" />
+          <svg width="20" height="16" viewBox="3 5.5 18 14" fill="none">
+            <rect x="3" y="5.5" width="11" height="3.3" rx="1.65" fill="currentColor" />
+            <rect x="16" y="5.5" width="5" height="3.3" rx="1.65" fill="currentColor" opacity="0.52" />
+            <rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor" />
+            <rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor" />
           </svg>
         </span>
         <span>qbase</span>
