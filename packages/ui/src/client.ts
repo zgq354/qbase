@@ -29,6 +29,7 @@ export type DaemonHealth = {
 type Grant = {
   token: string;
   scope: Scope;
+  expiresAt?: number;
   gui_update?: GuiUpdate;
   surface?: Surface;
 };
@@ -56,8 +57,6 @@ export type StoredBrowserSession = {
   scope: Scope;
   expiresAt: number;
 };
-
-const DEFAULT_BROWSER_TTL_MS = 12 * 60 * 60 * 1000;
 
 function isValidToken(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -93,8 +92,9 @@ function parseStoredBrowserSession(raw: string | null): StoredBrowserSession | n
 }
 
 function readBrowserSession(): StoredBrowserSession | null {
-  if (desktop || typeof localStorage === "undefined") return null;
+  if (desktop) return null;
   try {
+    if (typeof localStorage === "undefined") return null;
     return parseStoredBrowserSession(localStorage.getItem(BROWSER_SESSION_STORAGE_KEY));
   } catch {
     return null;
@@ -102,15 +102,27 @@ function readBrowserSession(): StoredBrowserSession | null {
 }
 
 function writeBrowserSession(session: StoredBrowserSession): void {
-  if (desktop || typeof localStorage === "undefined") return;
+  if (desktop) return;
   try {
+    if (typeof localStorage === "undefined") return;
     localStorage.setItem(BROWSER_SESSION_STORAGE_KEY, JSON.stringify(session));
   } catch {}
 }
 
-function clearBrowserSession(): void {
-  if (desktop || typeof localStorage === "undefined") return;
+function clearBrowserSession(expectedInstance?: string, expectedToken?: string): void {
+  if (desktop) return;
   try {
+    if (typeof localStorage === "undefined") return;
+    if (expectedInstance !== undefined || expectedToken !== undefined) {
+      const current = parseStoredBrowserSession(localStorage.getItem(BROWSER_SESSION_STORAGE_KEY));
+      if (
+        current &&
+        ((expectedInstance !== undefined && current.instanceId !== expectedInstance) ||
+          (expectedToken !== undefined && current.token !== expectedToken))
+      ) {
+        return;
+      }
+    }
     localStorage.removeItem(BROWSER_SESSION_STORAGE_KEY);
   } catch {}
 }
@@ -190,7 +202,6 @@ export async function connect(stop: () => void) {
         signal: AbortSignal.timeout(5000),
       });
       if (!r.ok) {
-        clearBrowserSession();
         throw Error();
       }
       const data = (await r.json()).data as {
@@ -198,34 +209,37 @@ export async function connect(stop: () => void) {
         scope?: unknown;
         expires_at?: unknown;
       };
-      if (!isValidToken(data?.session_token)) {
-        clearBrowserSession();
+      if (
+        !isValidToken(data?.session_token) ||
+        typeof data.expires_at !== "number" ||
+        !Number.isFinite(data.expires_at) ||
+        data.expires_at <= Date.now()
+      ) {
         throw Error();
       }
       const scope: Scope = isValidScope(data.scope) ? data.scope : "read";
-      const expiresAt =
-        typeof data.expires_at === "number" && Number.isFinite(data.expires_at)
-          ? data.expires_at
-          : Date.now() + DEFAULT_BROWSER_TTL_MS;
+      const expiresAt = data.expires_at;
       writeBrowserSession({ instanceId: instance, token: data.session_token, scope, expiresAt });
-      grant = { token: data.session_token, scope };
+      grant = { token: data.session_token, scope, expiresAt };
     } else {
       const stored = readBrowserSession();
       if (!stored || stored.instanceId !== instance || stored.expiresAt <= Date.now() || !isValidToken(stored.token)) {
         clearBrowserSession();
         throw Error();
       }
-      grant = { token: stored.token, scope: stored.scope };
+      grant = { token: stored.token, scope: stored.scope, expiresAt: stored.expiresAt };
     }
   }
   if (!grant || !isValidToken(grant.token)) throw Error();
   let token = grant.token;
+  const expiresAt = !desktop ? grant.expiresAt : undefined;
   let unsubscribeStorage: (() => void) | undefined;
   const end = (opts?: { clearStorage?: boolean }) => {
-    if (!token) return;
+    const activeToken = token;
+    if (!activeToken) return;
     token = "";
     if (!desktop && opts?.clearStorage !== false) {
-      clearBrowserSession();
+      clearBrowserSession(instance, activeToken);
     }
     unsubscribeStorage?.();
     unsubscribeStorage = undefined;
@@ -245,6 +259,10 @@ export async function connect(stop: () => void) {
   }
   async function request(path: string, signal: AbortSignal, body?: unknown) {
     if (!token) throw Error(expired);
+    if (expiresAt !== undefined && Date.now() >= expiresAt) {
+      end();
+      throw Error(expired);
+    }
     if ((await identity(signal)) !== instance) {
       end();
       throw Error(expired);
@@ -267,25 +285,21 @@ export async function connect(stop: () => void) {
     isActive: () => Boolean(token),
     async disconnect(): Promise<void> {
       const currentToken = token;
-      if (!currentToken) {
-        if (!desktop) clearBrowserSession();
-        return;
-      }
       end({ clearStorage: true });
-      if (!desktop) {
-        try {
-          await fetch("/v1/auth/logout", {
-            method: "POST",
-            redirect: "error",
-            headers: {
-              Authorization: "Bearer " + currentToken,
-              "Content-Type": "application/json",
-            },
-            body: "{}",
-            signal: AbortSignal.timeout(5000),
-          });
-        } catch {}
-      }
+      if (!currentToken || desktop) return;
+      try {
+        if ((await identity(AbortSignal.timeout(5000))) !== instance) return;
+        await fetch("/v1/auth/logout", {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            Authorization: "Bearer " + currentToken,
+            "Content-Type": "application/json",
+          },
+          body: "{}",
+          signal: AbortSignal.timeout(5000),
+        });
+      } catch {}
     },
     async read<T>(path: string, decode: (value: unknown) => T, signal: AbortSignal) {
       const reply = decodeReply(

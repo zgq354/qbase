@@ -17,6 +17,7 @@ export const BROWSER_SESSION_ABSOLUTE_TTL_MS = 12 * 60 * 60 * 1000;
 
 export interface LoopbackOptions {
   now?: () => number;
+  monotonicNow?: () => number;
   browserIdleTtlMs?: number;
   browserAbsoluteTtlMs?: number;
   cleanupIntervalMs?: number;
@@ -29,7 +30,7 @@ type Session = {
   close: Set<() => void>;
   kind: "desktop" | "browser";
   lastActiveAt?: number;
-  expiresAt?: number;
+  expiresAtMono?: number;
 };
 const secret = () => randomBytes(32).toString("hex");
 
@@ -38,11 +39,13 @@ class Credentials {
   tickets = new Map<string, { expires: number; scope: Scope; modern: boolean }>();
   issued: number[] = [];
   private now: () => number;
+  private monotonicNow: () => number;
   private idleTtlMs: number;
   private absoluteTtlMs: number;
 
   constructor(options?: LoopbackOptions) {
     this.now = options?.now ?? (() => Date.now());
+    this.monotonicNow = options?.monotonicNow ?? (() => performance.now());
     this.idleTtlMs = options?.browserIdleTtlMs ?? BROWSER_SESSION_IDLE_TTL_MS;
     this.absoluteTtlMs = options?.browserAbsoluteTtlMs ?? BROWSER_SESSION_ABSOLUTE_TTL_MS;
   }
@@ -54,45 +57,51 @@ class Credentials {
     return !!session;
   }
 
-  isExpired(session: Session, now = this.now()) {
+  isExpired(session: Session, monoNow = this.monotonicNow()) {
     if (session.kind !== "browser") return false;
-    return now >= session.expiresAt! || now - session.lastActiveAt! >= this.idleTtlMs;
+    return monoNow >= session.expiresAtMono! || monoNow - session.lastActiveAt! >= this.idleTtlMs;
   }
 
-  authenticate(token: string, touch = true) {
+  authenticate(token: string) {
     const session = this.sessions.get(token);
     if (!session) return undefined;
-    const now = this.now();
-    if (this.isExpired(session, now)) {
+    if (this.isExpired(session)) {
       this.revoke(token);
       return undefined;
     }
-    if (touch && session.kind === "browser") session.lastActiveAt = now;
     return session;
   }
 
+  touch(session: Session) {
+    if (session.kind !== "browser") return;
+    const monoNow = this.monotonicNow();
+    if (!this.isExpired(session, monoNow)) session.lastActiveAt = monoNow;
+  }
+
   sweep() {
-    const now = this.now();
-    for (const [key, t] of this.tickets) if (t.expires <= now) this.tickets.delete(key);
-    for (const [token, s] of this.sessions) if (this.isExpired(s, now)) this.revoke(token);
+    const monoNow = this.monotonicNow();
+    for (const [key, t] of this.tickets) if (t.expires <= monoNow) this.tickets.delete(key);
+    for (const [token, s] of this.sessions) if (this.isExpired(s, monoNow)) this.revoke(token);
   }
 
   session(scope: Scope, negotiatedApiCompat = false, kind: "desktop" | "browser" = "desktop") {
     if (this.sessions.size >= 32) this.revoke(this.sessions.keys().next().value!);
     const session_token = secret();
     if (kind === "browser") {
-      const issuedAt = this.now();
-      const expiresAt = issuedAt + this.absoluteTtlMs;
+      const wallNow = this.now();
+      const monoNow = this.monotonicNow();
+      const expiresAtWall = wallNow + this.absoluteTtlMs;
+      const expiresAtMono = monoNow + this.absoluteTtlMs;
       this.sessions.set(session_token, {
         id: randomUUID(),
         negotiatedApiCompat,
         scope,
         close: new Set(),
         kind: "browser",
-        lastActiveAt: issuedAt,
-        expiresAt,
+        lastActiveAt: monoNow,
+        expiresAtMono,
       });
-      return { session_token, scope, expires_at: expiresAt };
+      return { session_token, scope, expires_at: expiresAtWall };
     }
     this.sessions.set(session_token, {
       id: randomUUID(),
@@ -105,19 +114,19 @@ class Credentials {
   }
 
   ticket(scope: Scope, modern: boolean) {
-    const now = this.now();
-    this.issued = this.issued.filter((t) => now - t < 60000);
+    const monoNow = this.monotonicNow();
+    this.issued = this.issued.filter((t) => monoNow - t < 60000);
     if (this.issued.length >= 64 || this.tickets.size >= 32) throw Error("Ticket limit");
-    this.issued.push(now);
+    this.issued.push(monoNow);
     const ticket = secret();
-    this.tickets.set(ticket, { scope, modern, expires: now + 45000 });
+    this.tickets.set(ticket, { scope, modern, expires: monoNow + 45000 });
     return { ticket, scope };
   }
 
   exchange(ticket: string) {
     const grant = this.tickets.get(ticket);
     this.tickets.delete(ticket);
-    if (grant && grant.expires > this.now()) return this.session(grant.scope, grant.modern, "browser");
+    if (grant && grant.expires > this.monotonicNow()) return this.session(grant.scope, grant.modern, "browser");
   }
 }
 
@@ -198,9 +207,14 @@ export async function application(request: Request, context: DaemonRequestContex
     credentials.revoke(token);
     return success(null);
   }
-  if (path === "/v1/health") return post ? fail("METHOD") : success(context.health());
+  if (path === "/v1/health") {
+    if (post) return fail("METHOD");
+    credentials.touch(session);
+    return success(context.health());
+  }
   if (path === "/v1/update/check") {
     if (post) return fail("METHOD");
+    credentials.touch(session);
     try {
       const { checkUpdates } = await import("./distribution.js");
       const report = await checkUpdates();
@@ -215,20 +229,27 @@ export async function application(request: Request, context: DaemonRequestContex
       return fail("EXEC_FAILED");
     }
   }
-  if (path === "/v1/vaults") return post ? fail("METHOD") : success(await vaults(session.scope === "read_write"));
+  if (path === "/v1/vaults") {
+    if (post) return fail("METHOD");
+    credentials.touch(session);
+    return success(await vaults(session.scope === "read_write"));
+  }
   if (path === "/v1/events") {
     if (post) return fail("METHOD");
     const match = /^\?vaultKey=(vk_[a-f0-9]{16})$/.exec(search);
     if (search && !match) return fail("BAD_REQUEST");
     const entry = match ? await resolveRegisteredVaultStrict(match[1]!).catch(() => undefined) : undefined;
     if (match && !entry) return fail("CONFLICT");
-    if (credentials.authenticate(token, false) !== session) return fail("UNAUTHORIZED");
-    if (context.events.size >= 32 || session.close.size >= 8) return fail("LIMIT");
+    if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
+    const maxStreams = session.kind === "browser" ? 4 : 8;
+    if (context.events.size >= 32 || session.close.size >= maxStreams) return fail("LIMIT");
+    credentials.touch(session);
     return context.events.open(String(context.health().instance_id), request.signal, session.close, entry);
   }
   const query = /^\/v1\/requests\/([\w-]{1,96})$/.exec(path);
   if (query) {
     if (post) return fail("METHOD");
+    credentials.touch(session);
     const outcome = context.outcome(JSON.stringify([session.id, query[1]])) as
       { ok: boolean; code: ErrorCode } | undefined;
     if (outcome && !outcome.ok) {
@@ -287,8 +308,9 @@ export async function application(request: Request, context: DaemonRequestContex
       match[1]!,
       typeof expectedVaultFingerprint === "string" ? expectedVaultFingerprint : undefined,
     );
-    if (credentials.authenticate(token, false) !== session) return fail("UNAUTHORIZED");
+    if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
     request.signal.throwIfAborted();
+    credentials.touch(session);
     const result = await context.execute(
       {
         command,
@@ -379,6 +401,7 @@ export class Loopback {
       this.publish(this.origin);
       this.state = "listening";
       this.cleanup = setInterval(() => {
+        this.checkUi();
         this.credentials.sweep();
       }, this.options?.cleanupIntervalMs ?? 5000);
       return this.origin;

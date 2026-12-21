@@ -288,6 +288,127 @@ test("disconnect posts /v1/auth/logout, clears localStorage and stops client", a
   assert.equal(env.storage.store.has(STORAGE_KEY), false);
 });
 
+test("disconnect verifies instance_id before sending /v1/auth/logout and never leaks Bearer on port reuse", async (t) => {
+  const env = setupBrowserEnv(t, { hash: "" });
+  env.storage.store.set(
+    STORAGE_KEY,
+    JSON.stringify({
+      instanceId: "inst-orig",
+      token: VALID_TOKEN,
+      scope: "read_write",
+      expiresAt: Date.now() + 60_000,
+    }),
+  );
+  let healthCalls = 0;
+  let logoutCalled = false;
+  const seenBearer = [];
+  globalThis.fetch = async (url, init) => {
+    if (init?.headers?.Authorization) seenBearer.push(init.headers.Authorization);
+    if (url === "/v1/health") {
+      healthCalls++;
+      // First call during connect returns inst-orig; second call during disconnect simulates port reuse.
+      return Response.json({ ok: true, data: { instance_id: healthCalls === 1 ? "inst-orig" : "inst-reused" } });
+    }
+    if (url === "/v1/auth/logout") {
+      logoutCalled = true;
+      return Response.json({ ok: true, data: null });
+    }
+    throw Error("Unexpected fetch: " + url);
+  };
+  const mod = await import("../src/client.ts?disconnect-port-reuse=" + Date.now() + Math.random());
+  let stopped = 0;
+  const client = await mod.connect(() => {
+    stopped++;
+  });
+  await client.disconnect();
+  assert.equal(logoutCalled, false);
+  assert.equal(seenBearer.length, 0);
+  assert.equal(stopped, 1);
+  assert.equal(client.isActive(), false);
+  assert.equal(env.storage.store.has(STORAGE_KEY), false);
+});
+
+test("delayed 401 on an old tab never deletes a newer session written by another tab", async (t) => {
+  const env = setupBrowserEnv(t, { hash: "" });
+  const future = Date.now() + 60_000;
+  env.storage.store.set(
+    STORAGE_KEY,
+    JSON.stringify({ instanceId: "inst-race", token: VALID_TOKEN, scope: "read_write", expiresAt: future }),
+  );
+  const newer = JSON.stringify({
+    instanceId: "inst-race",
+    token: OTHER_TOKEN,
+    scope: "read_write",
+    expiresAt: future + 60_000,
+  });
+  globalThis.fetch = async (url) => {
+    if (url === "/v1/health") return Response.json({ ok: true, data: { instance_id: "inst-race" } });
+    if (url === "/v1/vaults") {
+      // Simulate another tab writing a new session before this tab's 401 returns.
+      env.storage.store.set(STORAGE_KEY, newer);
+      return new Response(JSON.stringify({ ok: false, code: "UNAUTHORIZED" }), { status: 401 });
+    }
+    throw Error("Unexpected fetch: " + url);
+  };
+  const mod = await import("../src/client.ts?delayed-401-race=" + Date.now() + Math.random());
+  let stopped = 0;
+  const client = await mod.connect(() => {
+    stopped++;
+  });
+  await assert.rejects(() => client.read("vaults", (x) => x, new AbortController().signal));
+  assert.equal(stopped, 1);
+  assert.equal(client.isActive(), false);
+  assert.equal(env.storage.store.get(STORAGE_KEY), newer);
+});
+
+test("in-memory expiresAt check stops expired browser session before sending Bearer and rejects invalid exchange expires_at", async (t) => {
+  // Reject missing/expired expires_at from /v1/auth/exchange.
+  {
+    const env = setupBrowserEnv(t, { hash: "#ticket=" + "d".repeat(64) });
+    globalThis.fetch = async (url) => {
+      if (url === "/v1/health") return Response.json({ ok: true, data: { instance_id: "inst-exp" } });
+      if (url === "/v1/auth/exchange") {
+        return Response.json({ ok: true, data: { session_token: VALID_TOKEN, scope: "read_write" } });
+      }
+      throw Error("Unexpected fetch: " + url);
+    };
+    const mod = await import("../src/client.ts?bad-exchange-exp=" + Date.now() + Math.random());
+    await assert.rejects(() => mod.connect(() => {}));
+    assert.equal(env.storage.store.has(STORAGE_KEY), false);
+  }
+
+  // Expire while active -> next request stops locally without sending Bearer.
+  {
+    const env = setupBrowserEnv(t, { hash: "" });
+    env.storage.store.set(
+      STORAGE_KEY,
+      JSON.stringify({
+        instanceId: "inst-exp2",
+        token: VALID_TOKEN,
+        scope: "read_write",
+        expiresAt: Date.now() + 25,
+      }),
+    );
+    const seenBearer = [];
+    globalThis.fetch = async (url, init) => {
+      if (init?.headers?.Authorization) seenBearer.push(init.headers.Authorization);
+      if (url === "/v1/health") return Response.json({ ok: true, data: { instance_id: "inst-exp2" } });
+      throw Error("Unexpected fetch: " + url);
+    };
+    const mod = await import("../src/client.ts?runtime-exp=" + Date.now() + Math.random());
+    let stopped = 0;
+    const client = await mod.connect(() => {
+      stopped++;
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    await assert.rejects(() => client.read("vaults", (x) => x, new AbortController().signal));
+    assert.equal(seenBearer.length, 0);
+    assert.equal(stopped, 1);
+    assert.equal(client.isActive(), false);
+    assert.equal(env.storage.store.has(STORAGE_KEY), false);
+  }
+});
+
 test("desktop mode never touches localStorage or attaches storage listeners", async (t) => {
   const env = setupBrowserEnv(t, {
     desktopSession: { token: VALID_TOKEN, scope: "read_write", surface: "main" },

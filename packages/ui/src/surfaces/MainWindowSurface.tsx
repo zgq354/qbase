@@ -426,7 +426,7 @@ export function MainWindowSurface({
 
         {sseLimited && !sessionExpired && (
           <div className="session-notice" role="status">
-            <span>实时刷新已达标签页上限（最多 8 个），可手动刷新</span>
+            <span>实时刷新已达标签页上限（最多 4 个），可手动刷新</span>
             <div className="action-row">
               <button
                 type="button"

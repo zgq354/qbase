@@ -835,64 +835,83 @@ test("dev QBASE_UI_DIR allows write only when QBASE_UI_ALLOW_WRITE=1", async () 
   }
 });
 
-test("browser session enforces 2h sliding idle TTL and 12h absolute TTL while desktop sessions are exempt", { timeout: 10000 }, async (t) => {
+test("browser session enforces monotonic 2h idle TTL, 12h absolute TTL, 4-SSE cap, rejected-request non-touch and periodic UI tamper sweep", { timeout: 10000 }, async (t) => {
   const HOUR = 60 * 60 * 1000;
-  let now = 1_700_000_000_000;
+  let wallNow = 1_700_000_000_000;
+  let monoNow = 10_000;
+  const uiReleaseDir = await stageUi(home);
   const daemon = await startDaemonServer({
-    uiReleaseDir: await stageUi(home),
+    uiReleaseDir,
     loopbackOptions: {
-      now: () => now,
+      now: () => wallNow,
+      monotonicNow: () => monoNow,
       cleanupIntervalMs: 25,
     },
   });
   t.after(() => daemon.close());
 
-  // Desktop session is exempt from browser TTLs.
+  // Desktop session is exempt from browser TTLs and supports 8 SSE streams.
   const desktopGrant = await requestHttp("http.issue_session", "read_write", 1);
   const desktopClient = client(desktopGrant.origin, desktopGrant.session_token);
 
-  // Browser session 1: test sliding 2h idle TTL + SSE stream closure on expiry.
+  // Browser session 1: sliding 2h idle TTL + wall-clock rollback immunity + 4-SSE limit + 429 non-touch.
   const t1 = await requestHttp("http.issue_ticket", "read_write", 1);
   const ex1 = await (await client(t1.origin)("/v1/auth/exchange", { ticket: t1.ticket }, { origin: t1.origin })).json();
   assert.equal(ex1.data.scope, "read_write");
-  assert.equal(ex1.data.expires_at, now + 12 * HOUR);
+  assert.equal(ex1.data.expires_at, wallNow + 12 * HOUR);
   const b1 = client(t1.origin, ex1.data.session_token);
 
-  // Advance 1h59m -> business HTTP request refreshes sliding idle window.
-  now += 2 * HOUR - 60_000;
+  // Advance 1h59m -> admitted business HTTP request refreshes sliding idle window.
+  monoNow += 2 * HOUR - 60_000;
+  wallNow += 2 * HOUR - 60_000;
   assert.equal((await b1("/v1/health")).status, 200);
 
-  // Advance another 1h59m (total 3h58m) -> still alive because lastActiveAt was refreshed.
-  now += 2 * HOUR - 60_000;
-  assert.equal((await b1("/v1/health")).status, 200);
+  // Open 4 browser SSE streams (all admitted); 5th returns 429 LIMIT.
+  const b1Streams = await Promise.all(Array.from({ length: 4 }, async () => frames(await b1("/v1/events"))));
+  for (const next of b1Streams) assert.equal((await next("ready"))?.payload.instance_id, daemon.info.instance_id);
+  assert.equal((await b1("/v1/events")).status, 429);
 
-  // Open SSE stream; SSE connection itself does not keep extending idle TTL after it is open.
-  const stream1 = frames(await b1("/v1/events"));
-  assert.equal((await stream1("ready"))?.payload.instance_id, daemon.info.instance_id);
+  // Advance 1h50m and hit rejected endpoints (429 LIMIT, 404 NOT_FOUND, 405 METHOD) + roll wall clock back 24h.
+  monoNow += 110 * 60 * 1000;
+  wallNow -= 24 * HOUR;
+  assert.equal((await b1("/v1/events")).status, 429);
+  assert.equal((await b1("/v1/vaults/vk_0000000000000000/unknown")).status, 404);
+  assert.equal((await b1("/v1/health", {})).status, 405);
 
-  // Advance 2h with no business requests -> sweep revokes session and closes SSE stream.
-  now += 2 * HOUR;
-  await stream1("end");
+  // Advance 15m (total 2h05m since last admitted request): rejected requests & wall rollback must NOT extend TTL.
+  monoNow += 15 * 60 * 1000;
+  for (const next of b1Streams) await next("end");
   assert.equal((await b1("/v1/health")).status, 401);
 
-  // Browser session 2: test 12h absolute TTL even when continuously active every 1.5h.
+  // Browser session 2: 12h absolute TTL even when continuously active every 1.5h (and immune to wall-clock rollback).
   const t2 = await requestHttp("http.issue_ticket", "read_write", 1);
   const ex2 = await (await client(t2.origin)("/v1/auth/exchange", { ticket: t2.ticket }, { origin: t2.origin })).json();
   const b2 = client(t2.origin, ex2.data.session_token);
   const stream2 = frames(await b2("/v1/events"));
   await stream2("ready");
   for (let i = 0; i < 7; i++) {
-    now += 1.5 * HOUR;
+    monoNow += 1.5 * HOUR;
+    wallNow -= HOUR;
     assert.equal((await b2("/v1/health")).status, 200);
   }
   // 10.5h elapsed; advance 1.5h to hit 12h absolute ceiling.
-  now += 1.5 * HOUR;
+  monoNow += 1.5 * HOUR;
   await stream2("end");
   assert.equal((await b2("/v1/health")).status, 401);
 
   // Desktop session is still alive after > 16h elapsed.
-  now += 12 * HOUR;
+  monoNow += 12 * HOUR;
   assert.equal((await desktopClient("/v1/health")).status, 200);
+
+  // Browser session 3: periodic cleanup timer revokes active read_write session & closes SSE on manifest tamper with zero new HTTP requests.
+  const t3 = await requestHttp("http.issue_ticket", "read_write", 1);
+  const ex3 = await (await client(t3.origin)("/v1/auth/exchange", { ticket: t3.ticket }, { origin: t3.origin })).json();
+  const b3 = client(t3.origin, ex3.data.session_token);
+  const stream3 = frames(await b3("/v1/events"));
+  await stream3("ready");
+  await writeFile(join(uiReleaseDir, "ui/ui-manifest.json"), '{"tampered":true}');
+  await stream3("end");
+  assert.equal((await b3("/v1/health")).status, 401);
 });
 
 test("invalid manifests, CSP digest and linked asset directories cannot grant write", async () => {
