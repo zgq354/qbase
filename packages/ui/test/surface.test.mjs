@@ -114,6 +114,6 @@ test("brand mark uses tight-cropped staggered bedrock SVG and C2 color tokens", 
   assert.doesNotMatch(html, /aside strong:before/);
   assert.match(css, /--bg:\s*#f5f7fa;/i);
   assert.match(css, /--bg:\s*#101419;/i);
-  assert.match(css, /--primary:\s*#1e5b6b;/i);
-  assert.match(css, /--primary:\s*#58a6ba;/i);
+  assert.match(css, /--primary:\s*#1f6e82;/i);
+  assert.match(css, /--primary:\s*#64b6ca;/i);
 });
