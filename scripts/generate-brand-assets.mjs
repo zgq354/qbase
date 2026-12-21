@@ -44,14 +44,14 @@ export function buildAppIconSvg() {
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08" />
     </linearGradient>
     <linearGradient id="qb-live" x1="48" y1="52.45" x2="48" y2="62.25" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6AB5C8" />
-      <stop offset="100%" stop-color="#529EB2" />
+      <stop offset="0%" stop-color="#74C3D6" />
+      <stop offset="100%" stop-color="#5CACBF" />
     </linearGradient>
   </defs>
   <rect x="10" y="10" width="100" height="100" rx="22.5" fill="url(#qb-bg)" />
   <rect x="10.675" y="10.675" width="98.65" height="98.65" rx="21.825" stroke="url(#qb-rim)" stroke-width="1.35" />
   <rect x="28" y="52.45" width="40" height="9.8" rx="4.9" fill="url(#qb-live)" />
-  <rect x="72.48" y="52.45" width="19.52" height="9.8" rx="4.9" fill="#5AA8BC" opacity="0.46" />
+  <rect x="72.48" y="52.45" width="19.52" height="9.8" rx="4.9" fill="#64B6CA" opacity="0.46" />
   <rect x="36" y="67.33" width="56" height="9.8" rx="4.9" fill="#EEF3F8" opacity="0.72" />
   <rect x="28" y="82.2" width="64" height="9.8" rx="4.9" fill="#EEF3F8" />
 </svg>
@@ -99,8 +99,8 @@ export function buildOgImageSvg() {
       <stop offset="100%" stop-color="#141A22" />
     </linearGradient>
     <radialGradient id="og-glow" cx="980" cy="110" r="420" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#58A6BA" stop-opacity="0.16" />
-      <stop offset="60%" stop-color="#1E5B6B" stop-opacity="0.06" />
+      <stop offset="0%" stop-color="#64B6CA" stop-opacity="0.16" />
+      <stop offset="60%" stop-color="#1F6E82" stop-opacity="0.06" />
       <stop offset="100%" stop-color="#101419" stop-opacity="0" />
     </radialGradient>
     <linearGradient id="og-card-stroke" x1="600" y1="36" x2="600" y2="594" gradientUnits="userSpaceOnUse">
@@ -117,8 +117,8 @@ export function buildOgImageSvg() {
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08" />
     </linearGradient>
     <linearGradient id="icon-live" x1="48" y1="52.45" x2="48" y2="62.25" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6AB5C8" />
-      <stop offset="100%" stop-color="#529EB2" />
+      <stop offset="0%" stop-color="#74C3D6" />
+      <stop offset="100%" stop-color="#5CACBF" />
     </linearGradient>
   </defs>
 
@@ -132,14 +132,14 @@ export function buildOgImageSvg() {
     <rect x="10" y="10" width="100" height="100" rx="22.5" fill="url(#icon-bg)" />
     <rect x="10.675" y="10.675" width="98.65" height="98.65" rx="21.825" stroke="url(#icon-rim)" stroke-width="1.35" />
     <rect x="28" y="52.45" width="40" height="9.8" rx="4.9" fill="url(#icon-live)" />
-    <rect x="72.48" y="52.45" width="19.52" height="9.8" rx="4.9" fill="#5AA8BC" opacity="0.46" />
+    <rect x="72.48" y="52.45" width="19.52" height="9.8" rx="4.9" fill="#64B6CA" opacity="0.46" />
     <rect x="36" y="67.33" width="56" height="9.8" rx="4.9" fill="#EEF3F8" opacity="0.72" />
     <rect x="28" y="82.2" width="64" height="9.8" rx="4.9" fill="#EEF3F8" />
   </g>
   <text x="166" y="130" fill="#EDF2F7" font-family="'Noto Sans CJK SC', 'Liberation Sans', sans-serif" font-size="38" font-weight="700" letter-spacing="-0.8">qbase</text>
 
   <!-- Eyebrow -->
-  <text x="88" y="218" fill="#58A6BA" font-family="'Noto Sans Mono CJK SC', 'Liberation Mono', monospace" font-size="18" font-weight="700" letter-spacing="1.8">OPEN SOURCE · AGENT-READY · MARKDOWN + GIT</text>
+  <text x="88" y="218" fill="#64B6CA" font-family="'Noto Sans Mono CJK SC', 'Liberation Mono', monospace" font-size="18" font-weight="700" letter-spacing="1.8">OPEN SOURCE · AGENT-READY · MARKDOWN + GIT</text>
 
   <!-- Headline -->
   <text x="88" y="294" fill="#EDF2F7" font-family="'Noto Sans CJK SC', 'Liberation Sans', sans-serif" font-size="52" font-weight="700" letter-spacing="-0.5">本地优先、AI 友好的个人知识库框架</text>
@@ -152,7 +152,7 @@ export function buildOgImageSvg() {
   <line x1="88" y1="486" x2="1112" y2="486" stroke="#293240" stroke-width="1.5" />
 
   <!-- Footer -->
-  <text x="88" y="540" fill="#58A6BA" font-family="'Noto Sans Mono CJK SC', 'Liberation Mono', monospace" font-size="22" font-weight="700">qbase.zgq.me</text>
+  <text x="88" y="540" fill="#64B6CA" font-family="'Noto Sans Mono CJK SC', 'Liberation Mono', monospace" font-size="22" font-weight="700">qbase.zgq.me</text>
   <text x="1112" y="540" text-anchor="end" fill="#909FB3" font-family="'Noto Sans CJK SC', 'Liberation Sans', sans-serif" font-size="20" font-weight="400">Obsidian 开箱可读 · CLI + Agent Skill · MIT 开源</text>
 </svg>
 `;
