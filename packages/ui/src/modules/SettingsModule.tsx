@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { StableCopyLabel } from "../components/StableCopyLabel";
+import { toast } from "../components/Toaster";
+import { Tooltip } from "../components/Tooltip";
 import { useDaemonHealthQuery, useUpdateCheckQuery } from "../data/queries";
 import type { ThemeMode } from "../hooks";
 
@@ -31,13 +33,25 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
   const [releaseExpanded, setReleaseExpanded] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");
 
-  function copyText(key: string, text: string) {
-    navigator.clipboard?.writeText(text).then(
+  function copyText(key: "release" | "core" | "gui", text: string) {
+    if (!navigator.clipboard?.writeText) {
+      toast.error("复制失败");
+      return;
+    }
+    const successMessages = {
+      release: "已复制 Release ID",
+      core: "已复制命令",
+      gui: "已复制命令",
+    } as const;
+    navigator.clipboard.writeText(text).then(
       () => {
         setCopiedKey(key);
+        toast.success(successMessages[key]);
         window.setTimeout(() => setCopiedKey((cur) => (cur === key ? "" : cur)), 1800);
       },
-      () => {},
+      () => {
+        toast.error("复制失败");
+      },
     );
   }
 
@@ -119,7 +133,9 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
             <dd>
               {releaseId ? (
                 <div className="release-id-row">
-                  <code title={releaseId}>{releaseExpanded ? releaseId : truncateId(releaseId)}</code>
+                  <Tooltip content={isLongRelease && !releaseExpanded ? releaseId : undefined}>
+                    <code>{releaseExpanded ? releaseId : truncateId(releaseId)}</code>
+                  </Tooltip>
                   {isLongRelease && (
                     <button
                       type="button"

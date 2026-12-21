@@ -25,6 +25,9 @@
   --muted-foreground: var(--muted);
   --border: var(--line);
   --ring: rgba(31, 110, 130, 0.38);
+  --tooltip-bg: #121821;
+  --tooltip-text: #f5f7fa;
+  --tooltip-border: rgba(255, 255, 255, 0.08);
   --radius-md: 8px;
   --radius-lg: 12px;
 }
@@ -51,6 +54,9 @@
     --ok-text: #73ca9b;
     --shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
     --ring: rgba(100, 182, 202, 0.45);
+    --tooltip-bg: #242c38;
+    --tooltip-text: #edf2f7;
+    --tooltip-border: #384457;
   }
 }
 
@@ -76,6 +82,9 @@
   --ok-text: #73ca9b;
   --shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
   --ring: rgba(100, 182, 202, 0.45);
+  --tooltip-bg: #242c38;
+  --tooltip-text: #edf2f7;
+  --tooltip-border: #384457;
 }
 
 :root[data-theme="light"] {
@@ -1444,4 +1453,103 @@ code {
   .sidebar.open {
     transform: translateX(0);
   }
+}
+
+/* Global Tooltip (Radix UI) */
+.tooltip-trigger-wrap {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+}
+
+.tooltip-trigger-wrap:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.tooltip-trigger-wrap > button:disabled {
+  pointer-events: none;
+}
+
+.qbase-tooltip {
+  z-index: 110;
+  max-width: 280px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--tooltip-bg);
+  color: var(--tooltip-text);
+  border: 1px solid var(--tooltip-border);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 500;
+  user-select: none;
+  animation: qbase-tooltip-in 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes qbase-tooltip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qbase-tooltip {
+    animation: none;
+  }
+}
+
+/* Global Toast (Sonner, static CSS + C2 tokens) */
+[data-sonner-toaster].qbase-toaster {
+  z-index: 130;
+  font-family: inherit;
+  --border-radius: var(--radius-md);
+  --normal-bg: var(--paper);
+  --normal-bg-hover: var(--bg);
+  --normal-border: var(--line);
+  --normal-border-hover: var(--line);
+  --normal-text: var(--text);
+  --success-bg: var(--ok-bg);
+  --success-border: var(--line);
+  --success-text: var(--ok-text);
+  --info-bg: var(--wash);
+  --info-border: var(--line);
+  --info-text: var(--ink);
+  --warning-bg: var(--warn-bg);
+  --warning-border: var(--line);
+  --warning-text: var(--warn-text);
+  --error-bg: var(--err-bg);
+  --error-border: var(--line);
+  --error-text: var(--err-text);
+}
+
+[data-sonner-toaster].qbase-toaster[data-sonner-theme="dark"] {
+  --normal-bg: var(--paper);
+  --normal-bg-hover: var(--sidebar-bg);
+  --normal-border: var(--line);
+  --normal-border-hover: var(--line);
+  --normal-text: var(--text);
+  --success-bg: var(--ok-bg);
+  --success-border: var(--line);
+  --success-text: var(--ok-text);
+  --info-bg: var(--wash);
+  --info-border: var(--line);
+  --info-text: var(--ink);
+  --warning-bg: var(--warn-bg);
+  --warning-border: var(--line);
+  --warning-text: var(--warn-text);
+  --error-bg: var(--err-bg);
+  --error-border: var(--line);
+  --error-text: var(--err-text);
+}
+
+[data-sonner-toast].qbase-toast[data-styled="true"] {
+  padding: 11px 14px;
+  font-size: 13px;
+  box-shadow: var(--shadow);
 }

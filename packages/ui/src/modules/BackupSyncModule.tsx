@@ -1,6 +1,7 @@
-import { useState } from "react";
 import type { Outcome, Vault } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
+import { toast } from "../components/Toaster";
+import { Tooltip } from "../components/Tooltip";
 import { useOpenBackupDirMutation, useVaultBackupsQuery, useVaultStatusQuery } from "../data/queries";
 import { compactPath, formatBytes, formatRelativeTime } from "../format";
 import { useAppStore } from "../store/app-store";
@@ -27,7 +28,6 @@ export default function BackupSyncModule({
   const status = useVaultStatusQuery(client, vault.vaultKey, active);
   const backups = useVaultBackupsQuery(client, vault.vaultKey, active);
   const openDirMutation = useOpenBackupDirMutation(client, vault.vaultKey);
-  const [dirFeedback, setDirFeedback] = useState<{ target: string; text: string } | null>(null);
 
   function onDismissFeedback() {
     useAppStore.getState().dismissVaultFeedback(vault.vaultKey);
@@ -49,21 +49,24 @@ export default function BackupSyncModule({
   async function handleOpenDir(targetName: string) {
     try {
       await openDirMutation.mutateAsync(targetName);
-      setDirFeedback({ target: targetName, text: "已打开目录" });
-      window.setTimeout(() => setDirFeedback((cur) => (cur?.target === targetName ? null : cur)), 2000);
+      toast.success("已打开备份目录");
     } catch {
-      setDirFeedback({ target: targetName, text: "目录不可用或无法打开" });
-      window.setTimeout(() => setDirFeedback((cur) => (cur?.target === targetName ? null : cur)), 2600);
+      toast.error("目录不可用或无法打开");
     }
   }
 
-  function handleCopyPath(targetName: string, displayPath: string) {
-    navigator.clipboard?.writeText(displayPath).then(
+  function handleCopyPath(displayPath: string) {
+    if (!navigator.clipboard?.writeText) {
+      toast.error("复制路径失败");
+      return;
+    }
+    navigator.clipboard.writeText(displayPath).then(
       () => {
-        setDirFeedback({ target: targetName, text: "已复制路径" });
-        window.setTimeout(() => setDirFeedback((cur) => (cur?.target === targetName ? null : cur)), 1800);
+        toast.success("已复制备份路径");
       },
-      () => {},
+      () => {
+        toast.error("复制路径失败");
+      },
     );
   }
 
@@ -158,7 +161,6 @@ export default function BackupSyncModule({
               {items.map((b) => {
                 const st = b.stats;
                 const canOpen = isWritable && b.online && Boolean(st?.initialized);
-                const rowNotice = dirFeedback?.target === b.name ? dirFeedback.text : "";
                 return (
                   <div className="backup-subcard" key={b.name}>
                     <div className="backup-flat-head">
@@ -171,7 +173,6 @@ export default function BackupSyncModule({
                         </span>
                       </div>
                       <div className="action-row">
-                        {rowNotice && <span className="muted-copy">{rowNotice}</span>}
                         {canOpen && (
                           <button type="button" className="mini-btn" onClick={() => handleOpenDir(b.name)}>
                             打开目录
@@ -194,23 +195,24 @@ export default function BackupSyncModule({
                       <div className="backup-path-box">
                         <span className="path-label">保存位置</span>
                         {canOpen ? (
-                          <button
-                            type="button"
-                            className="path-btn"
-                            title={`${b.displayPath}（点击打开目录）`}
-                            onClick={() => handleOpenDir(b.name)}
-                          >
-                            <code>{compactPath(b.displayPath)}</code>
-                          </button>
+                          <Tooltip content={`${b.displayPath}（点击打开目录）`}>
+                            <button
+                              type="button"
+                              className="path-btn"
+                              onClick={() => handleOpenDir(b.name)}
+                            >
+                              <code>{compactPath(b.displayPath)}</code>
+                            </button>
+                          </Tooltip>
                         ) : (
-                          <code className="path-text" title={b.displayPath}>
-                            {compactPath(b.displayPath)}
-                          </code>
+                          <Tooltip content={b.displayPath}>
+                            <code className="path-text">{compactPath(b.displayPath)}</code>
+                          </Tooltip>
                         )}
                         <button
                           type="button"
                           className="link-btn"
-                          onClick={() => handleCopyPath(b.name, b.displayPath!)}
+                          onClick={() => handleCopyPath(b.displayPath!)}
                         >
                           复制
                         </button>

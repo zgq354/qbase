@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { GuiUpdate, Outcome } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { KeepAliveTabs, type KeepAliveTab } from "../components/KeepAliveTabs";
+import { toast } from "../components/Toaster";
 import {
   invalidateAllOperational,
   invalidateForDaemonEvent,
@@ -10,7 +11,7 @@ import {
   useVaultWriteMutation,
   useVaultsQuery,
 } from "../data/queries";
-import { describe } from "../result";
+import { classifySucceededToast, describe } from "../result";
 import { useAppStore } from "../store/app-store";
 
 const OverviewHealthModule = lazy(() => import("../modules/OverviewHealthModule"));
@@ -175,7 +176,16 @@ export function MainWindowSurface({
       try {
         const outcome = await writeMutation.mutateAsync({ vaultKey: key, op, fingerprint, options });
         const message = describe(outcome);
-        useAppStore.getState().setVaultFeedback(key, { op, outcome, message });
+        if (outcome.outcome === "succeeded") {
+          const existing = useAppStore.getState().feedbacksByVault[key];
+          if (existing?.op === op) {
+            useAppStore.getState().dismissVaultFeedback(key);
+          }
+          const spec = classifySucceededToast(op, outcome);
+          toast[spec.level](spec.title, spec.description ? { description: spec.description } : undefined);
+        } else {
+          useAppStore.getState().setVaultFeedback(key, { op, outcome, message });
+        }
         return outcome;
       } finally {
         busy.current = false;

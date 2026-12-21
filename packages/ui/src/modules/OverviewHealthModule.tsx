@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { Outcome, Vault, VaultSummary } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { StableCopyLabel } from "../components/StableCopyLabel";
+import { toast } from "../components/Toaster";
+import { Tooltip } from "../components/Tooltip";
 import {
   useOpenVaultMutation,
   useVaultBackupsQuery,
@@ -121,7 +123,6 @@ export default function OverviewHealthModule({
   const [showRawReport, setShowRawReport] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
-  const [openError, setOpenError] = useState("");
   const [showObsidianGuide, setShowObsidianGuide] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const copyTimerRef = useRef<number | undefined>(undefined);
@@ -212,16 +213,19 @@ export default function OverviewHealthModule({
 
   async function handleOpenVault(target: "folder" | "obsidian") {
     if (!canOpenVault || openVaultMutation.isPending) return;
-    setOpenError("");
     try {
       await openVaultMutation.mutateAsync(target);
     } catch (err) {
       const code = err instanceof Error ? err.message : "";
       if (target === "obsidian" && code === "CONFLICT") {
         setShowObsidianGuide(true);
-        setOpenError("该知识库尚未在 Obsidian 中登记，可按下方步骤打开。");
+        toast.warning("该知识库尚未在 Obsidian 中登记，请按引导打开");
       } else {
-        setOpenError(target === "obsidian" ? "无法在 Obsidian 中打开该知识库，请确认应用已就绪。" : "无法打开文件夹，请检查目录权限。");
+        toast.error(
+          target === "obsidian"
+            ? "无法在 Obsidian 中打开该知识库，请确认应用已就绪。"
+            : "无法打开文件夹，请检查目录权限。",
+        );
       }
     }
   }
@@ -229,6 +233,7 @@ export default function OverviewHealthModule({
   function markCopied() {
     setCopyFailed(false);
     setCopiedPath(true);
+    toast.success("已复制路径");
     if (copyTimerRef.current !== undefined) {
       window.clearTimeout(copyTimerRef.current);
     }
@@ -240,18 +245,22 @@ export default function OverviewHealthModule({
 
   function handleCopyPath(displayPath: string) {
     setCopyFailed(false);
+    const onFail = () => {
+      setCopyFailed(true);
+      toast.error("复制失败，请手动复制路径");
+    };
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(displayPath).then(
         () => markCopied(),
         () => {
           if (fallbackCopyText(displayPath)) markCopied();
-          else setCopyFailed(true);
+          else onFail();
         },
       );
       return;
     }
     if (fallbackCopyText(displayPath)) markCopied();
-    else setCopyFailed(true);
+    else onFail();
   }
 
   let readonlyReason = "";
@@ -322,39 +331,38 @@ export default function OverviewHealthModule({
                   <div className="accumulation-meta">
                     <span className="accumulation-loc">
                       {canOpenVault ? (
+                        <Tooltip content={sum.displayPath}>
+                          <button
+                            type="button"
+                            className="vault-loc-link"
+                            disabled={openVaultMutation.isPending}
+                            onClick={() => void handleOpenVault("folder")}
+                          >
+                            <span>{sum.folderName}</span>
+                            <span aria-hidden="true">↗</span>
+                          </button>
+                        </Tooltip>
+                      ) : (
+                        <Tooltip content={sum.displayPath}>
+                          <span className="vault-loc-text">{sum.folderName}</span>
+                        </Tooltip>
+                      )}
+                      <Tooltip content={sum.displayPath}>
                         <button
                           type="button"
-                          className="vault-loc-link"
-                          title={sum.displayPath}
-                          disabled={openVaultMutation.isPending}
-                          onClick={() => void handleOpenVault("folder")}
+                          className="copy-path-btn"
+                          onClick={() => handleCopyPath(sum.displayPath)}
                         >
-                          <span>{sum.folderName}</span>
-                          <span aria-hidden="true">↗</span>
+                          <StableCopyLabel copied={copiedPath} idleLabel="复制路径" />
                         </button>
-                      ) : (
-                        <span className="vault-loc-text" title={sum.displayPath}>
-                          {sum.folderName}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        className="copy-path-btn"
-                        title={`复制路径：${sum.displayPath}`}
-                        onClick={() => handleCopyPath(sum.displayPath)}
-                      >
-                        <StableCopyLabel copied={copiedPath} idleLabel="复制路径" />
-                      </button>
+                      </Tooltip>
                     </span>
                     <span className="meta-sep" aria-hidden="true">
                       ·
                     </span>
-                    <span
-                      className="accumulation-stats"
-                      title={sum.truncated ? "目录条目较多，笔记或素材计数已按上限截断" : undefined}
-                    >
-                      {formatAssetBaseline(sum)}
-                    </span>
+                    <Tooltip content={sum.truncated ? "目录条目较多，笔记或素材计数已按上限截断" : undefined}>
+                      <span className="accumulation-stats">{formatAssetBaseline(sum)}</span>
+                    </Tooltip>
                   </div>
                 </>
               ) : (
@@ -373,26 +381,31 @@ export default function OverviewHealthModule({
 
           {sum && (
             <div className="accumulation-actions">
-              <button
-                type="button"
-                className="compact-btn"
-                disabled={!canOpenVault || openVaultMutation.isPending}
-                title={openDisabledTitle}
-                onClick={() => void handleOpenVault("folder")}
-              >
-                {folderActionLabel}
-              </button>
-
-              {obsidianState === "registered" && (
+              <Tooltip content={!canOpenVault ? openDisabledTitle : undefined} disabledTrigger={!canOpenVault}>
                 <button
                   type="button"
                   className="compact-btn"
                   disabled={!canOpenVault || openVaultMutation.isPending}
-                  title={openDisabledTitle ?? "在 Obsidian 中打开此知识库"}
-                  onClick={() => void handleOpenVault("obsidian")}
+                  onClick={() => void handleOpenVault("folder")}
                 >
-                  Obsidian
+                  {folderActionLabel}
                 </button>
+              </Tooltip>
+
+              {obsidianState === "registered" && (
+                <Tooltip
+                  content={openDisabledTitle ?? "在 Obsidian 中打开此知识库"}
+                  disabledTrigger={!canOpenVault || openVaultMutation.isPending}
+                >
+                  <button
+                    type="button"
+                    className="compact-btn"
+                    disabled={!canOpenVault || openVaultMutation.isPending}
+                    onClick={() => void handleOpenVault("obsidian")}
+                  >
+                    Obsidian
+                  </button>
+                </Tooltip>
               )}
 
               {obsidianState === "installed_unregistered" && (
@@ -400,10 +413,7 @@ export default function OverviewHealthModule({
                   type="button"
                   className="compact-btn"
                   aria-expanded={showObsidianGuide}
-                  onClick={() => {
-                    setOpenError("");
-                    setShowObsidianGuide((v) => !v);
-                  }}
+                  onClick={() => setShowObsidianGuide((v) => !v)}
                 >
                   Obsidian
                 </button>
@@ -417,15 +427,6 @@ export default function OverviewHealthModule({
             <span className="muted-copy">无法刷新知识库摘要：{summaryError}（当前显示上次读取结果）</span>
             <button type="button" className="mini-btn" onClick={() => void summary.refetch()}>
               重试
-            </button>
-          </div>
-        )}
-
-        {openError && (
-          <div className="inline-alert accumulation-feedback" role="status">
-            <span className="muted-copy">{openError}</span>
-            <button type="button" className="icon-btn" aria-label="关闭提示" onClick={() => setOpenError("")}>
-              ×
             </button>
           </div>
         )}
@@ -530,9 +531,9 @@ export default function OverviewHealthModule({
                     <span className="scope-label">最近版本</span>
                     <code>{latestVersion.commit.slice(0, 8)}</code>
                     <span className="latest-version-msg">{latestVersion.message || "（无备注）"}</span>
-                    <time className="muted-copy" title={new Date(latestVersion.date).toLocaleString()}>
-                      {formatRelativeTime(latestVersion.date)}
-                    </time>
+                    <Tooltip content={new Date(latestVersion.date).toLocaleString()}>
+                      <time className="muted-copy">{formatRelativeTime(latestVersion.date)}</time>
+                    </Tooltip>
                     {onNavigateVersions && (
                       <button type="button" className="link-btn" onClick={onNavigateVersions}>
                         查看全部 →

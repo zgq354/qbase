@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 export type ThemeMode = "system" | "light" | "dark";
+export type ResolvedTheme = "light" | "dark";
 
 const THEME_KEY = "qbase.theme";
 
@@ -10,6 +11,11 @@ function readTheme(): ThemeMode {
     if (saved === "light" || saved === "dark" || saved === "system") return saved;
   } catch {}
   return "system";
+}
+
+function readSystemTheme(): ResolvedTheme {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return "light";
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 function applyTheme(mode: ThemeMode) {
@@ -50,4 +56,22 @@ export function useTheme(): [ThemeMode, (mode: ThemeMode) => void] {
   }
 
   return [theme, setTheme];
+}
+
+export function useResolvedTheme(mode: ThemeMode): ResolvedTheme {
+  const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(readSystemTheme);
+
+  useEffect(() => {
+    if (mode !== "system") return;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    setSystemTheme(mq.matches ? "dark" : "light");
+    const onChange = (event: MediaQueryListEvent) => {
+      setSystemTheme(event.matches ? "dark" : "light");
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [mode]);
+
+  return mode === "system" ? systemTheme : mode;
 }
