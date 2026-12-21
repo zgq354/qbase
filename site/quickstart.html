@@ -121,8 +121,8 @@ qbase --help</code></pre>
 
 <ul>
 <li><strong>常规升级</strong>：直接运行 <code>qbase update</code>（仅检查新版本可用 <code>qbase update check</code>）。更新默认跟随当前安装通道，对外推荐 <strong><code>preview</code></strong> 通道（显式指定可用 <code>qbase update --channel preview</code>，<code>--channel</code> 优先于 <code>QBASE_CHANNEL</code>）；<code>canary</code> 为自动构建轨，仅供开发与前沿自测，不作为普通用户默认推荐。</li>
-<li><strong>早期版本升级</strong>：很早期的预览版升级完一次后，若仍提示有未补齐的新组件（例如本地 Web UI），再运行一次 <code>qbase update</code> 即可；尚未内置 <code>qbase update</code> 的更早期版本，重跑第 1 步的安装脚本即可覆盖升级（已有受管更新器的安装会被安装脚本拦截）。</li>
-<li><strong>升级中断或后台占用</strong>：升级过程意外中断时，直接重试 <code>qbase update</code> 会自动恢复未完成事务；若旧版本提示后台服务未退出，先用 <code>qbase daemon status --json</code> 核对实例并在写入完成后执行 <code>qbase daemon stop</code>，确认退出后再升级或重启，归属不明时保留现场，不要手动删除锁文件或目录。</li>
+<li><strong>早期版本与首装补齐组件</strong>：尚未内置 <code>qbase update</code> 的极早期版本，重跑第 1 步的安装脚本即可覆盖升级（已有受管更新器的安装会被安装脚本拦截）。从早期预览版首次升级，或通过安装脚本首装后如需补齐本地 Web UI 等新增组件，请<strong>再运行一次 <code>qbase update</code></strong>（首轮升级完成后不会自动提示缺失组件）。</li>
+<li><strong>升级中断或后台占用</strong>：升级过程意外中断时，直接重试 <code>qbase update</code> 会自动恢复未完成事务。使用早期预览版首次升级前，请<strong>先执行 <code>qbase daemon stop</code></strong> 确认后台服务已退出，再运行 <code>qbase update</code>；若升级后遇到后台服务未退出或健康检查超时，先用 <code>qbase daemon status --json</code> 核对实例并在写入完成后执行 <code>qbase daemon stop</code>，确认退出后再从当前入口重启。归属不明时保留现场，不要手动删除锁文件或目录。</li>
 </ul>
 
 <h3>卸载与重装排障</h3>
