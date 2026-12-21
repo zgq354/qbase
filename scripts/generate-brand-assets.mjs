@@ -81,7 +81,7 @@ export function buildMacTraySvg() {
 export function buildWindowsTraySvg(color) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none">
   <rect x="4" y="6.5" width="14.67" height="4.5" rx="2.25" fill="${color}" />
-  <rect x="21.33" y="6.5" width="6.67" height="4.5" rx="2.25" fill="${color}" opacity="0.55" />
+  <rect x="21.33" y="6.5" width="6.67" height="4.5" rx="2.25" fill="${color}" opacity="0.52" />
   <rect x="8" y="13.75" width="20" height="4.5" rx="2.25" fill="${color}" />
   <rect x="4" y="21" width="24" height="4.5" rx="2.25" fill="${color}" />
 </svg>

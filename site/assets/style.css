@@ -11,6 +11,7 @@
   --brand-strong: #174a57;
   --brand-on: #f7fbfc;
   --brand-soft: #e4eff3;
+  --ring: rgba(30, 91, 107, 0.38);
   --navy: #12161c;
   --code-bg: #151a21;
   --code-ink: #edf2f7;
@@ -32,6 +33,7 @@
     --brand-strong: #70b8ca;
     --brand-on: #0a171c;
     --brand-soft: #182d35;
+    --ring: rgba(88, 166, 186, 0.45);
     --code-bg: #0c1015;
     --code-ink: #edf2f7;
   }
@@ -50,6 +52,7 @@
   --brand-strong: #70b8ca;
   --brand-on: #0a171c;
   --brand-soft: #182d35;
+  --ring: rgba(88, 166, 186, 0.45);
   --code-bg: #0c1015;
   --code-ink: #edf2f7;
 }
@@ -80,6 +83,12 @@ a:hover {
   color: var(--brand-strong);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 .site-header {

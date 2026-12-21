@@ -455,17 +455,17 @@ impl Shell {
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     #[cfg(target_os = "windows")]
-                    {
-                        let light = windows_taskbar_uses_light_theme();
+                    if let Some(light) = windows_taskbar_uses_light_theme() {
                         if light != self.windows_light_tray {
-                            self.windows_light_tray = light;
                             if let Some(tray) = self.app.tray_by_id("main") {
                                 let icon = if light {
                                     tauri::include_image!("tray-icon-dark.png")
                                 } else {
                                     tauri::include_image!("tray-icon-light.png")
                                 };
-                                let _ = tray.set_icon(Some(icon));
+                                if tray.set_icon(Some(icon)).is_ok() {
+                                    self.windows_light_tray = light;
+                                }
                             }
                         }
                     }
@@ -488,7 +488,7 @@ impl Shell {
 }
 
 #[cfg(target_os = "windows")]
-fn windows_taskbar_uses_light_theme() -> bool {
+fn windows_taskbar_uses_light_theme() -> Option<bool> {
     const HKEY_CURRENT_USER: isize = -2147483647;
     const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
     #[link(name = "advapi32")]
@@ -520,7 +520,7 @@ fn windows_taskbar_uses_light_theme() -> bool {
             &mut size,
         )
     };
-    status == 0 && data == 1
+    (status == 0).then_some(data == 1)
 }
 
 pub fn run() {
@@ -583,7 +583,7 @@ pub fn run() {
                     .icon_as_template(true);
             }
             #[cfg(target_os = "windows")]
-            let windows_light_tray = windows_taskbar_uses_light_theme();
+            let windows_light_tray = windows_taskbar_uses_light_theme().unwrap_or(false);
             #[cfg(target_os = "windows")]
             {
                 // W2: transparent monochrome silhouette matching Windows taskbar theme
