@@ -120,11 +120,9 @@ qbase --help</code></pre>
 <h3>已安装用户如何升级</h3>
 
 <ul>
-<li>只有 <code>update check</code> 的早期版本（如 <code>c889898</code>）可以重跑安装脚本。已有受管更新器的安装会被脚本拦截。</li>
-<li>首次升级由手中的旧 CLI 执行。D1b 用户先执行 <code>qbase daemon stop</code>，确认退出后再运行 <code>qbase update</code>。只有 <code>preview.json</code> 的新版目录也能继续升级。</li>
-<li>D1c 用户可直接更新。若旧更新器因健康检查超时跳过停服，请先用 <code>qbase daemon status --json</code> 核对实例，等待写入完成，再执行 <code>qbase daemon stop</code>，确认退出后从当前入口运行 <code>qbase daemon start</code>。归属不明时保留两个版本和 <code>update-state.json</code>，不要手动删锁或改入口。</li>
-<li>D1d 及之后受管版先用 <code>qbase update check --json</code> 查看 <code>currentChannel</code>、<code>targetChannel</code>、<code>channelSource</code> 和 <code>needsUpdate</code>。<code>--channel</code> 优先于 <code>QBASE_CHANNEL</code>，其余情况跟随当前安装。对外默认推荐 <strong><code>preview</code></strong> 通道（手动发版；指定该轨可用 <code>qbase update --channel preview</code>）；<code>canary</code> 为 <code>main</code> 自动构建轨，仅供开发与前沿自测，不作为普通用户默认推荐。中断后从当前入口重试，更新器会先检查并恢复未完成事务。</li>
-<li><strong>D3b 两跳升级（补齐 v2 静态 UI）</strong>：历史 D1d 客户端首次升级经 v1 清单取得桥接版 CLI，或通过官网 v1 安装脚本首装后，需要<strong>再运行一次 <code>qbase update</code></strong>（第二跳）才能经 <code>schema_version: 2</code> 清单补齐静态 Web UI 等 v2 组件。</li>
+<li><strong>常规升级</strong>：直接运行 <code>qbase update</code>（仅检查新版本可用 <code>qbase update check</code>）。更新默认跟随当前安装通道，对外推荐 <strong><code>preview</code></strong> 通道（显式指定可用 <code>qbase update --channel preview</code>，<code>--channel</code> 优先于 <code>QBASE_CHANNEL</code>）；<code>canary</code> 为自动构建轨，仅供开发与前沿自测，不作为普通用户默认推荐。</li>
+<li><strong>早期版本与首装补齐组件</strong>：尚未内置 <code>qbase update</code> 的极早期版本，重跑第 1 步的安装脚本即可覆盖升级（已有受管更新器的安装会被安装脚本拦截）。从早期预览版首次升级，或通过安装脚本首装后如需补齐本地 Web UI 等新增组件，请<strong>再运行一次 <code>qbase update</code></strong>（首轮升级完成后不会自动提示缺失组件）。</li>
+<li><strong>升级中断或后台占用</strong>：升级过程意外中断时，直接重试 <code>qbase update</code> 会自动恢复未完成事务。使用早期预览版首次升级前，请<strong>先执行 <code>qbase daemon stop</code></strong> 确认后台服务已退出，再运行 <code>qbase update</code>；若升级后遇到后台服务未退出或健康检查超时，先用 <code>qbase daemon status --json</code> 核对实例并在写入完成后执行 <code>qbase daemon stop</code>，确认退出后再从当前入口重启。归属不明时保留现场，不要手动删除锁文件或目录。</li>
 </ul>
 
 <h3>卸载与重装排障</h3>
@@ -136,7 +134,7 @@ qbase --help</code></pre>
 <div class="os-tabpanel" role="tabpanel" data-tab-panel="0">
 <pre><code>sh qbase-install.sh --uninstall</code></pre>
 
-<p>断网且脚本不可用，或系统缺少 Perl 的 JSON::PP 模块时，确认 Daemon 已退出、入口是带有 <code># qbase-preview-forwarder</code>（Option B 转发脚本）或 <code># qbase-preview</code>（旧版直接入口）的普通文件后，才可手工执行：</p>
+<p>断网且脚本不可用，或系统缺少 Perl 的 JSON::PP 模块时，确认 Daemon 已退出、入口是带有 <code># qbase-preview-forwarder</code> 或 <code># qbase-preview</code> 标记的受管入口脚本后，才可手工执行：</p>
 
 <pre><code>rm -f &quot;$HOME/.local/bin/qbase&quot;
 rm -rf &quot;$HOME/.local/share/qbase/preview&quot;</code></pre>

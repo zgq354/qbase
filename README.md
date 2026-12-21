@@ -84,7 +84,7 @@ qbase/
 │   ├── core/              # @qbase/core：零宿主依赖的纯 TypeScript 协议内核
 │   ├── runtime-node/      # @qbase/runtime-node：Node 24 CLI / 本机 Daemon 与私有 Git 封装
 │   ├── ui/                # @qbase/ui：纯静态 Web UI（experimental）
-│   └── shell-tauri/       # 形态 A 瘦身 Tauri v2 托盘壳（experimental）
+│   └── shell-tauri/       # 瘦身 Tauri v2 托盘桌面壳（experimental）
 ├── examples/
 │   └── minimal-vault/     # 最小可跑示例仓（Obsidian 开箱可读）
 ├── site/                  # qbase.zgq.me 静态站（由 scripts/sync-site.mjs 同步并经 Pages 部署）
@@ -100,8 +100,8 @@ qbase/
 处于 **`v0.1-dev`（CLI + Agent Skill + 本机 Daemon 底座，对外默认以 `preview` 通道为准）** 阶段：
 
 - **已可用**：`@qbase/core` 零依赖内核、`qbase` CLI（`init / snapshot / asset / check / backup / workspace / eject / daemon / vault / skill install / update`）、本机用户级 Daemon 与多仓登记簿、`qbase-vault` Agent Skill、[`qbase.zgq.me`](https://qbase.zgq.me) 文档与 Skill 分发站，以及 `dl-qbase.zgq.me` 默认 `preview` 通道（手动发版；`main` 每次合入另自动构建 `canary` 供开发与前沿自测）。
-- **已合入 `main`（面向用户标注 `(experimental)`）**：受保护的 Loopback HTTP / SSE API、纯静态 Web UI（`qbase ui (experimental)`）与形态 A 瘦身 Tauri v2 托盘壳（`qbase gui (experimental)`），以及 `schema_version: 2` 双清单分发底座；当前仍按实验能力渐进打磨，不作为普通用户默认推荐入口。
-- **后续演进**：D4 桌面 UX 与多窗口打磨、跨设备同步协议（`qbase Sync`）与 Obsidian 薄视图插件，详见 [`docs/roadmap.md`](docs/roadmap.md)。
+- **已合入 `main`（面向用户标注 `(experimental)`）**：受保护的 Loopback HTTP / SSE API、纯静态 Web UI（`qbase ui (experimental)`）与瘦身 Tauri v2 托盘桌面壳（`qbase gui (experimental)`），以及组件化分发与原子升级底座；当前仍按实验能力渐进打磨，不作为普通用户默认推荐入口。
+- **后续演进**：桌面端交互与多窗口打磨、跨设备同步协议（`qbase Sync`）与 Obsidian 薄视图插件，详见 [`docs/roadmap.md`](docs/roadmap.md)。
 
 详见 [`docs/spec/protocol-v0.md`](docs/spec/protocol-v0.md)、[`docs/skill.md`](docs/skill.md)、[`docs/roadmap.md`](docs/roadmap.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。
 
