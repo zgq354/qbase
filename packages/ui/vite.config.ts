@@ -1,33 +1,59 @@
 import type { Plugin } from "vite";
 
+const SONNER_ENTRY_RE = /[\\/]sonner[\\/]dist[\\/]index\.m?js(?:\?.*)?$/;
+const CREATE_STYLE_RE = /createElement\s*\(\s*['"]style['"]\s*\)/;
+
 /**
  * Sonner v2 calls `__insertCSS(...)` at module evaluation time, which appends a
  * runtime `<style>` tag to `document.head`. Under `@qbase/runtime-node`'s strict
  * loopback CSP (`style-src 'self' 'sha256-...'` without `'unsafe-inline'`), that
  * runtime injection is blocked and triggers CSP violations.
  *
- * We strip the runtime injector from Sonner's JS bundle and statically import
- * `sonner/dist/styles.css` so Vite emits all Toast styles into the hashed
- * `assets/<sha256>.css` stylesheet served under `style-src 'self'`.
+ * Fail-closed build plugin: strips the runtime injector from Sonner's JS entry,
+ * asserts both declaration and invocation replacements occurred, verifies zero
+ * residual `createElement("style")` calls remain, and fails the build if the
+ * Sonner entry module was never matched (e.g., upstream path rename).
  */
-function stripSonnerRuntimeStyleInject(): Plugin {
+export function stripSonnerRuntimeStyleInject(): Plugin {
+  let transformed = false;
   return {
     name: "qbase-strip-sonner-runtime-style-inject",
     enforce: "pre",
+    buildStart() {
+      transformed = false;
+    },
     transform(code, id) {
-      if (!/[\\/]sonner[\\/]dist[\\/]index\.m?js(?:\?.*)?$/.test(id)) return null;
-      if (!code.includes("__insertCSS")) return null;
+      if (!SONNER_ENTRY_RE.test(id)) return null;
 
-      let next = code.replace(
+      const afterFn = code.replace(
         /function __insertCSS\([^)]*\)\s*\{[\s\S]*?\n\}/,
         "function __insertCSS() {}",
       );
-      next = next.replace(/__insertCSS\("(?:\\.|[^"\\])*"\);?/, "/* stripped runtime style injection for strict CSP */");
-
-      if (next.includes("document.createElement('style')") || next.includes('document.createElement("style")')) {
-        throw new Error(`Failed to strip runtime <style> injection from ${id}`);
+      if (afterFn === code) {
+        throw new Error(`Strict CSP guard: expected __insertCSS declaration in ${id}`);
       }
+
+      const next = afterFn.replace(
+        /__insertCSS\("(?:\\.|[^"\\])*"\);?/,
+        "/* stripped runtime style injection for strict CSP */",
+      );
+      if (next === afterFn) {
+        throw new Error(`Strict CSP guard: expected __insertCSS(...) invocation in ${id}`);
+      }
+
+      if (CREATE_STYLE_RE.test(next)) {
+        throw new Error(`Strict CSP guard: residual runtime <style> injection detected in ${id}`);
+      }
+
+      transformed = true;
       return { code: next, map: null };
+    },
+    buildEnd(error) {
+      if (!error && !transformed) {
+        throw new Error(
+          "Strict CSP guard: stripSonnerRuntimeStyleInject did not match any sonner entry module",
+        );
+      }
     },
   };
 }

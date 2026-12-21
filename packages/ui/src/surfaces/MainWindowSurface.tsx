@@ -11,7 +11,7 @@ import {
   useVaultWriteMutation,
   useVaultsQuery,
 } from "../data/queries";
-import { describe } from "../result";
+import { classifySucceededToast, describe } from "../result";
 import { useAppStore } from "../store/app-store";
 
 const OverviewHealthModule = lazy(() => import("../modules/OverviewHealthModule"));
@@ -177,8 +177,12 @@ export function MainWindowSurface({
         const outcome = await writeMutation.mutateAsync({ vaultKey: key, op, fingerprint, options });
         const message = describe(outcome);
         if (outcome.outcome === "succeeded") {
-          useAppStore.getState().dismissVaultFeedback(key);
-          toast.success(op === "snapshot" ? "版本已保存" : "备份已完成", { description: message });
+          const existing = useAppStore.getState().feedbacksByVault[key];
+          if (existing?.op === op) {
+            useAppStore.getState().dismissVaultFeedback(key);
+          }
+          const spec = classifySucceededToast(op, outcome);
+          toast[spec.level](spec.title, spec.description ? { description: spec.description } : undefined);
         } else {
           useAppStore.getState().setVaultFeedback(key, { op, outcome, message });
         }

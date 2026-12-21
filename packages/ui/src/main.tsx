@@ -6,7 +6,7 @@ import { connect, desktop, expired, guiUpdate, initialSurface, openSurface, type
 import { AppToaster } from "./components/Toaster";
 import { AppTooltipProvider } from "./components/Tooltip";
 import { createDaemonQueryClient } from "./data/queries";
-import { useTheme } from "./hooks";
+import { useResolvedTheme, useTheme } from "./hooks";
 import { AppShellContext, createAppRouter } from "./router";
 import { useAppStore } from "./store/app-store";
 import "sonner/dist/styles.css";
@@ -17,6 +17,7 @@ const router = createAppRouter();
 
 function App({ client }: { client: Client }) {
   const [theme, setTheme] = useTheme();
+  const resolvedTheme = useResolvedTheme(theme);
   const sessionExpired = useAppStore((s) => s.sessionExpired);
 
   useEffect(() => {
@@ -41,7 +42,7 @@ function App({ client }: { client: Client }) {
       >
         <AppTooltipProvider>
           <RouterProvider router={router} />
-          <AppToaster theme={theme} />
+          <AppToaster theme={resolvedTheme} />
         </AppTooltipProvider>
       </AppShellContext.Provider>
     </QueryClientProvider>
