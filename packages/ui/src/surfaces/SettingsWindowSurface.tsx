@@ -1,6 +1,7 @@
 import { Suspense, lazy } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
+import { CopyCommandButton } from "../components/CopyCommandButton";
 import type { ThemeMode } from "../hooks";
 import { useAppStore } from "../store/app-store";
 
@@ -37,17 +38,20 @@ export function SettingsWindowSurface({
             </button>
           </div>
           <div className="topbar-actions">
-            <span className="muted-copy">浏览器调试 · Settings Surface</span>
+            <span className="muted-copy">浏览器工作台 · 设置</span>
           </div>
         </header>
       )}
       {sessionExpired && (
         <div className="session-notice" role="status">
-          <span>{expiredMessage}</span>
+          <span>{expiredMessage}（当前页面内容保持只读可见）</span>
           {!desktop && (
-            <button type="button" className="mini-btn" onClick={() => window.location.reload()}>
-              重新加载
-            </button>
+            <div className="action-row">
+              <CopyCommandButton command="qbase ui" idleLabel="复制 qbase ui" />
+              <button type="button" className="mini-btn" onClick={() => window.location.reload()}>
+                重新加载
+              </button>
+            </div>
           )}
         </div>
       )}

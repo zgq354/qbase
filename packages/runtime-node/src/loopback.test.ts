@@ -104,6 +104,7 @@ test("raw headers, CLI bootstrap, scope and strict fields", async (t) => {
     join(import.meta.dirname, "cli.js"),
     "ui",
     "--no-open",
+    "--read-only",
   ]);
   const { origin, hash } = new URL(stdout.trim());
   const ticket = hash.slice(8);
@@ -295,7 +296,7 @@ test("SSE survives normal GET completion, logout and FIFO revoke all streams", {
   t.after(() => daemon.close());
   const { origin, session_token } = await requestHttp("http.issue_session");
   const get = client(origin, session_token);
-  const streams = await Promise.all(Array.from({ length: 4 }, async () => frames(await get("/v1/events"))));
+  const streams = await Promise.all(Array.from({ length: 8 }, async () => frames(await get("/v1/events"))));
   for (const next of streams) assert.equal((await next("ready"))?.payload.instance_id, daemon.info.instance_id);
   assert.equal((await get("/v1/events")).status, 429);
   await get("/v1/auth/logout", {});
@@ -573,7 +574,10 @@ test("managed bundle, negotiated capability, closed raw targets and live revocat
   const legacy = await requestHttp("http.issue_session", "read_write");
   assert.equal(legacy.scope, "read");
   assert.equal((await requestHttp("http.issue_session", "read_write", 2)).scope, "read");
-  assert.equal((await requestHttp("http.issue_ticket", "read_write", 1)).scope, "read");
+  assert.equal((await requestHttp("http.issue_ticket", "read_write")).scope, "read");
+  assert.equal((await requestHttp("http.issue_ticket", "read_write", 2)).scope, "read");
+  assert.equal((await requestHttp("http.issue_ticket", "read", 1)).scope, "read");
+  assert.equal((await requestHttp("http.issue_ticket", "read_write", 1)).scope, "read_write");
   const grant = await requestHttp("http.issue_session", "read_write", 1);
   assert.equal(grant.scope, "read_write");
   assert.deepEqual(Object.keys(grant).sort(), [
@@ -748,6 +752,147 @@ test("first IPC health, instance-bound idempotent revocation and legacy failure 
   assert.deepEqual((await revoke(instance_id)).data, { revoked: true });
   assert.deepEqual((await revoke(instance_id)).data, { revoked: false });
   assert.equal((await legacy("/v1/health")).status, 401);
+});
+
+test("browser ticket write gate, dev override, CLI --read-only and manifest tamper revocation", async (t) => {
+  const uiReleaseDir = await stageUi(home);
+  const v = await vault("browser-write-gate");
+  const daemon = await startDaemonServer({ uiReleaseDir });
+  t.after(() => daemon.close());
+
+  // Default `qbase ui --no-open` requests read_write with api_compat: 1 on managed full UI.
+  const { stdout: rwOut } = await promisify(execFile)(process.execPath, [
+    join(import.meta.dirname, "cli.js"),
+    "ui",
+    "--no-open",
+  ]);
+  const rwUrl = new URL(rwOut.trim());
+  const rwRes = await client(rwUrl.origin)("/v1/auth/exchange", { ticket: rwUrl.hash.slice(8) }, { origin: rwUrl.origin });
+  assert.equal(rwRes.status, 200);
+  const rwData = (await rwRes.json()).data;
+  assert.equal(rwData.scope, "read_write");
+  assert.equal(typeof rwData.expires_at, "number");
+  assert.ok(rwData.expires_at > Date.now());
+  const browserWrite = client(rwUrl.origin, rwData.session_token);
+  const expectedVaultFingerprint = await fingerprint(v.path);
+  assert.equal(
+    (await browserWrite("/v1/vaults/" + v.vaultKey + "/snapshot", { expectedVaultFingerprint, requestId: "bw1" })).status,
+    200,
+  );
+
+  // Explicit `--read-only` forces read scope even on managed full UI.
+  const { stdout: roOut } = await promisify(execFile)(process.execPath, [
+    join(import.meta.dirname, "cli.js"),
+    "ui",
+    "--read-only",
+    "--no-open",
+  ]);
+  const roUrl = new URL(roOut.trim());
+  const roRes = await client(roUrl.origin)("/v1/auth/exchange", { ticket: roUrl.hash.slice(8) }, { origin: roUrl.origin });
+  assert.equal(roRes.status, 200);
+  const roData = (await roRes.json()).data;
+  assert.equal(roData.scope, "read");
+  assert.equal(
+    (await client(roUrl.origin, roData.session_token)("/v1/vaults/" + v.vaultKey + "/snapshot", {
+      expectedVaultFingerprint,
+      requestId: "bro1",
+    })).status,
+    403,
+  );
+
+  // Tampering UI manifest immediately revokes active browser read_write session and pending read_write ticket.
+  const pendingTicket = await requestHttp("http.issue_ticket", "read_write", 1);
+  assert.equal(pendingTicket.scope, "read_write");
+  const html = await (await fetch(rwUrl.origin)).text();
+  const asset = html.match(/\.([/]assets[/][a-f0-9]+\.js)/)![1]!;
+  await writeFile(join(uiReleaseDir, "ui", asset), "tampered-browser");
+  assert.equal((await fetch(rwUrl.origin)).status, 409);
+  assert.equal((await browserWrite("/v1/vaults")).status, 401);
+  assert.equal(
+    (await client(rwUrl.origin)("/v1/auth/exchange", { ticket: pendingTicket.ticket }, { origin: rwUrl.origin })).status,
+    401,
+  );
+  assert.equal((await requestHttp("http.issue_ticket", "read_write", 1)).scope, "read");
+});
+
+test("dev QBASE_UI_DIR allows write only when QBASE_UI_ALLOW_WRITE=1", async () => {
+  const uiDir = join(await stageUi(home), "ui");
+  for (const allowWrite of [false, true]) {
+    process.env.QBASE_UI_DIR = uiDir;
+    if (allowWrite) process.env.QBASE_UI_ALLOW_WRITE = "1";
+    else delete process.env.QBASE_UI_ALLOW_WRITE;
+    const daemon = await startDaemonServer();
+    try {
+      const ticketGrant = await requestHttp("http.issue_ticket", "read_write", 1);
+      assert.equal(ticketGrant.scope, allowWrite ? "read_write" : "read");
+      const sessionGrant = await requestHttp("http.issue_session", "read_write", 1);
+      assert.equal(sessionGrant.scope, allowWrite ? "read_write" : "read");
+    } finally {
+      delete process.env.QBASE_UI_DIR;
+      delete process.env.QBASE_UI_ALLOW_WRITE;
+      await daemon.close();
+    }
+  }
+});
+
+test("browser session enforces 2h sliding idle TTL and 12h absolute TTL while desktop sessions are exempt", { timeout: 10000 }, async (t) => {
+  const HOUR = 60 * 60 * 1000;
+  let now = 1_700_000_000_000;
+  const daemon = await startDaemonServer({
+    uiReleaseDir: await stageUi(home),
+    loopbackOptions: {
+      now: () => now,
+      cleanupIntervalMs: 25,
+    },
+  });
+  t.after(() => daemon.close());
+
+  // Desktop session is exempt from browser TTLs.
+  const desktopGrant = await requestHttp("http.issue_session", "read_write", 1);
+  const desktopClient = client(desktopGrant.origin, desktopGrant.session_token);
+
+  // Browser session 1: test sliding 2h idle TTL + SSE stream closure on expiry.
+  const t1 = await requestHttp("http.issue_ticket", "read_write", 1);
+  const ex1 = await (await client(t1.origin)("/v1/auth/exchange", { ticket: t1.ticket }, { origin: t1.origin })).json();
+  assert.equal(ex1.data.scope, "read_write");
+  assert.equal(ex1.data.expires_at, now + 12 * HOUR);
+  const b1 = client(t1.origin, ex1.data.session_token);
+
+  // Advance 1h59m -> business HTTP request refreshes sliding idle window.
+  now += 2 * HOUR - 60_000;
+  assert.equal((await b1("/v1/health")).status, 200);
+
+  // Advance another 1h59m (total 3h58m) -> still alive because lastActiveAt was refreshed.
+  now += 2 * HOUR - 60_000;
+  assert.equal((await b1("/v1/health")).status, 200);
+
+  // Open SSE stream; SSE connection itself does not keep extending idle TTL after it is open.
+  const stream1 = frames(await b1("/v1/events"));
+  assert.equal((await stream1("ready"))?.payload.instance_id, daemon.info.instance_id);
+
+  // Advance 2h with no business requests -> sweep revokes session and closes SSE stream.
+  now += 2 * HOUR;
+  await stream1("end");
+  assert.equal((await b1("/v1/health")).status, 401);
+
+  // Browser session 2: test 12h absolute TTL even when continuously active every 1.5h.
+  const t2 = await requestHttp("http.issue_ticket", "read_write", 1);
+  const ex2 = await (await client(t2.origin)("/v1/auth/exchange", { ticket: t2.ticket }, { origin: t2.origin })).json();
+  const b2 = client(t2.origin, ex2.data.session_token);
+  const stream2 = frames(await b2("/v1/events"));
+  await stream2("ready");
+  for (let i = 0; i < 7; i++) {
+    now += 1.5 * HOUR;
+    assert.equal((await b2("/v1/health")).status, 200);
+  }
+  // 10.5h elapsed; advance 1.5h to hit 12h absolute ceiling.
+  now += 1.5 * HOUR;
+  await stream2("end");
+  assert.equal((await b2("/v1/health")).status, 401);
+
+  // Desktop session is still alive after > 16h elapsed.
+  now += 12 * HOUR;
+  assert.equal((await desktopClient("/v1/health")).status, 200);
 });
 
 test("invalid manifests, CSP digest and linked asset directories cannot grant write", async () => {

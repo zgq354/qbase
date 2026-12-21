@@ -81,17 +81,20 @@ export class StaticUi {
   private bundle?: ReturnType<typeof load> | undefined;
   private root = "";
   private managed = false;
+  private devAllowWrite = false;
   invalidated = false;
   constructor(identity?: InstallIdentity) {
     if (!identity) return;
     this.managed = identity.kind === "managed";
     if (this.managed) {
       delete process.env.QBASE_UI_DIR;
+      delete process.env.QBASE_UI_ALLOW_WRITE;
       if (!/^release\.[\w-]+$/.test(basename(identity.installDir))) return;
       this.root = join(identity.installDir, "ui");
-    } else if (process.env.QBASE_UI_DIR && process.env.QBASE_DATA_HOME?.trim())
+    } else if (process.env.QBASE_UI_DIR && process.env.QBASE_DATA_HOME?.trim()) {
       this.root = resolve(process.env.QBASE_UI_DIR);
-    else return;
+      this.devAllowWrite = process.env.QBASE_UI_ALLOW_WRITE === "1";
+    } else return;
     try {
       this.bundle = load(this.root);
     } catch {}
@@ -112,7 +115,7 @@ export class StaticUi {
       ui_mode: this.bundle ? "full" : "probe",
       ui_version: this.bundle?.version ?? null,
       api_compat: 1,
-      max_scope: this.bundle && this.managed ? "read_write" : "read",
+      max_scope: this.bundle && (this.managed || this.devAllowWrite) ? "read_write" : "read",
     } as const;
   }
   serve(path: string) {

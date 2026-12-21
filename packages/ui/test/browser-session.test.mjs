@@ -1,0 +1,311 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+const VALID_TOKEN = "a".repeat(64);
+const OTHER_TOKEN = "b".repeat(64);
+const STORAGE_KEY = "qbase:browser-session:v1";
+
+function createMockStorage() {
+  const store = new Map();
+  const calls = [];
+  return {
+    store,
+    calls,
+    api: {
+      getItem(key) {
+        calls.push(["getItem", key]);
+        return store.has(key) ? store.get(key) : null;
+      },
+      setItem(key, value) {
+        calls.push(["setItem", key, value]);
+        store.set(key, String(value));
+      },
+      removeItem(key) {
+        calls.push(["removeItem", key]);
+        store.delete(key);
+      },
+      clear() {
+        calls.push(["clear"]);
+        store.clear();
+      },
+    },
+  };
+}
+
+function setupBrowserEnv(t, { hash = "", desktopSession = undefined } = {}) {
+  const storage = createMockStorage();
+  const listeners = new Map();
+  let replacedUrl = "";
+  globalThis.window = {
+    ...(desktopSession ? { qbaseSession: desktopSession } : {}),
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+  };
+  globalThis.location = {
+    hash,
+    origin: "http://127.0.0.1:4321",
+  };
+  globalThis.history = {
+    replaceState(_state, _title, url) {
+      replacedUrl = String(url);
+    },
+  };
+  globalThis.localStorage = storage.api;
+  const origFetch = globalThis.fetch;
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.location;
+    delete globalThis.history;
+    delete globalThis.localStorage;
+    globalThis.fetch = origFetch;
+  });
+  return {
+    storage,
+    listeners,
+    getReplacedUrl: () => replacedUrl,
+    dispatchStorage(event) {
+      for (const fn of [...(listeners.get("storage") ?? [])]) fn(event);
+    },
+  };
+}
+
+test("browser ticket exchange persists real scope and expires_at in localStorage and strips hash", async (t) => {
+  const env = setupBrowserEnv(t, { hash: "#ticket=" + "c".repeat(64) });
+  const expiresAt = Date.now() + 12 * 60 * 60 * 1000;
+  globalThis.fetch = async (url, init) => {
+    if (url === "/v1/health") {
+      return Response.json({ ok: true, data: { instance_id: "inst-1" } });
+    }
+    if (url === "/v1/auth/exchange") {
+      assert.equal(init.method, "POST");
+      return Response.json({
+        ok: true,
+        data: { session_token: VALID_TOKEN, scope: "read_write", expires_at: expiresAt },
+      });
+    }
+    throw Error("Unexpected fetch: " + url);
+  };
+
+  const mod = await import("../src/client.ts?ticket-persist=" + Date.now() + Math.random());
+  assert.equal(env.getReplacedUrl(), "/");
+  let stopped = false;
+  const client = await mod.connect(() => {
+    stopped = true;
+  });
+  assert.equal(stopped, false);
+  assert.equal(client.scope, "read_write");
+  assert.equal(client.isActive(), true);
+
+  const saved = JSON.parse(env.storage.store.get(STORAGE_KEY));
+  assert.deepEqual(saved, {
+    instanceId: "inst-1",
+    token: VALID_TOKEN,
+    scope: "read_write",
+    expiresAt,
+  });
+});
+
+test("browser reload rehydrates valid session and rejects mismatched instance_id or expired session without sending Bearer", async (t) => {
+  const future = Date.now() + 60_000;
+  for (const scenario of ["mismatch", "expired", "bad-token"]) {
+    const env = setupBrowserEnv(t, { hash: "" });
+    env.storage.store.set(
+      STORAGE_KEY,
+      JSON.stringify({
+        instanceId: scenario === "mismatch" ? "old-inst" : "inst-2",
+        token: scenario === "bad-token" ? "not-hex" : VALID_TOKEN,
+        scope: "read_write",
+        expiresAt: scenario === "expired" ? Date.now() - 1000 : future,
+      }),
+    );
+    const seenAuth = [];
+    globalThis.fetch = async (url, init) => {
+      const auth = init?.headers?.Authorization;
+      if (auth) seenAuth.push(auth);
+      if (url === "/v1/health") {
+        return Response.json({ ok: true, data: { instance_id: "inst-2" } });
+      }
+      throw Error("Unexpected fetch: " + url);
+    };
+    const mod = await import(`../src/client.ts?rehydrate-${scenario}=` + Date.now() + Math.random());
+    await assert.rejects(() => mod.connect(() => {}));
+    assert.equal(seenAuth.length, 0, `${scenario} must never send old Bearer token`);
+    assert.equal(env.storage.store.has(STORAGE_KEY), false, `${scenario} must clear localStorage`);
+  }
+
+  // Valid stored session rehydrates cleanly.
+  const env = setupBrowserEnv(t, { hash: "" });
+  env.storage.store.set(
+    STORAGE_KEY,
+    JSON.stringify({
+      instanceId: "inst-ok",
+      token: VALID_TOKEN,
+      scope: "read_write",
+      expiresAt: future,
+    }),
+  );
+  globalThis.fetch = async (url) => {
+    if (url === "/v1/health") return Response.json({ ok: true, data: { instance_id: "inst-ok" } });
+    throw Error("Unexpected fetch: " + url);
+  };
+  const mod = await import("../src/client.ts?rehydrate-ok=" + Date.now() + Math.random());
+  const client = await mod.connect(() => {});
+  assert.equal(client.scope, "read_write");
+  assert.equal(client.isActive(), true);
+});
+
+test("storage event disconnects tab on clear or token replacement without wiping newer valid session", async (t) => {
+  const future = Date.now() + 60_000;
+  // Case 1: cleared by another tab -> stop immediately.
+  {
+    const env = setupBrowserEnv(t, { hash: "" });
+    env.storage.store.set(
+      STORAGE_KEY,
+      JSON.stringify({ instanceId: "inst-s", token: VALID_TOKEN, scope: "read_write", expiresAt: future }),
+    );
+    globalThis.fetch = async (url) => {
+      if (url === "/v1/health") return Response.json({ ok: true, data: { instance_id: "inst-s" } });
+      throw Error("Unexpected fetch: " + url);
+    };
+    const mod = await import("../src/client.ts?storage-clear=" + Date.now() + Math.random());
+    let stopped = 0;
+    const client = await mod.connect(() => {
+      stopped++;
+    });
+    env.storage.store.delete(STORAGE_KEY);
+    env.dispatchStorage({ key: STORAGE_KEY, newValue: null });
+    assert.equal(stopped, 1);
+    assert.equal(client.isActive(), false);
+  }
+
+  // Case 2: another tab writes a new valid session for same instanceId -> stop this tab, keep new storage intact.
+  {
+    const env = setupBrowserEnv(t, { hash: "" });
+    env.storage.store.set(
+      STORAGE_KEY,
+      JSON.stringify({ instanceId: "inst-s", token: VALID_TOKEN, scope: "read_write", expiresAt: future }),
+    );
+    globalThis.fetch = async (url) => {
+      if (url === "/v1/health") return Response.json({ ok: true, data: { instance_id: "inst-s" } });
+      throw Error("Unexpected fetch: " + url);
+    };
+    const mod = await import("../src/client.ts?storage-replace=" + Date.now() + Math.random());
+    let stopped = 0;
+    const client = await mod.connect(() => {
+      stopped++;
+    });
+    const newer = JSON.stringify({
+      instanceId: "inst-s",
+      token: OTHER_TOKEN,
+      scope: "read_write",
+      expiresAt: future + 1000,
+    });
+    env.storage.store.set(STORAGE_KEY, newer);
+    env.dispatchStorage({ key: STORAGE_KEY, newValue: newer });
+    assert.equal(stopped, 1);
+    assert.equal(client.isActive(), false);
+    assert.equal(env.storage.store.get(STORAGE_KEY), newer);
+  }
+});
+
+test("SSE 429 LIMIT degrades gracefully without expiring session or clearing localStorage", async (t) => {
+  const env = setupBrowserEnv(t, { hash: "" });
+  const stored = JSON.stringify({
+    instanceId: "inst-429",
+    token: VALID_TOKEN,
+    scope: "read_write",
+    expiresAt: Date.now() + 60_000,
+  });
+  env.storage.store.set(STORAGE_KEY, stored);
+  globalThis.fetch = async (url) => {
+    if (url === "/v1/health") return Response.json({ ok: true, data: { instance_id: "inst-429" } });
+    if (url === "/v1/events") return new Response(JSON.stringify({ ok: false, code: "LIMIT" }), { status: 429 });
+    throw Error("Unexpected fetch: " + url);
+  };
+  const mod = await import("../src/client.ts?sse-429=" + Date.now() + Math.random());
+  let stopped = false;
+  let limited = 0;
+  let reconnected = 0;
+  const client = await mod.connect(() => {
+    stopped = true;
+  });
+  const ac = new AbortController();
+  await client.events(
+    "",
+    ac.signal,
+    () => {},
+    () => {
+      reconnected++;
+    },
+    () => {
+      limited++;
+    },
+  );
+  assert.equal(limited, 1);
+  assert.equal(reconnected, 0);
+  assert.equal(stopped, false);
+  assert.equal(client.isActive(), true);
+  assert.equal(env.storage.store.get(STORAGE_KEY), stored);
+});
+
+test("disconnect posts /v1/auth/logout, clears localStorage and stops client", async (t) => {
+  const env = setupBrowserEnv(t, { hash: "" });
+  env.storage.store.set(
+    STORAGE_KEY,
+    JSON.stringify({
+      instanceId: "inst-out",
+      token: VALID_TOKEN,
+      scope: "read_write",
+      expiresAt: Date.now() + 60_000,
+    }),
+  );
+  let logoutCalled = false;
+  globalThis.fetch = async (url, init) => {
+    if (url === "/v1/health") return Response.json({ ok: true, data: { instance_id: "inst-out" } });
+    if (url === "/v1/auth/logout") {
+      logoutCalled = true;
+      assert.equal(init.method, "POST");
+      assert.equal(init.body, "{}");
+      assert.equal(init.headers.Authorization, "Bearer " + VALID_TOKEN);
+      return Response.json({ ok: true, data: null });
+    }
+    throw Error("Unexpected fetch: " + url);
+  };
+  const mod = await import("../src/client.ts?disconnect=" + Date.now() + Math.random());
+  let stopped = 0;
+  const client = await mod.connect(() => {
+    stopped++;
+  });
+  await client.disconnect();
+  assert.equal(logoutCalled, true);
+  assert.equal(stopped, 1);
+  assert.equal(client.isActive(), false);
+  assert.equal(env.storage.store.has(STORAGE_KEY), false);
+});
+
+test("desktop mode never touches localStorage or attaches storage listeners", async (t) => {
+  const env = setupBrowserEnv(t, {
+    desktopSession: { token: VALID_TOKEN, scope: "read_write", surface: "main" },
+  });
+  globalThis.fetch = async (url) => {
+    if (url === "/v1/health") return Response.json({ ok: true, data: { instance_id: "inst-desk" } });
+    if (url === "/v1/vaults") return new Response(JSON.stringify({ ok: false, code: "UNAUTHORIZED" }), { status: 401 });
+    throw Error("Unexpected fetch: " + url);
+  };
+  const mod = await import("../src/client.ts?desktop-isolation=" + Date.now() + Math.random());
+  assert.equal(mod.desktop, true);
+  let stopped = 0;
+  const client = await mod.connect(() => {
+    stopped++;
+  });
+  assert.equal(env.listeners.get("storage")?.size ?? 0, 0);
+  await assert.rejects(() => client.read("vaults", (x) => x, new AbortController().signal));
+  assert.equal(stopped, 1);
+  await client.disconnect();
+  assert.deepEqual(env.storage.calls, []);
+});

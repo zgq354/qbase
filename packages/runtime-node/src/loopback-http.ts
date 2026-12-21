@@ -11,13 +11,41 @@ import { fingerprintPattern, errorStatus, type ErrorCode, type Scope } from "@qb
 import type { DaemonExecRequest, DaemonExecResult } from "./daemon.js";
 
 export type HttpOp = "http.ensure" | "http.issue_ticket" | "http.issue_session" | "registry.changed";
-type Session = { negotiatedApiCompat: boolean; id: string; scope: Scope; close: Set<() => void> };
+
+export const BROWSER_SESSION_IDLE_TTL_MS = 2 * 60 * 60 * 1000;
+export const BROWSER_SESSION_ABSOLUTE_TTL_MS = 12 * 60 * 60 * 1000;
+
+export interface LoopbackOptions {
+  now?: () => number;
+  browserIdleTtlMs?: number;
+  browserAbsoluteTtlMs?: number;
+  cleanupIntervalMs?: number;
+}
+
+type Session = {
+  negotiatedApiCompat: boolean;
+  id: string;
+  scope: Scope;
+  close: Set<() => void>;
+  kind: "desktop" | "browser";
+  lastActiveAt?: number;
+  expiresAt?: number;
+};
 const secret = () => randomBytes(32).toString("hex");
 
 class Credentials {
   sessions = new Map<string, Session>();
   tickets = new Map<string, { expires: number; scope: Scope; modern: boolean }>();
   issued: number[] = [];
+  private now: () => number;
+  private idleTtlMs: number;
+  private absoluteTtlMs: number;
+
+  constructor(options?: LoopbackOptions) {
+    this.now = options?.now ?? (() => Date.now());
+    this.idleTtlMs = options?.browserIdleTtlMs ?? BROWSER_SESSION_IDLE_TTL_MS;
+    this.absoluteTtlMs = options?.browserAbsoluteTtlMs ?? BROWSER_SESSION_ABSOLUTE_TTL_MS;
+  }
 
   revoke(token: string) {
     const session = this.sessions.get(token);
@@ -26,15 +54,58 @@ class Credentials {
     return !!session;
   }
 
-  session(scope: Scope, negotiatedApiCompat = false) {
+  isExpired(session: Session, now = this.now()) {
+    if (session.kind !== "browser") return false;
+    return now >= session.expiresAt! || now - session.lastActiveAt! >= this.idleTtlMs;
+  }
+
+  authenticate(token: string, touch = true) {
+    const session = this.sessions.get(token);
+    if (!session) return undefined;
+    const now = this.now();
+    if (this.isExpired(session, now)) {
+      this.revoke(token);
+      return undefined;
+    }
+    if (touch && session.kind === "browser") session.lastActiveAt = now;
+    return session;
+  }
+
+  sweep() {
+    const now = this.now();
+    for (const [key, t] of this.tickets) if (t.expires <= now) this.tickets.delete(key);
+    for (const [token, s] of this.sessions) if (this.isExpired(s, now)) this.revoke(token);
+  }
+
+  session(scope: Scope, negotiatedApiCompat = false, kind: "desktop" | "browser" = "desktop") {
     if (this.sessions.size >= 32) this.revoke(this.sessions.keys().next().value!);
     const session_token = secret();
-    this.sessions.set(session_token, { id: randomUUID(), negotiatedApiCompat, scope, close: new Set() });
+    if (kind === "browser") {
+      const issuedAt = this.now();
+      const expiresAt = issuedAt + this.absoluteTtlMs;
+      this.sessions.set(session_token, {
+        id: randomUUID(),
+        negotiatedApiCompat,
+        scope,
+        close: new Set(),
+        kind: "browser",
+        lastActiveAt: issuedAt,
+        expiresAt,
+      });
+      return { session_token, scope, expires_at: expiresAt };
+    }
+    this.sessions.set(session_token, {
+      id: randomUUID(),
+      negotiatedApiCompat,
+      scope,
+      close: new Set(),
+      kind: "desktop",
+    });
     return { session_token, scope };
   }
 
   ticket(scope: Scope, modern: boolean) {
-    const now = Date.now();
+    const now = this.now();
     this.issued = this.issued.filter((t) => now - t < 60000);
     if (this.issued.length >= 64 || this.tickets.size >= 32) throw Error("Ticket limit");
     this.issued.push(now);
@@ -46,7 +117,7 @@ class Credentials {
   exchange(ticket: string) {
     const grant = this.tickets.get(ticket);
     this.tickets.delete(ticket);
-    if (grant && grant.expires > Date.now()) return this.session(grant.scope, grant.modern);
+    if (grant && grant.expires > this.now()) return this.session(grant.scope, grant.modern, "browser");
   }
 }
 
@@ -117,7 +188,7 @@ export async function application(request: Request, context: DaemonRequestContex
     const grant = credentials.exchange(input.ticket);
     return grant ? success(grant) : fail("UNAUTHORIZED");
   }
-  const session = credentials.sessions.get(token);
+  const session = credentials.authenticate(token);
   if (!session) return fail("UNAUTHORIZED");
   if (path === "/v1/auth/logout") {
     if (!post) return fail("METHOD");
@@ -151,8 +222,8 @@ export async function application(request: Request, context: DaemonRequestContex
     if (search && !match) return fail("BAD_REQUEST");
     const entry = match ? await resolveRegisteredVaultStrict(match[1]!).catch(() => undefined) : undefined;
     if (match && !entry) return fail("CONFLICT");
-    if (credentials.sessions.get(token) !== session) return fail("UNAUTHORIZED");
-    if (context.events.size >= 32 || session.close.size >= 4) return fail("LIMIT");
+    if (credentials.authenticate(token, false) !== session) return fail("UNAUTHORIZED");
+    if (context.events.size >= 32 || session.close.size >= 8) return fail("LIMIT");
     return context.events.open(String(context.health().instance_id), request.signal, session.close, entry);
   }
   const query = /^\/v1\/requests\/([\w-]{1,96})$/.exec(path);
@@ -216,7 +287,7 @@ export async function application(request: Request, context: DaemonRequestContex
       match[1]!,
       typeof expectedVaultFingerprint === "string" ? expectedVaultFingerprint : undefined,
     );
-    if (credentials.sessions.get(token) !== session) return fail("UNAUTHORIZED");
+    if (credentials.authenticate(token, false) !== session) return fail("UNAUTHORIZED");
     request.signal.throwIfAborted();
     const result = await context.execute(
       {
@@ -246,13 +317,16 @@ export class Loopback {
   private active = 0;
   private transport = Promise.withResolvers<void>();
   readonly events = new VaultEvents();
-  private credentials = new Credentials();
+  private credentials: Credentials;
   private cleanup?: NodeJS.Timeout;
   constructor(
     private context: Omit<DaemonRequestContext, "credentials" | "events">,
     private publish: (origin: string) => void,
     private ui = new StaticUi(),
-  ) {}
+    private options?: LoopbackOptions,
+  ) {
+    this.credentials = new Credentials(options);
+  }
 
   revoke(token: string) {
     return this.credentials.revoke(token);
@@ -261,6 +335,7 @@ export class Loopback {
     const valid = this.ui.check();
     if (!valid && this.ui.invalidated) {
       for (const [token, s] of this.credentials.sessions) if (s.scope === "read_write") this.revoke(token);
+      for (const [key, t] of this.credentials.tickets) if (t.scope === "read_write") this.credentials.tickets.delete(key);
     }
     return valid;
   }
@@ -272,16 +347,17 @@ export class Loopback {
     const origin = await this.starting;
     if (!origin || this.state !== "listening") throw Error("Unavailable");
     this.checkUi();
+    const allowedScope: Scope =
+      modern && this.ui.capability.ui_mode === "full" && this.ui.capability.max_scope === "read_write"
+        ? scope
+        : "read";
     const grant =
       op === "http.issue_ticket"
-        ? this.credentials.ticket("read", modern)
+        ? this.credentials.ticket(allowedScope, modern)
         : op === "http.issue_session"
           ? {
               ...this.ui.capability,
-              ...this.credentials.session(
-                modern && this.ui.capability.max_scope === "read_write" ? scope : "read",
-                modern,
-              ),
+              ...this.credentials.session(allowedScope, modern, "desktop"),
             }
           : {};
     return { origin, ...grant };
@@ -303,9 +379,8 @@ export class Loopback {
       this.publish(this.origin);
       this.state = "listening";
       this.cleanup = setInterval(() => {
-        for (const [key, t] of this.credentials.tickets)
-          if (t.expires <= Date.now()) this.credentials.tickets.delete(key);
-      }, 5000);
+        this.credentials.sweep();
+      }, this.options?.cleanupIntervalMs ?? 5000);
       return this.origin;
     } catch (err) {
       server.close();

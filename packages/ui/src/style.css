@@ -288,6 +288,16 @@ body,
   font-weight: 600;
 }
 
+.nav-item-subtle {
+  color: var(--muted);
+  font-weight: 450;
+}
+
+.nav-item-subtle:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+}
+
 .sync-slot {
   display: flex;
   align-items: center;
@@ -1363,6 +1373,13 @@ h2 {
   display: grid;
   place-items: center;
   padding: 24px;
+}
+
+.expired-command-row {
+  margin-top: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 button,

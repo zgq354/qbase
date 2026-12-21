@@ -82,7 +82,7 @@ Usage:
   qbase backup sync [--target <name>] [--json]
   qbase check [--fix] [--clean-junk] [--json]
   qbase eject <out-dir> [--json]
-  qbase ui [--no-open] (experimental)
+  qbase ui [--no-open] [--read-only] (experimental)
   qbase daemon start [--foreground] [--json]
   qbase daemon stop [--json]
   qbase daemon status [--json]
@@ -203,14 +203,21 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "ui") {
-    if (argv.length > 2 || (argv[1] && argv[1] !== "--no-open")) throw Error("Usage: qbase ui [--no-open]");
+    const rest = argv.slice(1);
+    let noOpen = false;
+    let readOnly = false;
+    for (const arg of rest) {
+      if (arg === "--no-open" && !noOpen) noOpen = true;
+      else if (arg === "--read-only" && !readOnly) readOnly = true;
+      else throw Error("Usage: qbase ui [--no-open] [--read-only]");
+    }
     const status = await getDaemonStatus();
     if (status.state === "unknown") throw Error("Daemon state unknown");
     if (!status.running) await startDaemonBackground();
-    const { origin, ticket } = await requestHttp("http.issue_ticket");
+    const { origin, ticket } = await requestHttp("http.issue_ticket", readOnly ? "read" : "read_write", 1);
     if (!ticket || !/^[a-f0-9]{64}$/.test(ticket)) throw Error("No ticket");
     const url = origin + "/#ticket=" + ticket;
-    if (argv[1]) return console.log(url);
+    if (noOpen) return console.log(url);
     const windows = process.platform === "win32";
     const child = spawn(
       windows ? "rundll32.exe" : process.platform === "darwin" ? "open" : "xdg-open",

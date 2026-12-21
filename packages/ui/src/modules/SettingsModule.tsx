@@ -72,7 +72,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
       <div className="module-head">
         <div>
           <h1>设置</h1>
-          <p className="muted-copy">{desktop ? "偏好设置、运行环境与版本更新" : "浏览器调试 · 偏好设置与运行环境"}</p>
+          <p className="muted-copy">{desktop ? "偏好设置、运行环境与版本更新" : "浏览器工作台 · 偏好设置与运行环境"}</p>
         </div>
       </div>
 
