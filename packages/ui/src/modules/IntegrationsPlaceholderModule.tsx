@@ -13,9 +13,12 @@ export default function IntegrationsPlaceholderModule({ showHeader = true }: Int
       )}
 
       <section className="card empty-card">
-        <h2>即将接入（D4b）</h2>
+        <h2>AI 助手与外部工具接入</h2>
         <p className="muted-copy">
-          将提供命令行工具状态检测、Agent Skill 一键安装与更新，以及 Codex、Claude Code、WorkBuddy、Obsidian 接入指引。
+          图形化状态检测与一键配置即将上线，将覆盖命令行工具、Agent Skill 安装更新以及 Codex、Claude Code、WorkBuddy 与 Obsidian 接入指引。
+        </p>
+        <p className="muted-copy">
+          当前可先在终端运行 <code>qbase skill install</code> 为已安装的 AI 助手客户端配置本库技能。
         </p>
       </section>
     </div>

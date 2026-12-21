@@ -11,6 +11,7 @@ import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/pr
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { formatDisplayPath, runBackupAdd, runBackupList, runBackupOpen, runBackupRemove, runBackupSync } from "./backup.js";
+import { runVaultOpen, runVaultSummary, type VaultOpenTarget } from "./vault-summary.js";
 import {
   runAssetAdd,
   runAssetIngest,
@@ -52,6 +53,8 @@ export const DAEMON_CAPABILITIES = [
   "backup.open",
   "backup.remove",
   "backup.sync",
+  "vault.summary",
+  "vault.open",
   "workspace.init",
   "workspace.list",
   "workspace.archive",
@@ -415,6 +418,17 @@ async function executeVaultCommandInDaemon(
       case "backup.open":
         data = await runBackupOpen(cwd, String(args.targetName ?? ""));
         break;
+      case "vault.summary":
+        data = await runVaultSummary(cwd);
+        break;
+      case "vault.open": {
+        if (args.target !== undefined && args.target !== "folder" && args.target !== "obsidian") {
+          throw new Error(`Invalid vault.open target: ${String(args.target)}`);
+        }
+        const target: VaultOpenTarget = args.target ?? "folder";
+        data = await runVaultOpen(cwd, target);
+        break;
+      }
       case "backup.remove":
         data = await runBackupRemove(cwd, String(args.name ?? ""));
         break;
@@ -562,7 +576,7 @@ export async function startDaemonServer(options?: {
           ? Boolean(args.fix || args.cleanJunk)
           : command === "asset.ingest"
             ? !args.dryRun
-            : !["snapshot.status", "snapshot.log", "backup.list", "backup.open", "workspace.list", "asset.path"].includes(command);
+            : !["snapshot.status", "snapshot.log", "backup.list", "backup.open", "vault.summary", "vault.open", "workspace.list", "asset.path"].includes(command);
       const key = JSON.stringify([owner ?? null, requestId]);
       if (isWrite && (pendingWrites.has(key) || recentResults.has(key)))
         throw Object.assign(Error("Duplicate request"), { code: "OUTCOME_UNKNOWN" });

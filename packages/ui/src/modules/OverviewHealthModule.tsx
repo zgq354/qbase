@@ -1,13 +1,15 @@
-import { useState } from "react";
-import type { Outcome, Vault } from "@qbase/core/daemon-protocol";
+import { useEffect, useRef, useState } from "react";
+import type { Outcome, Vault, VaultSummary } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import {
+  useOpenVaultMutation,
   useVaultBackupsQuery,
   useVaultCheckQuery,
   useVaultSnapshotsQuery,
   useVaultStatusQuery,
+  useVaultSummaryQuery,
 } from "../data/queries";
-import { formatBytes, formatRelativeTime } from "../format";
+import { computeAccumulationDays, formatBytes, formatRelativeTime } from "../format";
 import { useAppStore, type WriteFeedback } from "../store/app-store";
 
 export type { WriteFeedback };
@@ -20,6 +22,7 @@ export type OverviewHealthProps = {
   onSubmit: (op: "snapshot" | "backup/sync", fingerprint: string, options: object) => Promise<Outcome | undefined>;
   onNavigateVersions?: (() => void) | undefined;
   onNavigateBackupSync?: (() => void) | undefined;
+  onNavigateIntegrations?: (() => void) | undefined;
 };
 
 type ChangeKind = "added" | "modified" | "deleted" | "renamed";
@@ -59,6 +62,34 @@ function feedbackTitle(fb: WriteFeedback): string {
   return "操作结果未确认";
 }
 
+function formatAssetBaseline(summary: VaultSummary): string {
+  const hasIndependentFlags = summary.notesTruncated !== undefined || summary.blobsTruncated !== undefined;
+  const notesSuffix = (hasIndependentFlags ? summary.notesTruncated : summary.truncated) ? "+" : "";
+  const blobsSuffix = (hasIndependentFlags ? summary.blobsTruncated : summary.truncated) ? "+" : "";
+  const notes = summary.noteCount !== null ? `${summary.noteCount}${notesSuffix} 篇笔记` : "— 篇笔记";
+  const blobs = summary.blobCount !== null ? `${summary.blobCount}${blobsSuffix} 份素材` : "— 份素材";
+  const versions = `${summary.snapshotCount} 个版本`;
+  return `${notes} · ${blobs} · ${versions}`;
+}
+
+function fallbackCopyText(text: string): boolean {
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    textarea.style.pointerEvents = "none";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export default function OverviewHealthModule({
   client,
   vault,
@@ -67,22 +98,75 @@ export default function OverviewHealthModule({
   onSubmit,
   onNavigateVersions,
   onNavigateBackupSync,
+  onNavigateIntegrations,
 }: OverviewHealthProps) {
   const sessionExpired = useAppStore((s) => s.sessionExpired);
   const connection = useAppStore((s) => (s.sessionExpired ? "已断开" : s.connection));
   const saving = useAppStore((s) => s.pendingVaultKey === vault.vaultKey);
   const feedback = useAppStore((s) => s.feedbacksByVault[vault.vaultKey]);
   const checkVisible = useAppStore((s) => Boolean(s.checkVisibleByVault[vault.vaultKey]));
+  const skillGuideDismissed = useAppStore((s) => s.skillGuideDismissed);
 
   const active = !sessionExpired && client.isActive();
+  const summary = useVaultSummaryQuery(client, vault.vaultKey, active);
   const status = useVaultStatusQuery(client, vault.vaultKey, active);
   const latest = useVaultSnapshotsQuery(client, vault.vaultKey, active);
   const backups = useVaultBackupsQuery(client, vault.vaultKey, active);
   const report = useVaultCheckQuery(client, vault.vaultKey);
+  const openVaultMutation = useOpenVaultMutation(client, vault.vaultKey);
+
   const [message, setMessage] = useState("");
   const [expandedFiles, setExpandedFiles] = useState(false);
   const [showRawReport, setShowRawReport] = useState(false);
+  const [copiedPath, setCopiedPath] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const [openError, setOpenError] = useState("");
+  const [showObsidianGuide, setShowObsidianGuide] = useState(false);
+  const [now, setNow] = useState(() => new Date());
+  const copyTimerRef = useRef<number | undefined>(undefined);
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== undefined) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    const scheduleMidnight = () => {
+      const cur = new Date();
+      const nextMidnight = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1, 0, 0, 1);
+      const delayMs = Math.max(1000, nextMidnight.getTime() - cur.getTime());
+      timer = window.setTimeout(() => {
+        setNow(new Date());
+        scheduleMidnight();
+      }, delayMs);
+    };
+    scheduleMidnight();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        setNow(new Date());
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showObsidianGuide) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowObsidianGuide(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [showObsidianGuide]);
+
+  const summaryError = summary.error ? String(summary.error) : "";
   const statusError = status.error ? String(status.error) : "";
   const backupsError = backups.error ? String(backups.error) : "";
   const reportError = report.error ? String(report.error) : "";
@@ -98,12 +182,21 @@ export default function OverviewHealthModule({
   }
 
   const s = status.data;
+  const sum = summary.data;
   const fp = s?.vaultFingerprint;
   const latestVersion = latest.data?.[0];
   const isReadOnlyScope = client.scope !== "read_write";
   const isDisconnected = connection !== "已连接";
   const isWritable =
     !isReadOnlyScope && vault.writable && !isDisconnected && !statusError && !!fp && fp === vault.vaultFingerprint;
+  const canOpenVault = !isReadOnlyScope && vault.writable && !isDisconnected && active;
+  const openDisabledTitle = isDisconnected
+    ? "服务连接中断，暂时无法打开"
+    : isReadOnlyScope
+      ? "当前为只读模式，请在桌面端直接打开本地目录或外部应用"
+      : !vault.writable
+        ? "当前知识库不可用，请检查目录权限"
+        : undefined;
 
   const backupItems = backups.data ?? [];
   const onlineBackups = backupItems.filter((b) => b.online);
@@ -116,6 +209,50 @@ export default function OverviewHealthModule({
     }
   }
 
+  async function handleOpenVault(target: "folder" | "obsidian") {
+    if (!canOpenVault || openVaultMutation.isPending) return;
+    setOpenError("");
+    try {
+      await openVaultMutation.mutateAsync(target);
+    } catch (err) {
+      const code = err instanceof Error ? err.message : "";
+      if (target === "obsidian" && code === "CONFLICT") {
+        setShowObsidianGuide(true);
+        setOpenError("该知识库尚未在 Obsidian 中登记，可按下方步骤打开。");
+      } else {
+        setOpenError(target === "obsidian" ? "无法在 Obsidian 中打开该知识库，请确认应用已就绪。" : "无法打开文件夹，请检查目录权限。");
+      }
+    }
+  }
+
+  function markCopied() {
+    setCopyFailed(false);
+    setCopiedPath(true);
+    if (copyTimerRef.current !== undefined) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = undefined;
+      setCopiedPath(false);
+    }, 1800);
+  }
+
+  function handleCopyPath(displayPath: string) {
+    setCopyFailed(false);
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(displayPath).then(
+        () => markCopied(),
+        () => {
+          if (fallbackCopyText(displayPath)) markCopied();
+          else setCopyFailed(true);
+        },
+      );
+      return;
+    }
+    if (fallbackCopyText(displayPath)) markCopied();
+    else setCopyFailed(true);
+  }
+
   let readonlyReason = "";
   if (isDisconnected) readonlyReason = "服务连接中断，正在重新连接…";
   else if (statusError) readonlyReason = "状态刷新失败，请先重试刷新后再保存。";
@@ -125,6 +262,11 @@ export default function OverviewHealthModule({
   const entries = s?.entries ?? [];
   const visibleEntries = expandedFiles ? entries : entries.slice(0, INITIAL_FILE_LIMIT);
   const hiddenCount = Math.max(0, entries.length - visibleEntries.length);
+
+  const accumulationDays = sum ? computeAccumulationDays(sum.firstSnapshotAt, now) : null;
+  const folderActionLabel = sum?.platform === "darwin" ? "访达打开" : "打开文件夹";
+  const obsidianState = sum?.obsidian.state ?? "not_installed";
+  const showSkillGuide = Boolean(sum && sum.skills.installedCount === 0 && !skillGuideDismissed);
 
   return (
     <div className="module-stack">
@@ -152,6 +294,189 @@ export default function OverviewHealthModule({
           </div>
         </output>
       )}
+
+      <section className="card accumulation-card" aria-label="知识沉淀摘要">
+        <div className="accumulation-row">
+          <div className="accumulation-lead">
+            <div className="accumulation-badge" aria-hidden="true">
+              <svg width="20" height="16" viewBox="3 5.5 18 14" fill="none">
+                <rect x="3" y="5.5" width="11" height="3.3" rx="1.65" fill="currentColor" />
+                <rect x="16" y="5.5" width="5" height="3.3" rx="1.65" fill="currentColor" opacity="0.52" />
+                <rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor" />
+                <rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor" />
+              </svg>
+            </div>
+
+            <div className="accumulation-copy">
+              {!sum && !summaryError ? (
+                <div className="accumulation-skeleton" aria-busy="true">
+                  <div className="skeleton-bar narrow" />
+                  <div className="skeleton-bar wide" />
+                </div>
+              ) : sum ? (
+                <>
+                  <h2 className="accumulation-title">
+                    {accumulationDays !== null ? `已持续沉淀 ${accumulationDays} 天` : "尚未保存首个版本"}
+                  </h2>
+                  <div className="accumulation-meta">
+                    <span className="accumulation-loc">
+                      {canOpenVault ? (
+                        <button
+                          type="button"
+                          className="vault-loc-link"
+                          title={sum.displayPath}
+                          disabled={openVaultMutation.isPending}
+                          onClick={() => void handleOpenVault("folder")}
+                        >
+                          <span>{sum.folderName}</span>
+                          <span aria-hidden="true">↗</span>
+                        </button>
+                      ) : (
+                        <span className="vault-loc-text" title={sum.displayPath}>
+                          {sum.folderName}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className="copy-path-btn"
+                        title={`复制路径：${sum.displayPath}`}
+                        onClick={() => handleCopyPath(sum.displayPath)}
+                      >
+                        {copiedPath ? "已复制" : "复制路径"}
+                      </button>
+                    </span>
+                    <span className="meta-sep" aria-hidden="true">
+                      ·
+                    </span>
+                    <span
+                      className="accumulation-stats"
+                      title={sum.truncated ? "目录条目较多，笔记或素材计数已按上限截断" : undefined}
+                    >
+                      {formatAssetBaseline(sum)}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h2 className="accumulation-title">{vault.name}</h2>
+                  <div className="inline-alert">
+                    <span className="muted-copy">无法读取知识库摘要：{summaryError}</span>
+                    <button type="button" className="mini-btn" onClick={() => void summary.refetch()}>
+                      重试
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          {sum && (
+            <div className="accumulation-actions">
+              <button
+                type="button"
+                className="compact-btn"
+                disabled={!canOpenVault || openVaultMutation.isPending}
+                title={openDisabledTitle}
+                onClick={() => void handleOpenVault("folder")}
+              >
+                {folderActionLabel}
+              </button>
+
+              {obsidianState === "registered" && (
+                <button
+                  type="button"
+                  className="compact-btn"
+                  disabled={!canOpenVault || openVaultMutation.isPending}
+                  title={openDisabledTitle ?? "在 Obsidian 中打开此知识库"}
+                  onClick={() => void handleOpenVault("obsidian")}
+                >
+                  Obsidian
+                </button>
+              )}
+
+              {obsidianState === "installed_unregistered" && (
+                <button
+                  type="button"
+                  className="compact-btn"
+                  aria-expanded={showObsidianGuide}
+                  onClick={() => {
+                    setOpenError("");
+                    setShowObsidianGuide((v) => !v);
+                  }}
+                >
+                  Obsidian
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {summaryError && sum && (
+          <div className="inline-alert">
+            <span className="muted-copy">无法刷新知识库摘要：{summaryError}（当前显示上次读取结果）</span>
+            <button type="button" className="mini-btn" onClick={() => void summary.refetch()}>
+              重试
+            </button>
+          </div>
+        )}
+
+        {openError && (
+          <div className="inline-alert accumulation-feedback" role="status">
+            <span className="muted-copy">{openError}</span>
+            <button type="button" className="icon-btn" aria-label="关闭提示" onClick={() => setOpenError("")}>
+              ×
+            </button>
+          </div>
+        )}
+
+        {copyFailed && sum && (
+          <div className="inline-alert accumulation-feedback" role="status">
+            <span className="muted-copy">
+              当前环境无法自动写入剪贴板，请手动选中复制：<code>{sum.displayPath}</code>
+            </span>
+            <button type="button" className="icon-btn" aria-label="关闭提示" onClick={() => setCopyFailed(false)}>
+              ×
+            </button>
+          </div>
+        )}
+
+        {showObsidianGuide && sum && (
+          <div className="obsidian-guide" role="region" aria-label="Obsidian 接入引导">
+            <div className="obsidian-guide-head">
+              <strong>在 Obsidian 中打开此知识库</strong>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="关闭引导"
+                onClick={() => setShowObsidianGuide(false)}
+              >
+                ×
+              </button>
+            </div>
+            <ol className="plain-list">
+              <li>打开 Obsidian，点击左下角仓库切换器，选择「打开本地文件夹作为仓库」。</li>
+              <li>
+                选择目录 <code>{sum.displayPath}</code>，完成后此处即可一键直达。
+              </li>
+            </ol>
+            <div className="action-row">
+              <button type="button" className="mini-btn" onClick={() => handleCopyPath(sum.displayPath)}>
+                {copiedPath ? "已复制路径" : "复制路径"}
+              </button>
+              {canOpenVault && (
+                <button
+                  type="button"
+                  className="mini-btn"
+                  disabled={openVaultMutation.isPending}
+                  onClick={() => void handleOpenVault("folder")}
+                >
+                  {folderActionLabel}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
 
       <section className="card">
         <div className="card-head">
@@ -387,6 +712,29 @@ export default function OverviewHealthModule({
           </p>
         )}
       </section>
+
+      {showSkillGuide && (
+        <div className="skill-guide-bar" role="note" aria-label="AI 助手技能配置引导">
+          <span className="muted-copy">
+            还未配置 AI 助手技能？配置后即可让 Codex / Claude Code 等按规范协作整理本库
+          </span>
+          <div className="skill-guide-actions">
+            {onNavigateIntegrations && (
+              <button type="button" className="link-btn" onClick={onNavigateIntegrations}>
+                前往应用接入 →
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="暂不提示"
+              onClick={() => useAppStore.getState().dismissSkillGuide()}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

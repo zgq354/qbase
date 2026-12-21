@@ -28,6 +28,7 @@ export type AppStoreState = {
   feedbacksByVault: Record<string, WriteFeedback | undefined>;
   // Per-vault UI state & shell chrome
   checkVisibleByVault: Record<string, boolean | undefined>;
+  skillGuideDismissed: boolean;
   drawerOpen: boolean;
   switcherOpen: boolean;
 
@@ -41,11 +42,30 @@ export type AppStoreState = {
   setVaultFeedback: (vaultKey: string, feedback: WriteFeedback | undefined) => void;
   dismissVaultFeedback: (vaultKey: string) => void;
   setCheckVisible: (vaultKey: string, visible: boolean) => void;
+  dismissSkillGuide: () => void;
   setDrawerOpen: (open: boolean) => void;
   setSwitcherOpen: (open: boolean) => void;
   toggleSwitcher: () => void;
   resetForTest: () => void;
 };
+
+const SKILL_GUIDE_DISMISSED_KEY = "qbase:skill-guide-dismissed:v1";
+
+function readSkillGuideDismissed(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(SKILL_GUIDE_DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeSkillGuideDismissed(dismissed: boolean): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (dismissed) localStorage.setItem(SKILL_GUIDE_DISMISSED_KEY, "1");
+    else localStorage.removeItem(SKILL_GUIDE_DISMISSED_KEY);
+  } catch {}
+}
 
 const initialState = {
   sessionExpired: false,
@@ -57,6 +77,7 @@ const initialState = {
   pendingVaultKey: "",
   feedbacksByVault: {} as Record<string, WriteFeedback | undefined>,
   checkVisibleByVault: {} as Record<string, boolean | undefined>,
+  skillGuideDismissed: readSkillGuideDismissed(),
   drawerOpen: false,
   switcherOpen: false,
 };
@@ -99,8 +120,15 @@ export const useAppStore = create<AppStoreState>((set) => ({
     set((state) => ({
       checkVisibleByVault: { ...state.checkVisibleByVault, [vaultKey]: visible },
     })),
+  dismissSkillGuide: () => {
+    writeSkillGuideDismissed(true);
+    set({ skillGuideDismissed: true });
+  },
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   setSwitcherOpen: (switcherOpen) => set({ switcherOpen }),
   toggleSwitcher: () => set((state) => ({ switcherOpen: !state.switcherOpen })),
-  resetForTest: () => set({ ...initialState }),
+  resetForTest: () => {
+    writeSkillGuideDismissed(false);
+    set({ ...initialState, skillGuideDismissed: false });
+  },
 }));

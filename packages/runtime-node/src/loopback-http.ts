@@ -68,9 +68,11 @@ const routes = {
   check: "check",
   snapshots: "snapshot.log",
   backups: "backup.list",
+  summary: "vault.summary",
   snapshot: "snapshot.save",
   "backup/sync": "backup.sync",
   "backup/open": "backup.open",
+  open: "vault.open",
 } as const;
 
 async function body(request: Request) {
@@ -167,7 +169,8 @@ export async function application(request: Request, context: DaemonRequestContex
   const match = /^\/v1\/vaults\/(vk_[a-f0-9]{16})\/(.+)$/.exec(path);
   if (!match || !Object.hasOwn(routes, match[2]!)) return fail("NOT_FOUND");
   const command = routes[match[2] as keyof typeof routes];
-  if (post !== (command === "snapshot.save" || command === "backup.sync" || command === "backup.open")) return fail("METHOD");
+  if (post !== (command === "snapshot.save" || command === "backup.sync" || command === "backup.open" || command === "vault.open"))
+    return fail("METHOD");
   if (post && session.scope !== "read_write") return fail("FORBIDDEN");
   const input = post ? await body(request) : {};
   if (input instanceof Response) return input;
@@ -184,11 +187,19 @@ export async function application(request: Request, context: DaemonRequestContex
       args.targetName.includes("\0")
     )
       return fail("BAD_REQUEST");
+  } else if (command === "vault.open") {
+    const keys = Object.keys(input);
+    if (keys.length > 1 || (keys.length === 1 && keys[0] !== "target")) return fail("BAD_REQUEST");
+    const target = keys.length === 0 ? "folder" : input.target;
+    if (typeof target !== "string" || target.includes("\0") || (target !== "folder" && target !== "obsidian"))
+      return fail("BAD_REQUEST");
+    args.target = target;
   } else if (post && (typeof expectedVaultFingerprint !== "string" || !fingerprintPattern.test(expectedVaultFingerprint)))
     return fail("BAD_REQUEST");
   if (
     post &&
     command !== "backup.open" &&
+    command !== "vault.open" &&
     (typeof requestId !== "string" ||
       !/^[\w-]{1,96}$/.test(requestId) ||
       Object.entries(args).some(
@@ -215,7 +226,7 @@ export async function application(request: Request, context: DaemonRequestContex
         cwd: entry.path,
         vaultRoot: entry.path,
         cliVersion: "v1",
-        isWrite: post && command !== "backup.open",
+        isWrite: post && command !== "backup.open" && command !== "vault.open",
       },
       session.id,
       entry.vaultFingerprint,
