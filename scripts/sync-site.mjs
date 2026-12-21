@@ -373,7 +373,7 @@ function renderDocPage({ slug, meta, bodyHtml, brandTag, cssVersion, jsVersion }
   <title>${escapeHtml(pageTitle)}</title>
   <meta name="description" content="${escapeHtml(pageDesc)}" />
   <meta name="robots" content="index, follow" />
-  <meta name="theme-color" content="#1E5B6B" />
+  <meta name="theme-color" content="#1F6E82" />
   <link rel="canonical" href="${canonicalUrl}" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <meta property="og:type" content="article" />
