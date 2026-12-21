@@ -1,6 +1,9 @@
 use crate::{
     daemon::{self, Session, State},
-    lifecycle::{aux_window_size, label_matches, script, should_show_wait_window, Gate},
+    lifecycle::{
+        aux_window_size, label_matches, script, should_commit_handoff, should_process_attempt,
+        should_show_wait_window, Gate,
+    },
     paths,
 };
 use std::{
@@ -99,6 +102,12 @@ impl Control {
         }
         let _ = self.tx.send((self.gate.generation(), event));
     }
+    fn send_for(&self, id: u64, event: Event) {
+        let _ = self.tx.send((id, event));
+    }
+    fn send_cleanup(&self, target: WindowTarget) {
+        let _ = self.tx.send((self.gate.generation(), Event::Close(target)));
+    }
 }
 
 #[derive(Default)]
@@ -122,6 +131,7 @@ impl WindowSlot {
     }
 }
 
+#[derive(Clone)]
 struct AuxWindow {
     window: WebviewWindow,
     retiring: Arc<AtomicBool>,
@@ -262,7 +272,7 @@ impl Shell {
         }
         let retiring = Arc::new(AtomicBool::new(false));
         let control = self.control.clone();
-        let event_label = label;
+        let event_label = label.clone();
         let event_retiring = retiring.clone();
         w.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -281,17 +291,29 @@ impl Shell {
         });
         self.sync_activation_policy();
         let gate = self.control.gate.clone();
-        let _ = self.app.run_on_main_thread(move || {
-            if gate.generation() == id {
-                let _ = w.show();
-                let _ = w.set_focus();
-            } else {
-                let _ = w.destroy();
-            }
-            if let Some(old) = old_aux {
-                let _ = old.window.destroy();
-            }
-        });
+        let cleanup = self.control.clone();
+        let cleanup_label = label.clone();
+        let main_cleanup_label = label;
+        let old_aux_for_main = old_aux.clone();
+        if self
+            .app
+            .run_on_main_thread(move || {
+                let shown = gate.generation() == id && w.show().is_ok();
+                if should_commit_handoff(gate.generation(), id, shown) {
+                    let _ = w.set_focus();
+                } else {
+                    let _ = w.destroy();
+                    cleanup.send_cleanup(WindowTarget::Aux(main_cleanup_label));
+                }
+                if let Some(old) = old_aux_for_main {
+                    let _ = old.window.destroy();
+                }
+            })
+            .is_err()
+        {
+            self.destroy_aux_matching(&cleanup_label);
+            self.retire_aux(old_aux);
+        }
     }
     fn show_surface(&mut self, id: u64, surface: Surface, session: Session) {
         let old_aux = self.aux.take();
@@ -306,7 +328,9 @@ impl Shell {
             if !matches!(daemon::probe(), State::Running(d) if d.current(s)) {
                 self.destroy_surface(surface);
                 self.retire_aux(old_aux);
-                self.control.send(Event::Reconnect(surface));
+                if self.active(id) {
+                    self.control.send_for(id, Event::Reconnect(surface));
+                }
                 return;
             }
         }
@@ -356,7 +380,7 @@ impl Shell {
             let _ = w.set_background_color(Some(tauri::webview::Color(16, 20, 25, 255)));
         }
         let control = self.control.clone();
-        let event_label = label;
+        let event_label = label.clone();
         w.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -376,17 +400,29 @@ impl Shell {
         self.slot_mut(surface).window = Some(w.clone());
         self.sync_activation_policy();
         let gate = self.control.gate.clone();
-        let _ = self.app.run_on_main_thread(move || {
-            if gate.generation() == id {
-                let _ = w.show();
-                let _ = w.set_focus();
-            } else {
-                let _ = w.destroy();
-            }
-            if let Some(old) = old_aux {
-                let _ = old.window.destroy();
-            }
-        });
+        let cleanup = self.control.clone();
+        let cleanup_label = label.clone();
+        let main_cleanup_label = label;
+        let old_aux_for_main = old_aux.clone();
+        if self
+            .app
+            .run_on_main_thread(move || {
+                let shown = gate.generation() == id && w.show().is_ok();
+                if should_commit_handoff(gate.generation(), id, shown) {
+                    let _ = w.set_focus();
+                } else {
+                    let _ = w.destroy();
+                    cleanup.send_cleanup(WindowTarget::Surface(surface, main_cleanup_label));
+                }
+                if let Some(old) = old_aux_for_main {
+                    let _ = old.window.destroy();
+                }
+            })
+            .is_err()
+        {
+            self.destroy_surface_matching(surface, &cleanup_label);
+            self.retire_aux(old_aux);
+        }
     }
     fn connect(&mut self, id: u64, event: Event) {
         let boot = matches!(event, Event::Boot);
@@ -503,8 +539,11 @@ impl Shell {
             let id = self.control.gate.generation();
             match rx.recv_timeout(Duration::from_secs(2)) {
                 Ok((id, event))
-                    if self.active(id)
-                        || matches!(event, Event::Close(_) | Event::Quit | Event::Remote(_, _)) =>
+                    if should_process_attempt(
+                        self.control.gate.generation(),
+                        id,
+                        matches!(event, Event::Close(_) | Event::Quit | Event::Remote(_, _)),
+                    ) =>
                 {
                     match event {
                     Event::Remote(quit, reply) => {

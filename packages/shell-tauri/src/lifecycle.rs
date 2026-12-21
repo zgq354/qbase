@@ -3,6 +3,7 @@ use std::{
     time::Duration,
 };
 
+/// Best-effort delay checked between daemon probe iterations before showing `wait.html`.
 pub const WAIT_WINDOW_DELAY: Duration = Duration::from_millis(350);
 
 pub fn should_show_wait_window(
@@ -24,6 +25,22 @@ pub fn aux_window_size(page: &str) -> (f64, f64) {
 
 pub fn label_matches(current: Option<&str>, target: &str) -> bool {
     current == Some(target)
+}
+
+pub fn should_commit_handoff(
+    current_generation: u64,
+    attempt_id: u64,
+    show_succeeded: bool,
+) -> bool {
+    current_generation == attempt_id && show_succeeded
+}
+
+pub fn should_process_attempt(
+    current_generation: u64,
+    attempt_id: u64,
+    always_process: bool,
+) -> bool {
+    current_generation == attempt_id || always_process
 }
 
 #[derive(Clone, Default)]
@@ -155,5 +172,35 @@ mod tests {
         assert!(!label_matches(None, "aux-1"));
         assert!(label_matches(Some("main-2"), "main-2"));
         assert!(!label_matches(Some("main-2"), "main-1"));
+    }
+
+    #[test]
+    fn handoff_rolls_back_on_cancel_or_show_failure() {
+        let gate = Gate::default();
+        let attempt = gate.generation();
+
+        assert!(should_commit_handoff(gate.generation(), attempt, true));
+        assert!(!should_commit_handoff(gate.generation(), attempt, false));
+
+        gate.cancel();
+        assert!(!should_commit_handoff(gate.generation(), attempt, true));
+        assert!(!should_commit_handoff(gate.generation(), attempt, false));
+    }
+
+    #[test]
+    fn reconnect_for_cancelled_attempt_is_dropped_while_cleanup_still_runs() {
+        let gate = Gate::default();
+        let attempt = gate.generation();
+
+        // Active attempt processes its own reconnect.
+        assert!(should_process_attempt(gate.generation(), attempt, false));
+
+        // After user cancel, reconnect bound to original attempt id is ignored,
+        // while non-cancelling Close cleanup still runs for exact-label rollback.
+        gate.cancel();
+        assert!(!should_process_attempt(gate.generation(), attempt, false));
+        assert!(should_process_attempt(gate.generation(), attempt, true));
+        assert!(label_matches(Some("main-2"), "main-2"));
+        assert!(!label_matches(Some("main-3"), "main-2"));
     }
 }
