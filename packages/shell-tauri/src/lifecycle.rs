@@ -1,4 +1,31 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+pub const WAIT_WINDOW_DELAY: Duration = Duration::from_millis(350);
+
+pub fn should_show_wait_window(
+    boot: bool,
+    browser: bool,
+    wait_shown: bool,
+    has_any_window: bool,
+    elapsed: Duration,
+) -> bool {
+    !boot && !browser && !wait_shown && !has_any_window && elapsed >= WAIT_WINDOW_DELAY
+}
+
+pub fn aux_window_size(page: &str) -> (f64, f64) {
+    match page {
+        "install.html" => (560.0, 440.0),
+        _ => (520.0, 340.0),
+    }
+}
+
+pub fn label_matches(current: Option<&str>, target: &str) -> bool {
+    current == Some(target)
+}
+
 #[derive(Clone, Default)]
 pub struct Gate(Arc<Mutex<u64>>);
 impl Gate {
@@ -52,5 +79,81 @@ mod tests {
         gate.clone().cancel();
         assert_eq!(gate.run(pending, || panic!("late spawn")), None::<()>);
         assert_eq!(gate.run(gate.generation(), || 42), Some(42));
+    }
+
+    #[test]
+    fn wait_window_waits_for_delay_and_respects_context() {
+        assert!(!should_show_wait_window(
+            false,
+            false,
+            false,
+            false,
+            Duration::ZERO
+        ));
+        assert!(!should_show_wait_window(
+            false,
+            false,
+            false,
+            false,
+            WAIT_WINDOW_DELAY - Duration::from_millis(1)
+        ));
+        assert!(should_show_wait_window(
+            false,
+            false,
+            false,
+            false,
+            WAIT_WINDOW_DELAY
+        ));
+        assert!(should_show_wait_window(
+            false,
+            false,
+            false,
+            false,
+            WAIT_WINDOW_DELAY + Duration::from_millis(150)
+        ));
+        assert!(!should_show_wait_window(
+            true,
+            false,
+            false,
+            false,
+            WAIT_WINDOW_DELAY
+        ));
+        assert!(!should_show_wait_window(
+            false,
+            true,
+            false,
+            false,
+            WAIT_WINDOW_DELAY
+        ));
+        assert!(!should_show_wait_window(
+            false,
+            false,
+            true,
+            false,
+            WAIT_WINDOW_DELAY
+        ));
+        assert!(!should_show_wait_window(
+            false,
+            false,
+            false,
+            true,
+            WAIT_WINDOW_DELAY
+        ));
+    }
+
+    #[test]
+    fn aux_window_uses_compact_explicit_sizes() {
+        assert_eq!(aux_window_size("install.html"), (560.0, 440.0));
+        assert_eq!(aux_window_size("wait.html"), (520.0, 340.0));
+        assert_eq!(aux_window_size("retry.html"), (520.0, 340.0));
+    }
+
+    #[test]
+    fn close_label_matching_ignores_retired_windows() {
+        assert!(label_matches(Some("aux-1"), "aux-1"));
+        assert!(!label_matches(Some("aux-2"), "aux-1"));
+        assert!(!label_matches(None, "aux-1"));
+        assert!(label_matches(Some("main-2"), "main-2"));
+        assert!(!label_matches(Some("main-2"), "main-1"));
     }
 }

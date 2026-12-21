@@ -1,12 +1,13 @@
 use crate::{
     daemon::{self, Session, State},
-    lifecycle::{script, Gate},
+    lifecycle::{aux_window_size, label_matches, script, should_show_wait_window, Gate},
     paths,
 };
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
+        Arc,
     },
     thread,
     time::{Duration, Instant},
@@ -69,10 +70,10 @@ impl Surface {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum WindowTarget {
-    Surface(Surface),
-    Aux,
+    Surface(Surface, String),
+    Aux(String),
 }
 
 enum Event {
@@ -121,13 +122,18 @@ impl WindowSlot {
     }
 }
 
+struct AuxWindow {
+    window: WebviewWindow,
+    retiring: Arc<AtomicBool>,
+}
+
 struct Shell {
     app: AppHandle,
     control: Control,
     status: MenuItem<tauri::Wry>,
     main: WindowSlot,
     settings: WindowSlot,
-    aux: Option<WebviewWindow>,
+    aux: Option<AuxWindow>,
     serial: u64,
     starting: Option<std::process::Child>,
     #[cfg(target_os = "windows")]
@@ -167,27 +173,59 @@ impl Shell {
             let _ = self.app.set_activation_policy(policy);
         }
     }
-    fn destroy_aux(&mut self) {
-        if let Some(w) = self.aux.take() {
-            let _ = w.destroy();
+    fn retire_aux(&mut self, old_aux: Option<AuxWindow>) {
+        if let Some(old) = old_aux {
+            old.retiring.store(true, Ordering::SeqCst);
+            let _ = old.window.destroy();
         }
         self.sync_activation_policy();
+    }
+    fn destroy_aux(&mut self) {
+        let old = self.aux.take();
+        self.retire_aux(old);
+    }
+    fn destroy_aux_matching(&mut self, label: &str) {
+        if label_matches(self.aux.as_ref().map(|aux| aux.window.label()), label) {
+            self.destroy_aux();
+        }
     }
     fn destroy_surface(&mut self, surface: Surface) {
         self.slot_mut(surface).destroy();
         self.sync_activation_policy();
     }
+    fn destroy_surface_matching(&mut self, surface: Surface, label: &str) {
+        if label_matches(self.slot(surface).window.as_ref().map(|w| w.label()), label) {
+            self.destroy_surface(surface);
+        }
+    }
     fn destroy_all(&mut self) {
         self.main.destroy();
         self.settings.destroy();
-        if let Some(w) = self.aux.take() {
-            let _ = w.destroy();
+        if let Some(old) = self.aux.take() {
+            old.retiring.store(true, Ordering::SeqCst);
+            let _ = old.window.destroy();
         }
         self.sync_activation_policy();
     }
     fn show_aux(&mut self, id: u64, page: &str) {
-        self.destroy_aux();
+        if page == "install.html" && self.active(id) {
+            if let Some(existing) = &self.aux {
+                if existing.window.label() == "install" {
+                    let w = existing.window.clone();
+                    let gate = self.control.gate.clone();
+                    let _ = self.app.run_on_main_thread(move || {
+                        if gate.generation() == id {
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                    });
+                    return;
+                }
+            }
+        }
+        let old_aux = self.aux.take();
         if !self.active(id) {
+            self.retire_aux(old_aux);
             return;
         }
         self.serial += 1;
@@ -197,8 +235,11 @@ impl Shell {
             format!("aux-{}", self.serial)
         };
         let path = format!("/{page}");
-        let builder = WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App(page.into()))
+        let (width, height) = aux_window_size(page);
+        let builder = WebviewWindowBuilder::new(&self.app, label.clone(), WebviewUrl::App(page.into()))
             .title("qbase")
+            .inner_size(width, height)
+            .center()
             .background_color(tauri::webview::Color(245, 247, 250, 255))
             .visible(false)
             .on_new_window(|_, _| NewWindowResponse::Deny)
@@ -207,20 +248,37 @@ impl Shell {
                     && url.path() == path
             });
         let Ok(w) = builder.build() else {
+            self.retire_aux(old_aux);
             self.status("建窗失败，请重试");
             return;
         };
+        if !self.active(id) {
+            let _ = w.destroy();
+            self.retire_aux(old_aux);
+            return;
+        }
         if matches!(w.theme(), Ok(tauri::Theme::Dark)) {
             let _ = w.set_background_color(Some(tauri::webview::Color(16, 20, 25, 255)));
         }
+        let retiring = Arc::new(AtomicBool::new(false));
         let control = self.control.clone();
+        let event_label = label;
+        let event_retiring = retiring.clone();
         w.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                control.send(Event::Close(WindowTarget::Aux));
+                if !event_retiring.load(Ordering::SeqCst) {
+                    control.send(Event::Close(WindowTarget::Aux(event_label.clone())));
+                }
             }
         });
-        self.aux = Some(w.clone());
+        if let Some(old) = &old_aux {
+            old.retiring.store(true, Ordering::SeqCst);
+        }
+        self.aux = Some(AuxWindow {
+            window: w.clone(),
+            retiring,
+        });
         self.sync_activation_policy();
         let gate = self.control.gate.clone();
         let _ = self.app.run_on_main_thread(move || {
@@ -230,19 +288,24 @@ impl Shell {
             } else {
                 let _ = w.destroy();
             }
+            if let Some(old) = old_aux {
+                let _ = old.window.destroy();
+            }
         });
     }
     fn show_surface(&mut self, id: u64, surface: Surface, session: Session) {
-        self.destroy_aux();
+        let old_aux = self.aux.take();
         self.slot_mut(surface).destroy();
         self.slot_mut(surface).session = Some(session);
         if !self.active(id) {
             self.destroy_surface(surface);
+            self.retire_aux(old_aux);
             return;
         }
         if let Some(s) = &self.slot(surface).session {
             if !matches!(daemon::probe(), State::Running(d) if d.current(s)) {
                 self.destroy_surface(surface);
+                self.retire_aux(old_aux);
                 self.control.send(Event::Reconnect(surface));
                 return;
             }
@@ -256,7 +319,7 @@ impl Shell {
         let used = AtomicBool::new(false);
         let nav_control = self.control.clone();
 
-        let mut builder = WebviewWindowBuilder::new(&self.app, label, url)
+        let mut builder = WebviewWindowBuilder::new(&self.app, label.clone(), url)
             .title(surface.title())
             .background_color(tauri::webview::Color(245, 247, 250, 255))
             .visible(false)
@@ -279,22 +342,36 @@ impl Shell {
 
         let Ok(w) = builder.build() else {
             self.destroy_surface(surface);
+            self.retire_aux(old_aux);
             self.status("建窗失败，请重试");
             return;
         };
+        if !self.active(id) {
+            let _ = w.destroy();
+            self.destroy_surface(surface);
+            self.retire_aux(old_aux);
+            return;
+        }
         if matches!(w.theme(), Ok(tauri::Theme::Dark)) {
             let _ = w.set_background_color(Some(tauri::webview::Color(16, 20, 25, 255)));
         }
         let control = self.control.clone();
+        let event_label = label;
         w.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                control.send(Event::Close(WindowTarget::Surface(surface)));
+                control.send(Event::Close(WindowTarget::Surface(
+                    surface,
+                    event_label.clone(),
+                )));
             }
         });
         if let Some((pos, size)) = self.slot(surface).geometry {
             let _ = w.set_size(size);
             let _ = w.set_position(pos);
+        }
+        if let Some(old) = &old_aux {
+            old.retiring.store(true, Ordering::SeqCst);
         }
         self.slot_mut(surface).window = Some(w.clone());
         self.sync_activation_policy();
@@ -305,6 +382,9 @@ impl Shell {
                 let _ = w.set_focus();
             } else {
                 let _ = w.destroy();
+            }
+            if let Some(old) = old_aux {
+                let _ = old.window.destroy();
             }
         });
     }
@@ -334,12 +414,11 @@ impl Shell {
             }
             return;
         }
-        if !boot && !browser && !self.has_any_window() {
-            self.show_aux(id, "wait.html");
-        }
         self.status("正在连接");
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let started_at = Instant::now();
+        let deadline = started_at + Duration::from_secs(30);
         let mut started = false;
+        let mut wait_shown = false;
         while self.active(id) && Instant::now() < deadline {
             let state = daemon::probe();
             if !self.active(id) {
@@ -398,6 +477,18 @@ impl Shell {
                     }
                 }
             }
+            if self.active(id)
+                && should_show_wait_window(
+                    boot,
+                    browser,
+                    wait_shown,
+                    self.has_any_window(),
+                    started_at.elapsed(),
+                )
+            {
+                self.show_aux(id, "wait.html");
+                wait_shown = true;
+            }
             thread::sleep(Duration::from_millis(350));
         }
         if self.active(id) {
@@ -432,8 +523,10 @@ impl Shell {
                             return;
                         }
                     }
-                    Event::Close(WindowTarget::Surface(surface)) => self.destroy_surface(surface),
-                    Event::Close(WindowTarget::Aux) => self.destroy_aux(),
+                    Event::Close(WindowTarget::Surface(surface, label)) => {
+                        self.destroy_surface_matching(surface, &label)
+                    }
+                    Event::Close(WindowTarget::Aux(label)) => self.destroy_aux_matching(&label),
                     Event::Quit => {
                         self.destroy_all();
                         // A just-spawned launcher may not have published daemon.json yet.
