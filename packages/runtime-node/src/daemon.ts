@@ -422,8 +422,11 @@ async function executeVaultCommandInDaemon(
         data = await runVaultSummary(cwd);
         break;
       case "vault.open": {
-        const target = args.target === "obsidian" ? "obsidian" : "folder";
-        data = await runVaultOpen(cwd, target as VaultOpenTarget);
+        if (args.target !== undefined && args.target !== "folder" && args.target !== "obsidian") {
+          throw new Error(`Invalid vault.open target: ${String(args.target)}`);
+        }
+        const target: VaultOpenTarget = args.target ?? "folder";
+        data = await runVaultOpen(cwd, target);
         break;
       }
       case "backup.remove":

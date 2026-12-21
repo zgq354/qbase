@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Outcome, Vault, VaultSummary } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import {
@@ -63,11 +63,31 @@ function feedbackTitle(fb: WriteFeedback): string {
 }
 
 function formatAssetBaseline(summary: VaultSummary): string {
-  const suffix = summary.truncated ? "+" : "";
-  const notes = summary.noteCount !== null ? `${summary.noteCount}${suffix} 篇笔记` : "— 篇笔记";
-  const blobs = summary.blobCount !== null ? `${summary.blobCount}${suffix} 份素材` : "— 份素材";
+  const hasIndependentFlags = summary.notesTruncated !== undefined || summary.blobsTruncated !== undefined;
+  const notesSuffix = (hasIndependentFlags ? summary.notesTruncated : summary.truncated) ? "+" : "";
+  const blobsSuffix = (hasIndependentFlags ? summary.blobsTruncated : summary.truncated) ? "+" : "";
+  const notes = summary.noteCount !== null ? `${summary.noteCount}${notesSuffix} 篇笔记` : "— 篇笔记";
+  const blobs = summary.blobCount !== null ? `${summary.blobCount}${blobsSuffix} 份素材` : "— 份素材";
   const versions = `${summary.snapshotCount} 个版本`;
   return `${notes} · ${blobs} · ${versions}`;
+}
+
+function fallbackCopyText(text: string): boolean {
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    textarea.style.pointerEvents = "none";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 export default function OverviewHealthModule({
@@ -99,8 +119,43 @@ export default function OverviewHealthModule({
   const [expandedFiles, setExpandedFiles] = useState(false);
   const [showRawReport, setShowRawReport] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [openError, setOpenError] = useState("");
   const [showObsidianGuide, setShowObsidianGuide] = useState(false);
+  const [now, setNow] = useState(() => new Date());
+  const copyTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== undefined) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    const scheduleMidnight = () => {
+      const cur = new Date();
+      const nextMidnight = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1, 0, 0, 1);
+      const delayMs = Math.max(1000, nextMidnight.getTime() - cur.getTime());
+      timer = window.setTimeout(() => {
+        setNow(new Date());
+        scheduleMidnight();
+      }, delayMs);
+    };
+    scheduleMidnight();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        setNow(new Date());
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   useEffect(() => {
     if (!showObsidianGuide) return;
@@ -170,14 +225,32 @@ export default function OverviewHealthModule({
     }
   }
 
+  function markCopied() {
+    setCopyFailed(false);
+    setCopiedPath(true);
+    if (copyTimerRef.current !== undefined) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = undefined;
+      setCopiedPath(false);
+    }, 1800);
+  }
+
   function handleCopyPath(displayPath: string) {
-    navigator.clipboard?.writeText(displayPath).then(
-      () => {
-        setCopiedPath(true);
-        window.setTimeout(() => setCopiedPath(false), 1800);
-      },
-      () => {},
-    );
+    setCopyFailed(false);
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(displayPath).then(
+        () => markCopied(),
+        () => {
+          if (fallbackCopyText(displayPath)) markCopied();
+          else setCopyFailed(true);
+        },
+      );
+      return;
+    }
+    if (fallbackCopyText(displayPath)) markCopied();
+    else setCopyFailed(true);
   }
 
   let readonlyReason = "";
@@ -190,7 +263,7 @@ export default function OverviewHealthModule({
   const visibleEntries = expandedFiles ? entries : entries.slice(0, INITIAL_FILE_LIMIT);
   const hiddenCount = Math.max(0, entries.length - visibleEntries.length);
 
-  const accumulationDays = sum ? computeAccumulationDays(sum.firstSnapshotAt) : null;
+  const accumulationDays = sum ? computeAccumulationDays(sum.firstSnapshotAt, now) : null;
   const folderActionLabel = sum?.platform === "darwin" ? "访达打开" : "打开文件夹";
   const obsidianState = sum?.obsidian.state ?? "not_installed";
   const showSkillGuide = Boolean(sum && sum.skills.installedCount === 0 && !skillGuideDismissed);
@@ -351,6 +424,17 @@ export default function OverviewHealthModule({
           <div className="inline-alert accumulation-feedback" role="status">
             <span className="muted-copy">{openError}</span>
             <button type="button" className="icon-btn" aria-label="关闭提示" onClick={() => setOpenError("")}>
+              ×
+            </button>
+          </div>
+        )}
+
+        {copyFailed && sum && (
+          <div className="inline-alert accumulation-feedback" role="status">
+            <span className="muted-copy">
+              当前环境无法自动写入剪贴板，请手动选中复制：<code>{sum.displayPath}</code>
+            </span>
+            <button type="button" className="icon-btn" aria-label="关闭提示" onClick={() => setCopyFailed(false)}>
               ×
             </button>
           </div>

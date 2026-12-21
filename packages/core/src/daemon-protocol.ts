@@ -104,6 +104,8 @@ export type VaultSummary = {
   noteCount: number | null;
   blobCount: number | null;
   truncated?: boolean;
+  notesTruncated?: boolean;
+  blobsTruncated?: boolean;
   platform: VaultSummaryPlatform;
   obsidian: { state: ObsidianVaultState };
   skills: { installedCount: number; installedClients: string[] };
@@ -220,6 +222,8 @@ export function decodeVaultSummary(x: any) {
       (x.noteCount === null || count(x.noteCount)) &&
       (x.blobCount === null || count(x.blobCount)) &&
       (x.truncated === undefined || bool(x.truncated)) &&
+      (x.notesTruncated === undefined || bool(x.notesTruncated)) &&
+      (x.blobsTruncated === undefined || bool(x.blobsTruncated)) &&
       ["darwin", "win32", "linux"].includes(x.platform) &&
       x.obsidian !== null &&
       typeof x.obsidian === "object" &&

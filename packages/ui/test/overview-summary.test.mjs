@@ -31,6 +31,21 @@ test("computeAccumulationDays calculates inclusive local calendar days and clamp
     4,
   );
 
+  // Across DST transition dates (spring forward / fall back calendar boundaries stay exact)
+  assert.equal(
+    computeAccumulationDays(new Date(2026, 2, 7, 12, 0, 0).toISOString(), new Date(2026, 2, 9, 12, 0, 0)),
+    3,
+  );
+  assert.equal(
+    computeAccumulationDays(new Date(2026, 9, 31, 12, 0, 0).toISOString(), new Date(2026, 10, 2, 12, 0, 0)),
+    3,
+  );
+
+  // Explicit timezone offset ISO string converts to local calendar date before diffing
+  const offsetFirst = "2026-06-10T12:00:00+08:00";
+  const offsetNow = new Date(Date.parse(offsetFirst) + 2 * 86_400_000);
+  assert.equal(computeAccumulationDays(offsetFirst, offsetNow), 3);
+
   // Future clock skew clamps to 1
   assert.equal(
     computeAccumulationDays(new Date(2026, 5, 15, 10, 0, 0).toISOString(), new Date(2026, 5, 10, 10, 0, 0)),
@@ -56,10 +71,22 @@ test("decodeVaultSummary validates valid and malformed payloads strictly", () =>
     skills: { installedCount: 1, installedClients: ["codex"] },
   };
   assert.deepEqual(decodeVaultSummary(valid), valid);
-  assert.deepEqual(decodeVaultSummary({ ...valid, firstSnapshotAt: null, noteCount: null, truncated: true }).truncated, true);
+  const withTrunc = decodeVaultSummary({
+    ...valid,
+    firstSnapshotAt: null,
+    noteCount: null,
+    truncated: true,
+    notesTruncated: true,
+    blobsTruncated: false,
+  });
+  assert.equal(withTrunc.truncated, true);
+  assert.equal(withTrunc.notesTruncated, true);
+  assert.equal(withTrunc.blobsTruncated, false);
 
   assert.throws(() => decodeVaultSummary(null));
   assert.throws(() => decodeVaultSummary({ ...valid, snapshotCount: -1 }));
+  assert.throws(() => decodeVaultSummary({ ...valid, notesTruncated: "yes" }));
+  assert.throws(() => decodeVaultSummary({ ...valid, blobsTruncated: 1 }));
   assert.throws(() => decodeVaultSummary({ ...valid, platform: "freebsd" }));
   assert.throws(() => decodeVaultSummary({ ...valid, obsidian: { state: "unknown" } }));
   assert.throws(() => decodeVaultSummary({ ...valid, skills: { installedCount: 1, installedClients: [123] } }));
@@ -81,4 +108,11 @@ test("OverviewHealthModule respects copy redlines and controlled open boundaries
   assert.doesNotMatch(src, /obsidian:\/\//);
   assert.doesNotMatch(src, /window\.open/);
   assert.doesNotMatch(src, /\bD[1-4][a-d]?\b|Option B|形态 A/);
+
+  // Placeholder pages must also remain free of internal milestone codes.
+  const integrationsSrc = readFileSync(resolve(uiRoot, "src/modules/IntegrationsPlaceholderModule.tsx"), "utf8");
+  const assetsSrc = readFileSync(resolve(uiRoot, "src/modules/AssetsPlaceholderModule.tsx"), "utf8");
+  assert.doesNotMatch(integrationsSrc, /\bD[1-4][a-d]?\b/);
+  assert.match(integrationsSrc, /qbase skill install/);
+  assert.doesNotMatch(assetsSrc, /\bD[1-4][a-d]?\b/);
 });

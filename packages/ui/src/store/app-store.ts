@@ -49,6 +49,24 @@ export type AppStoreState = {
   resetForTest: () => void;
 };
 
+const SKILL_GUIDE_DISMISSED_KEY = "qbase:skill-guide-dismissed:v1";
+
+function readSkillGuideDismissed(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(SKILL_GUIDE_DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeSkillGuideDismissed(dismissed: boolean): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (dismissed) localStorage.setItem(SKILL_GUIDE_DISMISSED_KEY, "1");
+    else localStorage.removeItem(SKILL_GUIDE_DISMISSED_KEY);
+  } catch {}
+}
+
 const initialState = {
   sessionExpired: false,
   connection: "连接中" as ConnectionState,
@@ -59,7 +77,7 @@ const initialState = {
   pendingVaultKey: "",
   feedbacksByVault: {} as Record<string, WriteFeedback | undefined>,
   checkVisibleByVault: {} as Record<string, boolean | undefined>,
-  skillGuideDismissed: false,
+  skillGuideDismissed: readSkillGuideDismissed(),
   drawerOpen: false,
   switcherOpen: false,
 };
@@ -102,9 +120,15 @@ export const useAppStore = create<AppStoreState>((set) => ({
     set((state) => ({
       checkVisibleByVault: { ...state.checkVisibleByVault, [vaultKey]: visible },
     })),
-  dismissSkillGuide: () => set({ skillGuideDismissed: true }),
+  dismissSkillGuide: () => {
+    writeSkillGuideDismissed(true);
+    set({ skillGuideDismissed: true });
+  },
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   setSwitcherOpen: (switcherOpen) => set({ switcherOpen }),
   toggleSwitcher: () => set((state) => ({ switcherOpen: !state.switcherOpen })),
-  resetForTest: () => set({ ...initialState }),
+  resetForTest: () => {
+    writeSkillGuideDismissed(false);
+    set({ ...initialState, skillGuideDismissed: false });
+  },
 }));

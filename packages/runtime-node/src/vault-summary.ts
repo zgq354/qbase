@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
-import { access, lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, lstat, opendir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { ObsidianVaultState, VaultSummary, VaultSummaryPlatform } from "@qbase/core/daemon-protocol";
 import { formatDisplayPath, launchDirectoryOpener } from "./backup.js";
 import { skillClientHomes } from "./distribution.js";
 import { checkLocalPath, git, hasGitHead } from "./git.js";
-import { pinnedRoot, rejectLinks } from "./pinned-root.js";
+import { checkDerived, pinnedRoot, rejectLinks } from "./pinned-root.js";
 import { findQbaseRoot, loadConfig } from "./repo-fs.js";
 
 export class ObsidianVaultNotRegisteredError extends Error {
@@ -142,6 +143,7 @@ export async function detectObsidianVault(
   const appPaths = options?.appPaths ?? defaults.appPaths;
 
   const targetNorm = normalizeComparePath(canonicalVaultRoot, platform);
+  const targetStat = await stat(canonicalVaultRoot, { bigint: true }).catch(() => null);
   let configExists = false;
 
   try {
@@ -152,11 +154,16 @@ export async function detectObsidianVault(
       for (const [id, entry] of Object.entries(parsed.vaults)) {
         if (!OBSIDIAN_VAULT_ID_PATTERN.test(id)) continue;
         if (!entry || typeof entry !== "object" || typeof entry.path !== "string") continue;
-        const vaultPath = entry.path.trim();
+        const vaultPath = entry.path;
         if (!vaultPath || vaultPath.includes("\0")) continue;
         try {
           const entryCanonical = await realpath(vaultPath);
-          if (normalizeComparePath(entryCanonical, platform) === targetNorm) {
+          const entryStat = await stat(entryCanonical, { bigint: true }).catch(() => null);
+          const sameIdentity =
+            targetStat && entryStat && targetStat.ino !== 0n && entryStat.ino !== 0n
+              ? entryStat.dev === targetStat.dev && entryStat.ino === targetStat.ino
+              : normalizeComparePath(entryCanonical, platform) === targetNorm;
+          if (sameIdentity) {
             return { state: "registered", vaultId: id };
           }
         } catch {
@@ -167,7 +174,6 @@ export async function detectObsidianVault(
   } catch (err) {
     const code = (err as NodeJS.ErrnoException | null)?.code;
     if (code && code !== "ENOENT" && code !== "ENOTDIR") {
-      // Permission error or unreadable existing file still indicates config presence.
       configExists = await pathAccessible(configPath);
     }
     // Corrupt JSON or unreadable config degrades cleanly without throwing.
@@ -201,14 +207,13 @@ export async function detectInstalledSkills(
   await Promise.all(
     candidates.map(async ({ name, skillFile }) => {
       try {
-        const info = await lstat(skillFile);
-        if (info.isFile() || info.isSymbolicLink()) {
-          // If it's a symlink, verify target is readable.
-          await access(skillFile);
+        const info = await stat(skillFile);
+        if (info.isFile()) {
+          await access(skillFile, constants.R_OK);
           installedClients.push(name);
         }
       } catch {
-        // Not installed or unreadable.
+        // Not installed, points to a directory, or unreadable.
       }
     }),
   );
@@ -225,7 +230,13 @@ function normalizeRelDir(relDir: string): string {
 }
 
 function isTemporaryBlobName(name: string): boolean {
-  return name.startsWith(".") || name.endsWith(".tmp") || name.includes(".tmp-") || name.endsWith(".part") || name.endsWith("~");
+  return (
+    name.startsWith(".") ||
+    name.endsWith(".tmp") ||
+    name.includes(".tmp-") ||
+    name.endsWith(".part") ||
+    name.endsWith("~")
+  );
 }
 
 async function scanNotesBounded(
@@ -237,32 +248,52 @@ async function scanNotesBounded(
   let visited = 0;
   let notes = 0;
   let truncated = false;
+  let incomplete = false;
 
   async function walk(absDir: string, relPrefix: string): Promise<void> {
     if (truncated) return;
-    let entries;
+    let dir;
     try {
-      entries = await readdir(absDir, { withFileTypes: true });
-    } catch {
+      dir = await opendir(absDir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+        incomplete = true;
+      }
       return;
     }
-    for (const entry of entries) {
-      if (visited >= maxEntries) {
-        truncated = true;
-        return;
-      }
-      visited++;
-      if (entry.isSymbolicLink()) continue;
-      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        if (IGNORED_NOTE_DIRS.has(entry.name)) continue;
-        if (normalizedBlobs && (rel === normalizedBlobs || rel.startsWith(`${normalizedBlobs}/`))) continue;
-        await walk(join(absDir, entry.name), rel);
-        if (truncated) return;
-      } else if (entry.isFile()) {
-        if (entry.name.toLowerCase().endsWith(".md")) {
-          notes++;
+    try {
+      for await (const entry of dir) {
+        if (visited >= maxEntries) {
+          truncated = true;
+          break;
         }
+        visited++;
+        if (entry.isSymbolicLink()) continue;
+        const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          if (IGNORED_NOTE_DIRS.has(entry.name)) continue;
+          if (normalizedBlobs && (rel === normalizedBlobs || rel.startsWith(`${normalizedBlobs}/`))) continue;
+          const childAbs = join(absDir, entry.name);
+          try {
+            const childInfo = await lstat(childAbs);
+            if (childInfo.isSymbolicLink() || !childInfo.isDirectory()) continue;
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+              incomplete = true;
+            }
+            continue;
+          }
+          await walk(childAbs, rel);
+          if (truncated) break;
+        } else if (entry.isFile()) {
+          if (entry.name.toLowerCase().endsWith(".md")) {
+            notes++;
+          }
+        }
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+        incomplete = true;
       }
     }
   }
@@ -271,50 +302,78 @@ async function scanNotesBounded(
     const info = await lstat(repoRoot);
     if (info.isSymbolicLink() || !info.isDirectory()) return { count: null, truncated: false };
     await walk(repoRoot, "");
-    return { count: notes, truncated };
+    return { count: incomplete ? null : notes, truncated };
   } catch {
     return { count: null, truncated: false };
   }
 }
 
 async function scanBlobsBounded(
-  blobsAbsDir: string,
+  canonicalRoot: string,
+  blobsDirRel: string,
   maxEntries: number,
 ): Promise<{ count: number | null; truncated: boolean }> {
+  try {
+    await checkDerived(canonicalRoot, blobsDirRel);
+  } catch {
+    return { count: null, truncated: false };
+  }
+
+  const blobsAbsDir = join(canonicalRoot, blobsDirRel);
   let visited = 0;
   let blobs = 0;
   let truncated = false;
+  let incomplete = false;
 
   async function walk(absDir: string): Promise<void> {
     if (truncated) return;
-    let entries;
+    let dir;
     try {
-      entries = await readdir(absDir, { withFileTypes: true });
-    } catch {
+      dir = await opendir(absDir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+        incomplete = true;
+      }
       return;
     }
-    for (const entry of entries) {
-      if (visited >= maxEntries) {
-        truncated = true;
-        return;
+    try {
+      for await (const entry of dir) {
+        if (visited >= maxEntries) {
+          truncated = true;
+          break;
+        }
+        visited++;
+        if (entry.isSymbolicLink()) continue;
+        if (isTemporaryBlobName(entry.name)) continue;
+        if (entry.isDirectory()) {
+          const childAbs = join(absDir, entry.name);
+          try {
+            const childInfo = await lstat(childAbs);
+            if (childInfo.isSymbolicLink() || !childInfo.isDirectory()) continue;
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+              incomplete = true;
+            }
+            continue;
+          }
+          await walk(childAbs);
+          if (truncated) break;
+        } else if (entry.isFile()) {
+          blobs++;
+        }
       }
-      visited++;
-      if (entry.isSymbolicLink()) continue;
-      if (isTemporaryBlobName(entry.name)) continue;
-      if (entry.isDirectory()) {
-        await walk(join(absDir, entry.name));
-        if (truncated) return;
-      } else if (entry.isFile()) {
-        blobs++;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+        incomplete = true;
       }
     }
   }
 
   try {
     const info = await lstat(blobsAbsDir);
-    if (info.isSymbolicLink() || !info.isDirectory()) return { count: 0, truncated: false };
+    if (info.isSymbolicLink() || !info.isDirectory()) return { count: null, truncated: false };
     await walk(blobsAbsDir);
-    return { count: blobs, truncated };
+    return { count: incomplete ? null : blobs, truncated };
   } catch (err) {
     if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") {
       return { count: 0, truncated: false };
@@ -323,36 +382,28 @@ async function scanBlobsBounded(
   }
 }
 
-async function readGitHistorySummary(repoRoot: string): Promise<{ firstSnapshotAt: string | null; snapshotCount: number }> {
+async function readGitHistorySummary(
+  repoRoot: string,
+): Promise<{ firstSnapshotAt: string | null; snapshotCount: number }> {
   if (!(await hasGitHead(repoRoot))) {
     return { firstSnapshotAt: null, snapshotCount: 0 };
   }
   const [countRes, rootsRes] = await Promise.all([
     git(repoRoot, ["rev-list", "--count", "HEAD"]),
-    git(repoRoot, ["rev-list", "--max-parents=0", "HEAD"]),
+    git(repoRoot, ["rev-list", "--max-parents=0", "--format=%cI", "HEAD"]),
   ]);
   const parsedCount = Number.parseInt(countRes.stdout.trim(), 10);
   const snapshotCount = Number.isSafeInteger(parsedCount) && parsedCount >= 0 ? parsedCount : 0;
 
-  const rootCommits = rootsRes.stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => /^[0-9a-f]{40,64}$/i.test(line));
-
-  if (rootCommits.length === 0) {
-    return { firstSnapshotAt: null, snapshotCount };
-  }
-
-  const datesRes = await git(repoRoot, ["show", "-s", "--format=%cI", ...rootCommits]);
   let earliestIso: string | null = null;
   let earliestMs = Number.POSITIVE_INFINITY;
-  for (const rawLine of datesRes.stdout.split(/\r?\n/)) {
-    const iso = rawLine.trim();
-    if (!iso) continue;
-    const ts = Date.parse(iso);
+  for (const rawLine of rootsRes.stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("commit ")) continue;
+    const ts = Date.parse(line);
     if (!Number.isNaN(ts) && ts < earliestMs) {
       earliestMs = ts;
-      earliestIso = iso;
+      earliestIso = line;
     }
   }
   return { firstSnapshotAt: earliestIso, snapshotCount };
@@ -368,7 +419,7 @@ export async function runVaultSummary(cwd: string, options?: VaultSummaryOptions
   const [history, noteScan, blobScan, obsidian, skills] = await Promise.all([
     readGitHistorySummary(repoRoot),
     scanNotesBounded(canonicalRoot, config.assets.blobsDir, maxEntries),
-    scanBlobsBounded(join(canonicalRoot, config.assets.blobsDir), maxEntries),
+    scanBlobsBounded(canonicalRoot, config.assets.blobsDir, maxEntries),
     detectObsidianVault(canonicalRoot, options?.obsidian ?? openHooks?.obsidian),
     detectInstalledSkills(options?.skills),
   ]);
@@ -382,13 +433,18 @@ export async function runVaultSummary(cwd: string, options?: VaultSummaryOptions
     noteCount: noteScan.count,
     blobCount: blobScan.count,
     ...(truncated ? { truncated: true } : {}),
+    ...(noteScan.truncated ? { notesTruncated: true } : {}),
+    ...(blobScan.truncated ? { blobsTruncated: true } : {}),
     platform,
     obsidian: { state: obsidian.state },
     skills,
   };
 }
 
-export async function launchExternalUri(uri: string, platform: VaultSummaryPlatform = normalizePlatform()): Promise<void> {
+export async function launchExternalUri(
+  uri: string,
+  platform: VaultSummaryPlatform = normalizePlatform(),
+): Promise<void> {
   if (!uri.startsWith("obsidian://open?vault=") || uri.includes("\0")) {
     throw new Error("Unsupported external URI");
   }
@@ -397,7 +453,13 @@ export async function launchExternalUri(uri: string, platform: VaultSummaryPlatf
     throw new Error("Invalid Obsidian vault identifier");
   }
 
-  const cmd = platform === "darwin" ? "open" : platform === "win32" ? "rundll32.exe" : "xdg-open";
+  const systemRoot = process.env.SystemRoot?.trim() || "C:\\Windows";
+  const cmd =
+    platform === "darwin"
+      ? "open"
+      : platform === "win32"
+        ? join(systemRoot, "System32", "rundll32.exe")
+        : "xdg-open";
   const args = platform === "win32" ? ["url.dll,FileProtocolHandler", uri] : [uri];
 
   await new Promise<void>((resolveOp, rejectOp) => {
@@ -409,7 +471,11 @@ export async function launchExternalUri(uri: string, platform: VaultSummaryPlatf
       if (err) rejectOp(err);
       else resolveOp();
     };
-    const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+    const child = spawn(cmd, args, {
+      stdio: "ignore",
+      detached: true,
+      ...(platform === "win32" ? { windowsHide: true, cwd: systemRoot } : {}),
+    });
     child.once("error", (err) => done(err));
     child.once("exit", (code, signal) => {
       if (platform === "win32") return done();

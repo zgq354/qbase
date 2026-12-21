@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import { decodeReply, decodeVaultSummary } from "@qbase/core/daemon-protocol";
+
+const execFileAsync = promisify(execFile);
 import { runInit, runSnapshotSave } from "./commands.js";
 import { requestHttp, startDaemonServer } from "./daemon.js";
 import { registerVault } from "./runtime-registry.js";
@@ -103,15 +107,104 @@ test("runVaultSummary handles empty vault (no HEAD), snapshots, ignored director
   assert.equal(afterThird.snapshotCount, 3);
   assert.equal(afterThird.noteCount, expectedBaseNotes + 1);
 
-  // Truncation boundary when maxEntries is small.
-  const truncated = await runVaultSummary(root, {
+  // Truncation boundary when maxEntries is small: independent notesTruncated / blobsTruncated flags.
+  const notesTrunc = await runVaultSummary(root, {
     maxEntries: 2,
     obsidian: { configPath: join(testHome, "no-obsidian.json"), appPaths: [] },
     skills: { clientHomes: {}, sharedSkillsDir: join(testHome, "no-skills") },
   });
-  assert.equal(truncated.truncated, true);
-  assert.equal(typeof truncated.noteCount, "number");
+  assert.equal(notesTrunc.truncated, true);
+  assert.equal(notesTrunc.notesTruncated, true);
+  assert.equal(typeof notesTrunc.noteCount, "number");
   assert.ok(canonical.endsWith("summary-vault"));
+});
+
+test("runVaultSummary tracks notesTruncated and blobsTruncated independently and blocks symlinked assets escape", async () => {
+  const { root } = await createVault("indep-trunc-vault");
+  // Add 35 blobs in assets/blobs/aa while keeping root vault entries below maxEntries (25).
+  await mkdir(join(root, "assets", "blobs", "aa"), { recursive: true });
+  for (let i = 0; i < 35; i++) {
+    await writeFile(join(root, "assets", "blobs", "aa", `b${i}.bin`), "x", "utf8");
+  }
+  const blobsOnlyTrunc = await runVaultSummary(root, {
+    maxEntries: 25,
+    obsidian: { configPath: join(testHome, "no-obsidian.json"), appPaths: [] },
+    skills: { clientHomes: {}, sharedSkillsDir: join(testHome, "no-skills") },
+  });
+  assert.equal(blobsOnlyTrunc.truncated, true);
+  assert.equal(blobsOnlyTrunc.blobsTruncated, true);
+  assert.equal(blobsOnlyTrunc.notesTruncated, undefined);
+
+  // Symlinked assets directory pointing outside the vault must NOT count external files.
+  const externalDir = join(testHome, "external-secret-blobs");
+  await mkdir(join(externalDir, "blobs", "00"), { recursive: true });
+  await writeFile(join(externalDir, "blobs", "00", "secret.bin"), "secret", "utf8");
+
+  const symVaultRoot = join(testHome, "symlink-assets-vault");
+  await mkdir(join(symVaultRoot, ".qbase"), { recursive: true });
+  await writeFile(
+    join(symVaultRoot, ".qbase", "config.yaml"),
+    "protocol: qbase/v0\nvault_name: sym-assets\nassets:\n  blobs_dir: assets/blobs\n",
+    "utf8",
+  );
+  const { git } = await import("./git.js");
+  await git(symVaultRoot, ["init", "-b", "main"]);
+  await symlink(externalDir, join(symVaultRoot, "assets"));
+
+  const symSummary = await runVaultSummary(symVaultRoot, {
+    obsidian: { configPath: join(testHome, "no-obsidian.json"), appPaths: [] },
+    skills: { clientHomes: {}, sharedSkillsDir: join(testHome, "no-skills") },
+  });
+  assert.equal(symSummary.blobCount, null);
+});
+
+test("runVaultSummary picks earliest root commit timestamp across multi-day commits", async () => {
+  const datedRoot = join(testHome, "dated-commits-vault");
+  await mkdir(join(datedRoot, ".qbase"), { recursive: true });
+  await writeFile(
+    join(datedRoot, ".qbase", "config.yaml"),
+    "protocol: qbase/v0\nvault_name: dated-vault\nassets:\n  blobs_dir: assets/blobs\n",
+    "utf8",
+  );
+  const { git } = await import("./git.js");
+  await git(datedRoot, ["init", "-b", "main"]);
+
+  await writeFile(join(datedRoot, "first.md"), "# First\n", "utf8");
+  await execFileAsync("git", ["add", "."], { cwd: datedRoot });
+  await execFileAsync("git", ["commit", "-m", "root commit"], {
+    cwd: datedRoot,
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "qbase",
+      GIT_AUTHOR_EMAIL: "qbase@local",
+      GIT_COMMITTER_NAME: "qbase",
+      GIT_COMMITTER_EMAIL: "qbase@local",
+      GIT_AUTHOR_DATE: "2026-01-10T10:00:00Z",
+      GIT_COMMITTER_DATE: "2026-01-10T10:00:00Z",
+    },
+  });
+
+  await writeFile(join(datedRoot, "second.md"), "# Second\n", "utf8");
+  await execFileAsync("git", ["add", "."], { cwd: datedRoot });
+  await execFileAsync("git", ["commit", "-m", "later commit"], {
+    cwd: datedRoot,
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "qbase",
+      GIT_AUTHOR_EMAIL: "qbase@local",
+      GIT_COMMITTER_NAME: "qbase",
+      GIT_COMMITTER_EMAIL: "qbase@local",
+      GIT_AUTHOR_DATE: "2026-01-25T15:30:00Z",
+      GIT_COMMITTER_DATE: "2026-01-25T15:30:00Z",
+    },
+  });
+
+  const summary = await runVaultSummary(datedRoot, {
+    obsidian: { configPath: join(testHome, "no-obsidian.json"), appPaths: [] },
+    skills: { clientHomes: {}, sharedSkillsDir: join(testHome, "no-skills") },
+  });
+  assert.equal(summary.snapshotCount, 2);
+  assert.equal(Date.parse(summary.firstSnapshotAt!), Date.parse("2026-01-10T10:00:00Z"));
 });
 
 test("detectObsidianVault handles registered, installed_unregistered, not_installed, and corrupt JSON", async () => {
@@ -190,6 +283,11 @@ test("detectInstalledSkills scans client homes and shared ~/.agents/skills direc
   await writeFile(join(codexHome, "skills", "qbase-vault", "SKILL.md"), "# skill\n", "utf8");
   await mkdir(join(sharedDir, "qbase-vault"), { recursive: true });
   await writeFile(join(sharedDir, "qbase-vault", "SKILL.md"), "# shared skill\n", "utf8");
+  // Symlink pointing to a directory must NOT be counted as an installed SKILL.md file.
+  const fakeDirTarget = join(skillRoot, "fake-dir");
+  await mkdir(fakeDirTarget, { recursive: true });
+  await mkdir(join(claudeHome, "skills", "qbase-vault"), { recursive: true });
+  await symlink(fakeDirTarget, join(claudeHome, "skills", "qbase-vault", "SKILL.md"));
 
   const found = await detectInstalledSkills({
     clientHomes: { codex: codexHome, claude: claudeHome },
@@ -290,11 +388,15 @@ test("loopback HTTP /v1/vaults/:vk/summary and /v1/vaults/:vk/open enforce scope
   const forbiddenRes = await req(readSession.session_token!, `/v1/vaults/${vaultKey}/open`, { target: "folder" });
   assert.equal(forbiddenRes.status, 403);
 
-  // POST /open with invalid payloads returns 400 BAD_REQUEST.
+  // POST /open with invalid payloads (including path / vaultId / requestId / expectedVaultFingerprint) returns 400 BAD_REQUEST.
   for (const badPayload of [
     { target: "invalid" },
     { target: "folder", extra: true },
     { unknownKey: "folder" },
+    { path: "/etc" },
+    { vaultId: "myVault_01" },
+    { requestId: "req-1" },
+    { expectedVaultFingerprint: "vfp1_" + "a".repeat(64) },
     { target: "folder\0" },
     { target: 123 },
   ]) {
@@ -314,12 +416,22 @@ test("loopback HTTP /v1/vaults/:vk/summary and /v1/vaults/:vk/open enforce scope
   assert.equal(conflictReply.ok, false);
   if (!conflictReply.ok) assert.equal(conflictReply.code, "CONFLICT");
 
-  // Register vault in obsidian.json -> POST /open { target: "obsidian" } launches safe URI.
+  // Register vault in obsidian.json -> summary reports registered WITHOUT leaking vaultId, and POST /open launches safe URI.
   await writeFile(
     obsidianCfg,
     JSON.stringify({ vaults: { myVault_01: { path: canonical } } }),
     "utf8",
   );
+  const regSummaryRes = await req(readSession.session_token!, `/v1/vaults/${vaultKey}/summary`);
+  assert.equal(regSummaryRes.status, 200);
+  const regSummaryText = await regSummaryRes.text();
+  assert.equal(regSummaryText.includes("myVault_01"), false);
+  const regSummaryReply = decodeReply(regSummaryText);
+  assert.ok(regSummaryReply.ok);
+  const regSummary = decodeVaultSummary(regSummaryReply.data);
+  assert.equal(regSummary.obsidian.state, "registered");
+  assert.equal("vaultId" in (regSummary.obsidian as Record<string, unknown>), false);
+
   const obsidianOpenRes = await req(writeSession.session_token!, `/v1/vaults/${vaultKey}/open`, { target: "obsidian" });
   assert.equal(obsidianOpenRes.status, 200);
   assert.deepEqual(openedUris, ["obsidian://open?vault=myVault_01"]);
