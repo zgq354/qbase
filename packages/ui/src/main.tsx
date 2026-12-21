@@ -3,10 +3,13 @@ import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { connect, desktop, expired, guiUpdate, initialSurface, openSurface, type Client } from "./client";
+import { AppToaster } from "./components/Toaster";
+import { AppTooltipProvider } from "./components/Tooltip";
 import { createDaemonQueryClient } from "./data/queries";
 import { useTheme } from "./hooks";
 import { AppShellContext, createAppRouter } from "./router";
 import { useAppStore } from "./store/app-store";
+import "sonner/dist/styles.css";
 import "./style.css";
 
 const queryClient = createDaemonQueryClient();
@@ -36,7 +39,10 @@ function App({ client }: { client: Client }) {
           onOpenDesktopSettings: () => openSurface("settings"),
         }}
       >
-        <RouterProvider router={router} />
+        <AppTooltipProvider>
+          <RouterProvider router={router} />
+          <AppToaster theme={theme} />
+        </AppTooltipProvider>
       </AppShellContext.Provider>
     </QueryClientProvider>
   );

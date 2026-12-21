@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { Vault } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { StableCopyLabel } from "../components/StableCopyLabel";
+import { toast } from "../components/Toaster";
+import { Tooltip } from "../components/Tooltip";
 import { useVaultSnapshotsQuery } from "../data/queries";
 import { formatRelativeTime } from "../format";
 import { useAppStore } from "../store/app-store";
@@ -18,12 +20,19 @@ export default function SnapshotsModule({ client, vault, showHeader = true }: Sn
   const [copiedCommit, setCopiedCommit] = useState("");
 
   function handleCopyCommit(commit: string) {
-    navigator.clipboard?.writeText(commit).then(
+    if (!navigator.clipboard?.writeText) {
+      toast.error("复制版本号失败");
+      return;
+    }
+    navigator.clipboard.writeText(commit).then(
       () => {
         setCopiedCommit(commit);
+        toast.success("已复制版本号");
         window.setTimeout(() => setCopiedCommit((cur) => (cur === commit ? "" : cur)), 1800);
       },
-      () => {},
+      () => {
+        toast.error("复制版本号失败");
+      },
     );
   }
 
@@ -57,23 +66,24 @@ export default function SnapshotsModule({ client, vault, showHeader = true }: Sn
           <div className="list-stack">
             {history.data.map((item) => (
               <div className="list-row" key={item.commit}>
-                <code className="commit-hash" title={item.commit}>
-                  {item.commit.slice(0, 8)}
-                </code>
+                <Tooltip content={item.commit}>
+                  <code className="commit-hash">{item.commit.slice(0, 8)}</code>
+                </Tooltip>
                 <div className="list-main">
                   <span className="list-title">{item.message || "（无备注）"}</span>
                 </div>
-                <time className="muted-copy" title={new Date(item.date).toLocaleString()}>
-                  {formatRelativeTime(item.date)}
-                </time>
-                <button
-                  type="button"
-                  className="mini-btn"
-                  title={`复制完整版本号 ${item.commit}`}
-                  onClick={() => handleCopyCommit(item.commit)}
-                >
-                  <StableCopyLabel copied={copiedCommit === item.commit} idleLabel="复制版本号" />
-                </button>
+                <Tooltip content={new Date(item.date).toLocaleString()}>
+                  <time className="muted-copy">{formatRelativeTime(item.date)}</time>
+                </Tooltip>
+                <Tooltip content={`复制完整版本号 ${item.commit}`}>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    onClick={() => handleCopyCommit(item.commit)}
+                  >
+                    <StableCopyLabel copied={copiedCommit === item.commit} idleLabel="复制版本号" />
+                  </button>
+                </Tooltip>
               </div>
             ))}
           </div>

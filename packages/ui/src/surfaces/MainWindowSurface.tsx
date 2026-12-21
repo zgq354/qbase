@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { GuiUpdate, Outcome } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { KeepAliveTabs, type KeepAliveTab } from "../components/KeepAliveTabs";
+import { toast } from "../components/Toaster";
 import {
   invalidateAllOperational,
   invalidateForDaemonEvent,
@@ -175,7 +176,12 @@ export function MainWindowSurface({
       try {
         const outcome = await writeMutation.mutateAsync({ vaultKey: key, op, fingerprint, options });
         const message = describe(outcome);
-        useAppStore.getState().setVaultFeedback(key, { op, outcome, message });
+        if (outcome.outcome === "succeeded") {
+          useAppStore.getState().dismissVaultFeedback(key);
+          toast.success(op === "snapshot" ? "版本已保存" : "备份已完成", { description: message });
+        } else {
+          useAppStore.getState().setVaultFeedback(key, { op, outcome, message });
+        }
         return outcome;
       } finally {
         busy.current = false;
