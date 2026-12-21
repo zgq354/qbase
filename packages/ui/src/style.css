@@ -991,6 +991,187 @@ h2 {
   border-radius: 5px;
 }
 
+.compact-btn {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  line-height: 1;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.accumulation-card {
+  gap: 10px;
+}
+
+.accumulation-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.accumulation-lead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.accumulation-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--wash);
+  color: var(--primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.accumulation-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.accumulation-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 40px;
+  justify-content: center;
+}
+
+.accumulation-title {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--text);
+  margin: 0;
+}
+
+.accumulation-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.accumulation-loc {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vault-loc-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+}
+
+.vault-loc-link:hover:enabled {
+  background: transparent;
+  text-decoration: underline;
+}
+
+.vault-loc-text {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.copy-path-btn {
+  border: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+  background: transparent;
+}
+
+.copy-path-btn:hover:enabled {
+  color: var(--ink);
+  background: var(--wash);
+}
+
+.meta-sep {
+  opacity: 0.5;
+}
+
+.accumulation-stats {
+  color: var(--muted);
+}
+
+.accumulation-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.accumulation-feedback {
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.obsidian-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.obsidian-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.skill-guide-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 16px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.skill-guide-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .update-result-box {
   display: flex;
   flex-direction: column;

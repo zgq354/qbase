@@ -205,6 +205,7 @@ export function MainWindowSurface({
             onSubmit={submit}
             onNavigateVersions={() => onNavigate(vault.vaultKey, "versions")}
             onNavigateBackupSync={() => onNavigate(vault.vaultKey, "backup")}
+            onNavigateIntegrations={() => onNavigate(vault.vaultKey, "integrations")}
           />
         ),
       },

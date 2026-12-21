@@ -127,7 +127,7 @@ async function readOptional(path: string) {
   }
 }
 
-function clients(): Record<string, string> {
+export function skillClientHomes(): Record<string, string> {
   return {
     codex: process.env.CODEX_HOME || join(homedir(), ".codex"),
     claude: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
@@ -136,6 +136,10 @@ function clients(): Record<string, string> {
     dsh: process.env.DSH_HOME || join(homedir(), ".dsh"),
     workbuddy: process.env.WORKBUDDY_HOME || join(homedir(), ".workbuddy"),
   };
+}
+
+function clients(): Record<string, string> {
+  return skillClientHomes();
 }
 
 function detected() {

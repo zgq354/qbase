@@ -176,6 +176,11 @@ export async function connect(stop: () => void) {
       const reply = decodeReply(await res.text());
       if (!reply.ok) throw Error(reply.code);
     },
+    async openVault(key: string, target: "folder" | "obsidian" = "folder"): Promise<void> {
+      const res = await request("vaults/" + key + "/open", AbortSignal.timeout(10000), { target });
+      const reply = decodeReply(await res.text());
+      if (!reply.ok) throw Error(reply.code);
+    },
     async write(
       key: string,
       op: "snapshot" | "backup/sync",

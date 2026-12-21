@@ -28,6 +28,7 @@ export type AppStoreState = {
   feedbacksByVault: Record<string, WriteFeedback | undefined>;
   // Per-vault UI state & shell chrome
   checkVisibleByVault: Record<string, boolean | undefined>;
+  skillGuideDismissed: boolean;
   drawerOpen: boolean;
   switcherOpen: boolean;
 
@@ -41,6 +42,7 @@ export type AppStoreState = {
   setVaultFeedback: (vaultKey: string, feedback: WriteFeedback | undefined) => void;
   dismissVaultFeedback: (vaultKey: string) => void;
   setCheckVisible: (vaultKey: string, visible: boolean) => void;
+  dismissSkillGuide: () => void;
   setDrawerOpen: (open: boolean) => void;
   setSwitcherOpen: (open: boolean) => void;
   toggleSwitcher: () => void;
@@ -57,6 +59,7 @@ const initialState = {
   pendingVaultKey: "",
   feedbacksByVault: {} as Record<string, WriteFeedback | undefined>,
   checkVisibleByVault: {} as Record<string, boolean | undefined>,
+  skillGuideDismissed: false,
   drawerOpen: false,
   switcherOpen: false,
 };
@@ -99,6 +102,7 @@ export const useAppStore = create<AppStoreState>((set) => ({
     set((state) => ({
       checkVisibleByVault: { ...state.checkVisibleByVault, [vaultKey]: visible },
     })),
+  dismissSkillGuide: () => set({ skillGuideDismissed: true }),
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   setSwitcherOpen: (switcherOpen) => set({ switcherOpen }),
   toggleSwitcher: () => set((state) => ({ switcherOpen: !state.switcherOpen })),

@@ -32,3 +32,16 @@ export function compactPath(path: string, maxLen = 44): string {
   const last = parts[parts.length - 1] ?? "";
   return `${head}${sep}…${sep}${last}`;
 }
+
+export function computeAccumulationDays(
+  firstSnapshotAt: string | null | undefined,
+  now: Date = new Date(),
+): number | null {
+  if (!firstSnapshotAt) return null;
+  const first = new Date(firstSnapshotAt);
+  if (Number.isNaN(first.getTime())) return null;
+  const firstDayUtc = Date.UTC(first.getFullYear(), first.getMonth(), first.getDate());
+  const nowDayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffDays = Math.round((nowDayUtc - firstDayUtc) / 86_400_000);
+  return Math.max(1, diffDays + 1);
+}

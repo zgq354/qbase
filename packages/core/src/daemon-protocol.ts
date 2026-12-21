@@ -94,6 +94,20 @@ export type Status = {
   vaultFingerprint: string;
 };
 export type Snapshot = { commit: string; date: string; message: string };
+export type VaultSummaryPlatform = "darwin" | "win32" | "linux";
+export type ObsidianVaultState = "registered" | "installed_unregistered" | "not_installed";
+export type VaultSummary = {
+  folderName: string;
+  displayPath: string;
+  firstSnapshotAt: string | null;
+  snapshotCount: number;
+  noteCount: number | null;
+  blobCount: number | null;
+  truncated?: boolean;
+  platform: VaultSummaryPlatform;
+  obsidian: { state: ObsidianVaultState };
+  skills: { installedCount: number; installedClients: string[] };
+};
 export type BackupTargetStats = {
   initialized: boolean;
   truncated?: boolean;
@@ -191,6 +205,31 @@ export function decodeHistory(x: unknown) {
   return checked<Snapshot[]>(
     x,
     list(x, (s) => string(s?.commit) && string(s.date) && string(s.message)),
+  );
+}
+export function decodeVaultSummary(x: any) {
+  return checked<VaultSummary>(
+    x,
+    x !== null &&
+      typeof x === "object" &&
+      !Array.isArray(x) &&
+      string(x.folderName) &&
+      string(x.displayPath) &&
+      (x.firstSnapshotAt === null || string(x.firstSnapshotAt)) &&
+      count(x.snapshotCount) &&
+      (x.noteCount === null || count(x.noteCount)) &&
+      (x.blobCount === null || count(x.blobCount)) &&
+      (x.truncated === undefined || bool(x.truncated)) &&
+      ["darwin", "win32", "linux"].includes(x.platform) &&
+      x.obsidian !== null &&
+      typeof x.obsidian === "object" &&
+      !Array.isArray(x.obsidian) &&
+      ["registered", "installed_unregistered", "not_installed"].includes(x.obsidian.state) &&
+      x.skills !== null &&
+      typeof x.skills === "object" &&
+      !Array.isArray(x.skills) &&
+      count(x.skills.installedCount) &&
+      list(x.skills.installedClients, string),
   );
 }
 function nullableNonNegNumber(v: unknown): boolean {

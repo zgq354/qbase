@@ -4,6 +4,7 @@ import {
   decodeCheck,
   decodeHistory,
   decodeStatus,
+  decodeVaultSummary,
   decodeVaults,
   type BackupTarget,
   type DaemonEvent,
@@ -11,6 +12,7 @@ import {
   type Status,
   type UpdateCheckReport,
   type Vault,
+  type VaultSummary,
 } from "@qbase/core/daemon-protocol";
 import type { Client, DaemonHealth } from "../client";
 
@@ -21,6 +23,7 @@ export const qbaseKeys = {
   vaults: ["vaults"] as const,
   vaultRoot: (vaultKey: string) => ["vault", vaultKey] as const,
   status: (vaultKey: string) => ["vault", vaultKey, "status"] as const,
+  summary: (vaultKey: string) => ["vault", vaultKey, "summary"] as const,
   snapshots: (vaultKey: string) => ["vault", vaultKey, "snapshots"] as const,
   backups: (vaultKey: string) => ["vault", vaultKey, "backups"] as const,
   check: (vaultKey: string) => ["vault", vaultKey, "check"] as const,
@@ -51,6 +54,7 @@ export function createDaemonQueryClient(): QueryClient {
 export function invalidateVaultOperational(queryClient: QueryClient, vaultKey: string): void {
   if (!vaultKey) return;
   void queryClient.invalidateQueries({ queryKey: qbaseKeys.status(vaultKey) });
+  void queryClient.invalidateQueries({ queryKey: qbaseKeys.summary(vaultKey) });
   void queryClient.invalidateQueries({ queryKey: qbaseKeys.snapshots(vaultKey) });
   void queryClient.invalidateQueries({ queryKey: qbaseKeys.backups(vaultKey) });
 }
@@ -84,6 +88,18 @@ export function useVaultStatusQuery(client: Client, vaultKey: string, active: bo
   return useQuery({
     queryKey: qbaseKeys.status(vaultKey),
     queryFn: ({ signal }) => client.read(`vaults/${vaultKey}/status`, decodeStatus, signal),
+    enabled: Boolean(vaultKey) && active && client.isActive(),
+  });
+}
+
+export function useVaultSummaryQuery(
+  client: Client,
+  vaultKey: string,
+  active: boolean,
+): UseQueryResult<VaultSummary, Error> {
+  return useQuery({
+    queryKey: qbaseKeys.summary(vaultKey),
+    queryFn: ({ signal }) => client.read(`vaults/${vaultKey}/summary`, decodeVaultSummary, signal),
     enabled: Boolean(vaultKey) && active && client.isActive(),
   });
 }
@@ -144,6 +160,12 @@ export function useUpdateCheckQuery(client: Client): UseQueryResult<UpdateCheckR
 export function useOpenBackupDirMutation(client: Client, vaultKey: string) {
   return useMutation({
     mutationFn: (targetName: string) => client.openBackupDir(vaultKey, targetName),
+  });
+}
+
+export function useOpenVaultMutation(client: Client, vaultKey: string) {
+  return useMutation({
+    mutationFn: (target: "folder" | "obsidian") => client.openVault(vaultKey, target),
   });
 }
 

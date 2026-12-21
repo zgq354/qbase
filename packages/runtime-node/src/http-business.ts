@@ -14,6 +14,7 @@ import { loadConfig } from "./repo-fs.js";
 import { VaultLockBusyError } from "./vault-lock.js";
 import { BinaryGuardError } from "./commands.js";
 import { BackupTargetNotFound, type BackupSyncTargetResult } from "./backup.js";
+import { ObsidianVaultNotRegisteredError } from "./vault-summary.js";
 
 class IdentityError extends Error {
   constructor(readonly code: "VAULT_IDENTITY_UNAVAILABLE" | "VAULT_IDENTITY_MISMATCH") {
@@ -82,6 +83,7 @@ export function businessCode(err: unknown): ErrorCode {
   if (err instanceof IdentityError) return err.code;
   if (err instanceof BinaryGuardError) return "BINARY_GUARD_BLOCKED";
   if (err instanceof BackupTargetNotFound) return "BACKUP_TARGET_NOT_FOUND";
+  if (err instanceof ObsidianVaultNotRegisteredError) return "CONFLICT";
   if (err instanceof VaultLockBusyError) return "LOCK_BUSY";
   return (err as NodeJS.ErrnoException)?.code === "OUTCOME_UNKNOWN" ? "OUTCOME_UNKNOWN" : "EXEC_FAILED";
 }

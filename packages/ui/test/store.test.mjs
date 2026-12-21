@@ -34,7 +34,12 @@ test("useAppStore isolates multi-vault feedback, records SSE state, and marks se
   useAppStore.getState().requestResubscribe();
   assert.equal(useAppStore.getState().subscriptionNonce, 1);
 
+  assert.equal(useAppStore.getState().skillGuideDismissed, false);
+  useAppStore.getState().dismissSkillGuide();
+  assert.equal(useAppStore.getState().skillGuideDismissed, true);
+
   useAppStore.getState().markSessionExpired();
   assert.equal(useAppStore.getState().sessionExpired, true);
   useAppStore.getState().resetForTest();
+  assert.equal(useAppStore.getState().skillGuideDismissed, false);
 });
