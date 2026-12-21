@@ -112,7 +112,7 @@ description: >-
 
 ## 6. 持续更新闭环（Skill + CLI 与 `qbase.zgq.me` 交互）
 
-先辨认安装方式。**旧 Windows portable 必须重新下载、校验并解压到新目录，禁止运行 `qbase update`**。仅支持 `update check` 的老版本走安装脚本。受管版 D1b 先显式 `qbase daemon stop`，确认退出后升级。D1c 首次升级若健康探测超时，核对并停止旧实例后再从当前入口重启。身份不明时保留现场，禁止强制回切。
+先辨认安装方式。**旧 Windows portable 必须重新下载、校验并解压到新目录，禁止运行 `qbase update`**。尚未内置 `qbase update`（仅支持 `update check`）的早期版本走安装脚本覆盖升级。极早期受管版若升级前后台 Daemon 进程未自动退出或健康检查超时，先核对实例并在写入完成后执行 `qbase daemon stop`，确认退出后再升级或从当前入口重启。安装或进程身份不明时保留现场，禁止强制删锁或强行回切。
 
 当用户要求「检查 qbase 有没有更新 / 升级 qbase / 看看最近改了什么」时，按以下 4 步完成安全升级：
 

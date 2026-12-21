@@ -31,6 +31,8 @@
   - `canary` 仅作为面向开发与前沿自测的自动构建轨如实说明，不作为普通用户默认推荐；
   - `qbase ui` / `qbase gui` 须与 CLI `--help` 一致标注为 `(experimental)`，不提前向普通用户主推桌面壳；
   - 后续涉及命令面、分发通道、目录结构或阶段状态的变更，须在同 PR 或紧随的收口 PR 中同步维护全仓文档口径一致，并在修改 `docs/`、`skills/` 或 `CHANGELOG.md` 后运行 `pnpm site:sync`。
+- **对外文档禁混内部阶段与方案代号**：
+  - 面向外部用户的 `README.md`、`docs/*.md`、`skills/qbase-vault/SKILL.md` 与 `site/` 不得出现 `D1a–D4`、`R0/S0`、`T1–T4`、`形态 A`、`Option B` 等内部里程碑或方案缩写，须使用外部用户可理解的产品与行为表述（仅 `docs/spec/changes/` 内部变更单除外）。
 - **安装脚本向后兼容红线（Pages 与 R2 解耦）**：
   - `site/install.sh` 与 `site/install.ps1` 随 `main` 自动部署到 Cloudflare Pages（`qbase.zgq.me`），发布节奏快于手动触发的 `preview` R2 清单；
   - 因此安装脚本的任何改动必须**向后兼容当前线上 `preview` 版本**（写入启动器或目录布局前按 `--distribution-capabilities` 等机制探测目标 CLI 实际能力，不得假设线上 `preview` 已包含 `main` 的最新特性），并在 `migration.test.mjs` 保持交叉版本回归覆盖。
