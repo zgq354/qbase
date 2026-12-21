@@ -197,7 +197,7 @@ impl Shell {
         let path = format!("/{page}");
         let builder = WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App(page.into()))
             .title("qbase")
-            .background_color(tauri::webview::Color(248, 250, 252, 255))
+            .background_color(tauri::webview::Color(245, 247, 250, 255))
             .visible(false)
             .on_new_window(|_, _| NewWindowResponse::Deny)
             .on_navigation(move |url| {
@@ -209,7 +209,7 @@ impl Shell {
             return;
         };
         if matches!(w.theme(), Ok(tauri::Theme::Dark)) {
-            let _ = w.set_background_color(Some(tauri::webview::Color(15, 23, 42, 255)));
+            let _ = w.set_background_color(Some(tauri::webview::Color(16, 20, 25, 255)));
         }
         let control = self.control.clone();
         w.on_window_event(move |event| {
@@ -256,7 +256,7 @@ impl Shell {
 
         let mut builder = WebviewWindowBuilder::new(&self.app, label, url)
             .title(surface.title())
-            .background_color(tauri::webview::Color(246, 248, 250, 255))
+            .background_color(tauri::webview::Color(245, 247, 250, 255))
             .visible(false)
             .initialization_script(script(&s.origin, &s.token, &s.scope, surface.as_str(), s.modern))
             .on_new_window(move |req_url, _| {
@@ -281,7 +281,7 @@ impl Shell {
             return;
         };
         if matches!(w.theme(), Ok(tauri::Theme::Dark)) {
-            let _ = w.set_background_color(Some(tauri::webview::Color(15, 23, 42, 255)));
+            let _ = w.set_background_color(Some(tauri::webview::Color(16, 20, 25, 255)));
         }
         let control = self.control.clone();
         w.on_window_event(move |event| {
@@ -470,6 +470,42 @@ impl Shell {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn windows_taskbar_uses_light_theme() -> bool {
+    const HKEY_CURRENT_USER: isize = -2147483647;
+    const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            hkey: isize,
+            lp_sub_key: *const u16,
+            lp_value: *const u16,
+            dw_flags: u32,
+            pdw_type: *mut u32,
+            pv_data: *mut core::ffi::c_void,
+            pcb_data: *mut u32,
+        ) -> i32;
+    }
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+        .encode_utf16()
+        .collect();
+    let value: Vec<u16> = "SystemUsesLightTheme\0".encode_utf16().collect();
+    let mut data: u32 = 0;
+    let mut size: u32 = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut data as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    status == 0 && data == 1
+}
+
 pub fn run() {
     if !crate::control::launch_allowed().unwrap_or(false) {
         return;
@@ -529,7 +565,18 @@ pub fn run() {
                     .icon(tauri::include_image!("tray-icon.png"))
                     .icon_as_template(true);
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(target_os = "windows")]
+            {
+                // W2: transparent monochrome silhouette matching Windows taskbar theme
+                // (dark charcoal on light taskbar, white on dark taskbar).
+                let tray_icon = if windows_taskbar_uses_light_theme() {
+                    tauri::include_image!("tray-icon-dark.png")
+                } else {
+                    tauri::include_image!("tray-icon-light.png")
+                };
+                tray = tray.icon(tray_icon);
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
             {
                 tray = tray.icon(app.default_window_icon().unwrap().clone());
             }

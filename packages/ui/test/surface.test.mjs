@@ -103,3 +103,17 @@ test("scroll containers stay flush with pane boundaries without shell padding", 
   assert.doesNotMatch(settingsTsx, /className="[^"]*content-scroll[^"]*settings-content/);
   assert.match(settingsTsx, /<main className="content-scroll">[\s\S]*<div className="settings-content">/);
 });
+
+test("brand mark uses tight-cropped staggered bedrock SVG and C2 color tokens", () => {
+  const html = readFileSync(resolve(uiRoot, "index.html"), "utf8");
+  const css = readFileSync(resolve(uiRoot, "src/style.css"), "utf8");
+  const mainTsx = readFileSync(resolve(uiRoot, "src/surfaces/MainWindowSurface.tsx"), "utf8");
+
+  assert.match(html, /viewBox="3 5\.5 18 14"/);
+  assert.match(mainTsx, /viewBox="3 5\.5 18 14"/);
+  assert.doesNotMatch(html, /aside strong:before/);
+  assert.match(css, /--bg:\s*#f5f7fa;/i);
+  assert.match(css, /--bg:\s*#101419;/i);
+  assert.match(css, /--primary:\s*#1e5b6b;/i);
+  assert.match(css, /--primary:\s*#58a6ba;/i);
+});
