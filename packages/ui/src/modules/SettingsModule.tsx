@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
+import { StableCopyLabel } from "../components/StableCopyLabel";
 import { useDaemonHealthQuery, useUpdateCheckQuery } from "../data/queries";
 import type { ThemeMode } from "../hooks";
 
@@ -129,7 +130,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
                     </button>
                   )}
                   <button type="button" className="mini-btn" onClick={() => copyText("release", releaseId)}>
-                    {copiedKey === "release" ? "已复制" : "复制"}
+                    <StableCopyLabel copied={copiedKey === "release"} idleLabel="复制" />
                   </button>
                 </div>
               ) : (
@@ -196,7 +197,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
                 <div className="action-row">
                   <code>qbase update</code>
                   <button type="button" className="mini-btn" onClick={() => copyText("core", "qbase update")}>
-                    {copiedKey === "core" ? "已复制" : "复制命令"}
+                    <StableCopyLabel copied={copiedKey === "core"} idleLabel="复制命令" />
                   </button>
                 </div>
               </div>
@@ -210,7 +211,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
                 <div className="action-row">
                   <code>qbase gui update</code>
                   <button type="button" className="mini-btn" onClick={() => copyText("gui", "qbase gui update")}>
-                    {copiedKey === "gui" ? "已复制" : "复制命令"}
+                    <StableCopyLabel copied={copiedKey === "gui"} idleLabel="复制命令" />
                   </button>
                 </div>
               </div>

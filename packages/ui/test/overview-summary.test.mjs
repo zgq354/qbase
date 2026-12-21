@@ -116,3 +116,26 @@ test("OverviewHealthModule respects copy redlines and controlled open boundaries
   assert.match(integrationsSrc, /qbase skill install/);
   assert.doesNotMatch(assetsSrc, /\bD[1-4][a-d]?\b/);
 });
+
+test("StableCopyLabel enforces zero-layout-shift grid stack and aria-hidden semantics across all inline copy buttons", () => {
+  const css = readFileSync(resolve(uiRoot, "src/style.css"), "utf8");
+  assert.match(css, /\.copy-label-stack\s*\{[^}]*display:\s*inline-grid;[^}]*place-items:\s*center;/s);
+  assert.match(css, /\.copy-label\s*\{[^}]*grid-area:\s*1\s*\/\s*1;[^}]*white-space:\s*nowrap;/s);
+  assert.match(css, /\.copy-label\.is-hidden\s*\{[^}]*visibility:\s*hidden;[^}]*pointer-events:\s*none;/s);
+
+  const labelSrc = readFileSync(resolve(uiRoot, "src/components/StableCopyLabel.tsx"), "utf8");
+  assert.match(labelSrc, /className="copy-label-stack"/);
+  assert.match(labelSrc, /aria-hidden=\{copied \|\| undefined\}/);
+  assert.match(labelSrc, /aria-hidden=\{!copied \|\| undefined\}/);
+
+  const overviewSrc = readFileSync(resolve(uiRoot, "src/modules/OverviewHealthModule.tsx"), "utf8");
+  const snapshotsSrc = readFileSync(resolve(uiRoot, "src/modules/SnapshotsModule.tsx"), "utf8");
+  const settingsSrc = readFileSync(resolve(uiRoot, "src/modules/SettingsModule.tsx"), "utf8");
+
+  assert.equal((overviewSrc.match(/<StableCopyLabel\b/g) ?? []).length, 2);
+  assert.equal((snapshotsSrc.match(/<StableCopyLabel\b/g) ?? []).length, 1);
+  assert.equal((settingsSrc.match(/<StableCopyLabel\b/g) ?? []).length, 3);
+  assert.doesNotMatch(overviewSrc, /\?\s*"已复制/);
+  assert.doesNotMatch(snapshotsSrc, /\?\s*"已复制/);
+  assert.doesNotMatch(settingsSrc, /\?\s*"已复制/);
+});

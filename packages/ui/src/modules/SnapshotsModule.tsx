@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Vault } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
+import { StableCopyLabel } from "../components/StableCopyLabel";
 import { useVaultSnapshotsQuery } from "../data/queries";
 import { formatRelativeTime } from "../format";
 import { useAppStore } from "../store/app-store";
@@ -71,7 +72,7 @@ export default function SnapshotsModule({ client, vault, showHeader = true }: Sn
                   title={`复制完整版本号 ${item.commit}`}
                   onClick={() => handleCopyCommit(item.commit)}
                 >
-                  {copiedCommit === item.commit ? "已复制" : "复制版本号"}
+                  <StableCopyLabel copied={copiedCommit === item.commit} idleLabel="复制版本号" />
                 </button>
               </div>
             ))}

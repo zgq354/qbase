@@ -1114,6 +1114,25 @@ h2 {
   background: var(--wash);
 }
 
+.copy-label-stack {
+  display: inline-grid;
+  place-items: center;
+}
+
+.copy-label {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+}
+
+.copy-label.is-copied {
+  color: var(--ok-text);
+}
+
+.copy-label.is-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .meta-sep {
   opacity: 0.5;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Outcome, Vault, VaultSummary } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
+import { StableCopyLabel } from "../components/StableCopyLabel";
 import {
   useOpenVaultMutation,
   useVaultBackupsQuery,
@@ -342,7 +343,7 @@ export default function OverviewHealthModule({
                         title={`复制路径：${sum.displayPath}`}
                         onClick={() => handleCopyPath(sum.displayPath)}
                       >
-                        {copiedPath ? "已复制" : "复制路径"}
+                        <StableCopyLabel copied={copiedPath} idleLabel="复制路径" />
                       </button>
                     </span>
                     <span className="meta-sep" aria-hidden="true">
@@ -461,7 +462,7 @@ export default function OverviewHealthModule({
             </ol>
             <div className="action-row">
               <button type="button" className="mini-btn" onClick={() => handleCopyPath(sum.displayPath)}>
-                {copiedPath ? "已复制路径" : "复制路径"}
+                <StableCopyLabel copied={copiedPath} idleLabel="复制路径" copiedLabel="已复制路径" />
               </button>
               {canOpenVault && (
                 <button
