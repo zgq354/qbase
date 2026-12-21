@@ -7,9 +7,9 @@
  *   - packages/shell-tauri/icon.png             (512x512 PNG)
  *   - packages/shell-tauri/icon.icns            (macOS multi-resolution ICNS)
  *   - packages/shell-tauri/icon.ico             (Windows multi-resolution ICO: 16..256)
- *   - packages/shell-tauri/tray-icon.png        (44x44 macOS template PNG, 27x21 visible)
- *   - packages/shell-tauri/tray-icon-dark.png   (32x32 Windows dark silhouette for light taskbar)
- *   - packages/shell-tauri/tray-icon-light.png  (32x32 Windows white silhouette for dark taskbar)
+ *   - packages/shell-tauri/tray-icon.png        (44x44 macOS template PNG, 36x30 visible)
+ *   - packages/shell-tauri/tray-icon-dark.png   (32x32 Windows dark silhouette for light taskbar, 26x22 visible)
+ *   - packages/shell-tauri/tray-icon-light.png  (32x32 Windows white silhouette for dark taskbar, 26x22 visible)
  *   - site/assets/og-image.png                  (1200x630 Open Graph banner)
  *
  * Requires `rsvg-convert` in PATH when generating assets.
@@ -60,15 +60,15 @@ export function buildAppIconSvg() {
 
 /**
  * macOS menu bar template icon (44x44px @2x for 22pt canvas):
- * - Visible artwork: 27x21px (left/right margin 8.5px, top/bottom margin 11.5px)
- * - Bar height 5px, layer gap 3px, capsule radius 2.5px
+ * - Visible artwork: 36x30px (left/right margin 4px, top/bottom margin 7px)
+ * - Bar height 7px, layer gap 4.5px, capsule radius 3.5px
  */
 export function buildMacTraySvg() {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44" fill="none">
-  <rect x="8.5" y="11.5" width="16.5" height="5" rx="2.5" fill="#000000" />
-  <rect x="28" y="11.5" width="7.5" height="5" rx="2.5" fill="#000000" opacity="0.52" />
-  <rect x="13" y="19.5" width="22.5" height="5" rx="2.5" fill="#000000" />
-  <rect x="8.5" y="27.5" width="27" height="5" rx="2.5" fill="#000000" />
+  <rect x="4" y="7" width="22" height="7" rx="3.5" fill="#000000" />
+  <rect x="30" y="7" width="10" height="7" rx="3.5" fill="#000000" opacity="0.52" />
+  <rect x="10" y="18.5" width="30" height="7" rx="3.5" fill="#000000" />
+  <rect x="4" y="30" width="36" height="7" rx="3.5" fill="#000000" />
 </svg>
 `;
 }
@@ -76,14 +76,14 @@ export function buildMacTraySvg() {
 /**
  * Windows 11 system tray silhouette (32x32px @2x for 16px slot):
  * - Transparent background, pure monochrome silhouette (W2 scheme)
- * - Visible artwork: 24x19px centered (left/right 4px, top/bottom 6.5px)
+ * - Visible artwork: 26x22px centered (left/right 3px, top/bottom 5px, bar height 5px, rx 2.5px, gap 3.5px)
  */
 export function buildWindowsTraySvg(color) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none">
-  <rect x="4" y="6.5" width="14.67" height="4.5" rx="2.25" fill="${color}" />
-  <rect x="21.33" y="6.5" width="6.67" height="4.5" rx="2.25" fill="${color}" opacity="0.52" />
-  <rect x="8" y="13.75" width="20" height="4.5" rx="2.25" fill="${color}" />
-  <rect x="4" y="21" width="24" height="4.5" rx="2.25" fill="${color}" />
+  <rect x="3" y="5" width="16" height="5" rx="2.5" fill="${color}" />
+  <rect x="22" y="5" width="7" height="5" rx="2.5" fill="${color}" opacity="0.52" />
+  <rect x="7" y="13.5" width="22" height="5" rx="2.5" fill="${color}" />
+  <rect x="3" y="22" width="26" height="5" rx="2.5" fill="${color}" />
 </svg>
 `;
 }
@@ -342,16 +342,21 @@ function verifyAll() {
   const macTray = inspectPngAlphaBbox(readFileSync(resolve(root, "packages/shell-tauri/tray-icon.png")));
   assert.equal(macTray.width, 44);
   assert.equal(macTray.height, 44);
-  assert.ok(macTray.minX >= 8 && macTray.minX <= 9, `Unexpected tray-icon.png left margin: ${macTray.minX}`);
-  assert.ok(43 - macTray.maxX >= 8 && 43 - macTray.maxX <= 9, `Unexpected tray-icon.png right margin: ${43 - macTray.maxX}`);
-  assert.ok(macTray.minY >= 11 && macTray.minY <= 12, `Unexpected tray-icon.png top margin: ${macTray.minY}`);
-  assert.ok(43 - macTray.maxY >= 11 && 43 - macTray.maxY <= 12, `Unexpected tray-icon.png bottom margin: ${43 - macTray.maxY}`);
+  assert.ok(macTray.minX >= 3 && macTray.minX <= 4, `Unexpected tray-icon.png left margin: ${macTray.minX}`);
+  assert.ok(43 - macTray.maxX >= 3 && 43 - macTray.maxX <= 4, `Unexpected tray-icon.png right margin: ${43 - macTray.maxX}`);
+  assert.ok(macTray.minY >= 6 && macTray.minY <= 7, `Unexpected tray-icon.png top margin: ${macTray.minY}`);
+  assert.ok(43 - macTray.maxY >= 6 && 43 - macTray.maxY <= 7, `Unexpected tray-icon.png bottom margin: ${43 - macTray.maxY}`);
 
+  const winTrays = {};
   for (const name of ["tray-icon-dark.png", "tray-icon-light.png"]) {
     const box = inspectPngAlphaBbox(readFileSync(resolve(root, "packages/shell-tauri", name)));
     assert.equal(box.width, 32);
     assert.equal(box.height, 32);
-    assert.ok(box.minX >= 3 && box.minX <= 5, `Unexpected ${name} left margin: ${box.minX}`);
+    assert.ok(box.minX >= 2 && box.minX <= 3, `Unexpected ${name} left margin: ${box.minX}`);
+    assert.ok(31 - box.maxX >= 2 && 31 - box.maxX <= 3, `Unexpected ${name} right margin: ${31 - box.maxX}`);
+    assert.ok(box.minY >= 4 && box.minY <= 5, `Unexpected ${name} top margin: ${box.minY}`);
+    assert.ok(31 - box.maxY >= 4 && 31 - box.maxY <= 5, `Unexpected ${name} bottom margin: ${31 - box.maxY}`);
+    winTrays[name] = box;
   }
 
   const ogPng = inspectPngAlphaBbox(readFileSync(resolve(root, "site/assets/og-image.png")));
@@ -367,6 +372,7 @@ function verifyAll() {
   console.log("Brand assets verified:", {
     iconPng,
     macTray,
+    winTrays,
     ogPng: { width: ogPng.width, height: ogPng.height },
   });
 }
