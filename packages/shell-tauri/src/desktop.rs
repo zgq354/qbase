@@ -130,6 +130,8 @@ struct Shell {
     aux: Option<WebviewWindow>,
     serial: u64,
     starting: Option<std::process::Child>,
+    #[cfg(target_os = "windows")]
+    windows_light_tray: bool,
 }
 
 impl Shell {
@@ -452,6 +454,21 @@ impl Shell {
                 }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
+                    #[cfg(target_os = "windows")]
+                    {
+                        let light = windows_taskbar_uses_light_theme();
+                        if light != self.windows_light_tray {
+                            self.windows_light_tray = light;
+                            if let Some(tray) = self.app.tray_by_id("main") {
+                                let icon = if light {
+                                    tauri::include_image!("tray-icon-dark.png")
+                                } else {
+                                    tauri::include_image!("tray-icon-light.png")
+                                };
+                                let _ = tray.set_icon(Some(icon));
+                            }
+                        }
+                    }
                     for surface in [Surface::Main, Surface::Settings] {
                         let stale = self
                             .slot(surface)
@@ -558,7 +575,7 @@ pub fn run() {
             }
             menu.append(&MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?)?;
             let clicks = control.clone();
-            let mut tray = TrayIconBuilder::new();
+            let mut tray = TrayIconBuilder::with_id("main");
             #[cfg(target_os = "macos")]
             {
                 tray = tray
@@ -566,10 +583,12 @@ pub fn run() {
                     .icon_as_template(true);
             }
             #[cfg(target_os = "windows")]
+            let windows_light_tray = windows_taskbar_uses_light_theme();
+            #[cfg(target_os = "windows")]
             {
                 // W2: transparent monochrome silhouette matching Windows taskbar theme
                 // (dark charcoal on light taskbar, white on dark taskbar).
-                let tray_icon = if windows_taskbar_uses_light_theme() {
+                let tray_icon = if windows_light_tray {
                     tauri::include_image!("tray-icon-dark.png")
                 } else {
                     tauri::include_image!("tray-icon-light.png")
@@ -610,6 +629,8 @@ pub fn run() {
                 aux: None,
                 serial: 0,
                 starting: None,
+                #[cfg(target_os = "windows")]
+                windows_light_tray,
             };
             thread::spawn(move || shell.worker(rx));
             Ok(())
