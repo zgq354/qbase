@@ -187,6 +187,13 @@ body,
   border: 1px solid var(--line);
   border-radius: 8px;
   text-align: left;
+  color: var(--text);
+}
+
+.switcher-trigger:hover:enabled {
+  border-color: var(--muted);
+  background: var(--paper);
+  color: var(--text);
 }
 
 .switcher-info {
@@ -245,10 +252,17 @@ body,
   flex-direction: column;
   gap: 2px;
   background: transparent;
+  color: var(--text);
   cursor: pointer;
 }
 
-.switcher-item.active {
+.switcher-item:hover:enabled {
+  background: var(--wash);
+  color: var(--ink);
+}
+
+.switcher-item.active,
+.switcher-item.active:hover:enabled {
   background: var(--wash);
   color: var(--ink);
 }
@@ -292,7 +306,13 @@ body,
   color: var(--text);
 }
 
-.nav-item.active {
+.nav-item:hover:enabled {
+  color: var(--ink);
+  background: var(--wash);
+}
+
+.nav-item.active,
+.nav-item.active:hover:enabled {
   background: var(--wash);
   color: var(--ink);
   font-weight: 600;
@@ -303,7 +323,7 @@ body,
   font-weight: 450;
 }
 
-.nav-item-subtle:hover {
+.nav-item-subtle:hover:enabled {
   color: var(--text);
   background: color-mix(in srgb, var(--line) 45%, transparent);
 }
@@ -883,6 +903,12 @@ h2 {
   font-size: 16px;
   line-height: 1;
   background: transparent;
+  color: var(--muted);
+}
+
+.icon-btn:hover:enabled {
+  color: var(--ink);
+  background: var(--wash);
 }
 
 .file-list > .link-btn {
@@ -903,6 +929,7 @@ h2 {
 }
 
 .link-btn:hover:enabled {
+  color: var(--ink);
   background: transparent;
   text-decoration: underline;
 }
@@ -1089,6 +1116,12 @@ h2 {
   align-items: center;
   justify-content: center;
   white-space: nowrap;
+}
+
+.mini-btn:hover:enabled,
+.compact-btn:hover:enabled {
+  color: var(--ink);
+  background: var(--wash);
 }
 
 .accumulation-card {
@@ -1378,9 +1411,16 @@ h2 {
   border-radius: 0;
   padding: 6px 12px;
   font-size: 13px;
+  color: var(--text);
 }
 
-.seg-btn.active {
+.seg-btn:hover:enabled {
+  color: var(--ink);
+  background: var(--wash);
+}
+
+.seg-btn.active,
+.seg-btn.active:hover:enabled {
   background: var(--wash);
   color: var(--ink);
 }
@@ -1400,9 +1440,21 @@ h2 {
   transition: background 140ms ease, border-color 140ms ease;
 }
 
-.switch-btn.checked {
+.switch-btn:hover:enabled {
+  background: var(--bg);
+  border-color: var(--muted);
+}
+
+.switch-btn.checked,
+.switch-btn[aria-checked="true"] {
   background: var(--primary);
   border-color: var(--primary);
+}
+
+.switch-btn.checked:hover:enabled,
+.switch-btn[aria-checked="true"]:hover:enabled {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
 }
 
 .switch-btn:disabled {
@@ -1490,8 +1542,7 @@ h2 {
   gap: 8px;
 }
 
-button,
-input {
+:where(button, input) {
   font: inherit;
   font-size: 13px;
   line-height: 1.4;
@@ -1502,28 +1553,26 @@ input {
   background: transparent;
 }
 
-button {
+:where(button) {
   cursor: pointer;
   font-weight: 500;
 }
 
-button:focus,
-input:focus {
+:where(button:focus, input:focus) {
   outline: none;
 }
 
-button:focus-visible,
-input:focus-visible {
+:where(button:focus-visible, input:focus-visible) {
   outline: 1px solid var(--ring);
   outline-offset: 2px;
 }
 
-button:disabled {
+:where(button:disabled) {
   opacity: 0.5;
   cursor: default;
 }
 
-button:hover:enabled {
+:where(button:hover:enabled) {
   color: var(--ink);
   background: var(--wash);
 }
@@ -1699,8 +1748,9 @@ code {
   cursor: pointer;
 }
 
-.switcher-action:hover {
+.switcher-action:hover:enabled {
   background: var(--accent);
+  color: var(--primary);
 }
 
 /* ---------- DS Modal Dialog ---------- */
@@ -1976,13 +2026,17 @@ body.ds-dialog-open {
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 
-.onboarding-mode-card:hover {
+.onboarding-mode-card:hover:enabled {
   border-color: var(--primary);
+  background: var(--paper);
+  color: var(--text);
 }
 
-.onboarding-mode-card.active {
+.onboarding-mode-card.active,
+.onboarding-mode-card.active:hover:enabled {
   border-color: var(--primary);
   background: var(--accent);
+  color: var(--text);
 }
 
 .onboarding-mode-card strong {
@@ -2104,13 +2158,17 @@ body.ds-dialog-open {
   cursor: pointer;
 }
 
-.obsidian-discover-item:hover {
+.obsidian-discover-item:hover:enabled {
   border-color: var(--primary);
+  background: var(--paper);
+  color: var(--text);
 }
 
-.obsidian-discover-item.active {
+.obsidian-discover-item.active,
+.obsidian-discover-item.active:hover:enabled {
   border-color: var(--primary);
   background: var(--accent);
+  color: var(--text);
 }
 
 .obsidian-discover-main {
@@ -2193,8 +2251,9 @@ body.ds-dialog-open {
   cursor: pointer;
 }
 
-.btn-primary:hover:not(:disabled) {
+.btn-primary:hover:enabled {
   background: var(--primary-hover);
+  color: var(--primary-foreground);
 }
 
 .btn-primary:disabled {
@@ -2218,6 +2277,11 @@ body.ds-dialog-open {
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+}
+
+.btn-destructive:hover:enabled {
+  opacity: 0.92;
+  color: #ffffff;
 }
 
 /* ---------- First-Step Handoff Bar ---------- */

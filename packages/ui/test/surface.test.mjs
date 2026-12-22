@@ -117,3 +117,23 @@ test("brand mark uses tight-cropped staggered bedrock SVG and C2 color tokens", 
   assert.match(css, /--primary:\s*#1f6e82;/i);
   assert.match(css, /--primary:\s*#64b6ca;/i);
 });
+
+test("base button hover is zero-specificity (:where) and primary buttons / switches preserve high-contrast hover states", () => {
+  const css = readFileSync(resolve(uiRoot, "src/style.css"), "utf8");
+
+  assert.doesNotMatch(css, /^button:hover:enabled\s*\{/m, "Bare button:hover:enabled must not outrank component classes");
+  assert.match(css, /:where\(button\)\s*\{/);
+  assert.match(css, /:where\(button:hover:enabled\)\s*\{/);
+  assert.match(
+    css,
+    /\.btn-primary:hover:enabled\s*\{[^}]*background:\s*var\(--primary-hover\);[^}]*color:\s*var\(--primary-foreground\);/s,
+  );
+  assert.match(
+    css,
+    /\.primary:hover:enabled\s*\{[^}]*background:\s*var\(--primary-hover\);[^}]*color:\s*var\(--primary-foreground\);/s,
+  );
+  assert.match(
+    css,
+    /\.switch-btn\.checked:hover:enabled,\s*\.switch-btn\[aria-checked="true"\]:hover:enabled\s*\{[^}]*background:\s*var\(--primary-hover\);/s,
+  );
+});
