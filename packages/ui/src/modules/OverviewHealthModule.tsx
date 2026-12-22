@@ -19,6 +19,7 @@ import {
   AI_STARTER_PROMPT,
   buildCodexTerminalCommand,
   hasCopyLaunchCommandCapability,
+  hasDetectedAiAgent,
   resolveOverviewAiLaunchers,
 } from "./integrations-helpers";
 
@@ -394,6 +395,9 @@ export default function OverviewHealthModule({
     () => resolveOverviewAiLaunchers(integrations.data, preferredAiId),
     [integrations.data, preferredAiId],
   );
+  const integrationsLoading = !integrations.data && !integrationsError;
+  const hasAnyAiAgent = useMemo(() => hasDetectedAiAgent(integrations.data), [integrations.data]);
+  const aiMenuAvailable = Boolean(primaryAi || hasAnyAiAgent || integrationsError);
   const canCopyLaunchCommand = useMemo(
     () => hasCopyLaunchCommandCapability(integrations.data),
     [integrations.data],
@@ -402,6 +406,12 @@ export default function OverviewHealthModule({
     () => (sum?.canonicalPath ? buildCodexTerminalCommand(sum.canonicalPath, sum.platform) : ""),
     [sum?.canonicalPath, sum?.platform],
   );
+
+  useEffect(() => {
+    if (!aiMenuAvailable && aiMenuOpen) {
+      setAiMenuOpen(false);
+    }
+  }, [aiMenuAvailable, aiMenuOpen]);
 
   const renderAiActionMenu = () => (
     <div
@@ -638,6 +648,21 @@ export default function OverviewHealthModule({
                       <span aria-hidden="true">▾</span>
                     </button>
                   </div>
+                ) : integrationsLoading ? (
+                  <Tooltip content="正在检测本机 AI 助手…" disabledTrigger>
+                    <button type="button" className="compact-btn" disabled>
+                      AI 助手打开
+                    </button>
+                  </Tooltip>
+                ) : !hasAnyAiAgent && !integrationsError ? (
+                  <Tooltip
+                    content="未检测到已安装的 AI 助手，请先安装 Codex、WorkBuddy 或其他受支持工具"
+                    disabledTrigger
+                  >
+                    <button type="button" className="compact-btn" disabled>
+                      AI 助手打开
+                    </button>
+                  </Tooltip>
                 ) : (
                   <button
                     ref={aiMenuTriggerRef}
@@ -654,7 +679,7 @@ export default function OverviewHealthModule({
                     </span>
                   </button>
                 )}
-                {aiMenuOpen && renderAiActionMenu()}
+                {aiMenuAvailable && aiMenuOpen && renderAiActionMenu()}
               </div>
             </div>
           )}

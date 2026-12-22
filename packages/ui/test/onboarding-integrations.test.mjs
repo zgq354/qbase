@@ -14,6 +14,7 @@ import {
   aiAssistantPriority,
   buildCodexTerminalCommand,
   hasCopyLaunchCommandCapability,
+  hasDetectedAiAgent,
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
   resolveOverviewAiLaunchers,
@@ -620,6 +621,24 @@ test("resolveOverviewAiLaunchers sorts by priority, honors preferredId, and fall
     "Set-Location -LiteralPath ('C:\\Users\\demo\\a' + [char]0x2018 + 'b' + [char]0x2019 + 'c') -ErrorAction Stop; if ($?) { codex }",
   );
   assert.equal(hasCopyLaunchCommandCapability(status), false);
+  // Undetected Codex connector with copy_launch_command must NOT return true.
+  assert.equal(
+    hasCopyLaunchCommandCapability({
+      ...status,
+      connectors: [
+        {
+          id: "codex",
+          kind: "ai_agent",
+          label: "Codex",
+          detected: false,
+          state: "not_installed",
+          capabilities: ["copy_launch_command"],
+        },
+      ],
+    }),
+    false,
+  );
+  // Detected Codex connector with copy_launch_command returns true.
   assert.equal(
     hasCopyLaunchCommandCapability({
       ...status,
@@ -636,6 +655,116 @@ test("resolveOverviewAiLaunchers sorts by priority, honors preferredId, and fall
       ],
     }),
     true,
+  );
+  // Legacy daemon (connectors === undefined): requires codexApp.installed or detected/installed codex client.
+  assert.equal(
+    hasCopyLaunchCommandCapability({
+      clients: [
+        {
+          target: "codex",
+          label: "Codex",
+          detected: false,
+          skillInstalled: false,
+          expectedVersion: "0.2.0",
+          outdated: false,
+          installCommand: "qbase skill install --target codex",
+        },
+      ],
+      codexApp: { installed: false },
+      obsidian: { installed: false, vaultCount: 0 },
+    }),
+    false,
+  );
+  assert.equal(
+    hasCopyLaunchCommandCapability({
+      clients: [
+        {
+          target: "codex",
+          label: "Codex",
+          detected: true,
+          skillInstalled: false,
+          expectedVersion: "0.2.0",
+          outdated: false,
+          installCommand: "qbase skill install --target codex",
+        },
+      ],
+      codexApp: { installed: false },
+      obsidian: { installed: false, vaultCount: 0 },
+    }),
+    true,
+  );
+
+  // hasDetectedAiAgent covers undefined, folder/obsidian-only, 0 AI agents, CLI-only agents, and legacy daemon.
+  assert.equal(hasDetectedAiAgent(undefined), false);
+  assert.equal(
+    hasDetectedAiAgent({
+      clients: [],
+      codexApp: { installed: false },
+      obsidian: { installed: true, vaultCount: 2 },
+      connectors: [
+        { id: "folder", kind: "system", label: "访达", detected: true, state: "ready", capabilities: ["open_vault"] },
+        { id: "obsidian", kind: "editor", label: "Obsidian", detected: true, state: "ready", capabilities: ["open_vault"] },
+      ],
+    }),
+    false,
+  );
+  assert.equal(
+    hasDetectedAiAgent({
+      clients: [
+        {
+          target: "codex",
+          label: "Codex",
+          detected: false,
+          skillInstalled: false,
+          expectedVersion: "0.2.0",
+          outdated: false,
+          installCommand: "qbase skill install --target codex",
+        },
+      ],
+      codexApp: { installed: false },
+      obsidian: { installed: false, vaultCount: 0 },
+      connectors: [
+        { id: "codex", kind: "ai_agent", label: "Codex", detected: false, state: "not_installed", capabilities: ["copy_launch_command"] },
+      ],
+    }),
+    false,
+  );
+  assert.equal(
+    hasDetectedAiAgent({
+      clients: [
+        {
+          target: "claude",
+          label: "Claude Code",
+          detected: true,
+          skillInstalled: false,
+          expectedVersion: "0.2.0",
+          outdated: false,
+          installCommand: "qbase skill install --target claude",
+        },
+      ],
+      codexApp: { installed: false },
+      obsidian: { installed: false, vaultCount: 0 },
+      connectors: [
+        { id: "claude", kind: "ai_agent", label: "Claude Code", detected: true, state: "installed_unregistered", capabilities: ["install_skill"] },
+      ],
+    }),
+    true,
+  );
+  assert.equal(
+    hasDetectedAiAgent({
+      clients: [],
+      codexApp: { installed: true },
+      obsidian: { installed: false, vaultCount: 0 },
+    }),
+    true,
+  );
+  assert.equal(
+    hasDetectedAiAgent({
+      clients: [],
+      codexApp: { installed: false },
+      obsidian: { installed: true, vaultCount: 1 },
+    }),
+    false,
   );
 });
 

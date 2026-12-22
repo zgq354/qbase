@@ -28,7 +28,7 @@
 3. **前端概览顶部去重与 AI Split Button（`packages/ui`）**：
    - `integrations-helpers.ts` 收拢 `PREFERRED_AI_LAUNCHER_STORAGE_KEY`、`resolveOverviewAiLaunchers`、`hasCopyLaunchCommandCapability`、`AI_STARTER_PROMPT` 与 `buildCodexTerminalCommand`（Windows PowerShell 安全转义 ASCII/Unicode 弯单引号并附 `-ErrorAction Stop; if ($?) { codex }`）。
    - `app-store.ts` 共享 `preferredAiLauncher` 状态并在 `openVault` 成功后才持久化；`invalidateAllOperational` 纳入 `integrationsStatus`。
-   - 概览顶部 `.accumulation-actions` 移除重复的「访达打开 / 打开文件夹」按钮（目录链接升级 Tooltip），保留 `Obsidian` 快捷按钮，并新增复用 `useIntegrationsStatusQuery` 缓存的 AI 助手 Split Button（含完整 WAI-ARIA 键盘导航、`aria-controls` / `id`、错误可见重试提示与零运行时 `<style>` 注入）。
+   - 概览顶部 `.accumulation-actions` 移除重复的「访达打开 / 打开文件夹」按钮（目录链接升级 Tooltip），保留 `Obsidian 打开` 快捷按钮，并新增复用 `useIntegrationsStatusQuery` 缓存的 AI 助手 Split Button（有可直开桌面 AI 时为 `{label} 打开 | ▾`；首次加载中或本机未安装任何 AI 助手时渲染置灰 `AI 助手打开` 按钮并附 Tooltip；仅装有 CLI 助手或探测出错时降级为可点击 `AI 协作 ▾` 下拉按钮；含完整 WAI-ARIA 键盘导航、`aria-controls` / `id`、错误可见重试提示与零运行时 `<style>` 注入）。
    - 应用接入页将 `open_vault` / `supportsNewChat` 升级为 AI 助手列表通用行内动作；未检测到本机安装的客户端不声明 `install_skill` 且不展示安装/复制命令按钮；移除底部的终端与开场提示词子卡片（收敛至概览下拉菜单）。
 
 ## MODIFIED

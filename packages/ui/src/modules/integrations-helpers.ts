@@ -63,11 +63,31 @@ export function buildCodexTerminalCommand(
   return `cd '${escaped}' && codex`;
 }
 
+export function hasDetectedAiAgent(status: IntegrationsStatus | undefined): boolean {
+  if (!status) return false;
+  const hasActiveClient = status.clients.some(
+    (c) => c.detected || c.skillInstalled || Boolean(c.linkedExternal),
+  );
+  if (status.connectors !== undefined) {
+    return (
+      status.connectors.some(
+        (c) => c.kind === "ai_agent" && (c.detected || c.capabilities.includes("open_vault")),
+      ) || hasActiveClient
+    );
+  }
+  return status.codexApp.installed || hasActiveClient;
+}
+
 export function hasCopyLaunchCommandCapability(status: IntegrationsStatus | undefined): boolean {
   if (!status) return false;
-  if (status.connectors === undefined) return true;
-  return status.connectors.some(
-    (c) => c.kind === "ai_agent" && c.capabilities.includes("copy_launch_command"),
+  if (status.connectors !== undefined) {
+    return status.connectors.some(
+      (c) => c.kind === "ai_agent" && c.detected && c.capabilities.includes("copy_launch_command"),
+    );
+  }
+  return (
+    status.codexApp.installed ||
+    status.clients.some((c) => c.target === "codex" && (c.detected || c.skillInstalled))
   );
 }
 

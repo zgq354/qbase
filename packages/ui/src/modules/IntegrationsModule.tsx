@@ -31,6 +31,7 @@ export {
   aiAssistantPriority,
   buildCodexTerminalCommand,
   hasCopyLaunchCommandCapability,
+  hasDetectedAiAgent,
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
   PREFERRED_AI_LAUNCHER_STORAGE_KEY,

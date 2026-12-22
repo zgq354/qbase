@@ -108,6 +108,10 @@ test("OverviewHealthModule respects copy redlines, deduplicated top actions, AI 
   assert.match(src, /className="action-menu"/);
   assert.match(src, /Obsidian 打开/);
   assert.match(src, /\{primaryAi\.label\} 打开/);
+  assert.match(src, /hasDetectedAiAgent/);
+  assert.match(src, /AI 助手打开/);
+  assert.match(src, /正在检测本机 AI 助手…/);
+  assert.match(src, /未检测到已安装的 AI 助手，请先安装 Codex、WorkBuddy 或其他受支持工具/);
   assert.match(src, /AI 协作/);
   assert.match(src, /复制 Codex 终端命令/);
   assert.match(src, /aria-controls=/);
