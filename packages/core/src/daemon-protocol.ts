@@ -155,6 +155,34 @@ export type VaultAttachResult = {
   mode: "attached" | "initialized";
 };
 export type SkillClientTarget = "codex" | "claude" | "agy" | "pi" | "dsh" | "workbuddy";
+export type ExternalAppConnectorKind = "system" | "editor" | "ai_agent";
+export type ExternalAppConnectorCapability =
+  | "open_vault"
+  | "install_skill"
+  | "copy_launch_command"
+  | "copy_starter_prompt";
+export type ExternalAppConnectorState =
+  | "ready"
+  | "installed_unregistered"
+  | "not_installed"
+  | "skill_outdated"
+  | "linked_external"
+  | "unknown";
+export type ExternalAppConnectorGuidance = {
+  summary: string;
+  steps?: string[];
+  command?: string;
+};
+export type ExternalAppConnectorStatus = {
+  id: string;
+  kind: ExternalAppConnectorKind;
+  label: string;
+  detected: boolean;
+  state: ExternalAppConnectorState;
+  capabilities: ExternalAppConnectorCapability[];
+  guidance?: ExternalAppConnectorGuidance;
+  detail?: string;
+};
 export type IntegrationClientStatus = {
   target: SkillClientTarget;
   label: string;
@@ -163,12 +191,14 @@ export type IntegrationClientStatus = {
   installedVersion?: string;
   expectedVersion: string | null;
   outdated: boolean;
+  linkedExternal?: boolean;
   installCommand: string;
 };
 export type IntegrationsStatus = {
   clients: IntegrationClientStatus[];
   codexApp: { installed: boolean };
   obsidian: { installed: boolean; vaultCount: number };
+  connectors?: ExternalAppConnectorStatus[];
 };
 export type VaultSummary = {
   folderName: string;
@@ -427,6 +457,43 @@ export function decodeVaultAttach(x: any) {
   );
 }
 const skillTargets = ["codex", "claude", "agy", "pi", "dsh", "workbuddy"];
+const connectorKinds = ["system", "editor", "ai_agent"];
+const connectorStates = [
+  "ready",
+  "installed_unregistered",
+  "not_installed",
+  "skill_outdated",
+  "linked_external",
+  "unknown",
+];
+const connectorCapabilities = ["open_vault", "install_skill", "copy_launch_command", "copy_starter_prompt"];
+function validConnectorGuidance(g: any): boolean {
+  return (
+    g !== null &&
+    typeof g === "object" &&
+    !Array.isArray(g) &&
+    string(g.summary) &&
+    (g.steps === undefined || list(g.steps, string)) &&
+    (g.command === undefined || string(g.command))
+  );
+}
+function validExternalAppConnector(c: any): boolean {
+  return (
+    c !== null &&
+    typeof c === "object" &&
+    !Array.isArray(c) &&
+    string(c.id) &&
+    c.id.length > 0 &&
+    connectorKinds.includes(c.kind) &&
+    string(c.label) &&
+    c.label.length > 0 &&
+    bool(c.detected) &&
+    connectorStates.includes(c.state) &&
+    list(c.capabilities, (cap) => string(cap) && connectorCapabilities.includes(cap)) &&
+    (c.guidance === undefined || validConnectorGuidance(c.guidance)) &&
+    (c.detail === undefined || string(c.detail))
+  );
+}
 export function decodeIntegrationsStatus(x: any) {
   return checked<IntegrationsStatus>(
     x,
@@ -446,6 +513,7 @@ export function decodeIntegrationsStatus(x: any) {
           (c.installedVersion === undefined || string(c.installedVersion)) &&
           (c.expectedVersion === null || string(c.expectedVersion)) &&
           bool(c.outdated) &&
+          (c.linkedExternal === undefined || bool(c.linkedExternal)) &&
           string(c.installCommand),
       ) &&
       x.codexApp !== null &&
@@ -456,7 +524,8 @@ export function decodeIntegrationsStatus(x: any) {
       typeof x.obsidian === "object" &&
       !Array.isArray(x.obsidian) &&
       bool(x.obsidian.installed) &&
-      count(x.obsidian.vaultCount),
+      count(x.obsidian.vaultCount) &&
+      (x.connectors === undefined || list(x.connectors, validExternalAppConnector)),
   );
 }
 export function decodeCheck(x: any) {

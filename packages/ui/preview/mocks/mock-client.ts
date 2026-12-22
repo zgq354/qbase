@@ -9,6 +9,7 @@ import {
   type CheckResult,
   type DaemonEvent,
   type DaemonHealth,
+  type ExternalAppConnectorStatus,
   type IntegrationsStatus,
   type ObsidianDiscoveredVault,
   type OnboardingContext,
@@ -356,59 +357,128 @@ function buildPlatformPaths(platform: PreviewPlatform) {
   };
 }
 
+function buildConnectorsFromIntegrations(
+  platform: PreviewPlatform,
+  clients: IntegrationsStatus["clients"],
+  obsidian: IntegrationsStatus["obsidian"],
+): ExternalAppConnectorStatus[] {
+  const isMac = platform === "macos";
+  const folderConnector: ExternalAppConnectorStatus = {
+    id: "folder",
+    kind: "system",
+    label: isMac ? "访达" : "文件资源管理器",
+    detected: true,
+    state: "ready",
+    capabilities: ["open_vault"],
+  };
+  const obsidianConnector: ExternalAppConnectorStatus = {
+    id: "obsidian",
+    kind: "editor",
+    label: "Obsidian",
+    detected: obsidian.installed,
+    state: obsidian.installed ? "ready" : "not_installed",
+    capabilities: obsidian.installed ? ["open_vault"] : [],
+    ...(obsidian.vaultCount > 0 ? { detail: `${obsidian.vaultCount} 个本地库` } : {}),
+  };
+  const aiConnectors: ExternalAppConnectorStatus[] = clients.map((c) => {
+    const state = c.linkedExternal
+      ? "linked_external"
+      : c.skillInstalled
+        ? c.outdated
+          ? "skill_outdated"
+          : "ready"
+        : c.detected
+          ? "installed_unregistered"
+          : "not_installed";
+    if (c.target === "codex") {
+      return {
+        id: "codex",
+        kind: "ai_agent",
+        label: c.label,
+        detected: c.detected || isMac,
+        state: state === "not_installed" && isMac ? "ready" : state,
+        capabilities: isMac
+          ? ["open_vault", "install_skill", "copy_launch_command", "copy_starter_prompt"]
+          : ["install_skill", "copy_launch_command", "copy_starter_prompt"],
+      };
+    }
+    return {
+      id: c.target,
+      kind: "ai_agent",
+      label: c.label,
+      detected: c.detected,
+      state,
+      capabilities: c.linkedExternal ? [] : ["install_skill"],
+    };
+  });
+  return [folderConnector, obsidianConnector, ...aiConnectors];
+}
+
 function buildInitialIntegrations(platform: PreviewPlatform): IntegrationsStatus {
+  const clients: IntegrationsStatus["clients"] = [
+    {
+      target: "codex",
+      label: "Codex",
+      detected: true,
+      skillInstalled: true,
+      installedVersion: "0.2.0",
+      expectedVersion: "0.2.0",
+      outdated: false,
+      installCommand: "qbase skill install --target codex",
+    },
+    {
+      target: "claude",
+      label: "Claude Code",
+      detected: true,
+      skillInstalled: true,
+      installedVersion: "0.1.4",
+      expectedVersion: "0.2.0",
+      outdated: true,
+      installCommand: "qbase skill install --target claude",
+    },
+    {
+      target: "agy",
+      label: "Antigravity",
+      detected: true,
+      skillInstalled: false,
+      expectedVersion: "0.2.0",
+      outdated: false,
+      installCommand: "qbase skill install --target agy",
+    },
+    {
+      target: "pi",
+      label: "Pi Agent",
+      detected: false,
+      skillInstalled: false,
+      expectedVersion: "0.2.0",
+      outdated: false,
+      installCommand: "qbase skill install --target pi",
+    },
+    {
+      target: "dsh",
+      label: "DSH",
+      detected: false,
+      skillInstalled: false,
+      expectedVersion: "0.2.0",
+      outdated: false,
+      installCommand: "qbase skill install --target dsh",
+    },
+    {
+      target: "workbuddy",
+      label: "WorkBuddy",
+      detected: false,
+      skillInstalled: false,
+      expectedVersion: "0.2.0",
+      outdated: false,
+      installCommand: "qbase skill install --target workbuddy",
+    },
+  ];
+  const obsidian = { installed: true, vaultCount: 3 };
   return decodeIntegrationsStatus({
-    clients: [
-      {
-        target: "codex",
-        label: "Codex",
-        detected: true,
-        skillInstalled: true,
-        installedVersion: "0.2.0",
-        expectedVersion: "0.2.0",
-        outdated: false,
-        installCommand: "qbase skill install --target codex",
-      },
-      {
-        target: "claude",
-        label: "Claude Code",
-        detected: true,
-        skillInstalled: true,
-        installedVersion: "0.1.4",
-        expectedVersion: "0.2.0",
-        outdated: true,
-        installCommand: "qbase skill install --target claude",
-      },
-      {
-        target: "agy",
-        label: "Antigravity",
-        detected: true,
-        skillInstalled: false,
-        expectedVersion: "0.2.0",
-        outdated: false,
-        installCommand: "qbase skill install --target agy",
-      },
-      {
-        target: "pi",
-        label: "Pi Agent",
-        detected: false,
-        skillInstalled: false,
-        expectedVersion: "0.2.0",
-        outdated: false,
-        installCommand: "qbase skill install --target pi",
-      },
-      {
-        target: "workbuddy",
-        label: "WorkBuddy",
-        detected: false,
-        skillInstalled: false,
-        expectedVersion: "0.2.0",
-        outdated: false,
-        installCommand: "qbase skill install --target workbuddy",
-      },
-    ],
+    clients,
     codexApp: { installed: platform === "macos" },
-    obsidian: { installed: true, vaultCount: 3 },
+    obsidian,
+    connectors: buildConnectorsFromIntegrations(platform, clients, obsidian),
   });
 }
 
@@ -821,6 +891,11 @@ export function createMockClient({
           clients: integrations.clients.map((c) => ({ ...c })),
           codexApp: { ...integrations.codexApp },
           obsidian: { ...integrations.obsidian },
+          connectors: buildConnectorsFromIntegrations(
+            config.platform,
+            integrations.clients,
+            integrations.obsidian,
+          ),
         });
       }
 
@@ -1025,6 +1100,11 @@ export function createMockClient({
         clients: integrations.clients.map((c) => ({ ...c })),
         codexApp: { ...integrations.codexApp },
         obsidian: { ...integrations.obsidian },
+        connectors: buildConnectorsFromIntegrations(
+          config.platform,
+          integrations.clients,
+          integrations.obsidian,
+        ),
       });
     },
     async write(

@@ -28,6 +28,7 @@ async function createMockCodexBundle(bundleDir: string): Promise<void> {
     `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
   <key>CFBundleIdentifier</key><string>com.openai.codex</string>
+  <key>CFBundleExecutable</key><string>Codex</string>
 </dict></plist>
 `,
     "utf8",
@@ -35,6 +36,13 @@ async function createMockCodexBundle(bundleDir: string): Promise<void> {
   const exe = join(bundleDir, "Contents", "MacOS", "Codex");
   await writeFile(exe, "#!/bin/sh\nexit 0\n", "utf8");
   await chmod(exe, 0o755);
+}
+
+async function readXmlPlistKeyForTest(plistPath: string, key: string): Promise<string | null> {
+  const raw = await readFile(plistPath, "utf8");
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`<key>${escaped}</key>\\s*<string>([^<]+)</string>`).exec(raw);
+  return match?.[1]?.trim() || null;
 }
 
 async function startTestLoopback(
@@ -479,7 +487,7 @@ test("integrations status, Codex bundle validation, symlinked skill rejection, a
     clientHomes,
     expectedVersion: null,
     expectedSha256: null,
-    codexApp: { platform: "darwin", appPaths: [emptyCodexApp] },
+    codexApp: { platform: "darwin", appPaths: [emptyCodexApp], readPlistKey: readXmlPlistKeyForTest },
     obsidian: { platform: "darwin", configPath: join(tmp, "missing-obs.json"), appPaths: [] },
   });
 
@@ -497,7 +505,7 @@ test("integrations status, Codex bundle validation, symlinked skill rejection, a
     setIntegrationsHooksForTest({
       clientHomes,
       expectedVersion: "0.2.0",
-      codexApp: { platform: "darwin", appPaths: [validCodexApp] },
+      codexApp: { platform: "darwin", appPaths: [validCodexApp], readPlistKey: readXmlPlistKeyForTest },
       obsidian: { platform: "darwin", configPath: join(tmp, "missing-obs.json"), appPaths: [] },
       installSkillFn: async (args) => {
         const target = args[1]!;
@@ -511,7 +519,7 @@ test("integrations status, Codex bundle validation, symlinked skill rejection, a
 
     const launchedCodex: Array<{ app: string; vault: string }> = [];
     setVaultOpenHooksForTest({
-      codexApp: { platform: "darwin", appPaths: [validCodexApp] },
+      codexApp: { platform: "darwin", appPaths: [validCodexApp], readPlistKey: readXmlPlistKeyForTest },
       launchCodex: async (app, vault) => {
         launchedCodex.push({ app, vault });
       },
@@ -561,7 +569,9 @@ test("integrations status, Codex bundle validation, symlinked skill rejection, a
     assert.equal(launchedCodex[0]!.app, await stat(validCodexApp).then(() => validCodexApp));
 
     // Empty / invalid Codex app bundle returns CodexAppNotInstalledError
-    setVaultOpenHooksForTest({ codexApp: { platform: "darwin", appPaths: [emptyCodexApp] } });
+    setVaultOpenHooksForTest({
+      codexApp: { platform: "darwin", appPaths: [emptyCodexApp], readPlistKey: readXmlPlistKeyForTest },
+    });
     await assert.rejects(() => runVaultOpen(vaultDir, "codex"), /Codex desktop app is not installed/);
   } finally {
     setIntegrationsHooksForTest(null);

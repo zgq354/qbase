@@ -100,6 +100,10 @@ test("macOS active-workspace MockClient supports snapshot, backup, skill install
 
   const integrationsBefore = await client.read("integrations/status", decodeIntegrationsStatus, signal);
   assert.equal(integrationsBefore.codexApp.installed, true);
+  assert.equal(
+    integrationsBefore.connectors?.find((c) => c.id === "codex")?.capabilities.includes("open_vault"),
+    true,
+  );
   const agyBefore = integrationsBefore.clients.find((c) => c.target === "agy");
   assert.equal(agyBefore.skillInstalled, false);
 
@@ -133,6 +137,14 @@ test("Windows MockClient uses win32 paths, Explorer copy, no Codex Desktop App, 
 
   const integrations = await client.read("integrations/status", decodeIntegrationsStatus, signal);
   assert.equal(integrations.codexApp.installed, false);
+  assert.equal(
+    integrations.connectors?.find((c) => c.id === "codex")?.capabilities.includes("open_vault"),
+    false,
+  );
+  assert.equal(
+    integrations.connectors?.find((c) => c.id === "codex")?.capabilities.includes("copy_launch_command"),
+    true,
+  );
 
   await client.openVault(vaults[0].vaultKey, "folder");
   assert.match(nativeEvents[0].message, /文件资源管理器/);

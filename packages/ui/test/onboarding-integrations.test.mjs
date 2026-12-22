@@ -65,6 +65,77 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
   });
   assert.equal(integrations.clients[0].target, "codex");
   assert.equal(integrations.clients[0].expectedVersion, null);
+  assert.equal(integrations.connectors, undefined);
+
+  // Expand-and-Contract: connectors present with full schema + guidance + detail + linkedExternal
+  const expandedIntegrations = decodeIntegrationsStatus({
+    clients: [
+      {
+        target: "codex",
+        label: "Codex",
+        detected: true,
+        skillInstalled: true,
+        installedVersion: "0.2.0",
+        expectedVersion: "0.2.0",
+        outdated: false,
+        linkedExternal: true,
+        installCommand: "qbase skill install --target codex",
+      },
+    ],
+    codexApp: { installed: true },
+    obsidian: { installed: true, vaultCount: 1 },
+    connectors: [
+      {
+        id: "codex",
+        kind: "ai_agent",
+        label: "Codex",
+        detected: true,
+        state: "linked_external",
+        capabilities: ["open_vault", "copy_launch_command", "copy_starter_prompt"],
+        guidance: { summary: "请更新源仓库", steps: ["步骤 1"], command: "qbase skill install --target codex" },
+        detail: "com.openai.codex",
+      },
+    ],
+  });
+  assert.equal(expandedIntegrations.connectors?.length, 1);
+  assert.equal(expandedIntegrations.connectors?.[0]?.state, "linked_external");
+  assert.equal(expandedIntegrations.clients[0].linkedExternal, true);
+
+  // Reject invalid connector payload
+  assert.throws(() =>
+    decodeIntegrationsStatus({
+      clients: [],
+      codexApp: { installed: false },
+      obsidian: { installed: false, vaultCount: 0 },
+      connectors: [
+        {
+          id: "codex",
+          kind: "invalid_kind",
+          label: "Codex",
+          detected: true,
+          state: "ready",
+          capabilities: [],
+        },
+      ],
+    }),
+  );
+  assert.throws(() =>
+    decodeIntegrationsStatus({
+      clients: [],
+      codexApp: { installed: false },
+      obsidian: { installed: false, vaultCount: 0 },
+      connectors: [
+        {
+          id: "codex",
+          kind: "ai_agent",
+          label: "Codex",
+          detected: true,
+          state: "ready",
+          capabilities: ["unknown_cap"],
+        },
+      ],
+    }),
+  );
   assert.throws(() =>
     decodeIntegrationsStatus({
       clients: [
@@ -117,6 +188,12 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   const integrationsSrc = readFileSync(new URL("../src/modules/IntegrationsModule.tsx", import.meta.url), "utf8");
   assert.match(integrationsSrc, /canonicalPath/);
   assert.doesNotMatch(integrationsSrc, /cd "\$\{codexDisplayPath\}"/);
+
+  // Verify IntegrationsModule removes duplicate open-folder buttons and uses capability-driven rendering with legacy fallback.
+  assert.doesNotMatch(integrationsSrc, /handleOpen\(\s*["']folder["']\s*\)/);
+  assert.match(integrationsSrc, /status\.data\?\.connectors/);
+  assert.match(integrationsSrc, /capabilities\.includes\(\s*["']open_vault["']\s*\)/);
+  assert.match(integrationsSrc, /status\.data\?\.codexApp\.installed/);
 
   // Verify user-facing copy alignment ("本地服务" instead of "受管核心" / "受管 CLI") and zero internal jargon.
   const settingsSrc = readFileSync(new URL("../src/modules/SettingsModule.tsx", import.meta.url), "utf8");
