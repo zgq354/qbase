@@ -100,11 +100,21 @@ test("macOS active-workspace MockClient supports snapshot, backup, skill install
 
   const integrationsBefore = await client.read("integrations/status", decodeIntegrationsStatus, signal);
   assert.equal(integrationsBefore.codexApp.installed, true);
+  assert.equal(
+    integrationsBefore.connectors?.find((c) => c.id === "codex")?.capabilities.includes("open_vault"),
+    true,
+  );
   const agyBefore = integrationsBefore.clients.find((c) => c.target === "agy");
   assert.equal(agyBefore.skillInstalled, false);
 
-  const integrationsAfter = await client.installIntegrationSkill("agy");
-  const agyAfter = integrationsAfter.clients.find((c) => c.target === "agy");
+  const integrationsAfter = await client.installIntegrationSkill("pi");
+  const piAfter = integrationsAfter.clients.find((c) => c.target === "pi");
+  assert.equal(piAfter.detected, true);
+  assert.equal(piAfter.skillInstalled, true);
+  assert.equal(piAfter.outdated, false);
+
+  const agyAfterRes = await client.installIntegrationSkill("agy");
+  const agyAfter = agyAfterRes.clients.find((c) => c.target === "agy");
   assert.equal(agyAfter.skillInstalled, true);
   assert.equal(agyAfter.outdated, false);
 
@@ -133,9 +143,21 @@ test("Windows MockClient uses win32 paths, Explorer copy, no Codex Desktop App, 
 
   const integrations = await client.read("integrations/status", decodeIntegrationsStatus, signal);
   assert.equal(integrations.codexApp.installed, false);
+  assert.equal(
+    integrations.connectors?.find((c) => c.id === "codex")?.capabilities.includes("open_vault"),
+    false,
+  );
+  assert.equal(
+    integrations.connectors?.find((c) => c.id === "codex")?.capabilities.includes("copy_launch_command"),
+    true,
+  );
 
   await client.openVault(vaults[0].vaultKey, "folder");
   assert.match(nativeEvents[0].message, /文件资源管理器/);
+  await assert.rejects(
+    () => client.openVault(vaults[0].vaultKey, "codex"),
+    (err) => err?.code === "CONFLICT",
+  );
 
   const winAutostart = createMockAutostartController("windows", "pending_approval");
   assert.equal(winAutostart.getStatus().pending_approval, undefined);

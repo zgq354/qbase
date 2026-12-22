@@ -1,0 +1,703 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { promisify } from "node:util";
+import { decodeIntegrationsStatus } from "@qbase/core/daemon-protocol";
+import { runInit } from "./commands.js";
+import {
+  CODEX_EMBEDDED_CLI_REL_PATH,
+  CODEX_EMBEDDED_CLI_REL_PATHS,
+  codexConnector,
+  detectCodexApp,
+  launchCodexApp,
+} from "./connectors/codex.js";
+import {
+  detectObsidianVault,
+  listLocalObsidianVaults,
+  MAX_OBSIDIAN_CONFIG_BYTES,
+  obsidianConnector,
+} from "./connectors/obsidian.js";
+import {
+  assertAbsoluteExecutablePath,
+  inspectMacOsAppBundle,
+  launchObsidianUri,
+  readMacOsPlistKey,
+  resolveValidatedSystemRoot,
+  reverifyVaultDirectory,
+  spawnDetachedFixed,
+  verifyVaultDirectory,
+} from "./connectors/primitives.js";
+import {
+  ConnectorRegistry,
+  createDefaultConnectorRegistry,
+  getDefaultConnectorRegistry,
+} from "./connectors/registry.js";
+import { createSkillClientConnector, MAX_SKILL_FILE_BYTES, probeSkillClientDetailed } from "./connectors/skill-clients.js";
+import type { AppConnector, ConnectorProbeContext, PlistReader } from "./connectors/types.js";
+import { getIntegrationsStatus, setIntegrationsHooksForTest } from "./integrations.js";
+import { resolveInstallIdentity } from "./install-identity.js";
+import { Loopback } from "./loopback-http.js";
+import { pinnedRoot } from "./pinned-root.js";
+import { StaticUi } from "./static-ui.js";
+import { stageUi } from "./ui-fixture.js";
+import { detectObsidianVault as detectObsidianVaultFacade, setVaultOpenHooksForTest } from "./vault-summary.js";
+
+const execFileAsync = promisify(execFile);
+
+async function mkRealTempDir(prefix: string): Promise<string> {
+  const base = await realpath(tmpdir());
+  return mkdtemp(join(base, prefix));
+}
+
+async function trySymlink(target: string, linkPath: string): Promise<boolean> {
+  try {
+    await symlink(target, linkPath);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) {
+      return false;
+    }
+    throw err;
+  }
+}
+
+async function createBundle(
+  bundleDir: string,
+  opts: {
+    bundleId: string;
+    executableName?: string;
+    binaryPlist?: boolean;
+    withMachoCli?: boolean;
+    withWrapperCli?: boolean;
+    cliSymlinkTarget?: string;
+  },
+): Promise<void> {
+  const exeName = opts.executableName ?? "Codex";
+  await mkdir(join(bundleDir, "Contents", "MacOS"), { recursive: true });
+  const plistPath = join(bundleDir, "Contents", "Info.plist");
+  if (opts.binaryPlist) {
+    const payload = Buffer.from(
+      `bplist00${JSON.stringify({ CFBundleIdentifier: opts.bundleId, CFBundleExecutable: exeName })}`,
+      "utf8",
+    );
+    await writeFile(plistPath, payload);
+  } else {
+    await writeFile(
+      plistPath,
+      `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>${opts.bundleId}</string>
+  <key>CFBundleExecutable</key><string>${exeName}</string>
+</dict></plist>
+`,
+      "utf8",
+    );
+  }
+
+  const exePath = join(bundleDir, "Contents", "MacOS", exeName);
+  await writeFile(exePath, "#!/bin/sh\nexit 0\n", "utf8");
+  await chmod(exePath, 0o755);
+
+  if (opts.withMachoCli) {
+    const machoCliAbs = join(bundleDir, CODEX_EMBEDDED_CLI_REL_PATHS[0]);
+    await mkdir(join(bundleDir, "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS"), {
+      recursive: true,
+    });
+    await writeFile(machoCliAbs, "#!/bin/sh\nexit 0\n", "utf8");
+    await chmod(machoCliAbs, 0o755);
+  }
+
+  if (opts.withWrapperCli) {
+    const cliAbs = join(bundleDir, CODEX_EMBEDDED_CLI_REL_PATH);
+    await mkdir(join(bundleDir, "Contents", "Resources", "codex-cli", "bin"), { recursive: true });
+    if (opts.cliSymlinkTarget) {
+      await trySymlink(opts.cliSymlinkTarget, cliAbs);
+    } else {
+      await writeFile(cliAbs, "#!/bin/sh\nexit 0\n", "utf8");
+      await chmod(cliAbs, 0o755);
+    }
+  }
+}
+
+const mockPlutilReader: PlistReader = async (plistPath, key) => {
+  const bytes = await readFile(plistPath);
+  if (bytes.subarray(0, 8).toString("utf8") === "bplist00") {
+    const json = JSON.parse(bytes.subarray(8).toString("utf8")) as Record<string, string>;
+    return json[key] ?? null;
+  }
+  const raw = bytes.toString("utf8");
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const m = new RegExp(`<key>${escaped}</key>\\s*<string>([^<]+)</string>`).exec(raw);
+  // Preserve leading/trailing spaces (matching production readMacOsPlistKey no-trim rule).
+  return m?.[1]?.replace(/\r?\n$/, "") || null;
+};
+
+test("P1 security primitives: pinnedRoot TOCTOU, SystemRoot validation, and absolute executable assertions", async () => {
+  const tmp = await mkRealTempDir("qbase-prim-");
+  try {
+    const vaultDir = join(tmp, "vault");
+    const otherDir = join(tmp, "other-vault");
+    const backupDir = join(tmp, "vault-moved");
+    await mkdir(vaultDir, { recursive: true });
+    await mkdir(otherDir, { recursive: true });
+    await runInit(vaultDir, { name: "Vault", layout: "minimal", skipBackup: true });
+    await runInit(otherDir, { name: "Other", layout: "minimal", skipBackup: true });
+
+    // P1-1: pinnedRoot mismatch rejected in both verifyVaultDirectory and reverifyVaultDirectory
+    await assert.rejects(
+      () => pinnedRoot.run(otherDir, () => verifyVaultDirectory(vaultDir)),
+      /Vault root changed|pinned root/i,
+    );
+
+    // P1-1: verifyVaultDirectory captures dev/ino and reverifyVaultDirectory detects pinned mismatch and directory swap TOCTOU
+    const ctx = await pinnedRoot.run(vaultDir, () => verifyVaultDirectory(vaultDir));
+    await pinnedRoot.run(vaultDir, () => reverifyVaultDirectory(ctx));
+    await assert.rejects(
+      () => pinnedRoot.run(otherDir, () => reverifyVaultDirectory(ctx)),
+      /pinned root/i,
+    );
+    await rename(vaultDir, backupDir);
+    await mkdir(vaultDir, { recursive: true });
+    await assert.rejects(() => reverifyVaultDirectory(ctx), /identity changed/i);
+
+    // P1-3: SystemRoot strict validation
+    assert.equal(resolveValidatedSystemRoot({}), "C:\\Windows");
+    assert.equal(resolveValidatedSystemRoot({ SystemRoot: "D:\\Windows" }), "D:\\Windows");
+    assert.throws(() => resolveValidatedSystemRoot({ SystemRoot: "\\\\evil\\share" }), /Invalid SystemRoot/);
+    assert.throws(() => resolveValidatedSystemRoot({ SystemRoot: "C:\\Windows\\..\\Evil" }), /Invalid SystemRoot/);
+    assert.throws(() => resolveValidatedSystemRoot({ SystemRoot: "relative\\win" }), /Invalid SystemRoot/);
+    assert.throws(() => resolveValidatedSystemRoot({ SystemRoot: "\\\\?\\C:\\Windows" }), /Invalid SystemRoot/);
+
+    // P1-3: spawnDetachedFixed rejects non-absolute executables
+    assert.throws(() => assertAbsoluteExecutablePath("open", "darwin"), /absolute POSIX path/);
+    assert.throws(() => assertAbsoluteExecutablePath("//server/open", "darwin"), /absolute POSIX path/);
+    assert.throws(() => assertAbsoluteExecutablePath("explorer.exe", "win32"), /local absolute Windows path/);
+    assert.throws(() => assertAbsoluteExecutablePath("\\\\server\\bin.exe", "win32"), /local absolute Windows path/);
+    await assert.rejects(() => spawnDetachedFixed("open", ["/tmp"], { platform: "darwin" }), /absolute POSIX path/);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("codex connector detects ChatGPT.app (XML & binary plist), prioritizes CodexCLI.app Mach-O CLI, enforces codesign & symlink safety", async () => {
+  const tmp = await mkRealTempDir("qbase-codex-conn-");
+  try {
+    const chatGptMacho = join(tmp, "ChatGPT-macho.app");
+    const chatGptWrapper = join(tmp, "ChatGPT-wrapper.app");
+    const chatGptBinNoCli = join(tmp, "ChatGPT-bin.app");
+    const chatGptPlain = join(tmp, "ChatGPT-plain.app");
+    const spoofedWhitespace = join(tmp, "ChatGPT-space.app");
+    const codexStandalone = join(tmp, "Codex.app");
+    const symlinkedBundle = join(tmp, "LinkedCodex.app");
+    const symlinkedPlistBundle = join(tmp, "LinkedPlist.app");
+    const externalPlist = join(tmp, "external-Info.plist");
+    const externalCli = join(tmp, "external-codex-cli");
+    const symlinkedCliBundle = join(tmp, "LinkedCli.app");
+    const vaultPath = join(tmp, "vault");
+
+    await mkdir(vaultPath, { recursive: true });
+    await writeFile(externalCli, "#!/bin/sh\nexit 0\n", "utf8");
+    await chmod(externalCli, 0o755);
+
+    await createBundle(chatGptMacho, {
+      bundleId: "com.openai.codex",
+      executableName: "Codex",
+      withMachoCli: true,
+      withWrapperCli: true,
+    });
+    await createBundle(chatGptWrapper, {
+      bundleId: "com.openai.codex",
+      executableName: "Codex",
+      withWrapperCli: true,
+    });
+    await createBundle(chatGptBinNoCli, {
+      bundleId: "com.openai.codex",
+      executableName: "Codex",
+      binaryPlist: true,
+    });
+    await createBundle(chatGptPlain, {
+      bundleId: "com.openai.chat",
+      executableName: "ChatGPT",
+    });
+    await createBundle(spoofedWhitespace, {
+      bundleId: " com.openai.codex ",
+      executableName: "Codex",
+    });
+    await createBundle(codexStandalone, {
+      bundleId: "com.openai.codex",
+      executableName: "Codex",
+      withMachoCli: true,
+    });
+
+    // 1. CodexCLI.app Mach-O CLI prioritized over bin/codex wrapper
+    const machoDetected = await detectCodexApp({
+      platform: "darwin",
+      appPaths: [chatGptMacho],
+      readPlistKey: mockPlutilReader,
+    });
+    assert.equal(machoDetected.installed, true);
+    assert.equal(machoDetected.bundleId, "com.openai.codex");
+    assert.equal(machoDetected.cliPath, await realpath(join(chatGptMacho, CODEX_EMBEDDED_CLI_REL_PATHS[0])));
+
+    // 2. Falls back to bin/codex wrapper when CodexCLI.app is absent
+    const wrapperDetected = await detectCodexApp({
+      platform: "darwin",
+      appPaths: [chatGptWrapper],
+      readPlistKey: mockPlutilReader,
+    });
+    assert.equal(wrapperDetected.installed, true);
+    assert.equal(wrapperDetected.cliPath, await realpath(join(chatGptWrapper, CODEX_EMBEDDED_CLI_REL_PATH)));
+
+    // 3. Binary bplist00 detected without embedded CLI
+    const binDetected = await detectCodexApp({
+      platform: "darwin",
+      appPaths: [chatGptBinNoCli],
+      readPlistKey: mockPlutilReader,
+    });
+    assert.equal(binDetected.installed, true);
+    assert.equal(binDetected.cliPath, undefined);
+
+    // 4. Rejects com.openai.chat AND spoofed whitespace CFBundleIdentifier
+    assert.equal(
+      (await detectCodexApp({ platform: "darwin", appPaths: [chatGptPlain], readPlistKey: mockPlutilReader }))
+        .installed,
+      false,
+    );
+    assert.equal(
+      (await detectCodexApp({ platform: "darwin", appPaths: [spoofedWhitespace], readPlistKey: mockPlutilReader }))
+        .installed,
+      false,
+    );
+
+    // 5. Codex.app prioritized over ChatGPT.app
+    const prioritized = await detectCodexApp({
+      platform: "darwin",
+      appPaths: [codexStandalone, chatGptMacho],
+      readPlistKey: mockPlutilReader,
+    });
+    assert.equal(prioritized.appPath, await realpath(codexStandalone));
+
+    // 6. Symlink rejection (skipped cleanly on Windows if symlink creation returns EPERM)
+    if (await trySymlink(codexStandalone, symlinkedBundle)) {
+      assert.equal(
+        (await detectCodexApp({ platform: "darwin", appPaths: [symlinkedBundle], readPlistKey: mockPlutilReader }))
+          .installed,
+        false,
+      );
+    }
+
+    await mkdir(join(symlinkedPlistBundle, "Contents", "MacOS"), { recursive: true });
+    await writeFile(
+      externalPlist,
+      `<plist><dict><key>CFBundleIdentifier</key><string>com.openai.codex</string><key>CFBundleExecutable</key><string>Codex</string></dict></plist>`,
+      "utf8",
+    );
+    if (await trySymlink(externalPlist, join(symlinkedPlistBundle, "Contents", "Info.plist"))) {
+      const lpExe = join(symlinkedPlistBundle, "Contents", "MacOS", "Codex");
+      await writeFile(lpExe, "#!/bin/sh\nexit 0\n", "utf8");
+      await chmod(lpExe, 0o755);
+      assert.equal(
+        (
+          await detectCodexApp({
+            platform: "darwin",
+            appPaths: [symlinkedPlistBundle],
+            readPlistKey: mockPlutilReader,
+          })
+        ).installed,
+        false,
+      );
+    }
+
+    // 7. Launch user-writable bundle requires offline codesign check; passes ["app", "--", vaultPath]
+    const calls: Array<{ cmd: string; args: string[] }> = [];
+    let codesignChecked = 0;
+    await assert.rejects(
+      () =>
+        launchCodexApp(chatGptMacho, vaultPath, {
+          platform: "darwin",
+          readPlistKey: mockPlutilReader,
+          verifyCodesign: async () => false,
+          spawnDetached: async (cmd, args) => {
+            calls.push({ cmd, args });
+          },
+        }),
+      /codesign/i,
+    );
+    assert.equal(calls.length, 0);
+
+    await launchCodexApp(chatGptMacho, vaultPath, {
+      platform: "darwin",
+      readPlistKey: mockPlutilReader,
+      verifyCodesign: async (_bundle, id) => {
+        codesignChecked++;
+        return id === "com.openai.codex";
+      },
+      spawnDetached: async (cmd, args) => {
+        calls.push({ cmd, args });
+      },
+    });
+    assert.equal(codesignChecked, 1);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.cmd, await realpath(join(chatGptMacho, CODEX_EMBEDDED_CLI_REL_PATHS[0])));
+    assert.deepEqual(calls[0]!.args, ["app", "--", vaultPath]);
+
+    // 8. Launch falls back to /usr/bin/open -a <verifiedBundle> <vaultPath> when no embedded CLI
+    calls.length = 0;
+    await launchCodexApp(chatGptBinNoCli, vaultPath, {
+      platform: "darwin",
+      readPlistKey: mockPlutilReader,
+      verifyCodesign: async () => true,
+      spawnDetached: async (cmd, args) => {
+        calls.push({ cmd, args });
+      },
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.cmd, "/usr/bin/open");
+    assert.deepEqual(calls[0]!.args, ["-a", await realpath(chatGptBinNoCli), vaultPath]);
+
+    // 9. Symlinked embedded CLI ignored -> falls back to /usr/bin/open -a
+    await createBundle(symlinkedCliBundle, {
+      bundleId: "com.openai.codex",
+      executableName: "Codex",
+      withWrapperCli: true,
+      cliSymlinkTarget: externalCli,
+    });
+    const linkedCliDetected = await detectCodexApp({
+      platform: "darwin",
+      appPaths: [symlinkedCliBundle],
+      readPlistKey: mockPlutilReader,
+    });
+    assert.equal(linkedCliDetected.installed, true);
+    assert.equal(linkedCliDetected.cliPath, undefined);
+
+    // 10. Windows probe never declares open_vault
+    const winCtx: ConnectorProbeContext = {
+      platform: "win32",
+      homeDir: tmp,
+      env: {},
+      clientHomes: { codex: join(tmp, "missing-codex-home") },
+      expectedSkillVersion: null,
+      expectedSkillSha256: null,
+    };
+    const winStatus = await codexConnector.probe(winCtx);
+    assert.equal(winStatus.capabilities.includes("open_vault"), false);
+    assert.equal(winStatus.capabilities.includes("install_skill"), true);
+    assert.equal(winStatus.capabilities.includes("copy_launch_command"), true);
+    assert.equal(winStatus.capabilities.includes("copy_starter_prompt"), true);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test(
+  "real macOS /usr/bin/plutil parses XML & binary1 plists and rejects malicious CFBundleExecutable",
+  { skip: process.platform !== "darwin" },
+  async () => {
+    const tmp = await mkRealTempDir("qbase-real-plutil-");
+    try {
+      const xmlBundle = join(tmp, "RealXml.app");
+      const binBundle = join(tmp, "RealBin.app");
+      const badExeBundle = join(tmp, "BadExe.app");
+
+      await createBundle(xmlBundle, { bundleId: "com.openai.codex", executableName: "Codex" });
+      await createBundle(binBundle, { bundleId: "com.openai.codex", executableName: "Codex" });
+      await execFileAsync("/usr/bin/plutil", ["-convert", "binary1", join(binBundle, "Contents", "Info.plist")]);
+
+      await createBundle(badExeBundle, { bundleId: "com.openai.codex", executableName: "Codex" });
+      await writeFile(
+        join(badExeBundle, "Contents", "Info.plist"),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.openai.codex</string>
+  <key>CFBundleExecutable</key><string>../../bin/sh</string>
+</dict></plist>
+`,
+        "utf8",
+      );
+
+      assert.equal(await readMacOsPlistKey(join(xmlBundle, "Contents", "Info.plist"), "CFBundleIdentifier"), "com.openai.codex");
+      assert.equal(await readMacOsPlistKey(join(binBundle, "Contents", "Info.plist"), "CFBundleIdentifier"), "com.openai.codex");
+
+      const xmlVerified = await inspectMacOsAppBundle(xmlBundle, ["com.openai.codex"]);
+      assert.equal(xmlVerified?.bundleId, "com.openai.codex");
+
+      const binVerified = await inspectMacOsAppBundle(binBundle, ["com.openai.codex"]);
+      assert.equal(binVerified?.bundleId, "com.openai.codex");
+
+      const badExeVerified = await inspectMacOsAppBundle(badExeBundle, ["com.openai.codex"]);
+      assert.equal(badExeVerified, null);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  },
+);
+
+test("obsidian connector enforces symlink/UNC/size safety, zero vaultId leak, and no implicit hook pollution", async () => {
+  const tmp = await mkRealTempDir("qbase-obsidian-conn-");
+  try {
+    const vaultDir = join(tmp, "my-vault");
+    const otherVault = join(tmp, "other-vault");
+    const linkedVault = join(tmp, "linked-vault");
+    const realConfig = join(tmp, "real-obsidian.json");
+    const linkedConfig = join(tmp, "linked-obsidian.json");
+    const uncConfig = join(tmp, "unc-obsidian.json");
+    const hugeConfig = join(tmp, "huge-obsidian.json");
+
+    await mkdir(join(vaultDir, ".obsidian"), { recursive: true });
+    await mkdir(join(otherVault, ".obsidian"), { recursive: true });
+    await writeFile(
+      realConfig,
+      JSON.stringify({ vaults: { secretVaultId_99: { path: vaultDir } } }),
+      "utf8",
+    );
+    await writeFile(
+      uncConfig,
+      JSON.stringify({ vaults: { uncId: { path: "\\\\evil-smb\\share\\vault" } } }),
+      "utf8",
+    );
+    // Oversize obsidian.json (> 2 MiB) is safely skipped without OOM
+    await writeFile(hugeConfig, " ".repeat(MAX_OBSIDIAN_CONFIG_BYTES + 16), "utf8");
+
+    if (await trySymlink(realConfig, linkedConfig)) {
+      const linkedDetect = await detectObsidianVault(vaultDir, {
+        platform: "darwin",
+        configPath: linkedConfig,
+        appPaths: [],
+      });
+      assert.equal(linkedDetect.state, "not_installed");
+      assert.equal(linkedDetect.vaultId, undefined);
+    }
+
+    // P1-2: detectObsidianVault rejects symlinked vault entries and UNC paths
+    if (await trySymlink(vaultDir, linkedVault)) {
+      const linkedEntryConfig = join(tmp, "linked-entry.json");
+      await writeFile(linkedEntryConfig, JSON.stringify({ vaults: { id1: { path: linkedVault } } }), "utf8");
+      const res = await detectObsidianVault(vaultDir, {
+        platform: "darwin",
+        configPath: linkedEntryConfig,
+        appPaths: [],
+      });
+      assert.equal(res.state, "installed_unregistered");
+    }
+
+    const uncDetect = await detectObsidianVault(vaultDir, {
+      platform: "win32",
+      configPath: uncConfig,
+      appPaths: [],
+    });
+    assert.equal(uncDetect.state, "installed_unregistered");
+
+    const hugeDetect = await detectObsidianVault(vaultDir, {
+      platform: "darwin",
+      configPath: hugeConfig,
+      appPaths: [],
+    });
+    assert.equal(hugeDetect.state, "installed_unregistered");
+
+    // Zero vaultId leakage
+    const probed = await obsidianConnector.probe({
+      platform: "darwin",
+      homeDir: tmp,
+      env: {},
+      obsidian: { platform: "darwin", configPath: realConfig, appPaths: [] },
+    });
+    assert.equal(probed.detected, true);
+    assert.equal(JSON.stringify(probed).includes("secretVaultId_99"), false);
+
+    // P3-3: detectObsidianVault facade does not implicitly read openHooks
+    setVaultOpenHooksForTest({ obsidian: { platform: "darwin", configPath: realConfig, appPaths: [] } });
+    try {
+      const direct = await detectObsidianVaultFacade(vaultDir, {
+        platform: "darwin",
+        configPath: join(tmp, "nonexistent.json"),
+        appPaths: [],
+      });
+      assert.equal(direct.state, "not_installed");
+    } finally {
+      setVaultOpenHooksForTest(null);
+    }
+
+    // Fixed absolute launchers
+    const launched: Array<{ cmd: string; args: string[] }> = [];
+    await launchObsidianUri("obsidian://open?vault=abc123", "darwin", {}, async (cmd, args) => {
+      launched.push({ cmd, args });
+    });
+    assert.deepEqual(launched[0], { cmd: "/usr/bin/open", args: ["obsidian://open?vault=abc123"] });
+
+    await launchObsidianUri(
+      "obsidian://open?vault=abc123",
+      "win32",
+      { SystemRoot: "C:\\Windows" },
+      async (cmd, args) => {
+        launched.push({ cmd, args });
+      },
+    );
+    assert.equal(launched[1]!.cmd, join("C:\\Windows", "System32", "rundll32.exe"));
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("linkedExternal short-circuits without reading external SKILL.md, omits guidance.command, and caps SKILL.md size", async () => {
+  const tmp = await mkRealTempDir("qbase-skill-conn-");
+  try {
+    const claudeHome = join(tmp, "claude");
+    const externalDir = join(tmp, "external-skills");
+    const piHome = join(tmp, "pi");
+    await mkdir(claudeHome, { recursive: true });
+    await mkdir(join(externalDir, "qbase-vault"), { recursive: true });
+    await writeFile(
+      join(externalDir, "qbase-vault", "SKILL.md"),
+      "---\nversion: 9.9.9\n---\nsecret external content\n",
+      "utf8",
+    );
+
+    // Oversize SKILL.md (> 256 KiB) is not read
+    await mkdir(join(piHome, "skills", "qbase-vault"), { recursive: true });
+    await writeFile(join(piHome, "skills", "qbase-vault", "SKILL.md"), "x".repeat(MAX_SKILL_FILE_BYTES + 32), "utf8");
+
+    const ctx: ConnectorProbeContext = {
+      platform: "darwin",
+      homeDir: tmp,
+      env: {},
+      clientHomes: { claude: claudeHome, pi: piHome },
+      expectedSkillVersion: "0.2.0",
+      expectedSkillSha256: null,
+    };
+
+    const piOutcome = await probeSkillClientDetailed("pi", ctx);
+    assert.equal(piOutcome.client.skillInstalled, false);
+
+    if (await trySymlink(externalDir, join(claudeHome, "skills"))) {
+      const claudeConnector = createSkillClientConnector("claude");
+      const detailed = await claudeConnector.probeDetailed!(ctx);
+      assert.equal(detailed.status.state, "linked_external");
+      assert.deepEqual(detailed.status.capabilities, []);
+      assert.equal(detailed.status.guidance?.command, undefined);
+      assert.match(detailed.status.guidance?.summary ?? "", /原目录更新/);
+      // Short-circuited: never followed symlink to read version 9.9.9
+      assert.equal(detailed.details?.client?.skillInstalled, false);
+      assert.equal(detailed.details?.client?.installedVersion, undefined);
+      assert.equal(detailed.details?.client?.linkedExternal, true);
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("ConnectorRegistry enforces per-connector timeout & fault isolation and /v1/integrations/status returns 200 on partial failure", async () => {
+  const tmp = await mkRealTempDir("qbase-reg-http-");
+  const releaseDir = await stageUi(tmp);
+  let origin = "";
+
+  const customRegistry = new ConnectorRegistry();
+  let healthyProbes = 0;
+  const throwingConnector: AppConnector = {
+    id: "claude",
+    kind: "ai_agent",
+    label: "Claude Code",
+    supportedPlatforms: ["darwin", "win32", "linux"],
+    async probe() {
+      throw new Error("disk error");
+    },
+  };
+  const hangingConnector: AppConnector = {
+    id: "obsidian",
+    kind: "editor",
+    label: "Obsidian",
+    supportedPlatforms: ["darwin", "win32", "linux"],
+    async probe() {
+      await new Promise(() => {});
+      throw new Error("unreachable");
+    },
+  };
+  const healthyConnector: AppConnector = {
+    id: "codex",
+    kind: "ai_agent",
+    label: "Codex",
+    supportedPlatforms: ["darwin", "win32", "linux"],
+    async probe() {
+      healthyProbes++;
+      return {
+        id: "codex",
+        kind: "ai_agent",
+        label: "Codex",
+        detected: true,
+        state: "ready",
+        capabilities: ["copy_launch_command", "copy_starter_prompt"],
+      };
+    },
+  };
+  customRegistry.register(throwingConnector);
+  customRegistry.register(hangingConnector);
+  customRegistry.register(healthyConnector);
+
+  setIntegrationsHooksForTest({
+    registry: customRegistry,
+    probeTimeoutMs: 50,
+    expectedVersion: null,
+    expectedSha256: null,
+  });
+
+  const loopback = new Loopback(
+    {
+      health: () => ({ instance_id: "test-inst-fault", capabilities: ["integrations.manage"], draining: false }),
+      execute: async () => ({ data: null, exitCode: 0 }),
+      outcome: () => undefined,
+    },
+    (o) => {
+      origin = o;
+    },
+    new StaticUi(resolveInstallIdentity(releaseDir)),
+  );
+
+  try {
+    // P3-3: default registry is read-only (no register method exposed)
+    const defaultReg = getDefaultConnectorRegistry();
+    assert.equal("register" in defaultReg, false);
+    assert.deepEqual(
+      createDefaultConnectorRegistry()
+        .list()
+        .map((c) => c.id),
+      ["folder", "obsidian", "codex", "claude", "agy", "pi", "dsh", "workbuddy"],
+    );
+
+    const grant = (await loopback.issue("http.issue_session", "read", true)) as unknown as {
+      session_token: string;
+    };
+    const res = await fetch(`${origin}/v1/integrations/status`, {
+      headers: { Authorization: `Bearer ${grant.session_token}` },
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { ok: boolean; data: unknown };
+    assert.equal(body.ok, true);
+    const status = decodeIntegrationsStatus(body.data);
+
+    // P2-1: single-pass probe (healthyConnector probed exactly once)
+    assert.equal(healthyProbes, 1);
+    assert.equal(status.connectors?.find((c) => c.id === "claude")?.state, "unknown");
+    assert.equal(status.connectors?.find((c) => c.id === "obsidian")?.state, "unknown");
+    assert.match(status.connectors?.find((c) => c.id === "obsidian")?.detail ?? "", /timed out/i);
+    assert.equal(status.connectors?.find((c) => c.id === "codex")?.state, "ready");
+    assert.equal(status.clients.length, 6);
+    assert.equal(status.obsidian.installed, false);
+
+    // Also verify direct getIntegrationsStatus call works identically
+    const direct = await getIntegrationsStatus({
+      registry: customRegistry,
+      probeTimeoutMs: 50,
+      expectedVersion: null,
+      expectedSha256: null,
+    });
+    assert.equal(direct.connectors?.find((c) => c.id === "claude")?.state, "unknown");
+  } finally {
+    setIntegrationsHooksForTest(null);
+    loopback.drain();
+    await loopback.finish();
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
