@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { VaultCreateLayout, VaultProbeResult } from "@qbase/core/daemon-protocol";
-import { desktop, hostCapabilities, pickVaultDirectory, type Client } from "../client";
+import { useHostBridge, type Client } from "../platform/runtime";
 import { CopyCommandButton } from "../components/CopyCommandButton";
 import { toast } from "../components/Toaster";
 import {
@@ -28,10 +28,11 @@ function joinDisplayPath(parentDir: string, name: string): string {
 }
 
 export default function OnboardingPanel({ client, mode, onCompleted, onCancel }: OnboardingPanelProps) {
+  const host = useHostBridge();
   const sessionExpired = useAppStore((s) => s.sessionExpired);
   const active = !sessionExpired && client.isActive();
   const writable = client.scope === "read_write" && active;
-  const canPickDirectory = desktop && Boolean(hostCapabilities.directory_picker);
+  const canPickDirectory = host.directoryPicker.supported;
 
   const context = useOnboardingContextQuery(client, active);
   const probeMutation = useProbeVaultMutation(client);
@@ -90,7 +91,7 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
 
   const handlePickParentDir = async () => {
     try {
-      const picked = await pickVaultDirectory();
+      const picked = await host.directoryPicker.pick();
       if (picked) {
         setCustomParentDir(picked);
         setCreateError(null);
@@ -118,7 +119,7 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
 
   const handlePickAttachDir = async () => {
     try {
-      const picked = await pickVaultDirectory();
+      const picked = await host.directoryPicker.pick();
       if (picked) {
         await runAttachProbe(picked);
       }

@@ -1,0 +1,1160 @@
+import {
+  decodeIntegrationsStatus,
+  decodeUpdateCheck,
+  decodeVaultAttach,
+  decodeVaultCreate,
+  decodeVaultProbe,
+  type BackupTarget,
+  type BackupTargetSyncResult,
+  type CheckResult,
+  type DaemonEvent,
+  type DaemonHealth,
+  type IntegrationsStatus,
+  type ObsidianDiscoveredVault,
+  type OnboardingContext,
+  type Outcome,
+  type Scope,
+  type SkillClientTarget,
+  type Snapshot,
+  type Status,
+  type UpdateCheckReport,
+  type Vault,
+  type VaultAttachResult,
+  type VaultCreateLayout,
+  type VaultCreateResult,
+  type VaultProbeResult,
+  type VaultSummary,
+  type VaultSummaryPlatform,
+} from "@qbase/core/daemon-protocol";
+import type {
+  AutostartStatus,
+  Client,
+  HostBridge,
+  Surface,
+} from "../../src/platform/runtime";
+import type {
+  PreviewAutostartMode,
+  PreviewConfig,
+  PreviewPlatform,
+} from "../config";
+
+export type MockDirectoryPreset = {
+  id: string;
+  title: string;
+  badge: string;
+  description: string;
+  path: string;
+};
+
+export type MockNativeActionEvent = {
+  kind: "open-vault" | "open-backup";
+  target: string;
+  platform: PreviewPlatform;
+  vaultName: string;
+  path: string;
+  message: string;
+};
+
+export type CreateMockClientOptions = {
+  config: PreviewConfig;
+  now?: () => Date;
+  onNativeAction?: (event: MockNativeActionEvent) => void;
+  onDisconnect?: () => void;
+};
+
+type VaultFixtureState = {
+  vault: Vault;
+  status: Status;
+  summary: VaultSummary;
+  snapshots: Snapshot[];
+  backups: BackupTarget[];
+  check: CheckResult;
+};
+
+function makeFingerprint(seedHex: string): string {
+  return `vfp1_${seedHex.padEnd(64, "0").slice(0, 64)}`;
+}
+
+function makeCommitHash(counter: number): string {
+  return `${counter.toString(16).padStart(8, "0")}a7c9e2f4b8103d5a9e124c68f0b3a1d7e94c2015`.slice(0, 40);
+}
+
+function isoDaysAgo(now: Date, days: number, offsetMinutes = 0): string {
+  return new Date(now.getTime() - days * 86_400_000 - offsetMinutes * 60_000).toISOString();
+}
+
+function basenameOf(rawPath: string): string {
+  const cleaned = rawPath.replace(/[\\/]+$/, "");
+  const parts = cleaned.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? "my-qbase";
+}
+
+function joinPlatformPath(platform: PreviewPlatform, parent: string, name: string): string {
+  const sep = platform === "windows" ? "\\" : "/";
+  const cleanParent = parent.replace(/[\\/]+$/, "");
+  return `${cleanParent}${sep}${name}`;
+}
+
+function toCanonicalPath(platform: PreviewPlatform, rawPath: string): string {
+  if (platform === "macos" && rawPath.startsWith("~/")) {
+    return `/Users/demo/${rawPath.slice(2)}`;
+  }
+  if (platform === "macos" && rawPath === "~") {
+    return "/Users/demo";
+  }
+  return rawPath;
+}
+
+function toDisplayPath(platform: PreviewPlatform, rawPath: string): string {
+  if (platform === "macos" && rawPath.startsWith("/Users/demo/")) {
+    return `~/${rawPath.slice("/Users/demo/".length)}`;
+  }
+  return rawPath;
+}
+
+export function getMockDirectoryPresets(platform: PreviewPlatform): MockDirectoryPreset[] {
+  if (platform === "windows") {
+    return [
+      {
+        id: "existing-qbase",
+        title: "已有 qbase 知识库",
+        badge: "零改动接入",
+        description: "包含 .qbase/config.yaml，直接登记到列表不改动任何文件",
+        path: "C:\\Users\\demo\\qbase-archive\\existing-qbase",
+      },
+      {
+        id: "plain-obsidian",
+        title: "普通 Obsidian 笔记库",
+        badge: "无损接入",
+        description: "包含 .obsidian/ 目录，仅写入极简内核并保留原有笔记",
+        path: "C:\\Users\\demo\\Obsidian\\ReadingNotes",
+      },
+      {
+        id: "code-repo",
+        title: "代码工程仓库",
+        badge: "二次确认",
+        description: "包含 .git 与 package.json，触发代码仓库保护提示",
+        path: "C:\\Users\\demo\\code\\app",
+      },
+      {
+        id: "cloud-sync",
+        title: "OneDrive 云盘同步目录",
+        badge: "云盘风险",
+        description: "位于 OneDrive 同步区内，展示云盘冲突风险提示",
+        path: "C:\\Users\\demo\\OneDrive\\Notes",
+      },
+    ];
+  }
+
+  return [
+    {
+      id: "existing-qbase",
+      title: "已有 qbase 知识库",
+      badge: "零改动接入",
+      description: "包含 .qbase/config.yaml，直接登记到列表不改动任何文件",
+      path: "/Users/demo/Documents/existing-qbase",
+    },
+    {
+      id: "plain-obsidian",
+      title: "普通 Obsidian 笔记库",
+      badge: "无损接入",
+      description: "包含 .obsidian/ 目录，仅写入极简内核并保留原有笔记",
+      path: "/Users/demo/Obsidian/ReadingNotes",
+    },
+    {
+      id: "code-repo",
+      title: "代码工程仓库",
+      badge: "二次确认",
+      description: "包含 .git 与 package.json，触发代码仓库保护提示",
+      path: "/Users/demo/code/web-app",
+    },
+    {
+      id: "cloud-sync",
+      title: "iCloud Drive 云盘目录",
+      badge: "云盘风险",
+      description: "位于 iCloud Drive 同步区内，展示云盘冲突风险提示",
+      path: "/Users/demo/Library/Mobile Documents/com~apple~CloudDocs/Notes",
+    },
+  ];
+}
+
+export function createMockAutostartController(
+  platform: PreviewPlatform,
+  initialMode: PreviewAutostartMode,
+  onChange?: (nextMode: PreviewAutostartMode) => void,
+) {
+  let mode: PreviewAutostartMode =
+    platform === "windows" && initialMode === "pending_approval" ? "enabled" : initialMode;
+
+  const toStatus = (): AutostartStatus => {
+    if (platform === "windows") {
+      return {
+        supported: true,
+        enabled: mode === "enabled",
+      };
+    }
+    if (mode === "pending_approval") {
+      return {
+        supported: true,
+        enabled: false,
+        pending_approval: true,
+        reason: "已在系统注册登录项，请在「系统设置 → 登录项与扩展」中允许 qbase 开机启动。",
+      };
+    }
+    return {
+      supported: true,
+      enabled: mode === "enabled",
+    };
+  };
+
+  return {
+    getStatus: (): AutostartStatus => toStatus(),
+    setEnabled: (enabled: boolean): AutostartStatus => {
+      mode = enabled ? "enabled" : "disabled";
+      onChange?.(mode);
+      return toStatus();
+    },
+    setMode: (nextMode: PreviewAutostartMode): AutostartStatus => {
+      mode = platform === "windows" && nextMode === "pending_approval" ? "enabled" : nextMode;
+      return toStatus();
+    },
+  };
+}
+
+export type PreviewHostController = {
+  readonly host: HostBridge;
+  readonly setAutostartMode: (mode: PreviewAutostartMode) => void;
+};
+
+export type CreatePreviewHostOptions = {
+  config: PreviewConfig;
+  onOpenSettings?: () => void;
+  onAutostartChanged?: (nextMode: PreviewAutostartMode) => void;
+  onPickDirectory?: () => Promise<string | null>;
+};
+
+export function createPreviewHost({
+  config,
+  onOpenSettings,
+  onAutostartChanged,
+  onPickDirectory,
+}: CreatePreviewHostOptions): PreviewHostController {
+  const isDesktop = config.host === "desktop";
+  const autostartController = createMockAutostartController(
+    config.platform,
+    config.autostart,
+    onAutostartChanged,
+  );
+
+  const guiUpdate: HostBridge["guiUpdate"] = !isDesktop
+    ? { state: "unavailable" }
+    : config.scenario === "channel-skew"
+      ? config.channelSkewMode === "unavailable"
+        ? { state: "unavailable", channel: "preview" }
+        : config.channelSkewMode === "available"
+          ? { state: "available", channel: "preview" }
+          : { state: "not_published_on_channel", channel: "preview" }
+      : { state: "up_to_date", channel: "preview" };
+
+  const host: HostBridge = {
+    desktop: isDesktop,
+    platform: config.platform,
+    initialSurface: config.surface,
+    guiUpdate,
+    expiredMessage: isDesktop ? "会话失效，等待桌面端重新连接" : "会话失效，请重新运行 qbase ui",
+    openSurface(surface: Surface) {
+      if (isDesktop) {
+        if (surface === "settings") onOpenSettings?.();
+        return;
+      }
+      if (typeof location !== "undefined") {
+        location.hash = surface === "settings" ? "#/settings" : "";
+      }
+    },
+    autostart: {
+      supported: isDesktop,
+      async getStatus() {
+        if (!isDesktop) return { supported: false, enabled: false };
+        return autostartController.getStatus();
+      },
+      async setEnabled(enabled: boolean) {
+        if (!isDesktop) return { supported: false, enabled: false };
+        return autostartController.setEnabled(enabled);
+      },
+    },
+    directoryPicker: {
+      supported: isDesktop,
+      async pick() {
+        if (!isDesktop || !onPickDirectory) return null;
+        return onPickDirectory();
+      },
+    },
+  };
+
+  return {
+    host,
+    setAutostartMode(mode: PreviewAutostartMode) {
+      autostartController.setMode(mode);
+    },
+  };
+}
+
+function buildPlatformPaths(platform: PreviewPlatform) {
+  if (platform === "windows") {
+    return {
+      summaryPlatform: "win32" as VaultSummaryPlatform,
+      defaultRoot: "C:\\Users\\demo\\qbase",
+      defaultRootCanonical: "C:\\Users\\demo\\qbase",
+      mainDisplay: "C:\\Users\\demo\\qbase\\my-qbase",
+      mainCanonical: "C:\\Users\\demo\\qbase\\my-qbase",
+      workDisplay: "C:\\Users\\demo\\qbase\\work-notes",
+      workCanonical: "C:\\Users\\demo\\qbase\\work-notes",
+      backupLocal: "C:\\Users\\demo\\qbase-backups\\my-qbase",
+      backupExternal: "E:\\Backups\\qbase\\my-qbase",
+      workBackupLocal: "C:\\Users\\demo\\qbase-backups\\work-notes",
+      discoveredObsidian: [
+        {
+          name: "ReadingNotes",
+          path: "C:\\Users\\demo\\Obsidian\\ReadingNotes",
+          registered: false,
+          isQbase: false,
+        },
+        {
+          name: "ResearchVault",
+          path: "C:\\Users\\demo\\qbase-archive\\ResearchVault",
+          registered: false,
+          isQbase: true,
+        },
+      ] satisfies ObsidianDiscoveredVault[],
+    };
+  }
+  return {
+    summaryPlatform: "darwin" as VaultSummaryPlatform,
+    defaultRoot: "~/qbase",
+    defaultRootCanonical: "/Users/demo/qbase",
+    mainDisplay: "~/qbase/my-qbase",
+    mainCanonical: "/Users/demo/qbase/my-qbase",
+    workDisplay: "~/qbase/work-notes",
+    workCanonical: "/Users/demo/qbase/work-notes",
+    backupLocal: "~/Library/Application Support/qbase/backups/my-qbase",
+    backupExternal: "/Volumes/ArchiveSSD/qbase-backups/my-qbase",
+    workBackupLocal: "~/Library/Application Support/qbase/backups/work-notes",
+    discoveredObsidian: [
+      {
+        name: "ReadingNotes",
+        path: "/Users/demo/Obsidian/ReadingNotes",
+        registered: false,
+        isQbase: false,
+      },
+      {
+        name: "ResearchVault",
+        path: "/Users/demo/Documents/ResearchVault",
+        registered: false,
+        isQbase: true,
+      },
+    ] satisfies ObsidianDiscoveredVault[],
+  };
+}
+
+function buildInitialIntegrations(platform: PreviewPlatform): IntegrationsStatus {
+  return decodeIntegrationsStatus({
+    clients: [
+      {
+        target: "codex",
+        label: "Codex",
+        detected: true,
+        skillInstalled: true,
+        installedVersion: "0.2.0",
+        expectedVersion: "0.2.0",
+        outdated: false,
+        installCommand: "qbase skill install --target codex",
+      },
+      {
+        target: "claude",
+        label: "Claude Code",
+        detected: true,
+        skillInstalled: true,
+        installedVersion: "0.1.4",
+        expectedVersion: "0.2.0",
+        outdated: true,
+        installCommand: "qbase skill install --target claude",
+      },
+      {
+        target: "agy",
+        label: "Antigravity",
+        detected: true,
+        skillInstalled: false,
+        expectedVersion: "0.2.0",
+        outdated: false,
+        installCommand: "qbase skill install --target agy",
+      },
+      {
+        target: "pi",
+        label: "Pi Agent",
+        detected: false,
+        skillInstalled: false,
+        expectedVersion: "0.2.0",
+        outdated: false,
+        installCommand: "qbase skill install --target pi",
+      },
+      {
+        target: "workbuddy",
+        label: "WorkBuddy",
+        detected: false,
+        skillInstalled: false,
+        expectedVersion: "0.2.0",
+        outdated: false,
+        installCommand: "qbase skill install --target workbuddy",
+      },
+    ],
+    codexApp: { installed: platform === "macos" },
+    obsidian: { installed: true, vaultCount: 3 },
+  });
+}
+
+function probePath(
+  platform: PreviewPlatform,
+  rawPath: string,
+  registeredCanonicalPaths: Set<string>,
+): VaultProbeResult {
+  const canonical = toCanonicalPath(platform, rawPath.trim());
+  const lower = canonical.toLowerCase();
+
+  let cloudSyncWarning: VaultProbeResult["cloudSyncWarning"];
+  if (lower.includes("mobile documents") || lower.includes("icloud")) {
+    cloudSyncWarning = {
+      provider: "icloud",
+      message:
+        "检测到该目录位于 iCloud Drive 云盘同步区，可能引发版本库锁冲突或文件损坏；建议改用非云盘本地目录（如 ~/qbase）。",
+    };
+  } else if (lower.includes("onedrive")) {
+    cloudSyncWarning = {
+      provider: "onedrive",
+      message:
+        "检测到该目录位于 OneDrive 云盘同步区，可能引发版本库锁冲突或文件损坏；建议改用非云盘本地目录（如 C:\\Users\\demo\\qbase）。",
+    };
+  } else if (lower.includes("/desktop") || lower.includes("\\desktop") || lower.includes("/documents/icloud")) {
+    cloudSyncWarning = {
+      provider: "desktop_documents",
+      message:
+        "检测到该目录位于系统桌面或文稿同步区，如已开启云盘同步可能引发冲突；建议改用独立的非同步目录。",
+    };
+  } else if (lower.includes("dropbox")) {
+    cloudSyncWarning = {
+      provider: "dropbox",
+      message: "检测到该目录位于 Dropbox 同步区，可能引发版本库冲突；建议使用非云盘本地目录。",
+    };
+  } else if (lower.includes("google drive")) {
+    cloudSyncWarning = {
+      provider: "google_drive",
+      message: "检测到该目录位于 Google Drive 同步区，可能引发版本库冲突；建议使用非云盘本地目录。",
+    };
+  }
+
+  const alreadyRegistered = registeredCanonicalPaths.has(canonical);
+
+  if (
+    alreadyRegistered ||
+    lower.includes("existing-qbase") ||
+    lower.includes("researchvault") ||
+    lower.endsWith("/my-qbase") ||
+    lower.endsWith("\\my-qbase")
+  ) {
+    return decodeVaultProbe({
+      kind: "existing_qbase",
+      exists: true,
+      alreadyRegistered,
+      hasObsidian: lower.includes("obsidian") || lower.includes("researchvault"),
+      ...(cloudSyncWarning ? { cloudSyncWarning } : {}),
+    });
+  }
+
+  if (
+    lower.includes("/code/") ||
+    lower.includes("\\code\\") ||
+    lower.includes("web-app") ||
+    lower.endsWith("\\app") ||
+    lower.endsWith("/app")
+  ) {
+    return decodeVaultProbe({
+      kind: "code_repo_warning",
+      exists: true,
+      alreadyRegistered: false,
+      hasObsidian: false,
+      codeSignals: [".git", "package.json"],
+      ...(cloudSyncWarning ? { cloudSyncWarning } : {}),
+    });
+  }
+
+  const hasObsidian = lower.includes("obsidian") || lower.includes("readingnotes") || lower.includes("notes");
+  if (hasObsidian || cloudSyncWarning) {
+    return decodeVaultProbe({
+      kind: "plain_or_obsidian",
+      exists: true,
+      alreadyRegistered: false,
+      hasObsidian,
+      ...(cloudSyncWarning ? { cloudSyncWarning } : {}),
+    });
+  }
+
+  return decodeVaultProbe({
+    kind: "empty_new",
+    exists: false,
+    alreadyRegistered: false,
+    hasObsidian: false,
+  });
+}
+
+export function createMockClient({
+  config,
+  now = () => new Date(),
+  onNativeAction,
+  onDisconnect,
+}: CreateMockClientOptions): Client {
+  const paths = buildPlatformPaths(config.platform);
+  const scope: Scope = config.host === "browser-ro" ? "read" : "read_write";
+  let active = true;
+  let nextVaultSeq = 3;
+  let commitSeq = 100;
+
+  const integrations: IntegrationsStatus = buildInitialIntegrations(config.platform);
+  const installedClientsSummary = () => {
+    const installed = integrations.clients.filter((c) => c.skillInstalled).map((c) => c.target);
+    return { installedCount: installed.length, installedClients: installed };
+  };
+
+  const obsidianVaults: ObsidianDiscoveredVault[] = paths.discoveredObsidian.map((v) => ({ ...v }));
+  const vaultsMap = new Map<string, VaultFixtureState>();
+
+  const seedWorkspaces = config.scenario !== "zero-vault";
+  if (seedWorkspaces) {
+    const currentNow = now();
+    const fp1 = makeFingerprint("1000000000000001");
+    const vk1 = "vk_1000000000000001";
+    const snapshots1: Snapshot[] = [
+      { commit: makeCommitHash(96), date: isoDaysAgo(currentNow, 0, 25), message: "整理本周架构复盘与项目进展" },
+      { commit: makeCommitHash(95), date: isoDaysAgo(currentNow, 1, 120), message: "补充跨平台备份恢复核对清单" },
+      { commit: makeCommitHash(94), date: isoDaysAgo(currentNow, 3, 45), message: "归档 3 篇阅读笔记与参考截图" },
+      { commit: makeCommitHash(93), date: isoDaysAgo(currentNow, 7, 10), message: "更新 wiki 索引与项目卡片" },
+      { commit: makeCommitHash(92), date: isoDaysAgo(currentNow, 18, 60), message: "记录季度目标回顾" },
+      { commit: makeCommitHash(91), date: isoDaysAgo(currentNow, 41, 0), message: "初始化本地知识库" },
+    ];
+    vaultsMap.set(vk1, {
+      vault: {
+        vaultKey: vk1,
+        name: "my-qbase",
+        status: "ready",
+        writable: true,
+        warnings: [],
+        vaultFingerprint: fp1,
+      },
+      status: {
+        clean: false,
+        entries: [
+          { status: "M", path: "daily/2026-12-22.md" },
+          { status: "??", path: "projects/ui-workbench-notes.md" },
+          { status: "M", path: "wiki/local-backup-checklist.md" },
+          { status: "D", path: "notes/draft-scratch.md" },
+        ],
+        staged: 0,
+        untracked: 1,
+        vaultFingerprint: fp1,
+      },
+      summary: {
+        folderName: "my-qbase",
+        displayPath: paths.mainDisplay,
+        canonicalPath: paths.mainCanonical,
+        // 41 days ago + inclusive day counting = 42 天
+        firstSnapshotAt: isoDaysAgo(currentNow, 41, 0),
+        snapshotCount: snapshots1.length,
+        noteCount: 128,
+        blobCount: 34,
+        platform: paths.summaryPlatform,
+        obsidian: { state: "registered" },
+        skills: installedClientsSummary(),
+      },
+      snapshots: snapshots1,
+      backups: [
+        {
+          name: "default-local",
+          online: true,
+          autoOnSnapshot: true,
+          isDefault: true,
+          displayPath: paths.backupLocal,
+          stats: {
+            initialized: true,
+            totalBytes: 48_620_000,
+            repoBytes: 6_420_000,
+            blobBytes: 42_200_000,
+            blobCount: 34,
+            snapshotCount: snapshots1.length,
+            noteFileCount: 128,
+            lastBackupAt: isoDaysAgo(currentNow, 0, 24),
+          },
+        },
+        {
+          name: "archive-ssd",
+          online: true,
+          autoOnSnapshot: false,
+          isDefault: false,
+          displayPath: paths.backupExternal,
+          stats: {
+            initialized: true,
+            totalBytes: 47_910_000,
+            repoBytes: 6_110_000,
+            blobBytes: 41_800_000,
+            blobCount: 33,
+            snapshotCount: snapshots1.length - 1,
+            noteFileCount: 126,
+            lastBackupAt: isoDaysAgo(currentNow, 2, 15),
+          },
+        },
+      ],
+      check: {
+        report: {
+          ok: true,
+          missingBlobs: [],
+          orphanBlobs: [],
+          brokenBlobLinks: [],
+          unmanagedAttachments: [],
+        },
+        systemJunkFiles: [],
+        cleanedJunkFiles: [],
+        fixedLinks: [],
+      },
+    });
+
+    const fp2 = makeFingerprint("2000000000000002");
+    const vk2 = "vk_2000000000000002";
+    const snapshots2: Snapshot[] = [
+      { commit: makeCommitHash(52), date: isoDaysAgo(currentNow, 0, 180), message: "整理会议纪要与行动项" },
+      { commit: makeCommitHash(51), date: isoDaysAgo(currentNow, 13, 0), message: "初始化工作知识库" },
+    ];
+    vaultsMap.set(vk2, {
+      vault: {
+        vaultKey: vk2,
+        name: "work-notes",
+        status: "ready",
+        writable: true,
+        warnings: [],
+        vaultFingerprint: fp2,
+      },
+      status: {
+        clean: true,
+        entries: [],
+        staged: 0,
+        untracked: 0,
+        vaultFingerprint: fp2,
+      },
+      summary: {
+        folderName: "work-notes",
+        displayPath: paths.workDisplay,
+        canonicalPath: paths.workCanonical,
+        firstSnapshotAt: isoDaysAgo(currentNow, 13, 0),
+        snapshotCount: snapshots2.length,
+        noteCount: 46,
+        blobCount: 9,
+        platform: paths.summaryPlatform,
+        obsidian: { state: "installed_unregistered" },
+        skills: installedClientsSummary(),
+      },
+      snapshots: snapshots2,
+      backups: [
+        {
+          name: "default-local",
+          online: true,
+          autoOnSnapshot: true,
+          isDefault: true,
+          displayPath: paths.workBackupLocal,
+          stats: {
+            initialized: true,
+            totalBytes: 12_480_000,
+            repoBytes: 1_980_000,
+            blobBytes: 10_500_000,
+            blobCount: 9,
+            snapshotCount: snapshots2.length,
+            noteFileCount: 46,
+            lastBackupAt: isoDaysAgo(currentNow, 0, 178),
+          },
+        },
+      ],
+      check: {
+        report: {
+          ok: true,
+          missingBlobs: [],
+          orphanBlobs: [],
+          brokenBlobLinks: [],
+          unmanagedAttachments: [],
+        },
+        systemJunkFiles: [],
+        cleanedJunkFiles: [],
+        fixedLinks: [],
+      },
+    });
+  }
+
+  function getRegisteredCanonicalSet(): Set<string> {
+    const out = new Set<string>();
+    for (const entry of vaultsMap.values()) {
+      if (entry.summary.canonicalPath) out.add(entry.summary.canonicalPath);
+    }
+    return out;
+  }
+
+  function createVaultState(vaultKey: string, name: string, canonicalPath: string, hasObsidian: boolean): VaultFixtureState {
+    const currentNow = now();
+    const fp = makeFingerprint(vaultKey.slice(3));
+    const initCommit = makeCommitHash(++commitSeq);
+    const displayPath = toDisplayPath(config.platform, canonicalPath);
+    const backupPath = joinPlatformPath(
+      config.platform,
+      config.platform === "windows" ? "C:\\Users\\demo\\qbase-backups" : "~/Library/Application Support/qbase/backups",
+      name,
+    );
+    const initialSnap: Snapshot = {
+      commit: initCommit,
+      date: currentNow.toISOString(),
+      message: "初始化知识库并保存首个版本",
+    };
+
+    return {
+      vault: {
+        vaultKey,
+        name,
+        status: "ready",
+        writable: true,
+        warnings: [],
+        vaultFingerprint: fp,
+      },
+      status: {
+        clean: true,
+        entries: [],
+        staged: 0,
+        untracked: 0,
+        vaultFingerprint: fp,
+      },
+      summary: {
+        folderName: name,
+        displayPath,
+        canonicalPath,
+        firstSnapshotAt: currentNow.toISOString(),
+        snapshotCount: 1,
+        noteCount: hasObsidian ? 24 : 3,
+        blobCount: hasObsidian ? 5 : 0,
+        platform: paths.summaryPlatform,
+        obsidian: { state: hasObsidian ? "registered" : "installed_unregistered" },
+        skills: installedClientsSummary(),
+      },
+      snapshots: [initialSnap],
+      backups: [
+        {
+          name: "default-local",
+          online: true,
+          autoOnSnapshot: true,
+          isDefault: true,
+          displayPath: backupPath,
+          stats: {
+            initialized: true,
+            totalBytes: hasObsidian ? 4_200_000 : 120_000,
+            repoBytes: hasObsidian ? 820_000 : 120_000,
+            blobBytes: hasObsidian ? 3_380_000 : 0,
+            blobCount: hasObsidian ? 5 : 0,
+            snapshotCount: 1,
+            noteFileCount: hasObsidian ? 24 : 3,
+            lastBackupAt: currentNow.toISOString(),
+          },
+        },
+      ],
+      check: {
+        report: {
+          ok: true,
+          missingBlobs: [],
+          orphanBlobs: [],
+          brokenBlobLinks: [],
+          unmanagedAttachments: [],
+        },
+        systemJunkFiles: [],
+        cleanedJunkFiles: [],
+        fixedLinks: [],
+      },
+    };
+  }
+
+  function requireActive(): void {
+    if (!active) {
+      throw new Error("会话已断开");
+    }
+  }
+
+  function requireWritable(): void {
+    requireActive();
+    if (scope !== "read_write") {
+      throw Object.assign(new Error("当前为只读会话"), { code: "FORBIDDEN" });
+    }
+  }
+
+  const client: Client = {
+    scope,
+    isActive: () => active,
+    async disconnect(): Promise<void> {
+      active = false;
+      onDisconnect?.();
+    },
+    async read<T>(path: string, decode: (value: unknown) => T, _signal: AbortSignal): Promise<T> {
+      requireActive();
+      const [pathname] = path.split("?");
+
+      if (pathname === "vaults") {
+        return decode(Array.from(vaultsMap.values(), (v) => ({ ...v.vault })));
+      }
+      if (pathname === "onboarding/context") {
+        const ctx: OnboardingContext = {
+          defaultRoot: paths.defaultRoot,
+          sessionKind: config.host === "desktop" ? "desktop" : "browser",
+          obsidianInstalled: true,
+          obsidianVaults: obsidianVaults.map((v) => ({ ...v })),
+        };
+        return decode(ctx);
+      }
+      if (pathname === "integrations/status") {
+        return decode({
+          clients: integrations.clients.map((c) => ({ ...c })),
+          codexApp: { ...integrations.codexApp },
+          obsidian: { ...integrations.obsidian },
+        });
+      }
+
+      const vaultMatch = /^vaults\/(vk_[0-9a-f]{16})\/(status|summary|snapshots|backups|check)$/.exec(pathname ?? "");
+      if (vaultMatch) {
+        const vaultKey = vaultMatch[1]!;
+        const resource = vaultMatch[2]!;
+        const state = vaultsMap.get(vaultKey);
+        if (!state) throw new Error("NOT_FOUND");
+        if (resource === "status") {
+          return decode({
+            ...state.status,
+            entries: state.status.entries.map((e) => ({ ...e })),
+          });
+        }
+        if (resource === "summary") {
+          return decode({
+            ...state.summary,
+            obsidian: { ...state.summary.obsidian },
+            skills: installedClientsSummary(),
+          });
+        }
+        if (resource === "snapshots") {
+          return decode(state.snapshots.map((s) => ({ ...s })));
+        }
+        if (resource === "backups") {
+          return decode(
+            state.backups.map((b) => ({
+              ...b,
+              ...(b.stats ? { stats: { ...b.stats } } : {}),
+            })),
+          );
+        }
+        if (resource === "check") {
+          return decode({
+            ...state.check,
+            report: { ...state.check.report },
+          });
+        }
+      }
+
+      throw new Error(`NOT_FOUND: ${path}`);
+    },
+    async readHealth(_signal: AbortSignal): Promise<DaemonHealth> {
+      requireActive();
+      const isChannelSkew = config.scenario === "channel-skew";
+      return {
+        pid: config.platform === "windows" ? 14820 : 42819,
+        instance_id: `preview-${config.platform}-${config.scenario}`,
+        install_id: "inst_preview_00000001",
+        release_id: isChannelSkew ? "preview-20261215-7a9c12e4f0b1" : "preview-20261222-9f4e21a8c3d0",
+        channel: "preview",
+        daemon_version: isChannelSkew ? "0.2.0-preview.3" : "0.2.0-preview.5",
+        ipc_protocol_version: 1,
+        capabilities: ["vaults", "snapshots", "backups", "onboarding", "integrations"],
+        ui_mode: config.host === "desktop" ? "desktop" : "browser",
+        ui_version: "0.2.0-preview.5",
+        max_scope: scope,
+        draining: false,
+        in_flight: 0,
+      };
+    },
+    async checkUpdates(_signal: AbortSignal): Promise<UpdateCheckReport> {
+      requireActive();
+      const outdatedSkills = integrations.clients.filter((c) => c.skillInstalled && c.outdated).map((c) => c.target);
+      if (config.scenario === "channel-skew") {
+        return decodeUpdateCheck({
+          version: "0.2.0-preview.3",
+          available: "0.2.0-preview.5",
+          channel: "preview",
+          needsUpdate: true,
+          outdatedSkills,
+        });
+      }
+      return decodeUpdateCheck({
+        version: "0.2.0-preview.5",
+        available: "0.2.0-preview.5",
+        channel: "preview",
+        needsUpdate: false,
+        outdatedSkills,
+      });
+    },
+    async openBackupDir(key: string, targetName: string): Promise<void> {
+      requireWritable();
+      const state = vaultsMap.get(key);
+      if (!state) throw new Error("NOT_FOUND");
+      const target = state.backups.find((b) => b.name === targetName);
+      if (!target || !target.online) throw new Error("BACKUP_TARGET_NOT_FOUND");
+      const appName = config.platform === "macos" ? "访达（Finder）" : "文件资源管理器（Explorer）";
+      const targetPath = target.displayPath ?? state.summary.displayPath;
+      onNativeAction?.({
+        kind: "open-backup",
+        target: targetName,
+        platform: config.platform,
+        vaultName: state.vault.name,
+        path: targetPath,
+        message: `模拟动作：在 ${appName} 打开备份目录 ${targetPath}`,
+      });
+    },
+    async openVault(key: string, target: "folder" | "obsidian" | "codex" = "folder"): Promise<void> {
+      requireWritable();
+      const state = vaultsMap.get(key);
+      if (!state) throw new Error("NOT_FOUND");
+      if (target === "obsidian" && state.summary.obsidian.state !== "registered") {
+        throw Object.assign(new Error("CONFLICT"), { code: "CONFLICT" });
+      }
+      const path = state.summary.displayPath;
+      let message = "";
+      if (target === "folder") {
+        const appName = config.platform === "macos" ? "访达（Finder）" : "文件资源管理器（Explorer）";
+        message = `模拟动作：在 ${appName} 打开 ${path}`;
+      } else if (target === "obsidian") {
+        message = `模拟动作：在 Obsidian 打开知识库「${state.vault.name}」（${path}）`;
+      } else {
+        message =
+          config.platform === "macos"
+            ? `模拟动作：在 Codex Desktop App 打开 ${state.summary.canonicalPath ?? path}`
+            : `模拟动作：在终端启动 Codex（${state.summary.canonicalPath ?? path}）`;
+      }
+      onNativeAction?.({
+        kind: "open-vault",
+        target,
+        platform: config.platform,
+        vaultName: state.vault.name,
+        path,
+        message,
+      });
+    },
+    async probeVault(path: string, _signal?: AbortSignal): Promise<VaultProbeResult> {
+      requireActive();
+      return probePath(config.platform, path, getRegisteredCanonicalSet());
+    },
+    async createVault(payload: {
+      name: string;
+      parentDir?: string;
+      layout: VaultCreateLayout;
+    }): Promise<VaultCreateResult> {
+      requireWritable();
+      const name = payload.name.trim();
+      if (!name) throw Object.assign(new Error("请输入知识库名称"), { code: "BAD_REQUEST" });
+      const parentCanonical = payload.parentDir
+        ? toCanonicalPath(config.platform, payload.parentDir)
+        : paths.defaultRootCanonical;
+      const fullCanonical = joinPlatformPath(config.platform, parentCanonical, name);
+      const vaultKey = `vk_${(nextVaultSeq++).toString(16).padStart(16, "0")}`;
+      const state = createVaultState(vaultKey, name, fullCanonical, false);
+      vaultsMap.set(vaultKey, state);
+      return decodeVaultCreate({
+        vaultKey,
+        name,
+        path: fullCanonical,
+      });
+    },
+    async attachVault(payload: { path: string; confirmCodeRepo?: boolean }): Promise<VaultAttachResult> {
+      requireWritable();
+      const probe = probePath(config.platform, payload.path, getRegisteredCanonicalSet());
+      if (probe.kind === "code_repo_warning" && !payload.confirmCodeRepo) {
+        throw Object.assign(new Error("检测到代码仓库特征文件，需要二次确认"), {
+          code: "CODE_REPO_CONFIRM_REQUIRED",
+        });
+      }
+      const canonical = toCanonicalPath(config.platform, payload.path.trim());
+      for (const existing of vaultsMap.values()) {
+        if (existing.summary.canonicalPath === canonical) {
+          return decodeVaultAttach({
+            vaultKey: existing.vault.vaultKey,
+            name: existing.vault.name,
+            path: canonical,
+            mode: "attached",
+          });
+        }
+      }
+      const name = basenameOf(canonical);
+      const vaultKey = `vk_${(nextVaultSeq++).toString(16).padStart(16, "0")}`;
+      const state = createVaultState(vaultKey, name, canonical, probe.hasObsidian);
+      vaultsMap.set(vaultKey, state);
+      for (const item of obsidianVaults) {
+        if (toCanonicalPath(config.platform, item.path) === canonical) {
+          item.registered = true;
+          item.isQbase = true;
+        }
+      }
+      return decodeVaultAttach({
+        vaultKey,
+        name,
+        path: canonical,
+        mode: probe.kind === "existing_qbase" ? "attached" : "initialized",
+      });
+    },
+    async installIntegrationSkill(target: SkillClientTarget): Promise<IntegrationsStatus> {
+      requireWritable();
+      const item = integrations.clients.find((c) => c.target === target);
+      if (!item) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
+      item.skillInstalled = true;
+      item.installedVersion = item.expectedVersion ?? "0.2.0";
+      item.outdated = false;
+      const nextSkills = installedClientsSummary();
+      for (const state of vaultsMap.values()) {
+        state.summary.skills = nextSkills;
+      }
+      return decodeIntegrationsStatus({
+        clients: integrations.clients.map((c) => ({ ...c })),
+        codexApp: { ...integrations.codexApp },
+        obsidian: { ...integrations.obsidian },
+      });
+    },
+    async write(
+      key: string,
+      op: "snapshot" | "backup/sync",
+      expectedVaultFingerprint: string,
+      options: object,
+    ): Promise<Outcome> {
+      if (!active) return { outcome: "failed", code: "UNAUTHORIZED" };
+      if (scope !== "read_write") return { outcome: "failed", code: "FORBIDDEN" };
+      const state = vaultsMap.get(key);
+      if (!state) return { outcome: "failed", code: "NOT_FOUND" };
+      if (state.vault.vaultFingerprint !== expectedVaultFingerprint) {
+        return { outcome: "failed", code: "VAULT_IDENTITY_MISMATCH" };
+      }
+
+      const currentNow = now().toISOString();
+
+      if (op === "snapshot") {
+        const opts = options as { message?: string };
+        const changedFiles = state.status.entries.length;
+        if (changedFiles === 0) {
+          return {
+            outcome: "succeeded",
+            data: {
+              created: false,
+              commit: null,
+              changedFiles: 0,
+              backups: [],
+              warnings: [],
+            },
+          };
+        }
+        const commit = makeCommitHash(++commitSeq);
+        state.snapshots.unshift({
+          commit,
+          date: currentNow,
+          message: opts.message?.trim() || "保存知识库快照",
+        });
+        state.status.clean = true;
+        state.status.entries = [];
+        state.status.staged = 0;
+        state.status.untracked = 0;
+        state.summary.snapshotCount = state.snapshots.length;
+        if (!state.summary.firstSnapshotAt) {
+          state.summary.firstSnapshotAt = currentNow;
+        }
+        const backupResults: BackupTargetSyncResult[] = [];
+        for (const b of state.backups) {
+          if (!b.autoOnSnapshot) continue;
+          if (!b.online) {
+            backupResults.push({ name: b.name, status: "offline", detail: "目标离线" });
+            continue;
+          }
+          if (b.stats) {
+            b.stats.initialized = true;
+            b.stats.lastBackupAt = currentNow;
+            b.stats.snapshotCount = state.snapshots.length;
+            b.stats.noteFileCount = state.summary.noteCount;
+          }
+          backupResults.push({ name: b.name, status: "synced", detail: "已自动同步最新快照" });
+        }
+        return {
+          outcome: "succeeded",
+          data: {
+            created: true,
+            commit,
+            changedFiles,
+            backups: backupResults,
+            warnings: [],
+          },
+        };
+      }
+
+      // op === "backup/sync"
+      const opts = options as { targetName?: string };
+      const targets = opts.targetName
+        ? state.backups.filter((b) => b.name === opts.targetName)
+        : state.backups;
+      if (opts.targetName && targets.length === 0) {
+        return { outcome: "failed", code: "BACKUP_TARGET_NOT_FOUND" };
+      }
+      const syncResults: BackupTargetSyncResult[] = targets.map((b) => {
+        if (!b.online) {
+          return { name: b.name, status: "offline", detail: "目标离线" };
+        }
+        if (b.stats) {
+          b.stats.initialized = true;
+          b.stats.lastBackupAt = currentNow;
+          b.stats.snapshotCount = state.snapshots.length;
+          b.stats.noteFileCount = state.summary.noteCount;
+          b.stats.blobCount = state.summary.blobCount;
+        }
+        return { name: b.name, status: "synced", detail: "镜像备份已更新" };
+      });
+      return {
+        outcome: "succeeded",
+        data: { targets: syncResults },
+      };
+    },
+    async events(
+      _key: string,
+      signal: AbortSignal,
+      onEvent: (e: DaemonEvent) => void,
+      _reconnect: () => void,
+      onLimit?: () => void,
+    ): Promise<void> {
+      if (!active || signal.aborted) return;
+      if (config.scenario === "disconnected" && config.disconnectMode === "sse-429") {
+        onLimit?.();
+        return;
+      }
+      onEvent({
+        v: 1,
+        type: "ready",
+        ts: Date.now(),
+        payload: {
+          instance_id: `preview-${config.platform}-${config.scenario}`,
+          watch: "ok",
+        },
+      });
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) {
+          resolve();
+          return;
+        }
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+    },
+  };
+
+  return client;
+}

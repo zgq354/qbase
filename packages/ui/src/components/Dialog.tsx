@@ -9,10 +9,18 @@ export type DialogProps = {
   size?: DialogSize;
   closeOnBackdrop?: boolean;
   closeOnEscape?: boolean;
+  nested?: boolean;
   returnFocusTo?: RefObject<HTMLElement | null>;
   className?: string;
   children: ReactNode;
 };
+
+let openDialogCount = 0;
+
+function isInsideAnotherDialog(target: EventTarget | null): boolean {
+  if (typeof Element === "undefined" || !(target instanceof Element)) return false;
+  return Boolean(target.closest('[role="dialog"], [data-nested-dialog="true"]'));
+}
 
 export function Dialog({
   open,
@@ -20,6 +28,7 @@ export function Dialog({
   size = "md",
   closeOnBackdrop = true,
   closeOnEscape = true,
+  nested = false,
   returnFocusTo,
   className,
   children,
@@ -28,11 +37,21 @@ export function Dialog({
   // runtime stylesheet injection from `react-remove-scroll` under strict `style-src 'self'` CSP.
   useEffect(() => {
     if (!open || typeof document === "undefined") return;
+    openDialogCount += 1;
     document.body.classList.add("ds-dialog-open");
     return () => {
-      document.body.classList.remove("ds-dialog-open");
+      openDialogCount = Math.max(0, openDialogCount - 1);
+      if (openDialogCount === 0) {
+        document.body.classList.remove("ds-dialog-open");
+      }
     };
   }, [open]);
+
+  const guardOutside = (e: Event) => {
+    if (!closeOnBackdrop || isInsideAnotherDialog(e.target)) {
+      e.preventDefault();
+    }
+  };
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange} modal={false}>
@@ -41,16 +60,26 @@ export function Dialog({
           <div
             className="ds-dialog-overlay"
             data-state="open"
+            data-nested-dialog={nested ? "true" : undefined}
             aria-hidden="true"
             onClick={closeOnBackdrop ? () => onOpenChange(false) : undefined}
           />
         )}
         <DialogPrimitive.Content
           aria-modal="true"
+          data-nested-dialog={nested ? "true" : undefined}
           className={`ds-dialog-content ds-dialog-${size}${className ? ` ${className}` : ""}`}
-          onPointerDownOutside={closeOnBackdrop ? undefined : (e) => e.preventDefault()}
-          onInteractOutside={closeOnBackdrop ? undefined : (e) => e.preventDefault()}
-          onEscapeKeyDown={closeOnEscape ? undefined : (e) => e.preventDefault()}
+          onPointerDownOutside={guardOutside}
+          onFocusOutside={guardOutside}
+          onInteractOutside={guardOutside}
+          onEscapeKeyDown={(e) => {
+            if (
+              !closeOnEscape ||
+              (!nested && typeof document !== "undefined" && document.querySelector('[data-nested-dialog="true"]'))
+            ) {
+              e.preventDefault();
+            }
+          }}
           onCloseAutoFocus={(e) => {
             if (returnFocusTo?.current) {
               e.preventDefault();

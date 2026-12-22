@@ -1,0 +1,152 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppRoot } from "../../src/AppRoot";
+import { toast } from "../../src/components/Toaster";
+import { createDaemonQueryClient } from "../../src/data/queries";
+import { useTheme, type ThemeMode } from "../../src/hooks";
+import { createAppRouter } from "../../src/router";
+import { useAppStore } from "../../src/store/app-store";
+import type {
+  IframeToParentMessage,
+  ParentToIframeMessage,
+  PreviewConfig,
+} from "../config";
+import { MockDirectoryPicker } from "../mocks/MockDirectoryPicker";
+import {
+  createMockClient,
+  createPreviewHost,
+  getMockDirectoryPresets,
+} from "../mocks/mock-client";
+import "./preview.css";
+
+export type PreviewAppProps = {
+  config: PreviewConfig;
+};
+
+function postToParent(message: IframeToParentMessage): void {
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage(message, "*");
+  }
+}
+
+export function PreviewApp({ config }: PreviewAppProps) {
+  const [theme, setTheme] = useTheme();
+  const [pickerResolver, setPickerResolver] = useState<((picked: string | null) => void) | null>(null);
+  const pickerResolverRef = useRef<((picked: string | null) => void) | null>(null);
+
+  const queryClient = useMemo(() => createDaemonQueryClient(), []);
+  const router = useMemo(() => createAppRouter(), []);
+  const directoryPresets = useMemo(() => getMockDirectoryPresets(config.platform), [config.platform]);
+
+  const requestDirectoryPick = useCallback((): Promise<string | null> => {
+    return new Promise<string | null>((resolve) => {
+      pickerResolverRef.current = resolve;
+      setPickerResolver(() => resolve);
+    });
+  }, []);
+
+  const previewHost = useMemo(
+    () =>
+      createPreviewHost({
+        config,
+        onOpenSettings: () => {
+          postToParent({ type: "qbase-preview:open-settings" });
+        },
+        onAutostartChanged: (nextMode) => {
+          postToParent({ type: "qbase-preview:autostart-changed", autostart: nextMode });
+        },
+        onPickDirectory: requestDirectoryPick,
+      }),
+    [config, requestDirectoryPick],
+  );
+
+  const client = useMemo(
+    () =>
+      createMockClient({
+        config,
+        onNativeAction: (event) => {
+          toast.info(event.message);
+        },
+        onDisconnect: () => {
+          void queryClient.cancelQueries();
+          useAppStore.getState().markSessionExpired();
+        },
+      }),
+    [config, queryClient],
+  );
+
+  const runtime = useMemo(
+    () => ({
+      client,
+      host: previewHost.host,
+    }),
+    [client, previewHost],
+  );
+
+  // Sync initial theme from URL config
+  useEffect(() => {
+    setTheme(config.theme);
+  }, [config.theme]);
+
+  // Listen to parent toolbar messages (theme & autostart updates)
+  useEffect(() => {
+    const onMessage = (event: MessageEvent<ParentToIframeMessage>) => {
+      const data = event.data;
+      if (!data || typeof data !== "object") return;
+      if (data.type === "qbase-preview:set-theme") {
+        setTheme(data.theme);
+      } else if (data.type === "qbase-preview:set-autostart") {
+        previewHost.setAutostartMode(data.autostart);
+        window.dispatchEvent(new Event("focus"));
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [previewHost, setTheme]);
+
+  // Scenario-specific initial state triggers
+  useEffect(() => {
+    if (config.scenario === "onboarding-edge" && config.surface === "main") {
+      useAppStore.getState().setOnboardingDialogOpen(true);
+    }
+    if (config.scenario === "disconnected" && config.disconnectMode === "expired") {
+      const timer = window.setTimeout(() => {
+        void client.disconnect();
+      }, 260);
+      return () => window.clearTimeout(timer);
+    }
+  }, [config.scenario, config.surface, config.disconnectMode, client]);
+
+  const handleThemeChange = useCallback(
+    (next: ThemeMode) => {
+      setTheme(next);
+      postToParent({ type: "qbase-preview:theme-changed", theme: next });
+    },
+    [setTheme],
+  );
+
+  const resolvePicker = useCallback((picked: string | null) => {
+    const resolve = pickerResolverRef.current;
+    pickerResolverRef.current = null;
+    setPickerResolver(null);
+    resolve?.(picked);
+  }, []);
+
+  return (
+    <AppRoot
+      runtime={runtime}
+      hostFallback={previewHost.host}
+      queryClient={queryClient}
+      router={router}
+      theme={theme}
+      onThemeChange={handleThemeChange}
+    >
+      <MockDirectoryPicker
+        open={Boolean(pickerResolver)}
+        platform={config.platform}
+        presets={directoryPresets}
+        onSelect={(picked) => resolvePicker(picked)}
+        onCancel={() => resolvePicker(null)}
+      />
+    </AppRoot>
+  );
+}

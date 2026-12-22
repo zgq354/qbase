@@ -126,6 +126,7 @@ export default {
           if (
             id.includes("/packages/core/") ||
             id.includes("/src/client.ts") ||
+            id.includes("/src/platform/") ||
             id.includes("/src/data/") ||
             id.includes("/src/store/") ||
             id.includes("/src/hooks.ts") ||

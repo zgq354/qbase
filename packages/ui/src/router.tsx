@@ -7,27 +7,21 @@ import {
   useRouter,
   useRouterState,
 } from "@tanstack/react-router";
-import type { GuiUpdate } from "@qbase/core/daemon-protocol";
-import type { Client, Surface } from "./client";
 import type { ThemeMode } from "./hooks";
+import { useAppRuntime } from "./platform/runtime";
 import { MainWindowSurface, isNavKey, type NavKey } from "./surfaces/MainWindowSurface";
 import { SettingsWindowSurface } from "./surfaces/SettingsWindowSurface";
 
 export type AppShellContextValue = {
-  client: Client;
-  guiUpdate: GuiUpdate;
-  desktop: boolean;
-  initialSurface: Surface;
-  expiredMessage: string;
   theme: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
-  onOpenDesktopSettings: () => void;
 };
 
 export const AppShellContext = createContext<AppShellContextValue | null>(null);
 
 function RootShell() {
   const props = useContext(AppShellContext);
+  const { client, host } = useAppRuntime();
   const router = useRouter();
   const routeMatch = useRouterState({
     select: (state) => {
@@ -58,30 +52,29 @@ function RootShell() {
   );
 
   const handleOpenSettings = useCallback(() => {
-    if (!props) return;
-    if (props.desktop) {
-      props.onOpenDesktopSettings();
+    if (host.desktop) {
+      host.openSurface("settings");
     } else {
       void router.navigate({ to: "/settings" });
     }
-  }, [props, router]);
+  }, [host, router]);
 
   if (!props) return null;
 
   const isSettingsSurface =
-    (props.desktop && props.initialSurface === "settings") || (!props.desktop && routeMatch.pathname === "/settings");
+    (host.desktop && host.initialSurface === "settings") || (!host.desktop && routeMatch.pathname === "/settings");
 
   if (isSettingsSurface) {
     return (
       <SettingsWindowSurface
-        client={props.client}
+        client={client}
         theme={props.theme}
         onThemeChange={props.onThemeChange}
-        guiUpdate={props.guiUpdate}
-        desktop={props.desktop}
-        expiredMessage={props.expiredMessage}
+        guiUpdate={host.guiUpdate}
+        desktop={host.desktop}
+        expiredMessage={host.expiredMessage}
         onBackToMain={
-          props.desktop
+          host.desktop
             ? undefined
             : () => {
                 void router.navigate({ to: "/" });
@@ -93,10 +86,10 @@ function RootShell() {
 
   return (
     <MainWindowSurface
-      client={props.client}
-      guiUpdate={props.guiUpdate}
-      desktop={props.desktop}
-      expiredMessage={props.expiredMessage}
+      client={client}
+      guiUpdate={host.guiUpdate}
+      desktop={host.desktop}
+      expiredMessage={host.expiredMessage}
       routeVaultKey={routeMatch.vaultKey}
       routeNav={routeMatch.section}
       onNavigate={handleNavigate}

@@ -12,6 +12,8 @@
     "site:sync": "node scripts/sync-site.mjs",
     "preview:build": "pnpm build && node scripts/preview/build.mjs",
     "preview:check": "node scripts/preview/stage.mjs --check",
+    "ui:preview:build": "pnpm --filter @qbase/ui build:preview",
+    "ui:preview:serve": "pnpm --filter @qbase/ui serve:preview",
     "site:deploy": "pnpm site:sync && wrangler pages deploy site --project-name qbase --branch main",
     "verify": "pnpm build && pnpm typecheck && pnpm test"
   },

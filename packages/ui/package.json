@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "build": "vite build && node bundle.mjs && node bundle.mjs --verify",
+    "build:preview": "vite build --config vite.preview.config.ts",
+    "dev:preview": "vite --config vite.preview.config.ts",
+    "serve:preview": "node serve-preview.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.mjs"
   },
