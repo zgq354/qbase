@@ -885,6 +885,10 @@ h2 {
   background: transparent;
 }
 
+.file-list > .link-btn {
+  align-self: flex-start;
+}
+
 .link-btn {
   border: 0;
   padding: 2px 4px;
@@ -892,7 +896,10 @@ h2 {
   color: var(--ink);
   font-size: 13px;
   font-weight: 500;
-  align-self: flex-start;
+  line-height: 1.4;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
 }
 
 .link-btn:hover:enabled {
@@ -2211,19 +2218,6 @@ body.ds-dialog-open {
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-}
-
-.link-btn {
-  border: none;
-  background: transparent;
-  color: var(--primary);
-  font-size: 12px;
-  cursor: pointer;
-  padding: 0 4px;
-}
-
-.link-btn:hover {
-  text-decoration: underline;
 }
 
 /* ---------- First-Step Handoff Bar ---------- */
