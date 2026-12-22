@@ -31,8 +31,15 @@ const host = parseArg("--host", process.env.HOST || "127.0.0.1");
 const port = Number(parseArg("--port", process.env.PORT || "4179"));
 
 const server = createServer((req, res) => {
-  const url = new URL(req.url || "/", `http://${host}:${port}`);
-  let relPath = decodeURIComponent(url.pathname).replace(/^\/+/, "");
+  let relPath;
+  try {
+    const url = new URL(req.url || "/", `http://${host}:${port}`);
+    relPath = decodeURIComponent(url.pathname).replace(/^\/+/, "");
+  } catch {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad Request");
+    return;
+  }
   if (!relPath || relPath.endsWith("/")) {
     relPath = `${relPath}index.html`;
   }
