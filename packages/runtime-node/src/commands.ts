@@ -210,13 +210,25 @@ export async function runInit(
   },
 ): Promise<InitResult> {
   const absRoot = resolve(targetDir);
+  const protectedDerivedPaths = [
+    ".qbase/local",
+    ".qbase/local/write.lock.sqlite",
+    ".qbase/local/write.lock.info.json",
+    ".qbase/local/backup.yaml",
+    ".qbase/local/device.yaml",
+    ".qbase/data/assets/index.yaml",
+    ".qbase/data/workspaces/index.yaml",
+  ];
   await rejectLinks(absRoot);
-  await checkDerived(absRoot, ".qbase/local");
-  await checkDerived(absRoot, ".qbase/local/write.lock.sqlite");
-  await checkDerived(absRoot, ".qbase/local/write.lock.info.json");
+  for (const rel of protectedDerivedPaths) {
+    await checkDerived(absRoot, rel);
+  }
   await mkdir(join(absRoot, ".qbase/local"), { recursive: true });
   return withVaultWriteLock(absRoot, { command: "init", cwd: absRoot }, async () => {
   await rejectLinks(absRoot);
+  for (const rel of protectedDerivedPaths) {
+    await checkDerived(absRoot, rel);
+  }
   const name = options?.name ?? basename(absRoot);
   const layout = options?.layout ?? "full";
   const config = createDefaultConfig(name, generateVaultId());

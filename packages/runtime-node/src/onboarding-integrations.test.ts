@@ -326,6 +326,18 @@ test("onboarding context, probe, create, and attach enforce security boundaries,
     });
     assert.equal(poisonedAttach.status, 400);
 
+    // Codex P1 regression: pre-existing symlink at .qbase/local/backup.yaml must be rejected before runBackupAdd writes
+    const poisonedBackupDir = join(tmp, "poisoned-backup-yaml");
+    const outsideSentinel = join(tmp, "outside-sentinel.yaml");
+    await mkdir(join(poisonedBackupDir, ".qbase", "local"), { recursive: true });
+    await writeFile(outsideSentinel, "sentinel: untouched\n", "utf8");
+    await symlink(outsideSentinel, join(poisonedBackupDir, ".qbase", "local", "backup.yaml"));
+    const poisonedBackupRes = await api(server.origin, server.desktopToken, "/v1/vaults/attach", {
+      path: poisonedBackupDir,
+    });
+    assert.equal(poisonedBackupRes.status, 400);
+    assert.equal(await readFile(outsideSentinel, "utf8"), "sentinel: untouched\n");
+
     // Attach: browser session blocks arbitrary plain folder & fake obsidian dir, allows existing qbase & validated Obsidian vault
     assert.equal((await api(server.origin, server.browserToken, "/v1/vaults/attach", { path: plainDir })).status, 403);
     assert.equal((await api(server.origin, server.browserToken, "/v1/vaults/attach", { path: fakeObsidianDir })).status, 403);
