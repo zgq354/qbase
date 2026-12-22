@@ -180,3 +180,17 @@ test("Windows compact-top sidebar aligns vault switcher with 52px topbar and res
     /\.sidebar-inner-compact-top\s+\.sidebar-switcher-slot\s*\{\s*height:\s*auto;\s*display:\s*block;\s*border-bottom:\s*0;\s*\}/,
   );
 });
+
+test("MainWindowSurface maps internal connection states to local-service display labels", () => {
+  const mainTsx = readFileSync(resolve(uiRoot, "src/surfaces/MainWindowSurface.tsx"), "utf8");
+
+  assert.match(mainTsx, /已连接:\s*"本地服务已连接"/);
+  assert.match(mainTsx, /连接中:\s*"本地服务连接中"/);
+  assert.match(mainTsx, /重新连接中:\s*"本地服务重连中"/);
+  assert.match(mainTsx, /已断开:\s*"本地服务已断开"/);
+  assert.match(mainTsx, /手动刷新:\s*"本地服务 · 手动刷新"/);
+  assert.match(mainTsx, /const connectionLabel = formatConnectionLabel\(effectiveConnection\);/);
+
+  const pillMatches = mainTsx.match(/className="conn-pill"[\s\S]*?\{connectionLabel\}/g) ?? [];
+  assert.equal(pillMatches.length, 2, "Both .welcome-topbar and .topbar .conn-pill must render connectionLabel");
+});

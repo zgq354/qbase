@@ -49,6 +49,20 @@ const navItems: Array<{ key: NavKey; label: string }> = [
   { key: "integrations", label: "应用接入" },
 ];
 
+export type ConnectionDisplayState = "连接中" | "已连接" | "重新连接中" | "已断开" | "手动刷新";
+
+const connectionDisplayLabels: Record<ConnectionDisplayState, string> = {
+  已连接: "本地服务已连接",
+  连接中: "本地服务连接中",
+  重新连接中: "本地服务重连中",
+  已断开: "本地服务已断开",
+  手动刷新: "本地服务 · 手动刷新",
+};
+
+export function formatConnectionLabel(state: ConnectionDisplayState): string {
+  return connectionDisplayLabels[state];
+}
+
 export type MainWindowSurfaceProps = {
   client: Client;
   guiUpdate: GuiUpdate;
@@ -247,7 +261,8 @@ export function MainWindowSurface({
   );
 
   const activeTitle = navItems.find((n) => n.key === routeNav)?.label ?? "概览";
-  const effectiveConnection = sessionExpired ? "已断开" : sseLimited ? "手动刷新" : connection;
+  const effectiveConnection: ConnectionDisplayState = sessionExpired ? "已断开" : sseLimited ? "手动刷新" : connection;
+  const connectionLabel = formatConnectionLabel(effectiveConnection);
   const isZeroVaultWelcome = Boolean(list.data && list.data.length === 0 && !list.error);
 
   const tabs = useMemo<ReadonlyArray<KeepAliveTab<NavKey>>>(() => {
@@ -304,7 +319,7 @@ export function MainWindowSurface({
             <span className="conn-pill">
               <span className={effectiveConnection === "已连接" ? "dot dot-ok" : "dot dot-warn"} />
               <span>
-                {effectiveConnection}
+                {connectionLabel}
                 {client.scope === "read" ? " · 只读" : ""}
               </span>
             </span>
@@ -501,7 +516,7 @@ export function MainWindowSurface({
             <span className="conn-pill">
               <span className={effectiveConnection === "已连接" ? "dot dot-ok" : "dot dot-warn"} />
               <span>
-                {effectiveConnection}
+                {connectionLabel}
                 {client.scope === "read" ? " · 只读" : ""}
               </span>
             </span>
