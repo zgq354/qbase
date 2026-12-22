@@ -151,6 +151,9 @@ export interface DaemonRequestContext {
   execute(req: DaemonExecRequest, owner: string, expectedFingerprint?: string): Promise<DaemonExecResult>;
   outcome(key: string): unknown;
   trackWrite?: <T>(fn: () => Promise<T>) => Promise<T>;
+  onVaultAccessed?: (vaultKey: string) => void;
+  onIntegrationsChanged?: () => void;
+  onRegistryChanged?: () => void;
   credentials: Credentials;
   events: VaultEvents;
 }
@@ -302,6 +305,8 @@ export async function application(request: Request, context: DaemonRequestContex
     try {
       const created = await (context.trackWrite ? context.trackWrite(run) : run());
       credentials.touch(session);
+      context.onVaultAccessed?.(created.vaultKey);
+      context.onRegistryChanged?.();
       void context.events.registryChanged();
       return success(created);
     } catch (err) {
@@ -333,6 +338,8 @@ export async function application(request: Request, context: DaemonRequestContex
     try {
       const attached = await (context.trackWrite ? context.trackWrite(run) : run());
       credentials.touch(session);
+      context.onVaultAccessed?.(attached.vaultKey);
+      context.onRegistryChanged?.();
       void context.events.registryChanged();
       return success(attached);
     } catch (err) {
@@ -368,6 +375,7 @@ export async function application(request: Request, context: DaemonRequestContex
     try {
       const updated = await (context.trackWrite ? context.trackWrite(run) : run());
       credentials.touch(session);
+      context.onIntegrationsChanged?.();
       return success(updated);
     } catch (err) {
       if (context.health().draining) return fail("DRAINING");
@@ -450,6 +458,7 @@ export async function application(request: Request, context: DaemonRequestContex
     if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
     request.signal.throwIfAborted();
     credentials.touch(session);
+    context.onVaultAccessed?.(match[1]!);
     const result = await context.execute(
       {
         command,

@@ -8,9 +8,10 @@ use crate::{
         aux_window_size, label_matches, script, should_commit_handoff, should_process_attempt,
         should_show_wait_window, Gate,
     },
-    paths,
+    paths, tray_menu,
 };
 use std::{
+    collections::HashMap,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
@@ -20,11 +21,13 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::MenuItem,
     tray::TrayIconBuilder,
     webview::NewWindowResponse,
     AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
+
+const TRAY_MENU_REFRESH_INTERVAL: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Default)]
 struct SettingsTrust(Arc<Mutex<Option<(String, String)>>>);
@@ -163,6 +166,7 @@ enum Event {
     Remote(bool, crate::control::Reply),
     Open(Surface),
     Browser,
+    TrayAction(String),
     Reconnect(Surface),
     Close(WindowTarget),
     Quit,
@@ -219,7 +223,12 @@ struct AuxWindow {
 struct Shell {
     app: AppHandle,
     control: Control,
-    status: MenuItem<tauri::Wry>,
+    status: Arc<Mutex<MenuItem<tauri::Wry>>>,
+    status_text: Arc<Mutex<String>>,
+    tray_actions: Arc<Mutex<HashMap<String, String>>>,
+    tray_menu_revision: Option<String>,
+    last_tray_menu_refresh: Instant,
+    dev_mode: bool,
     main: WindowSlot,
     settings: WindowSlot,
     main_trust: MainTrust,
@@ -236,7 +245,99 @@ struct Shell {
 
 impl Shell {
     fn status(&self, text: &str) {
-        let _ = self.status.set_text(format!("Status · {text}"));
+        *self.status_text.lock().unwrap() = text.to_string();
+        let _ = self
+            .status
+            .lock()
+            .unwrap()
+            .set_text(tray_menu::format_status_label(text));
+    }
+    fn apply_tray_menu(&mut self, parsed: Option<tray_menu::ParsedTrayMenu>) {
+        let next_revision = parsed.as_ref().map(|p| p.revision.clone());
+        if self.tray_menu_revision == next_revision {
+            return;
+        }
+        let dynamic_items = parsed.as_ref().map(|p| p.items.clone());
+        let next_actions = parsed.map(|p| p.actions).unwrap_or_default();
+        let app = self.app.clone();
+        let status_handle = self.status.clone();
+        let status_text_handle = self.status_text.clone();
+        let actions_handle = self.tray_actions.clone();
+        let dev_mode = self.dev_mode;
+        if self
+            .app
+            .run_on_main_thread(move || {
+                let current_status = status_text_handle.lock().unwrap().clone();
+                if let Ok((menu, new_status)) = tray_menu::build_tray_menu(
+                    &app,
+                    dynamic_items.as_deref(),
+                    &current_status,
+                    dev_mode,
+                ) {
+                    if let Some(tray) = app.tray_by_id("main") {
+                        if tray.set_menu(Some(menu)).is_ok() {
+                            *status_handle.lock().unwrap() = new_status;
+                            *actions_handle.lock().unwrap() = next_actions;
+                        }
+                    }
+                }
+            })
+            .is_ok()
+        {
+            self.tray_menu_revision = next_revision;
+        }
+    }
+    fn refresh_tray_menu_from(&mut self, daemon: &daemon::Daemon) {
+        self.last_tray_menu_refresh = Instant::now();
+        if !daemon.supports_tray_menu() {
+            self.apply_tray_menu(None);
+            return;
+        }
+        if let Ok(raw) = daemon.tray_menu() {
+            match tray_menu::parse_tray_menu(&raw) {
+                Ok(parsed) => self.apply_tray_menu(Some(parsed)),
+                Err(_) => self.apply_tray_menu(None),
+            }
+        }
+    }
+    fn refresh_tray_menu_if_running(&mut self) {
+        // Mandatory Yield #1: never probe while update is active.
+        if is_update_in_progress(&paths::preview()) {
+            return;
+        }
+        // Mandatory Yield #2: never resurrect or probe aggressively after explicit stop.
+        if self.keepalive.is_user_stopped() {
+            self.apply_tray_menu(None);
+            return;
+        }
+        self.last_tray_menu_refresh = Instant::now();
+        match daemon::probe() {
+            State::Running(d) => self.refresh_tray_menu_from(&d),
+            State::Absent
+            | State::ConfirmedDead
+            | State::Unknown(daemon::Unknown::Draining) => self.apply_tray_menu(None),
+            _ => {}
+        }
+    }
+    fn handle_tray_action(&mut self, action_id: &str) {
+        if is_update_in_progress(&paths::preview()) {
+            self.status("服务正在更新，请稍后重试");
+            return;
+        }
+        match daemon::probe() {
+            State::Running(d) if d.supports_tray_menu() => match d.tray_action(action_id) {
+                Ok(()) => {
+                    self.status("运行中");
+                    self.refresh_tray_menu_from(&d);
+                }
+                Err(_) => {
+                    self.status("打开失败，请确认应用已就绪");
+                }
+            },
+            _ => {
+                self.status("打开失败，请确认应用已就绪");
+            }
+        }
     }
     fn active(&self, id: u64) -> bool {
         self.control.gate.generation() == id
@@ -667,6 +768,7 @@ impl Shell {
                 }
                 if boot {
                     self.status("运行中");
+                    self.refresh_tray_menu_from(&d);
                     return;
                 }
                 if let Ok(s) = d.issue(browser) {
@@ -678,6 +780,7 @@ impl Shell {
                     }
                     if s.reachable() {
                         self.status("运行中");
+                        self.refresh_tray_menu_from(&d);
                         if browser {
                             let _ =
                                 open::that_detached(format!("{}/#ticket={}", s.origin, s.token));
@@ -748,9 +851,11 @@ impl Shell {
                         }
                     }
                     Event::Close(WindowTarget::Surface(surface, label)) => {
-                        self.destroy_surface_matching(surface, &label)
+                        self.destroy_surface_matching(surface, &label);
+                        self.refresh_tray_menu_if_running();
                     }
                     Event::Close(WindowTarget::Aux(label)) => self.destroy_aux_matching(&label),
+                    Event::TrayAction(action_id) => self.handle_tray_action(&action_id),
                     Event::Quit => {
                         self.destroy_all();
                         // A just-spawned launcher may not have published daemon.json yet.
@@ -860,6 +965,12 @@ impl Shell {
                         }
                     }
                     self.poll_keepalive();
+                    if !is_update_in_progress(&paths::preview())
+                        && !self.keepalive.is_user_stopped()
+                        && self.last_tray_menu_refresh.elapsed() >= TRAY_MENU_REFRESH_INTERVAL
+                    {
+                        self.refresh_tray_menu_if_running();
+                    }
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 _ => {}
@@ -881,12 +992,14 @@ impl Shell {
                 self.keepalive.observe_running(now);
                 self.keepalive_starting = None;
                 self.status("运行中");
+                self.refresh_tray_menu_from(&d);
                 return;
             }
             if matches!(state, State::Unknown(daemon::Unknown::Draining))
                 || is_update_in_progress(&paths::preview())
             {
                 self.keepalive_starting = None;
+                self.apply_tray_menu(None);
                 return;
             }
             let exited = self.starting.is_none();
@@ -895,7 +1008,7 @@ impl Shell {
                 if !is_update_in_progress(&paths::preview())
                     && self.keepalive.record_start_failure(now)
                 {
-                    self.status("后台服务异常，请点击 Open qbase 重试");
+                    self.status("后台服务异常，请点击 打开 qbase 重试");
                 }
             }
             return;
@@ -915,16 +1028,31 @@ impl Shell {
             return;
         }
         let probe = if paths::launcher().is_err() {
+            self.apply_tray_menu(None);
             KeepaliveProbe::NoLauncher
         } else {
             match daemon::probe() {
                 State::Running(d) => {
                     let _ = crate::control::connected(d.instance());
+                    if self.tray_menu_revision.is_none()
+                        || self.last_tray_menu_refresh.elapsed() >= TRAY_MENU_REFRESH_INTERVAL
+                    {
+                        self.refresh_tray_menu_from(&d);
+                    }
                     KeepaliveProbe::Running
                 }
-                State::Absent => KeepaliveProbe::Absent,
-                State::ConfirmedDead => KeepaliveProbe::ConfirmedDead,
-                State::Unknown(daemon::Unknown::Draining) => KeepaliveProbe::Draining,
+                State::Absent => {
+                    self.apply_tray_menu(None);
+                    KeepaliveProbe::Absent
+                }
+                State::ConfirmedDead => {
+                    self.apply_tray_menu(None);
+                    KeepaliveProbe::ConfirmedDead
+                }
+                State::Unknown(daemon::Unknown::Draining) => {
+                    self.apply_tray_menu(None);
+                    KeepaliveProbe::Draining
+                }
                 State::Unknown(daemon::Unknown::Foreign) => KeepaliveProbe::Foreign,
                 State::Unknown(daemon::Unknown::IncompatibleProtocol { .. }) => {
                     self.status("协议版本不兼容，请更新核心或桌面壳");
@@ -941,7 +1069,7 @@ impl Shell {
                 }
             }
             KeepaliveAction::CircuitTripped => {
-                self.status("后台服务异常，请点击 Open qbase 重试");
+                self.status("后台服务异常，请点击 打开 qbase 重试");
             }
             KeepaliveAction::StartDaemon => {
                 // Recheck update activity immediately before spawning.
@@ -959,7 +1087,7 @@ impl Shell {
                             if !is_update_in_progress(&paths::preview())
                                 && self.keepalive.record_start_failure(now)
                             {
-                                self.status("后台服务异常，请点击 Open qbase 重试");
+                                self.status("后台服务异常，请点击 打开 qbase 重试");
                             }
                         }
                     }
@@ -1042,33 +1170,15 @@ pub fn run() {
                 || crate::autostart::launched_as_login_item();
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            let menu = Menu::new(app)?;
-            let status = MenuItem::with_id(app, "status", "Status", false, None::<&str>)?;
-            menu.append(&MenuItem::with_id(
-                app,
-                "open",
-                "Open qbase",
-                true,
-                None::<&str>,
-            )?)?;
-            menu.append(&MenuItem::with_id(
-                app,
-                "settings",
-                "Settings…",
-                true,
-                None::<&str>,
-            )?)?;
-            menu.append(&status)?;
-            if cfg!(debug_assertions) || std::env::var("QBASE_DEV").as_deref() == Ok("1") {
-                menu.append(&MenuItem::with_id(
-                    app,
-                    "browser",
-                    "Open in Browser",
-                    true,
-                    None::<&str>,
-                )?)?;
-            }
-            menu.append(&MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?)?;
+            let dev_mode =
+                cfg!(debug_assertions) || std::env::var("QBASE_DEV").as_deref() == Ok("1");
+            let (menu, status_item) =
+                tray_menu::build_tray_menu(app.handle(), None, "", dev_mode)?;
+            let status = Arc::new(Mutex::new(status_item));
+            let status_text = Arc::new(Mutex::new(String::new()));
+            let tray_actions: Arc<Mutex<HashMap<String, String>>> =
+                Arc::new(Mutex::new(HashMap::new()));
+            let tray_actions_for_events = tray_actions.clone();
             let clicks = control.clone();
             let mut tray = TrayIconBuilder::with_id("main");
             #[cfg(target_os = "macos")]
@@ -1096,10 +1206,17 @@ pub fn run() {
             }
             tray.menu(&menu)
                 .on_menu_event(move |_, event| match event.id.as_ref() {
-                    "open" => clicks.send(Event::Open(Surface::Main)),
-                    "settings" => clicks.send(Event::Open(Surface::Settings)),
-                    "browser" => clicks.send(Event::Browser),
-                    "quit" => clicks.send(Event::Quit),
+                    tray_menu::ID_OPEN => clicks.send(Event::Open(Surface::Main)),
+                    tray_menu::ID_SETTINGS => clicks.send(Event::Open(Surface::Settings)),
+                    tray_menu::ID_BROWSER => clicks.send(Event::Browser),
+                    tray_menu::ID_QUIT => clicks.send(Event::Quit),
+                    id if id.starts_with(tray_menu::DYNAMIC_ID_PREFIX) => {
+                        if let Some(action_id) =
+                            tray_actions_for_events.lock().unwrap().get(id).cloned()
+                        {
+                            clicks.send(Event::TrayAction(action_id));
+                        }
+                    }
                     _ => {}
                 })
                 .build(app)?;
@@ -1119,6 +1236,11 @@ pub fn run() {
                 app: app.handle().clone(),
                 control,
                 status,
+                status_text,
+                tray_actions,
+                tray_menu_revision: None,
+                last_tray_menu_refresh: Instant::now(),
+                dev_mode,
                 main: WindowSlot::default(),
                 settings: WindowSlot::default(),
                 main_trust: main_trust_for_shell,

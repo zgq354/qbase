@@ -10,6 +10,7 @@ mod lifecycle;
 mod paths;
 mod picker;
 mod transport;
+mod tray_menu;
 fn main() {
     #[cfg(feature = "desktop")]
     desktop::run()

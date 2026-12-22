@@ -216,9 +216,37 @@ impl Daemon {
     pub fn instance(&self) -> Value {
         self.0["instance_id"].clone()
     }
-    #[allow(dead_code)]
     pub fn capabilities(&self) -> Vec<String> {
         parse_capabilities(&self.0["health"])
+    }
+    pub fn supports_tray_menu(&self) -> bool {
+        let caps = self.capabilities();
+        caps.iter().any(|c| c == "tray.menu") && caps.iter().any(|c| c == "tray.action")
+    }
+    pub fn tray_menu(&self) -> Result<Value> {
+        active(&self.0)?;
+        let mut payload = json!({});
+        for key in ["instance_id", "install_id", "release_id", "channel"] {
+            payload[key] = self.0[key].clone();
+        }
+        let data = self.call("tray.menu", payload)?;
+        ensure!(data["instance_id"] == self.0["instance_id"]);
+        Ok(data)
+    }
+    pub fn tray_action(&self, action_id: &str) -> Result<()> {
+        ensure!(
+            !action_id.is_empty()
+                && action_id.len() <= crate::tray_menu::MAX_ACTION_ID_BYTES
+                && action_id.bytes().all(|b| b > 0x1f && b != 0x7f)
+        );
+        active(&self.0)?;
+        let mut payload = json!({ "action_id": action_id });
+        for key in ["instance_id", "install_id", "release_id", "channel"] {
+            payload[key] = self.0[key].clone();
+        }
+        let data = self.call("tray.action", payload)?;
+        ensure!(data["instance_id"] == self.0["instance_id"] && data["opened"] == true);
+        Ok(())
     }
     fn call(&self, op: &str, payload: Value) -> Result<Value> {
         let mut input = serde_json::to_vec(
@@ -355,6 +383,17 @@ mod tests {
         let State::Running(d) = probe() else {
             anyhow::bail!("missing healthy managed daemon")
         };
+        // Verify declarative tray menu works over private IPC at 0 TCP ports before http.ensure.
+        ensure!(d.supports_tray_menu());
+        let raw_tray = d.tray_menu()?;
+        let parsed_tray = crate::tray_menu::parse_tray_menu(&raw_tray)?;
+        ensure!(!parsed_tray.revision.is_empty());
+        ensure!(!parsed_tray.items.is_empty());
+        ensure!(parsed_tray.items.iter().any(|n| matches!(
+            n,
+            crate::tray_menu::SanitizedNode::Submenu { label, .. } if label == "其他知识库"
+        )));
+        ensure!(d.tray_action("act_0000000000000000").is_err());
         let s = d.issue(false)?;
         ensure!(s.reachable() && s.modern && s.scope == "read_write");
         let page = http()
@@ -525,6 +564,13 @@ mod tests {
             parse_capabilities(&json!({"capabilities": ["snapshot.save", "vault.summary"]})),
             vec!["snapshot.save".to_string(), "vault.summary".to_string()]
         );
+        // Legacy daemon without tray capabilities gracefully degrades (supports_tray_menu == false).
+        let legacy = Daemon(json!({"health": {"capabilities": ["snapshot.save", "vault.open"]}}));
+        assert!(!legacy.supports_tray_menu());
+        let partial = Daemon(json!({"health": {"capabilities": ["tray.menu"]}}));
+        assert!(!partial.supports_tray_menu());
+        let modern = Daemon(json!({"health": {"capabilities": ["tray.menu", "tray.action"]}}));
+        assert!(modern.supports_tray_menu());
     }
     #[test]
     fn logout_never_contacts_reused_port() -> Result<()> {

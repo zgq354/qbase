@@ -33,6 +33,7 @@ import {
 } from "./extended-commands.js";
 import { pinnedRoot } from "./pinned-root.js";
 import { computeVaultKey, resolveRuntimePaths, tryTouchVaultRegistry, type RuntimePaths } from "./runtime-registry.js";
+import { TrayActionError, TrayMenuController, type TrayMenuControllerOptions } from "./tray-menu.js";
 import { withVaultWriteLock } from "./vault-lock.js";
 
 export const IPC_PROTOCOL_VERSION = 1;
@@ -62,6 +63,8 @@ export const DAEMON_CAPABILITIES = [
   "workspace.archive",
   "eject",
 ] as const;
+
+export const DAEMON_IPC_CAPABILITIES = ["tray.menu", "tray.action"] as const;
 
 export type DaemonCommandName = (typeof DAEMON_CAPABILITIES)[number];
 
@@ -131,7 +134,15 @@ export interface DaemonExecResult {
 interface IpcEnvelopeRequest {
   id: string;
   token: string;
-  op: HttpOp | "http.revoke_session" | "health" | "shutdown" | "exec" | "query_request";
+  op:
+    | HttpOp
+    | "http.revoke_session"
+    | "health"
+    | "shutdown"
+    | "exec"
+    | "query_request"
+    | "tray.menu"
+    | "tray.action";
   payload?: unknown;
 }
 
@@ -504,6 +515,7 @@ export async function startDaemonServer(options?: {
   uiReleaseDir?: string;
   onBeforeExec?: (req: DaemonExecRequest) => Promise<void>;
   loopbackOptions?: LoopbackOptions;
+  trayMenuOptions?: Omit<TrayMenuControllerOptions, "instanceId">;
 }): Promise<RunningDaemonHandle> {
   await mkdir((await resolveRuntimePaths()).runtimeDir, { recursive: true, mode: 0o700 });
   // realpath can resolve a symlinked parent only after the data home exists.
@@ -553,7 +565,7 @@ export async function startDaemonServer(options?: {
       channel: identity.channel,
       daemon_version: CLI_VERSION,
       ipc_protocol_version: IPC_PROTOCOL_VERSION,
-      capabilities: [...DAEMON_CAPABILITIES],
+      capabilities: [...DAEMON_CAPABILITIES, ...DAEMON_IPC_CAPABILITIES],
       ipc_path: paths.ipcPath,
       token: randomBytes(32).toString("hex"),
       started_at: new Date().toISOString(),
@@ -627,8 +639,21 @@ export async function startDaemonServer(options?: {
       }
     }
 
+    const trayMenu = new TrayMenuController({
+      instanceId: info.instance_id,
+      ...(options?.trayMenuOptions ?? {}),
+    });
+
     const http = new Loopback(
-      { health, execute: executeTrackedCommand, outcome: (key) => recentResults.get(key), trackWrite },
+      {
+        health,
+        execute: executeTrackedCommand,
+        outcome: (key) => recentResults.get(key),
+        trackWrite,
+        onVaultAccessed: (vk) => trayMenu.setLastActiveVaultKey(vk),
+        onIntegrationsChanged: () => trayMenu.invalidate({ integrations: true }),
+        onRegistryChanged: () => trayMenu.invalidate({ integrations: false }),
+      },
       (origin) => {
         try {
           writeFileSync(tmpPath, JSON.stringify({ ...info, http_origin: origin }), { mode: 0o600, flag: "wx" });
@@ -763,11 +788,71 @@ export async function startDaemonServer(options?: {
               try {
                 const data =
                   req.op === "registry.changed"
-                    ? ((await http.events.registryChanged()) ?? {})
+                    ? (trayMenu.invalidate({ integrations: true }), (await http.events.registryChanged()) ?? {})
                     : await http.issue(req.op, scope,p.api_compat===1);
                 writeResponse(socket, { id: req.id, ok: true, data: { ...data, instance_id: info.instance_id } });
               } catch {
                 writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE" });
+              }
+              return;
+            }
+
+            if (req.op === "tray.menu" || req.op === "tray.action") {
+              const p = req.payload as (Partial<DaemonInfo> & { action_id?: unknown }) | undefined;
+              if (
+                draining ||
+                !p ||
+                !(["instance_id", "install_id", "release_id", "channel"] as const).every((k) => p[k] === info[k])
+              ) {
+                writeResponse(socket, {
+                  id: req.id,
+                  ok: false,
+                  code: "DAEMON_UNAVAILABLE",
+                  error: "Daemon unavailable",
+                });
+                return;
+              }
+              if (req.op === "tray.menu") {
+                try {
+                  const snapshot = await trayMenu.getSnapshot();
+                  writeResponse(socket, {
+                    id: req.id,
+                    ok: true,
+                    data: { ...snapshot, instance_id: info.instance_id },
+                  });
+                } catch {
+                  writeResponse(socket, {
+                    id: req.id,
+                    ok: false,
+                    code: "EXEC_FAILED",
+                    error: "Failed to build tray menu",
+                  });
+                }
+                return;
+              }
+              try {
+                const res = await trayMenu.executeAction(p.action_id);
+                writeResponse(socket, {
+                  id: req.id,
+                  ok: true,
+                  data: { opened: res.opened, instance_id: info.instance_id },
+                });
+              } catch (err) {
+                if (err instanceof TrayActionError) {
+                  writeResponse(socket, {
+                    id: req.id,
+                    ok: false,
+                    code: err.code,
+                    error: err.message,
+                  });
+                } else {
+                  writeResponse(socket, {
+                    id: req.id,
+                    ok: false,
+                    code: "EXEC_FAILED",
+                    error: "Failed to execute tray action",
+                  });
+                }
               }
               return;
             }
