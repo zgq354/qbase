@@ -190,12 +190,16 @@
 .preview-stage-fluid {
   padding: 0;
   overflow: hidden;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: stretch;
 }
 
 .preview-frame-wrap {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
+  height: auto;
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid var(--pw-border);
@@ -217,6 +221,8 @@
 }
 
 .preview-frame-fluid {
+  flex: 1;
+  min-height: 0;
   width: 100%;
   height: 100%;
   border: 0;
@@ -413,9 +419,14 @@
 .preview-iframe {
   display: block;
   width: 100%;
-  flex: 1;
-  min-height: 0;
+  flex: 0 0 auto;
   border: 0;
+}
+
+.preview-frame-fluid > .preview-iframe {
+  flex: 1 1 0%;
+  min-height: 0;
+  height: 100%;
 }
 
 /* Simulated OS Directory Picker inside iframe */

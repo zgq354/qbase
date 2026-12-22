@@ -248,6 +248,11 @@ test("production dist contains zero preview/mock contamination and preview copy 
   assert.match(shellSrc, /http:\/\/127\.0\.0\.1:54321\//);
   assert.match(shellSrc, /显示窗口框/);
 
+  // Regression guard: fixed-viewport iframe must not use flex: 1 (flex-basis: 0%) which collapses height
+  const previewCss = readFileSync(new URL("../src/preview/preview.css", import.meta.url), "utf8");
+  assert.match(previewCss, /\.preview-iframe\s*\{[^}]*flex:\s*0\s+0\s+auto;/);
+  assert.match(previewCss, /\.preview-frame-fluid\s*>\s*\.preview-iframe\s*\{[^}]*flex:\s*1\s+1\s+0%;[^}]*height:\s*100%;/);
+
   const previewDir = fileURLToPath(new URL("../src/preview", import.meta.url));
   const forbiddenJargon = /\b(D1a|D1b|D2a|D2b|D3a|D3b|D4a|D4b|D4c|D4d|Option B)\b|形态\s*A|受管核心|受管 CLI/;
   for (const name of readdirSync(previewDir)) {
