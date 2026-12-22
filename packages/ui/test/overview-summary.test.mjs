@@ -109,11 +109,11 @@ test("OverviewHealthModule respects copy redlines and controlled open boundaries
   assert.doesNotMatch(src, /window\.open/);
   assert.doesNotMatch(src, /\bD[1-4][a-d]?\b|Option B|形态 A/);
 
-  // Placeholder pages must also remain free of internal milestone codes.
-  const integrationsSrc = readFileSync(resolve(uiRoot, "src/modules/IntegrationsPlaceholderModule.tsx"), "utf8");
+  // Integrations and placeholder pages must also remain free of internal milestone codes.
+  const integrationsSrc = readFileSync(resolve(uiRoot, "src/modules/IntegrationsModule.tsx"), "utf8");
   const assetsSrc = readFileSync(resolve(uiRoot, "src/modules/AssetsPlaceholderModule.tsx"), "utf8");
   assert.doesNotMatch(integrationsSrc, /\bD[1-4][a-d]?\b/);
-  assert.match(integrationsSrc, /qbase skill install/);
+  assert.match(integrationsSrc, /qbase-vault/);
   assert.doesNotMatch(assetsSrc, /\bD[1-4][a-d]?\b/);
 });
 

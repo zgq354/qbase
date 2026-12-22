@@ -3,15 +3,24 @@ import {
   decodeBackups,
   decodeCheck,
   decodeHistory,
+  decodeIntegrationsStatus,
+  decodeOnboardingContext,
   decodeStatus,
   decodeVaultSummary,
   decodeVaults,
   type BackupTarget,
   type DaemonEvent,
+  type IntegrationsStatus,
+  type OnboardingContext,
   type Outcome,
+  type SkillClientTarget,
   type Status,
   type UpdateCheckReport,
   type Vault,
+  type VaultAttachResult,
+  type VaultCreateLayout,
+  type VaultCreateResult,
+  type VaultProbeResult,
   type VaultSummary,
 } from "@qbase/core/daemon-protocol";
 import type { Client, DaemonHealth } from "../client";
@@ -29,6 +38,8 @@ export const qbaseKeys = {
   check: (vaultKey: string) => ["vault", vaultKey, "check"] as const,
   health: ["health"] as const,
   updateCheck: ["update-check"] as const,
+  onboardingContext: ["onboarding-context"] as const,
+  integrationsStatus: ["integrations-status"] as const,
 };
 
 export function createDaemonQueryClient(): QueryClient {
@@ -165,7 +176,55 @@ export function useOpenBackupDirMutation(client: Client, vaultKey: string) {
 
 export function useOpenVaultMutation(client: Client, vaultKey: string) {
   return useMutation({
-    mutationFn: (target: "folder" | "obsidian") => client.openVault(vaultKey, target),
+    mutationFn: (target: "folder" | "obsidian" | "codex") => client.openVault(vaultKey, target),
+  });
+}
+
+export function useOnboardingContextQuery(
+  client: Client,
+  active: boolean,
+): UseQueryResult<OnboardingContext, Error> {
+  return useQuery({
+    queryKey: qbaseKeys.onboardingContext,
+    queryFn: ({ signal }) => client.read("onboarding/context", decodeOnboardingContext, signal),
+    enabled: active && client.isActive(),
+    staleTime: 15_000,
+  });
+}
+
+export function useIntegrationsStatusQuery(
+  client: Client,
+  active: boolean,
+): UseQueryResult<IntegrationsStatus, Error> {
+  return useQuery({
+    queryKey: qbaseKeys.integrationsStatus,
+    queryFn: ({ signal }) => client.read("integrations/status", decodeIntegrationsStatus, signal),
+    enabled: active && client.isActive(),
+    staleTime: 15_000,
+  });
+}
+
+export function useProbeVaultMutation(client: Client) {
+  return useMutation<VaultProbeResult, Error, string>({
+    mutationFn: (path) => client.probeVault(path),
+  });
+}
+
+export function useCreateVaultMutation(client: Client) {
+  return useMutation<VaultCreateResult, Error, { name: string; parentDir?: string; layout: VaultCreateLayout }>({
+    mutationFn: (payload) => client.createVault(payload),
+  });
+}
+
+export function useAttachVaultMutation(client: Client) {
+  return useMutation<VaultAttachResult, Error, { path: string; confirmCodeRepo?: boolean }>({
+    mutationFn: (payload) => client.attachVault(payload),
+  });
+}
+
+export function useInstallSkillMutation(client: Client) {
+  return useMutation<IntegrationsStatus, Error, SkillClientTarget>({
+    mutationFn: (target) => client.installIntegrationSkill(target),
   });
 }
 

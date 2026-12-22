@@ -4,6 +4,7 @@ export const errorStatus = {
   BINARY_GUARD_BLOCKED: 422,
   VAULT_IDENTITY_MISMATCH: 409,
   VAULT_IDENTITY_UNAVAILABLE: 409,
+  CODE_REPO_CONFIRM_REQUIRED: 409,
   BACKUP_TARGET_NOT_FOUND: 404,
   BAD_REQUEST: 400,
   UNAUTHORIZED: 401,
@@ -114,6 +115,61 @@ export type Status = {
 export type Snapshot = { commit: string; date: string; message: string };
 export type VaultSummaryPlatform = "darwin" | "win32" | "linux";
 export type ObsidianVaultState = "registered" | "installed_unregistered" | "not_installed";
+export type SessionKind = "desktop" | "browser";
+export type ObsidianDiscoveredVault = {
+  name: string;
+  path: string;
+  registered: boolean;
+  isQbase: boolean;
+};
+export type OnboardingContext = {
+  defaultRoot: string;
+  sessionKind: SessionKind;
+  obsidianInstalled: boolean;
+  obsidianVaults: ObsidianDiscoveredVault[];
+};
+export type VaultProbeKind = "empty_new" | "existing_qbase" | "plain_or_obsidian" | "code_repo_warning";
+export type CloudSyncProvider = "icloud" | "onedrive" | "dropbox" | "google_drive" | "desktop_documents";
+export type CloudSyncWarning = {
+  provider: CloudSyncProvider;
+  message: string;
+};
+export type VaultProbeResult = {
+  kind: VaultProbeKind;
+  exists: boolean;
+  alreadyRegistered: boolean;
+  hasObsidian: boolean;
+  codeSignals?: string[];
+  cloudSyncWarning?: CloudSyncWarning;
+};
+export type VaultCreateLayout = "standard" | "minimal";
+export type VaultCreateResult = {
+  vaultKey: string;
+  name: string;
+  path: string;
+};
+export type VaultAttachResult = {
+  vaultKey: string;
+  name: string;
+  path: string;
+  mode: "attached" | "initialized";
+};
+export type SkillClientTarget = "codex" | "claude" | "agy" | "pi" | "dsh" | "workbuddy";
+export type IntegrationClientStatus = {
+  target: SkillClientTarget;
+  label: string;
+  detected: boolean;
+  skillInstalled: boolean;
+  installedVersion?: string;
+  expectedVersion: string;
+  outdated: boolean;
+  installCommand: string;
+};
+export type IntegrationsStatus = {
+  clients: IntegrationClientStatus[];
+  codexApp: { installed: boolean };
+  obsidian: { installed: boolean; vaultCount: number };
+};
 export type VaultSummary = {
   folderName: string;
   displayPath: string;
@@ -298,6 +354,107 @@ export function decodeUpdateCheck(x: any) {
       string(x?.channel) &&
       bool(x?.needsUpdate) &&
       list(x?.outdatedSkills, string),
+  );
+}
+export function decodeOnboardingContext(x: any) {
+  return checked<OnboardingContext>(
+    x,
+    x !== null &&
+      typeof x === "object" &&
+      !Array.isArray(x) &&
+      string(x.defaultRoot) &&
+      (x.sessionKind === "desktop" || x.sessionKind === "browser") &&
+      bool(x.obsidianInstalled) &&
+      list(
+        x.obsidianVaults,
+        (v) =>
+          v !== null &&
+          typeof v === "object" &&
+          !Array.isArray(v) &&
+          string(v.name) &&
+          string(v.path) &&
+          bool(v.registered) &&
+          bool(v.isQbase),
+      ),
+  );
+}
+export function decodeVaultProbe(x: any) {
+  return checked<VaultProbeResult>(
+    x,
+    x !== null &&
+      typeof x === "object" &&
+      !Array.isArray(x) &&
+      ["empty_new", "existing_qbase", "plain_or_obsidian", "code_repo_warning"].includes(x.kind) &&
+      bool(x.exists) &&
+      bool(x.alreadyRegistered) &&
+      bool(x.hasObsidian) &&
+      (x.codeSignals === undefined || list(x.codeSignals, string)) &&
+      (x.cloudSyncWarning === undefined ||
+        (x.cloudSyncWarning !== null &&
+          typeof x.cloudSyncWarning === "object" &&
+          !Array.isArray(x.cloudSyncWarning) &&
+          ["icloud", "onedrive", "dropbox", "google_drive", "desktop_documents"].includes(
+            x.cloudSyncWarning.provider,
+          ) &&
+          string(x.cloudSyncWarning.message))),
+  );
+}
+export function decodeVaultCreate(x: any) {
+  return checked<VaultCreateResult>(
+    x,
+    x !== null &&
+      typeof x === "object" &&
+      !Array.isArray(x) &&
+      string(x.vaultKey) &&
+      vaultKeyPattern.test(x.vaultKey) &&
+      string(x.name) &&
+      string(x.path),
+  );
+}
+export function decodeVaultAttach(x: any) {
+  return checked<VaultAttachResult>(
+    x,
+    x !== null &&
+      typeof x === "object" &&
+      !Array.isArray(x) &&
+      string(x.vaultKey) &&
+      vaultKeyPattern.test(x.vaultKey) &&
+      string(x.name) &&
+      string(x.path) &&
+      (x.mode === "attached" || x.mode === "initialized"),
+  );
+}
+const skillTargets = ["codex", "claude", "agy", "pi", "dsh", "workbuddy"];
+export function decodeIntegrationsStatus(x: any) {
+  return checked<IntegrationsStatus>(
+    x,
+    x !== null &&
+      typeof x === "object" &&
+      !Array.isArray(x) &&
+      list(
+        x.clients,
+        (c) =>
+          c !== null &&
+          typeof c === "object" &&
+          !Array.isArray(c) &&
+          skillTargets.includes(c.target) &&
+          string(c.label) &&
+          bool(c.detected) &&
+          bool(c.skillInstalled) &&
+          (c.installedVersion === undefined || string(c.installedVersion)) &&
+          string(c.expectedVersion) &&
+          bool(c.outdated) &&
+          string(c.installCommand),
+      ) &&
+      x.codexApp !== null &&
+      typeof x.codexApp === "object" &&
+      !Array.isArray(x.codexApp) &&
+      bool(x.codexApp.installed) &&
+      x.obsidian !== null &&
+      typeof x.obsidian === "object" &&
+      !Array.isArray(x.obsidian) &&
+      bool(x.obsidian.installed) &&
+      count(x.obsidian.vaultCount),
   );
 }
 export function decodeCheck(x: any) {

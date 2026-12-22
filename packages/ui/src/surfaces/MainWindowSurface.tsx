@@ -1,14 +1,16 @@
-import { lazy, useCallback, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { GuiUpdate, Outcome } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { CopyCommandButton } from "../components/CopyCommandButton";
+import { Dialog, DialogBody, DialogHeader } from "../components/Dialog";
 import { KeepAliveTabs, type KeepAliveTab } from "../components/KeepAliveTabs";
 import { toast } from "../components/Toaster";
 import {
   invalidateAllOperational,
   invalidateForDaemonEvent,
   invalidateVaultOperational,
+  qbaseKeys,
   useVaultWriteMutation,
   useVaultsQuery,
 } from "../data/queries";
@@ -19,7 +21,8 @@ const OverviewHealthModule = lazy(() => import("../modules/OverviewHealthModule"
 const SnapshotsModule = lazy(() => import("../modules/SnapshotsModule"));
 const BackupSyncModule = lazy(() => import("../modules/BackupSyncModule"));
 const AssetsPlaceholderModule = lazy(() => import("../modules/AssetsPlaceholderModule"));
-const IntegrationsPlaceholderModule = lazy(() => import("../modules/IntegrationsPlaceholderModule"));
+const IntegrationsModule = lazy(() => import("../modules/IntegrationsModule"));
+const OnboardingPanel = lazy(() => import("../modules/OnboardingPanel"));
 
 export type NavKey = "overview" | "assets" | "versions" | "backup" | "integrations";
 
@@ -73,6 +76,7 @@ export function MainWindowSurface({
   const subscription = useAppStore((s) => s.subscriptionNonce);
   const drawerOpen = useAppStore((s) => s.drawerOpen);
   const switcherOpen = useAppStore((s) => s.switcherOpen);
+  const onboardingDialogOpen = useAppStore((s) => s.onboardingDialogOpen);
 
   const busy = useRef(false);
   const switcherRef = useRef<HTMLDivElement>(null);
@@ -201,8 +205,20 @@ export function MainWindowSurface({
     [client, key, queryClient, writeMutation],
   );
 
+  const handleOnboardingCompleted = useCallback(
+    (result: { vaultKey: string; name: string; path: string }) => {
+      useAppStore.getState().setOnboardingDialogOpen(false);
+      useAppStore.getState().markVaultHandoffPending(result.vaultKey);
+      void queryClient.invalidateQueries({ queryKey: qbaseKeys.vaults });
+      void queryClient.invalidateQueries({ queryKey: qbaseKeys.onboardingContext });
+      onNavigate(result.vaultKey, "overview");
+    },
+    [queryClient, onNavigate],
+  );
+
   const activeTitle = navItems.find((n) => n.key === routeNav)?.label ?? "概览";
   const effectiveConnection = sessionExpired ? "已断开" : sseLimited ? "手动刷新" : connection;
+  const isZeroVaultWelcome = Boolean(list.data && list.data.length === 0 && !list.error);
 
   const tabs = useMemo<ReadonlyArray<KeepAliveTab<NavKey>>>(() => {
     if (!vault || !key) return [];
@@ -236,10 +252,51 @@ export function MainWindowSurface({
       },
       {
         key: "integrations",
-        render: () => <IntegrationsPlaceholderModule vaultName={vault.name} showHeader={false} />,
+        render: () => <IntegrationsModule client={client} vault={vault} showHeader={false} />,
       },
     ];
   }, [vault, key, client, refresh, submit, onNavigate]);
+
+  if (isZeroVaultWelcome) {
+    return (
+      <div className="welcome-shell">
+        <header className="welcome-topbar">
+          <div className="brand">
+            <svg className="brand-mark" width="18" height="14" viewBox="3 5.5 18 14" fill="none" aria-hidden="true">
+              <rect x="3" y="5.5" width="11" height="3.3" rx="1.65" fill="currentColor" />
+              <rect x="16" y="5.5" width="5" height="3.3" rx="1.65" fill="currentColor" opacity="0.52" />
+              <rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor" />
+              <rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor" />
+            </svg>
+            <strong>qbase</strong>
+          </div>
+          <div className="topbar-actions">
+            <span className="conn-pill">
+              <span className={effectiveConnection === "已连接" ? "dot dot-ok" : "dot dot-warn"} />
+              <span>
+                {effectiveConnection}
+                {client.scope === "read" ? " · 只读" : ""}
+              </span>
+            </span>
+            <button type="button" className="mini-btn" onClick={onOpenSettings}>
+              设置
+            </button>
+          </div>
+        </header>
+        {sessionExpired && (
+          <div className="session-notice" role="status">
+            <span>{expiredMessage}</span>
+            {!desktop && <CopyCommandButton command="qbase ui" idleLabel="复制 qbase ui" />}
+          </div>
+        )}
+        <main className="welcome-main">
+          <Suspense fallback={<div className="module-loading">正在加载引导页…</div>}>
+            <OnboardingPanel client={client} mode="welcome" onCompleted={handleOnboardingCompleted} />
+          </Suspense>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="desk">
@@ -316,6 +373,18 @@ export function MainWindowSurface({
                 ) : (
                   <div className="switcher-empty">{list.error ? String(list.error) : "暂无已登记知识库"}</div>
                 )}
+                <div className="switcher-divider" role="separator" />
+                <button
+                  type="button"
+                  className="switcher-action"
+                  onClick={() => {
+                    useAppStore.getState().setSwitcherOpen(false);
+                    useAppStore.getState().setDrawerOpen(false);
+                    useAppStore.getState().setOnboardingDialogOpen(true);
+                  }}
+                >
+                  + 新建或接入知识库
+                </button>
               </div>
             )}
           </div>
@@ -477,6 +546,27 @@ export function MainWindowSurface({
           )}
         </main>
       </div>
+
+      <Dialog
+        open={onboardingDialogOpen}
+        onOpenChange={(open) => useAppStore.getState().setOnboardingDialogOpen(open)}
+        size="lg"
+      >
+        <DialogHeader
+          title="新建或接入知识库"
+          description="新建一个独立本机知识库，或无损接入已有文件夹与 Obsidian 仓库。"
+        />
+        <DialogBody>
+          <Suspense fallback={<div className="module-loading">正在加载…</div>}>
+            <OnboardingPanel
+              client={client}
+              mode="dialog"
+              onCompleted={handleOnboardingCompleted}
+              onCancel={() => useAppStore.getState().setOnboardingDialogOpen(false)}
+            />
+          </Suspense>
+        </DialogBody>
+      </Dialog>
     </div>
   );
 }

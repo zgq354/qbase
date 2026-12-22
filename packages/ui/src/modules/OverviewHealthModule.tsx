@@ -13,7 +13,7 @@ import {
   useVaultSummaryQuery,
 } from "../data/queries";
 import { computeAccumulationDays, formatBytes, formatRelativeTime } from "../format";
-import { useAppStore, type WriteFeedback } from "../store/app-store";
+import { isVaultHandoffPending, useAppStore, type WriteFeedback } from "../store/app-store";
 
 export type { WriteFeedback };
 
@@ -108,6 +108,8 @@ export default function OverviewHealthModule({
   const saving = useAppStore((s) => s.pendingVaultKey === vault.vaultKey);
   const feedback = useAppStore((s) => s.feedbacksByVault[vault.vaultKey]);
   const checkVisible = useAppStore((s) => Boolean(s.checkVisibleByVault[vault.vaultKey]));
+  const handoffByVault = useAppStore((s) => s.handoffByVault);
+  const handoffPending = isVaultHandoffPending(vault.vaultKey, handoffByVault);
   const skillGuideDismissed = useAppStore((s) => s.skillGuideDismissed);
 
   const active = !sessionExpired && client.isActive();
@@ -479,6 +481,58 @@ export default function OverviewHealthModule({
           </div>
         )}
       </section>
+
+      {handoffPending && (
+        <section className="card handoff-bar" role="region" aria-label="下一步引导">
+          <div className="handoff-head">
+            <div>
+              <strong>知识库已就绪，接下来可以</strong>
+              <p className="muted-copy">随时在本地查看文件、用 Obsidian 编辑或连接你的 AI 助手。</p>
+            </div>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="关闭下一步引导"
+              onClick={() => useAppStore.getState().dismissVaultHandoff(vault.vaultKey)}
+            >
+              ×
+            </button>
+          </div>
+          <div className="action-row">
+            {canOpenVault && (
+              <button
+                type="button"
+                className="mini-btn"
+                disabled={openVaultMutation.isPending}
+                onClick={() => void handleOpenVault("folder")}
+              >
+                {folderActionLabel}
+              </button>
+            )}
+            {sum && sum.obsidian.state !== "not_installed" && (
+              <button
+                type="button"
+                className="mini-btn"
+                disabled={openVaultMutation.isPending}
+                onClick={() => {
+                  if (sum.obsidian.state === "registered" && canOpenVault) {
+                    void handleOpenVault("obsidian");
+                  } else {
+                    setShowObsidianGuide(true);
+                  }
+                }}
+              >
+                用 Obsidian 打开
+              </button>
+            )}
+            {onNavigateIntegrations && (
+              <button type="button" className="mini-btn" onClick={onNavigateIntegrations}>
+                连接外部 AI 助手
+              </button>
+            )}
+          </div>
+        </section>
+      )}
 
       <section className="card">
         <div className="card-head">

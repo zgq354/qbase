@@ -1,0 +1,10 @@
+{
+  "identifier": "main-directory-picker",
+  "description": "Allow only main windows served from local loopback HTTP to open the native OS folder picker.",
+  "local": false,
+  "remote": {
+    "urls": ["http://127.0.0.1:*/*"]
+  },
+  "windows": ["main-*"],
+  "permissions": ["allow-pick-vault-directory"]
+}

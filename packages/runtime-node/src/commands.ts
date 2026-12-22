@@ -182,15 +182,40 @@ export interface InitResult {
   backups?: BackupSyncTargetResult[];
 }
 
+function createWelcomeReadme(name: string): string {
+  return `# ${name}
+
+欢迎来到你的本地知识库。这里的所有文档都是普通 Markdown 文件，你可以用 Obsidian 或任意编辑器自由读写，也可以直接交给 AI 助手协作整理。
+
+## 推荐起步目录
+
+- \`daily/\` — 日常随手记录与时间流日志
+- \`projects/\` — 有明确目标与截止点的项目推进
+- \`wiki/\` — 跨项目沉淀下来的稳定概念与参考资料
+- \`assets/blobs/\` — 由 \`qbase\` 自动管理的只读图片与附件
+
+> 你可以随时按自己的习惯增减目录，或直接在 \`AGENTS.md\` 的「我的自定义规则」中写下个人偏好。
+`;
+}
+
 export async function runInit(
   targetDir: string,
-  options?: { name?: string; skipGit?: boolean; skipBackup?: boolean },
+  options?: { name?: string; skipGit?: boolean; skipBackup?: boolean; layout?: "full" | "standard" | "minimal" },
 ): Promise<InitResult> {
   const absRoot = resolve(targetDir);
   await mkdir(join(absRoot, ".qbase/local"), { recursive: true });
   return withVaultWriteLock(absRoot, { command: "init", cwd: absRoot }, async () => {
   const name = options?.name ?? basename(absRoot);
+  const layout = options?.layout ?? "full";
   const config = createDefaultConfig(name, generateVaultId());
+
+  const standardRoleKeys = ["daily", "projects", "wiki"] as const;
+  const roleKeysToCreate: Array<keyof typeof config.roles> =
+    layout === "minimal"
+      ? []
+      : layout === "standard"
+        ? [...standardRoleKeys]
+        : (Object.keys(config.roles) as Array<keyof typeof config.roles>);
 
   const createdFiles: string[] = [];
   const dirs = [
@@ -199,7 +224,7 @@ export async function runInit(
     ".qbase/skills",
     ".qbase/local",
     config.assets.blobsDir,
-    ...Object.values(config.roles),
+    ...roleKeysToCreate.map((k) => config.roles[k]),
   ];
 
   for (const dir of dirs) {
@@ -215,14 +240,22 @@ export async function runInit(
     [".gitignore", DEFAULT_GITIGNORE],
   ];
 
-  for (const [roleKey, readme] of Object.entries(ROLE_READMES)) {
-    const folder = config.roles[roleKey as keyof typeof config.roles];
-    filesToSeed.push([`${folder}/README.md`, readme]);
+  if (layout === "standard") {
+    filesToSeed.push(["README.md", createWelcomeReadme(name)]);
   }
 
-  const today = new Date().toISOString().slice(0, 10);
-  filesToSeed.push([`${config.roles.wiki}/index.md`, createDefaultWikiIndex(today)]);
-  filesToSeed.push([`${config.roles.wiki}/log.md`, createDefaultWikiLog(today)]);
+  for (const roleKey of roleKeysToCreate) {
+    const readme = ROLE_READMES[roleKey];
+    if (readme) {
+      filesToSeed.push([`${config.roles[roleKey]}/README.md`, readme]);
+    }
+  }
+
+  if (roleKeysToCreate.includes("wiki")) {
+    const today = new Date().toISOString().slice(0, 10);
+    filesToSeed.push([`${config.roles.wiki}/index.md`, createDefaultWikiIndex(today)]);
+    filesToSeed.push([`${config.roles.wiki}/log.md`, createDefaultWikiLog(today)]);
+  }
 
   for (const [relPath, content] of filesToSeed) {
     const wrote = await writeIfMissing(join(absRoot, relPath), content);

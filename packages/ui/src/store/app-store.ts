@@ -29,7 +29,9 @@ export type AppStoreState = {
   feedbacksByVault: Record<string, WriteFeedback | undefined>;
   // Per-vault UI state & shell chrome
   checkVisibleByVault: Record<string, boolean | undefined>;
+  handoffByVault: Record<string, boolean | undefined>;
   skillGuideDismissed: boolean;
+  onboardingDialogOpen: boolean;
   drawerOpen: boolean;
   switcherOpen: boolean;
 
@@ -44,7 +46,10 @@ export type AppStoreState = {
   setVaultFeedback: (vaultKey: string, feedback: WriteFeedback | undefined) => void;
   dismissVaultFeedback: (vaultKey: string) => void;
   setCheckVisible: (vaultKey: string, visible: boolean) => void;
+  markVaultHandoffPending: (vaultKey: string) => void;
+  dismissVaultHandoff: (vaultKey: string) => void;
   dismissSkillGuide: () => void;
+  setOnboardingDialogOpen: (open: boolean) => void;
   setDrawerOpen: (open: boolean) => void;
   setSwitcherOpen: (open: boolean) => void;
   toggleSwitcher: () => void;
@@ -52,6 +57,32 @@ export type AppStoreState = {
 };
 
 const SKILL_GUIDE_DISMISSED_KEY = "qbase:skill-guide-dismissed:v1";
+const HANDOFF_PENDING_PREFIX = "qbase:vault-handoff:v1:";
+
+function readVaultHandoffPending(vaultKey: string): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(HANDOFF_PENDING_PREFIX + vaultKey) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeVaultHandoffPending(vaultKey: string, pending: boolean): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (pending) localStorage.setItem(HANDOFF_PENDING_PREFIX + vaultKey, "1");
+    else localStorage.removeItem(HANDOFF_PENDING_PREFIX + vaultKey);
+  } catch {}
+}
+
+export function isVaultHandoffPending(
+  vaultKey: string,
+  storeMap: Record<string, boolean | undefined>,
+): boolean {
+  const inStore = storeMap[vaultKey];
+  if (inStore !== undefined) return inStore;
+  return readVaultHandoffPending(vaultKey);
+}
 
 function readSkillGuideDismissed(): boolean {
   try {
@@ -80,7 +111,9 @@ const initialState = {
   pendingVaultKey: "",
   feedbacksByVault: {} as Record<string, WriteFeedback | undefined>,
   checkVisibleByVault: {} as Record<string, boolean | undefined>,
+  handoffByVault: {} as Record<string, boolean | undefined>,
   skillGuideDismissed: readSkillGuideDismissed(),
+  onboardingDialogOpen: false,
   drawerOpen: false,
   switcherOpen: false,
 };
@@ -125,10 +158,23 @@ export const useAppStore = create<AppStoreState>((set) => ({
     set((state) => ({
       checkVisibleByVault: { ...state.checkVisibleByVault, [vaultKey]: visible },
     })),
+  markVaultHandoffPending: (vaultKey) => {
+    writeVaultHandoffPending(vaultKey, true);
+    set((state) => ({
+      handoffByVault: { ...state.handoffByVault, [vaultKey]: true },
+    }));
+  },
+  dismissVaultHandoff: (vaultKey) => {
+    writeVaultHandoffPending(vaultKey, false);
+    set((state) => ({
+      handoffByVault: { ...state.handoffByVault, [vaultKey]: false },
+    }));
+  },
   dismissSkillGuide: () => {
     writeSkillGuideDismissed(true);
     set({ skillGuideDismissed: true });
   },
+  setOnboardingDialogOpen: (onboardingDialogOpen) => set({ onboardingDialogOpen }),
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   setSwitcherOpen: (switcherOpen) => set({ switcherOpen }),
   toggleSwitcher: () => set((state) => ({ switcherOpen: !state.switcherOpen })),

@@ -84,6 +84,7 @@ description: >-
 - `qbase asset checkout <assetId>` / `qbase asset commit <sessionId>` — 通过临时可写会话安全修订已入库只读素材。
 - `qbase workspace init / list / archive` — 在仓库外生成、查看并归档外部代码/草稿工作区。
 - `qbase daemon status / stop`（以及 `start`）— 查看本机用户级 Daemon 运行状态或优雅停服（日常写命令会自动透明联动，仅排障或手动启停时调用）。
+- `qbase init [dir]` — 初始化本地知识库。协助用户新建知识库时，**默认推荐落盘在独立本机目录 `~/qbase/<name>`（Windows 为 `%USERPROFILE%\qbase\<name>`）**，主动避开易被 iCloud「桌面与文稿同步」或 OneDrive 接管的 `~/Documents`、`~/Desktop` 与云盘同步目录，防止云盘占位符破坏本地版本库。
 - `qbase vault list / register [dir] / unregister <vaultKey|path>` — 查看本机多仓发现登记簿、登记或退订仓库。
 
 **与本机 Daemon 透明联动**：CLI 执行写命令前会自动探测本机用户级全局 `daemon.sock`（位于系统本地应用数据目录 `qbase/`，搭配 `registry.yaml` 统一管理多仓，写锁仍按单仓 `.qbase/local/write.lock` 隔离）。若本机 `qbase Daemon` 正在运行，CLI 自动转发给 Daemon 执行（保证单仓唯一写权威、自动登记仓库且 UI 实时刷新）；若未启动，则自动回退当前仓库文件锁就地执行。Agent 无需操心 Daemon 启停或硬编码端口与 Token。

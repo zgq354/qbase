@@ -55,6 +55,8 @@ export const DAEMON_CAPABILITIES = [
   "backup.sync",
   "vault.summary",
   "vault.open",
+  "vault.onboarding",
+  "integrations.manage",
   "workspace.init",
   "workspace.list",
   "workspace.archive",
@@ -422,7 +424,12 @@ async function executeVaultCommandInDaemon(
         data = await runVaultSummary(cwd);
         break;
       case "vault.open": {
-        if (args.target !== undefined && args.target !== "folder" && args.target !== "obsidian") {
+        if (
+          args.target !== undefined &&
+          args.target !== "folder" &&
+          args.target !== "obsidian" &&
+          args.target !== "codex"
+        ) {
           throw new Error(`Invalid vault.open target: ${String(args.target)}`);
         }
         const target: VaultOpenTarget = args.target ?? "folder";
