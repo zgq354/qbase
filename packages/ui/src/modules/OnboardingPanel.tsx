@@ -272,7 +272,11 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
               )}
             </div>
             <div className="path-preview-box">
-              <code>{createPreviewPath}</code>
+              {context.isPending && !context.data && !customParentDir ? (
+                <span className="muted-copy">正在读取默认目录…</span>
+              ) : (
+                <code>{createPreviewPath}</code>
+              )}
             </div>
             {!canPickDirectory && (
               <p className="field-hint">

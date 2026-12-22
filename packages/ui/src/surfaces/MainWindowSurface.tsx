@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { GuiUpdate, Outcome } from "@qbase/core/daemon-protocol";
+import { decodeOnboardingContext, type GuiUpdate, type Outcome } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { CopyCommandButton } from "../components/CopyCommandButton";
 import { Dialog, DialogBody, DialogHeader } from "../components/Dialog";
@@ -22,7 +22,8 @@ const SnapshotsModule = lazy(() => import("../modules/SnapshotsModule"));
 const BackupSyncModule = lazy(() => import("../modules/BackupSyncModule"));
 const AssetsPlaceholderModule = lazy(() => import("../modules/AssetsPlaceholderModule"));
 const IntegrationsModule = lazy(() => import("../modules/IntegrationsModule"));
-const OnboardingPanel = lazy(() => import("../modules/OnboardingPanel"));
+const loadOnboardingPanel = () => import("../modules/OnboardingPanel");
+const OnboardingPanel = lazy(loadOnboardingPanel);
 
 export type NavKey = "overview" | "assets" | "versions" | "backup" | "integrations";
 
@@ -118,8 +119,20 @@ export function MainWindowSurface({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [drawerOpen]);
 
+  const prefetchOnboarding = useCallback(() => {
+    void loadOnboardingPanel();
+    if (!useAppStore.getState().sessionExpired && client.isActive()) {
+      void queryClient.prefetchQuery({
+        queryKey: qbaseKeys.onboardingContext,
+        queryFn: ({ signal }) => client.read("onboarding/context", decodeOnboardingContext, signal),
+        staleTime: 15_000,
+      });
+    }
+  }, [client, queryClient]);
+
   useEffect(() => {
     if (!switcherOpen) return;
+    prefetchOnboarding();
     const onPointerDown = (e: MouseEvent) => {
       if (switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
         useAppStore.getState().setSwitcherOpen(false);
@@ -134,7 +147,7 @@ export function MainWindowSurface({
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [switcherOpen]);
+  }, [switcherOpen, prefetchOnboarding]);
 
   useEffect(() => {
     useAppStore.getState().setWatchedVault(key);
@@ -369,7 +382,7 @@ export function MainWindowSurface({
 
             {switcherOpen && (
               <div className="switcher-menu">
-                <div role="listbox" aria-label="切换知识库">
+                <div className="switcher-listbox" role="listbox" aria-label="切换知识库">
                   {list.data?.length ? (
                     list.data.map((item) => (
                       <button
@@ -399,6 +412,8 @@ export function MainWindowSurface({
                 <button
                   type="button"
                   className="switcher-action"
+                  onMouseEnter={prefetchOnboarding}
+                  onFocus={prefetchOnboarding}
                   onClick={() => {
                     useAppStore.getState().setSwitcherOpen(false);
                     useAppStore.getState().setDrawerOpen(false);
@@ -580,7 +595,19 @@ export function MainWindowSurface({
           description="新建一个独立本机知识库，或无损接入已有文件夹与 Obsidian 仓库。"
         />
         <DialogBody>
-          <Suspense fallback={<div className="module-loading">正在加载…</div>}>
+          <Suspense
+            fallback={
+              <div className="onboarding-dialog-skeleton" aria-busy="true" aria-label="正在准备知识库引导">
+                <div className="onboarding-mode-grid">
+                  <div className="skeleton-card" />
+                  <div className="skeleton-card" />
+                </div>
+                <div className="skeleton-bar wide" />
+                <div className="skeleton-bar wide" />
+                <div className="skeleton-bar narrow" />
+              </div>
+            }
+          >
             <OnboardingPanel
               client={client}
               mode="dialog"

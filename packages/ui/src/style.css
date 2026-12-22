@@ -227,7 +227,16 @@ body,
   overflow-y: auto;
 }
 
+.switcher-listbox {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+}
+
 .switcher-item {
+  width: 100%;
+  box-sizing: border-box;
   border: 0;
   border-radius: 6px;
   padding: 8px 10px;
@@ -236,6 +245,7 @@ body,
   flex-direction: column;
   gap: 2px;
   background: transparent;
+  cursor: pointer;
 }
 
 .switcher-item.active {
@@ -1840,6 +1850,21 @@ body.ds-dialog-open {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-height: 368px;
+}
+
+.onboarding-dialog-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 368px;
+}
+
+.skeleton-card {
+  height: 76px;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  border: 1px solid var(--line);
 }
 
 .onboarding-hero {
