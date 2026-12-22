@@ -98,13 +98,14 @@ export async function detectCodexApp(options?: CodexAppDetectionOptions): Promis
   return { installed: false };
 }
 
-export function defaultCodexHomeDir(home: string): string {
-  return join(home, ".codex");
+export function defaultCodexHomeDir(home: string, env: NodeJS.ProcessEnv = process.env): string {
+  return env.CODEX_HOME?.trim() || join(home, ".codex");
 }
 
 export interface FindCodexStateDbOptions {
   platform?: ConnectorPlatform;
   homeDir?: string;
+  env?: NodeJS.ProcessEnv;
   codexHomeDir?: string;
 }
 
@@ -136,7 +137,8 @@ export async function findLatestCodexStateDbPath(
 ): Promise<string | null> {
   const platform = options?.platform ?? normalizePlatform();
   const home = options?.homeDir ?? homedir();
-  const codexHome = options?.codexHomeDir ?? defaultCodexHomeDir(home);
+  const env = options?.env ?? process.env;
+  const codexHome = options?.codexHomeDir ?? defaultCodexHomeDir(home, env);
 
   if (!codexHome || codexHome.includes("\0") || isUnsafeRemoteOrRelativePath(codexHome, platform)) {
     return null;
@@ -220,11 +222,14 @@ export async function findLatestCodexThreadForVault(
            AND typeof(cwd) = 'text' AND length(cwd) <= 4096
            AND cwd = ?
          ORDER BY updated_at DESC
-         LIMIT 1`,
+         LIMIT 10`,
       );
-      const exactRow = exactStmt.get(canonicalVaultRoot) as { id?: unknown } | undefined;
-      if (typeof exactRow?.id === "string" && CODEX_THREAD_ID_PATTERN.test(exactRow.id)) {
-        exactFallbackId = exactRow.id;
+      const exactRows = exactStmt.all(canonicalVaultRoot) as Array<{ id?: unknown }>;
+      for (const exactRow of exactRows) {
+        if (typeof exactRow?.id === "string" && CODEX_THREAD_ID_PATTERN.test(exactRow.id)) {
+          exactFallbackId = exactRow.id;
+          break;
+        }
       }
     }
   } catch {
@@ -301,17 +306,43 @@ export function assertValidCodexUri(uri: string): void {
   if (/[\x00-\x1f\x7f"]/.test(uri)) {
     throw new Error("Codex URI contains disallowed control characters or quotes");
   }
+  if (uri.includes("#")) {
+    throw new Error("Codex URI must not contain a fragment");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(uri);
+  } catch {
+    throw new Error("Malformed Codex URI");
+  }
+  if (parsed.protocol !== "codex:" || parsed.hash !== "" || parsed.username !== "" || parsed.password !== "" || parsed.port !== "") {
+    throw new Error("Unsupported Codex URI");
+  }
   if (uri.startsWith("codex://threads/")) {
+    if (parsed.hostname !== "threads" || parsed.search !== "") {
+      throw new Error("Invalid Codex thread URI");
+    }
     const id = uri.slice("codex://threads/".length);
     if (!CODEX_THREAD_ID_PATTERN.test(id)) {
       throw new Error("Invalid Codex thread identifier");
     }
     return;
   }
-  if (uri.startsWith("codex://new?path=")) {
-    const rest = uri.slice("codex://new?path=".length);
-    if (!rest || rest.startsWith("&")) {
-      throw new Error("Codex new URI requires a non-empty path");
+  if (parsed.hostname === "new" && (parsed.pathname === "" || parsed.pathname === "/")) {
+    let pathCount = 0;
+    let promptCount = 0;
+    for (const [key, value] of parsed.searchParams.entries()) {
+      if (key === "path") {
+        pathCount++;
+        if (!value) throw new Error("Codex new URI requires a non-empty path");
+      } else if (key === "prompt") {
+        promptCount++;
+      } else {
+        throw new Error(`Unsupported Codex URI query parameter: ${key}`);
+      }
+    }
+    if (pathCount !== 1 || promptCount > 1) {
+      throw new Error("Codex new URI has invalid or duplicate query parameters");
     }
     return;
   }
@@ -507,22 +538,37 @@ export const codexConnector: AppConnector = {
           : await findLatestCodexThreadForVault(vaultCtx.vaultRoot, {
               platform: effectivePlatform,
               homeDir: codexOpts.homeDir ?? ctx.homeDir,
+              env: codexOpts.env ?? ctx.env,
               ...(codexOpts.codexHomeDir !== undefined ? { codexHomeDir: codexOpts.codexHomeDir } : {}),
               ...(codexOpts.dbPath !== undefined ? { dbPath: codexOpts.dbPath } : {}),
             });
 
     const uri = buildCodexOpenUri(vaultCtx.vaultRoot, threadId, mode);
 
-    // Reverify vault directory identity immediately before invoking the launcher to eliminate
-    // any TOCTOU window during SQLite thread lookup.
+    // Reverify vault directory identity and app bundle immediately before invoking the launcher
+    // to eliminate TOCTOU windows during async SQLite thread lookup.
     await reverifyVaultDirectory(vaultCtx);
+    const reverifiedApp = await inspectMacOsAppBundle(detected.appPath, CODEX_MACOS_BUNDLE_IDS, {
+      ...(codexOpts.readPlistKey ? { readPlistKey: codexOpts.readPlistKey } : {}),
+      optionalCliRelPaths: CODEX_EMBEDDED_CLI_REL_PATHS,
+    });
+    if (!reverifiedApp) {
+      throw new CodexAppNotInstalledError("Codex bundle changed or became invalid before launch");
+    }
+    if (!reverifiedApp.bundlePath.startsWith("/Applications/")) {
+      const verifyCodesign = codexOpts.verifyCodesign ?? verifyMacOsCodesignMetadata;
+      const signedOk = await verifyCodesign(reverifiedApp.bundlePath, reverifiedApp.bundleId);
+      if (!signedOk) {
+        throw new CodexAppNotInstalledError("Codex bundle failed offline codesign metadata check");
+      }
+    }
 
     if (uri.length > MAX_CODEX_URI_LENGTH) {
       if (ctx.launchCodex) {
-        await ctx.launchCodex(detected.appPath, vaultCtx.vaultRoot);
+        await ctx.launchCodex(reverifiedApp.bundlePath, vaultCtx.vaultRoot);
         return;
       }
-      await launchCodexApp(detected.appPath, vaultCtx.vaultRoot, {
+      await launchCodexApp(reverifiedApp.bundlePath, vaultCtx.vaultRoot, {
         platform: effectivePlatform,
         ...(codexOpts.readPlistKey ? { readPlistKey: codexOpts.readPlistKey } : {}),
         ...(codexOpts.verifyCodesign ? { verifyCodesign: codexOpts.verifyCodesign } : {}),
@@ -533,14 +579,14 @@ export const codexConnector: AppConnector = {
 
     assertValidCodexUri(uri);
     if (ctx.launchCodexUri) {
-      await ctx.launchCodexUri(uri, detected.appPath);
+      await ctx.launchCodexUri(uri, reverifiedApp.bundlePath);
       return;
     }
     if (ctx.launchUri) {
       await ctx.launchUri(uri);
       return;
     }
-    await launchCodexUri(uri, detected.appPath, effectivePlatform, ctx.env, ctx.spawnDetached);
+    await launchCodexUri(uri, reverifiedApp.bundlePath, effectivePlatform, codexOpts.env ?? ctx.env, ctx.spawnDetached);
   },
 
   async installSkill(ctx: ConnectorProbeContext): Promise<void> {

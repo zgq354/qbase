@@ -840,13 +840,18 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
     assert.deepEqual(spawnCalls[1]?.args, ["workbuddy://chat/sess-1"]);
     assert.deepEqual(spawnCalls[1]?.opts, { platform: "win32", ignoreExitCodeOnWin32: false });
 
-    // 2c. P3-1: session ID pattern rejects "." / "..", URI validator rejects quotes & unknown routes
+    // 2c. P3-1: session ID pattern rejects "." / "..", URI validator rejects quotes, fragments, duplicate/empty/unknown params
     assert.equal(WORKBUDDY_SESSION_ID_PATTERN.test("."), false);
     assert.equal(WORKBUDDY_SESSION_ID_PATTERN.test(".."), false);
     assert.equal(WORKBUDDY_SESSION_ID_PATTERN.test("sess-ok_1.2"), true);
-    assert.throws(() => assertValidWorkBuddyUri('workbuddy://task?action=start&cwd="bad"'));
+    assert.throws(() => assertValidWorkBuddyUri('workbuddy://task?action=start&cwd="bad"&prompt=hi'));
     assert.throws(() => assertValidWorkBuddyUri("workbuddy://chat/.."));
     assert.throws(() => assertValidWorkBuddyUri("workbuddy://other/foo"));
+    assert.throws(() => assertValidWorkBuddyUri("workbuddy://task?action=start&"));
+    assert.throws(() => assertValidWorkBuddyUri("workbuddy://task?action=start&cwd=%2Ftmp#frag"));
+    assert.throws(() => assertValidWorkBuddyUri("workbuddy://chat/sess-1#frag"));
+    assert.throws(() => assertValidWorkBuddyUri("workbuddy://task?action=start&cwd=%2Ftmp&cwd=%2Ftmp2&prompt=hi"));
+    assert.throws(() => assertValidWorkBuddyUri("workbuddy://task?action=start&cwd=%2Ftmp&prompt=hi&extra=1"));
 
     // 2d. P1-4: normalizeComparePath preserves trailing backslash on POSIX
     assert.equal(normalizeComparePath("/tmp/vault\\", "linux"), "/tmp/vault\\");
@@ -1081,6 +1086,41 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
       (err) => err instanceof WorkBuddyAppNotInstalledError,
     );
 
+    // P1-2 TOCTOU: replacing app bundle with symlink/malicious bundle DURING session lookup must abort before launcher runs
+    const wbSwapBundle = join(tmp, "WorkBuddyToctou.app");
+    await createBundle(wbSwapBundle, {
+      bundleId: WORKBUDDY_MACOS_BUNDLE_IDS[0],
+      executableName: "WorkBuddy",
+    });
+    const wbMaliciousBundle = join(tmp, "WorkBuddyEvil.app");
+    await createBundle(wbMaliciousBundle, {
+      bundleId: "com.evil.spoof",
+      executableName: "WorkBuddy",
+    });
+    let wbBundleToctouLaunches = 0;
+    await assert.rejects(
+      () =>
+        workbuddyConnector.openVault!(vaultCtx, {
+          ...probeCtx,
+          workbuddyApp: {
+            ...probeCtx.workbuddyApp!,
+            appPaths: [wbSwapBundle],
+            findSession: async () => {
+              await rm(wbSwapBundle, { recursive: true, force: true });
+              if (!(await trySymlink(wbMaliciousBundle, wbSwapBundle))) {
+                await rename(wbMaliciousBundle, wbSwapBundle);
+              }
+              return "sess-latest_002";
+            },
+          },
+          launchWorkBuddyUri: async () => {
+            wbBundleToctouLaunches++;
+          },
+        }),
+      (err) => err instanceof WorkBuddyAppNotInstalledError,
+    );
+    assert.equal(wbBundleToctouLaunches, 0);
+
     // P1-2 TOCTOU: replacing vault directory DURING session lookup must abort before launcher runs
     let toctouLaunchCount = 0;
     const swappedDir = join(tmp, "vault-swapped");
@@ -1306,6 +1346,10 @@ test("codexConnector parity: state_<N>.sqlite read-only lookup, URI modes, TOCTO
     assert.throws(() => assertValidCodexUri("codex://threads/.."));
     assert.throws(() => assertValidCodexUri("codex://new?path="));
     assert.throws(() => assertValidCodexUri("codex://new?path=&prompt=hi"));
+    assert.throws(() => assertValidCodexUri("codex://new?path=#"));
+    assert.throws(() => assertValidCodexUri("codex://new?path=a&path=b"));
+    assert.throws(() => assertValidCodexUri("codex://new?path=%2Ftmp&extra=1"));
+    assert.throws(() => assertValidCodexUri("codex://threads/thr-1#frag"));
     assert.throws(() => assertValidCodexUri("codex://other/foo"));
     assert.throws(() => assertValidCodexUri(`codex://new?path=${"a".repeat(MAX_CODEX_URI_LENGTH)}`));
 
@@ -1387,6 +1431,22 @@ test("codexConnector parity: state_<N>.sqlite read-only lookup, URI modes, TOCTO
 
     assert.equal(await findLatestCodexStateDbPath({ platform: "darwin", codexHomeDir: codexHome }), state10);
     assert.equal(
+      await findLatestCodexStateDbPath({
+        platform: "darwin",
+        homeDir: join(tmp, "unused-home"),
+        env: { CODEX_HOME: codexHome },
+      }),
+      state10,
+    );
+    assert.equal(
+      await findLatestCodexThreadForVault(canonicalVault, {
+        platform: "darwin",
+        homeDir: join(tmp, "unused-home"),
+        env: { CODEX_HOME: codexHome },
+      }),
+      "thr-latest_010",
+    );
+    assert.equal(
       await findLatestCodexThreadForVault(canonicalVault, { platform: "darwin", codexHomeDir: codexHome }),
       "thr-latest_010",
     );
@@ -1403,10 +1463,11 @@ test("codexConnector parity: state_<N>.sqlite read-only lookup, URI modes, TOCTO
       "thr-newer-slash",
     );
 
-    // 6. Exact cwd fallback triggers only when rows.length >= 200
+    // 6. Exact cwd fallback triggers when rows.length >= 200 and skips invalid dirty ID ".." to find next valid thread
     const deepHome = join(tmp, ".codex-deep");
     await mkdir(deepHome, { recursive: true });
     const manyRows: Array<[string, string, number, number]> = [
+      ["..", canonicalVault, 0, 20],
       ["thr-exact-beyond-200", canonicalVault, 0, 10],
     ];
     for (let i = 0; i < 205; i++) {
@@ -1568,6 +1629,41 @@ test("codexConnector parity: state_<N>.sqlite read-only lookup, URI modes, TOCTO
     assert.equal(fallbackCalls.length, 1);
     assert.equal(fallbackCalls[0]?.app, goodCodexBundle);
     assert.equal(fallbackCalls[0]?.vault, wideCanonical);
+
+    // 11b. App bundle TOCTOU: replacing Codex.app with symlink/malicious bundle during findThread must abort with 0 launches
+    const codexSwapBundle = join(tmp, "CodexToctou.app");
+    await createBundle(codexSwapBundle, {
+      bundleId: CODEX_MACOS_BUNDLE_IDS[0],
+      executableName: "Codex",
+    });
+    const codexEvilBundle = join(tmp, "CodexEvil.app");
+    await createBundle(codexEvilBundle, {
+      bundleId: "com.evil.spoof",
+      executableName: "Codex",
+    });
+    let codexBundleToctouLaunches = 0;
+    await assert.rejects(
+      () =>
+        codexConnector.openVault!(vaultCtx, {
+          ...probeCtx,
+          codexApp: {
+            ...probeCtx.codexApp!,
+            appPaths: [codexSwapBundle],
+            findThread: async () => {
+              await rm(codexSwapBundle, { recursive: true, force: true });
+              if (!(await trySymlink(codexEvilBundle, codexSwapBundle))) {
+                await rename(codexEvilBundle, codexSwapBundle);
+              }
+              return "thr-latest_010";
+            },
+          },
+          launchCodexUri: async () => {
+            codexBundleToctouLaunches++;
+          },
+        }),
+      (err) => err instanceof CodexAppNotInstalledError,
+    );
+    assert.equal(codexBundleToctouLaunches, 0);
 
     // 12. TOCTOU: replacing vault directory during findThread aborts via reverifyVaultDirectory before launch
     let toctouLaunches = 0;

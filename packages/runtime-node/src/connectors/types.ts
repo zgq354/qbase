@@ -32,6 +32,7 @@ export interface VerifiedVaultContext {
 export interface CodexAppDetectionOptions {
   platform?: ConnectorPlatform;
   homeDir?: string;
+  env?: NodeJS.ProcessEnv;
   codexHomeDir?: string;
   dbPath?: string;
   appPaths?: string[];
