@@ -230,6 +230,15 @@ test("CSS enforces C2 tooltip/toaster tokens and z-index hierarchy (toaster >= 1
   assert.ok(toasterZ, "Expected z-index on [data-sonner-toaster].qbase-toaster");
   assert.ok(Number(toasterZ[1]) >= 120, `Toaster z-index (${toasterZ[1]}) must be >= 120`);
   assert.ok(Number(toasterZ[1]) > Number(tooltipZ[1]), "Toaster z-index must sit above Tooltip z-index");
+
+  assert.match(
+    css,
+    /\[data-sonner-toast\]\.qbase-toast\[data-styled="true"\]\s*\{[^}]*padding:\s*11px\s+34px\s+11px\s+14px;/s,
+  );
+  assert.match(
+    css,
+    /\[data-sonner-toast\]\.qbase-toast\[data-styled="true"\]\s+\[data-close-button\]\s*\{[^}]*left:\s*auto;[^}]*right:\s*8px;[^}]*top:\s*8px;[^}]*transform:\s*none;/s,
+  );
 });
 
 test("emitted dist assets contain zero runtime <style> injection and bundle sonner CSS statically", () => {

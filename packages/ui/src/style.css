@@ -1723,9 +1723,30 @@ code {
 }
 
 [data-sonner-toast].qbase-toast[data-styled="true"] {
-  padding: 11px 14px;
+  padding: 11px 34px 11px 14px;
   font-size: 13px;
   box-shadow: var(--shadow);
+}
+
+[data-sonner-toast].qbase-toast[data-styled="true"] [data-close-button] {
+  left: auto;
+  right: 8px;
+  top: 8px;
+  transform: none;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.65;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+[data-sonner-toast].qbase-toast[data-styled="true"] [data-close-button]:hover {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border-color: transparent;
 }
 
 /* ---------- Switcher Action ---------- */
