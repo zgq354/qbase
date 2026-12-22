@@ -2,7 +2,7 @@
 
 - **Status**: Active（2026-12-22 拆出独立维护）
 - **Applies To**: `packages/core/src/daemon-protocol.ts`、`packages/runtime-node/**`
-- **Related**: [protocol-v0.md](protocol-v0.md)（协议总览与仓库数据面）、[desktop-shell.md](desktop-shell.md)（桌面托盘壳）、[distribution-and-update.md](distribution-and-update.md)（分发与自更新）、[ui-principles.md](ui-principles.md)（UI 原则）
+- **Related**: [protocol-v0.md](protocol-v0.md)（协议总览与仓库数据面）、[desktop-shell.md](desktop-shell.md)（桌面托盘壳）、[distribution-and-update.md](distribution-and-update.md)（分发、目录所有权与自更新）、[ui-principles.md](ui-principles.md)（UI 原则）
 
 本规范定义 `qbase` 本机运行态（无常驻 CLI 与单实例多仓本地服务）、私有 IPC、按需 Loopback HTTP/SSE、浏览器工作台会话安全、知识库零命令行引导及可插拔外部应用 `AppConnector` 的权威契约。
 
@@ -10,30 +10,30 @@
 
 ## 1. 两档运行态与本机目录隔离
 
-### 1.1 全局运行态目录（`<DATA_HOME>/runtime/`）
+### 1.1 全局运行态目录（`<DATA_HOME>/runtime/`，不进 Git）
 
-- 本机全局运行态位于 OS 标准本地应用数据目录，与 `<DATA_HOME>/backups/` 严格分离：
+- 本机全局运行态目录位于 OS 标准本地应用数据目录，不进 Git，且与 `<DATA_HOME>/backups/` 严格分离：
   - macOS：`~/Library/Application Support/qbase/runtime/`
   - Windows：`%LOCALAPPDATA%\qbase\runtime\`
   - Linux：`$XDG_DATA_HOME/qbase/runtime/`
-- 实例作用域按「当前 OS 用户 + 规范化数据根」隔离，目录内仅存放：
-  - 全作用域唯一的 `daemon.sock`（Windows 为命名管道 `\\.\pipe\qbase-daemon-<scope-hash>`）；
-  - `0600` 权限的 `daemon.json`（含 `pid`、`instance_id`、`install_id`、`release_id`、`channel`、`daemon_version`、`ipc_protocol_version`、`capabilities`、`ipc_path`、`token`，以及按需启动 HTTP 后的可选 `http_origin`）；
-  - 并发安全的多仓发现登记簿 `registry.yaml`（短期 `registry.lock.sqlite` + 原子写，支持显式 `unregister` 退订以及重复 `vault_id` / 共享备份目标检测）。
-- 仅 `runtime/` 子目录为可重建发现与调度缓存，删除它不影响单仓业务数据、配置或 `<DATA_HOME>/backups/` 真实备份。
+- 实例作用域按「当前 OS 用户 + 规范化数据根」隔离，该目录包含本地服务运行元数据与控制面文件（`daemon.json`、`daemon.sock`、`daemon.lock.sqlite`、启动门锁）、桌面壳控制面文件（`shell.json`、`shell.sock`）以及并发安全的多仓发现登记簿 `registry.yaml`（短期 `registry.lock.sqlite` + 原子写，支持显式 `unregister` 退订以及重复 `vault_id` / 共享备份目标检测）。
+- `daemon.json` 采用 `0600` 权限，记录 `pid`、`instance_id`、`install_id`、`release_id`、`channel`、`daemon_version`、`ipc_protocol_version`、`capabilities`、`ipc_path`、`token`，以及按需启动 HTTP 后的可选 `http_origin`；Windows 下 IPC 端点为命名管道 `\\.\pipe\qbase-daemon-<scope-hash>`。
+- 本机目录所有权分层与清理边界统一由 [distribution-and-update.md](distribution-and-update.md) §8.1 持有（`registry.yaml` 属用户资产永不自动清理；`daemon.{json,sock,lock.sqlite}`、启动门锁与 `shell.{json,sock}` 属运行态与锁）。
 - 业务真源、配置与 OS 释放型单仓写锁（`<vault>/.qbase/local/write.lock.sqlite`，配套只读诊断 `<vault>/.qbase/local/write.lock.info.json`）始终按单仓自治保留。
 
 ### 1.2 无常驻 CLI 与转发语义
 
-- CLI 命令集包含 `init`、`snapshot`、`backup`、`asset`、`workspace`、`check`、`eject`、`daemon`、`vault`、`skill`、`update`（及实验性 `ui` / `gui`）。
-- 控制类命令（`daemon`、`vault`、`update`、`skill install`）固定走本地入口。
-- 仓库命令在最外层统一命令边界获取一次单仓互斥权（内部嵌套写调用经执行上下文复用锁防自死锁，超时返回 `LOCK_BUSY`），并自动探测用户级 `<DATA_HOME>/runtime/daemon.json`：
-  - 本地服务存活且协议与版本兼容时，携带 `request_id`、`vault_root` 与调用者 `cwd`（禁止在共享服务进程内调用 `process.chdir()`）转发执行，并保留部分成功退出码（`0 | 1`）；转发写命令要求版本与 `release_id` 均相同；
+- CLI 命令集包含 `init`、`snapshot`、`backup`、`asset`、`workspace`、`check`、`eject`、`daemon`、`vault`、`skill`、`update`，以及实验性入口 `ui (experimental)`、`gui (experimental)`。
+- 控制类命令（`daemon`、`vault`、`update`、`skill install`）与 `init` 固定走本地入口。
+- 仓库命令按读写分离：读命令不获取仓写锁；写命令在最外层统一命令边界获取一次单仓互斥权（内部嵌套写调用经执行上下文复用锁防自死锁，超时返回 `LOCK_BUSY`）。
+- CLI 转发发现经 `readDaemonInfo()` 探测用户级 `<DATA_HOME>/runtime/daemon.json`（区别于更新器严格四态探测 [distribution-and-update.md](distribution-and-update.md) §7.1 与桌面壳归属确认 [desktop-shell.md](desktop-shell.md) §2）：
+  - 本地服务存活且兼容时，通过 `DaemonExecRequest` 携带 `requestId`、`vaultRoot` 与调用者 `cwd`（禁止在共享本地服务进程内调用 `process.chdir()`）转发执行，并保留部分成功退出码（`0 | 1`）；
+  - 写转发严格要求本地服务与 CLI 的版本和 `release_id` 均相同；读转发核验 IPC 协议版本与目标命令 capability；
   - 未启动，或确认尚未发送请求且旧进程已退出时，清理陈旧元数据并回退单仓 `.qbase/local/write.lock.sqlite` 就地执行；
   - **写请求已发出但连接断开或超时时返回 `OUTCOME_UNKNOWN`，严禁自动回退本地重放**；
   - 版本或协议不兼容时显式拒绝并提示重启。
 
-### 1.3 单实例多仓本地服务（Daemon）
+### 1.3 单实例多仓本地服务
 
 - 单进程按「用户 + 数据根」统一托管本机已登记的多个知识库，内部按单仓队列与 `.qbase/local/write.lock.sqlite` 隔离并发写入，不跨仓阻塞。
 - 默认仅监听 `0600` 权限 UDS / Named Pipe（0 TCP 端口），服务 CLI 与薄桌面壳，支持 `shutdown` 排空在途写请求后优雅退出。
@@ -43,23 +43,25 @@
 
 ## 2. 私有 IPC 与按需 Loopback HTTP
 
-- 私有 IPC 控制操作（`http.ensure`、`http.issue_ticket`、`http.issue_session`、`http.revoke_session`、`registry.changed` 等）均校验 IPC `token` 及 `instance_id`、`install_id`、`release_id`、`channel` 身份；处于 `unknown` 或 `draining` 的实例拒绝签发凭证。
-- 首次并发调用 `http.ensure` 共享一次 `127.0.0.1:0` 监听启动，原子发布可选 `http_origin` 至 `daemon.json` 后才允许签发凭证；发布失败时立即关闭监听器并回退未启动态，进入排空后禁止迟到发布。
-- 客户端必须先经私有 IPC 确认运行态，`http_origin` 仅作发现提示，不得绕过 IPC 身份核验。
-- 跨平台 IPC 与元数据 ACL 约束：
+- **两类私有 IPC 校验契约**：
+  - `http.ensure`、`http.issue_ticket`、`http.issue_session`、`registry.changed` 均校验 IPC `token` 及完整四元组身份（`instance_id`、`install_id`、`release_id`、`channel`）；处于 `unknown` 或 `draining` 的实例拒绝签发凭证；
+  - `http.revoke_session` 校验 IPC `token`、`expectedInstanceId` 与 `session_token`（桌面壳侧的额外实例健康复核见 [desktop-shell.md](desktop-shell.md) §3）。
+- **按需单次监听与原子发布**：首次并发调用 `http.ensure` 共享一次 `127.0.0.1:0` 监听启动，原子发布可选 `http_origin` 至 `daemon.json` 后才允许签发凭证；发布失败时立即关闭监听器并回退未启动态，进入排空后禁止迟到发布。
+- **IPC 优先原则**：客户端必须先经私有 IPC 确认运行态，`http_origin` 仅作发现提示，不得绕过 IPC 身份核验。
+- **跨平台 IPC 与元数据 ACL**：
   - Unix 长路径回退 socket 目录须为当前用户所有的非软链 `0700` 目录；
   - Windows 限制并检查命名管道与 `daemon.json` 元数据 ACL，确保跨标准用户隔离。
-- 一次性 `ticket` 与 Web `session_token` 绝不写入 `daemon.json`、日志、报错文本或 URL 查询参数。
+- **凭据不落盘**：一次性 `ticket` 与 Web `session_token` 绝不写入 `daemon.json`、日志、报错文本或 URL 查询参数。
 
 ---
 
 ## 3. 浏览器引导、可写权门禁与会话生命周期
 
-### 3.1 `qbase ui` 与可写权门禁
+### 3.1 `qbase ui (experimental)` 与可写权门禁
 
-- `qbase ui [--no-open] [--read-only]` 启动或发现兼容实例，打开或输出带一次性 `#ticket` 的地址；默认以 `api_compat: 1` 请求 `read_write`，传入 `--read-only` 时强制降权为 `read`。
+- `qbase ui [--no-open] [--read-only]` 启动或发现兼容本地服务，打开或输出带一次性 `#ticket` 的地址；默认以 `api_compat: 1` 请求 `read_write`，传入 `--read-only` 时强制降权为 `read`。
 - 受管安装且完整受验 UI（`ui_mode === "full"`、`ui-manifest.json` 校验通过）下，`http.issue_ticket` 允许签发 `read_write` 票据。
-- 降级为只读探针（`probe`）或运行中 UI 完整性失效（含 5 秒定时巡检自动发现）时，硬锁 `read` 并立即撤销全部 `read_write` 会话、待兑换写票据及关联 SSE 流。
+- 降级为只读探针（`probe`）或运行中静态 UI 完整性失效（含 5 秒定时巡检自动发现）时，硬锁 `read` 并立即撤销全部 `read_write` 会话（含桌面壳与浏览器会话）、待兑换写票据及关联 SSE 流。
 - 开发态 `QBASE_UI_DIR` 默认维持 `max_scope: "read"`，仅在非受管且显式声明 `QBASE_UI_ALLOW_WRITE=1` 时放开写权限（受管安装与更新器拉起子进程时自动剔除该环境变量）。
 - 系统级特权动作（安装、更新、换壳、卸载等）绝不暴露至 Loopback HTTP。
 
@@ -67,22 +69,23 @@
 
 - 一次性 `#ticket` 有效 **45 秒**；页面加载后立即经 `history.replaceState` 抹去 `#ticket` 并同源调用 `POST /v1/auth/exchange` 兑换会话（原子校验并消费，重放返回 `401`），返回 `{ session_token, scope, expires_at }`。
 - 仅对经 `http.issue_ticket` 兑换的浏览器会话启用基于单调时钟（免疫系统墙钟回拨）的服务端双层 TTL；桌面壳经 `http.issue_session` 获取的会话豁免浏览器 TTL：
-  - **滑动闲置 2 小时**：仅在路由、权限与准入均放行的已鉴权业务 HTTP 请求与建立 `/v1/events` SSE 连接时刷新活跃计时；被拒请求（`400/403/404/405/413/415/429`）与 SSE 心跳注释绝不续期；
+  - **滑动闲置 2 小时**：仅在路由、HTTP 方法、权限与准入均放行的业务执行与建立 `/v1/events` SSE 连接时刷新活跃计时（已通过准入的业务执行即便后续返回业务错误如 `404 BACKUP_TARGET_NOT_FOUND` 仍刷新计时）；准入前拒绝（`403/404/405/429`）与 SSE 心跳注释绝不续期；
   - **绝对上限 12 小时**：自签发时刻起算永不顺延；
   - 超时立即撤销会话、返回 `401 UNAUTHORIZED` 并主动关闭全部关联 SSE 流（每次鉴权前与 5 秒巡检器共同强制）。
 
-### 3.3 并发连接上限与浏览器端凭证隔离
+### 3.3 服务端并发硬上限与浏览器端凭据隔离
 
-- 全局会话上限为 **32**；注销、FIFO 淘汰、TTL 过期及排空均立即关闭关联 SSE 流。
-- 单会话 SSE 并发上限按会话形态区分：
-  - **浏览器会话上限 4**：适配 HTTP/1.1 浏览器同源 6 连接上限，预留 2 条连接保障业务请求；第 5 个标签页返回 `429 LIMIT`，前端降级为手动刷新提示而不误判会话失效；
-  - **桌面壳会话上限 8**。
-- 浏览器模式按完整 Origin（含端口）隔离，在 `localStorage` 键 `qbase:browser-session:v1` 存储 `{ instanceId, token, scope, expiresAt }`：
+- **服务端硬上限**：
+  - 全局活跃会话上限：**32**（注销、FIFO 淘汰、TTL 过期及排空均立即关闭关联 SSE 流）；
+  - 全局 SSE 连接上限：**32**；
+  - 待兑换票据上限：**32**；票据签发频率上限：**64 次 / 分钟**；
+  - HTTP 请求体上限：**16,384 字节**；
+  - 单会话 SSE 并发上限：浏览器会话为 **4**（适配 HTTP/1.1 浏览器同源 6 连接上限，预留 2 条保障业务请求；第 5 个标签页返回 `429 LIMIT`，前端降级为手动刷新提示而不误判会话失效）；桌面壳会话放宽至 **8**。
+- **浏览器工作台 `localStorage` 隔离**：仅完整浏览器工作台按完整 Origin（含端口）在 `localStorage` 键 `qbase:browser-session:v1` 持久化 `{ instanceId, token, scope, expiresAt }`；内置只读 `probe` 页面仍保持纯内存凭据，桌面壳纯内存隔离见 [desktop-shell.md](desktop-shell.md) §3：
   - 刷新或同端口新开标签页时，必先匿名请求 `GET /v1/health` 核验 `instance_id` 一致、未过期且 token 格式合法后才启用，任一不满足立即清除且绝不发出旧 `Bearer`；
   - 前端内存保留 `expiresAt` 并在每次请求前预检；清理存储时仅条件删除匹配当前 `instanceId + token` 的条目，防止旧标签页误清同端口新会话；
   - 浏览器 UI 提供显式「断开会话」入口：先本地断开与条件清理，再匿名核验 `instance_id` 一致后调用 `POST /v1/auth/logout`（端口复用失配时绝不外泄旧 `Bearer`）；
   - 同端口其他标签页监听 `storage` 事件联动停流并进入非破坏性只读断开态。
-- 桌面壳绝不将会话凭据读写进 `localStorage`（不影响外观主题等非敏感 UI 偏好）。
 
 ---
 
@@ -92,35 +95,35 @@
 
 - **Host 与 Origin 精确校验**：原始 `Host` 头必须唯一且精确匹配 `127.0.0.1:<port>`；`Origin` 出现时须唯一同源（拒绝 `Origin: null`、重复头、`localhost` 及跨源），`/v1/auth/exchange` 必填 `Origin`；忽略 `Forwarded` / `X-Forwarded-Host`，禁止通配 CORS。
 - **匿名边界**：仅静态根页面、清单白名单资源与最小健康信息允许匿名读取。
-- **参数与载荷隔离**：写接口须提供显式 JSON `Content-Type`、限长请求体与调用方 `requestId`；所有路由拒绝调用方传入 `cwd`、`vaultRoot`、`isWrite`、原始命令名或未知字段；`check` 严格只读（禁止 `fix` 与 `cleanJunk`）。
+- **POST 载荷与字段白名单**：所有 `POST` 请求均强制限长 JSON（`Content-Type: application/json`，上限 **16,384 字节**），具体字段严格遵守各路由白名单；所有路由均拒绝调用方传入 `cwd`、`vaultRoot`、`isWrite`、原始命令名或未知字段；`check` 严格只读（禁止 `fix` 与 `cleanJunk`）。
 
 ### 4.2 路由与授权矩阵
 
-| 路由 | 能力标识 | 认证 / Scope | 写锁 / 排空 | 核心约束与语义 |
-|---|---|---|---|---|
-| `GET /`、`/assets/<file>` | — | 匿名 | — | 仅允许清单白名单资源；根页面与错误响应 `no-store` |
-| `GET /v1/health` | — | 匿名最小 / Bearer 完整 | — | 匿名仅返存活与 `instance_id`，绝不暴露仓库路径 |
-| `POST /v1/auth/exchange` | — | 一次性 `ticket` + 必填同源 `Origin` | — | 原子核销票据，返回 `{ session_token, scope, expires_at }` |
-| `POST /v1/auth/logout` | — | 任意有效 Bearer | — | 注销当前会话并立即关闭其全部 SSE 流 |
-| `GET /v1/update/check` | — | `read` / `read_write` | — | 只读检查更新与 `outdatedSkills`，不执行写操作 |
-| `GET /v1/events[?vaultKey=<vk>]` | — | `read` / `read_write` | — | 薄失效 SSE 流，以 `ready` 起始，受单会话并发上限约束 |
-| `GET /v1/vaults` | — | `read` / `read_write` | — | 返回已登记仓库列表 |
-| `GET /v1/vaults/:vk/summary` | `vault.summary` | `read` / `read_write` | — | 返回 `VaultSummary`（有界扫描笔记/素材计数、Obsidian 三态、Skill 摘要） |
-| `GET /v1/vaults/:vk/{status,check,snapshots,backups}` | — | `read` / `read_write` | — | 只读查询；`check` 禁止修改；`backups` 附带 `displayPath` 与有界 `stats` |
-| `POST /v1/vaults/:vk/{snapshot,backup/sync}` | — | `read_write` | 仓写锁 + 排空 | 需 `requestId`；拿锁后复验仓身份；断连不中止持锁写入 |
-| `POST /v1/vaults/:vk/backup/open` | — | `read_write` | 排空 | 仅接受 `{ targetName }`，服务端从本仓 `backup.yaml` 解析并校验非软链后打开 |
-| `POST /v1/vaults/:vk/open` | `vault.open` | `read_write` | 不计仓写锁 | 仅接受 `{}` 或 `{ target: "folder" \| "obsidian" \| "codex" }`，走 `AppConnector` |
-| `GET /v1/onboarding/context` | `vault.onboarding` | `read` / `read_write` | — | 返回默认非云盘根目录、`sessionKind` 与只读 Obsidian 列表（无 `vaultId`） |
-| `POST /v1/vaults/probe` | `vault.onboarding` | `read` / `read_write` | — | 探测路径分类与云盘风险；浏览器会话受路径白名单约束 |
-| `POST /v1/vaults/{create,attach}` | `vault.onboarding` | `read_write` | 排空 | 桌面端受信；浏览器严禁任意路径初始化，越界前置于目录枚举返 `403` |
-| `GET /v1/integrations/status` | `integrations.manage` | `read` / `read_write` | — | 零网络只读探测，Expand-and-Contract 返回旧字段与可选 `connectors` |
-| `POST /v1/integrations/skill/install` | `integrations.manage` | `read_write` | 排空 | 仅允许枚举白名单客户端，安装前后双重校验目标路径链无软链逃逸 |
-| `GET /v1/requests/:requestId` | — | 原会话 Bearer | — | 查询本会话最近 128 个写请求结果；无法确认返回 `OUTCOME_UNKNOWN` |
+| 路由 | 能力标识 | 认证 / Scope | 仓写锁 | 排空追踪 | 结果查询（`/v1/requests/:id`） | 核心约束与语义 |
+|---|---|---|---|---|---|---|
+| `GET /`、`/assets/<file>` | — | 匿名 | 否 | 否 | 否 | 仅允许清单白名单资源；根页面与错误响应 `no-store` |
+| `GET /v1/health` | — | 匿名最小 / Bearer 完整 | 否 | 否 | 否 | 匿名仅返存活与 `instance_id`，绝不暴露仓库路径 |
+| `POST /v1/auth/exchange` | — | 一次性 `ticket` + 必填同源 `Origin` | 否 | 否 | 否 | 原子核销票据，返回 `{ session_token, scope, expires_at }` |
+| `POST /v1/auth/logout` | — | 任意有效 Bearer | 否 | 否 | 否 | 注销当前会话并立即关闭其全部 SSE 流 |
+| `GET /v1/update/check` | — | `read` / `read_write` | 否 | 否 | 否 | 只读检查更新与 `outdatedSkills`，不执行写操作 |
+| `GET /v1/events[?vaultKey=<vk>]` | — | `read` / `read_write` | 否 | 否 | 否 | 薄失效 SSE 流，以 `ready` 起始，受单会话与全局并发上限约束 |
+| `GET /v1/vaults` | — | `read` / `read_write` | 否 | 否 | 否 | 返回已登记仓库列表 |
+| `GET /v1/vaults/:vk/summary` | `vault.summary` | `read` / `read_write` | 否 | 否 | 否 | 返回 `VaultSummary`（有界扫描、Obsidian 三态、Skill 摘要） |
+| `GET /v1/vaults/:vk/{status,check,snapshots,backups}` | — | `read` / `read_write` | 否 | 否 | 否 | 只读查询；`check` 禁止修改；`backups` 附带 `displayPath` 与有界 `stats` |
+| `POST /v1/vaults/:vk/{snapshot,backup/sync}` | — | `read_write` | 是 | 是 | 是 | 须携带 `WriteIntent`（`requestId` + `expectedVaultFingerprint`）；锁内二次复验指纹，失配返 `VAULT_IDENTITY_MISMATCH` / `VAULT_IDENTITY_UNAVAILABLE`（旧客户端映射标准兼容码）；断连不中止持锁写入 |
+| `POST /v1/vaults/:vk/backup/open` | — | `read_write` | 否 | 否 | 否 | 仅接受 `{ targetName }`（不接受 `requestId`），服务端从本仓 `backup.yaml` 解析并校验非软链后打开 |
+| `POST /v1/vaults/:vk/open` | `vault.open` | `read_write` | 否 | 否 | 否 | 仅接受 `{}` 或 `{ target: "folder" \| "obsidian" \| "codex" }`（不接受 `requestId`），走 `AppConnector` |
+| `GET /v1/onboarding/context` | `vault.onboarding` | `read` / `read_write` | 否 | 否 | 否 | 返回默认非云盘根目录、`sessionKind` 与只读 Obsidian 列表（无 `vaultId`） |
+| `POST /v1/vaults/probe` | `vault.onboarding` | `read` / `read_write` | 否 | 否 | 否 | 探测路径四态分类与云盘风险；浏览器会话受路径白名单约束 |
+| `POST /v1/vaults/{create,attach}` | `vault.onboarding` | `read_write` | 否 | 是 | 否 | 纳入排空追踪但不接受 `requestId`；桌面端受信；浏览器严禁任意路径初始化，越界前置于目录枚举返 `403` |
+| `GET /v1/integrations/status` | `integrations.manage` | `read` / `read_write` | 否 | 否 | 否 | 零网络只读探测，先扩后收返回旧字段与可选 `connectors` |
+| `POST /v1/integrations/skill/install` | `integrations.manage` | `read_write` | 否 | 是 | 否 | 纳入排空追踪但不接受 `requestId`；仅允许枚举白名单客户端 |
+| `GET /v1/requests/:requestId` | — | 原会话 Bearer | 否 | 否 | — | 查询本会话最近 128 个写请求结果；无法确认返回 `OUTCOME_UNKNOWN` |
 
 ### 4.3 关键只读聚合契约
 
-- **`GET /v1/vaults/:vk/backups`**：可附带可选 `displayPath` 与有界只读 `stats`。遍历上限 **50,000** 条，统计前校验祖先软链与 `blobsDir`；触达上限时显式标记 `truncated: true` 并将被截断合计置为 `null`；`noteFileCount` 排除隐藏元数据与 `assets/blobs/`。
-- **`GET /v1/vaults/:vk/summary`**（能力 `vault.summary`）：返回 `VaultSummary`，包含目录名 `folderName`、缩写展示路径 `displayPath`、首条快照时间 `firstSnapshotAt`、累计版本数 `snapshotCount`、流式有界扫描的 `.md` 笔记数 `noteCount` 与 `assets/blobs` 素材数 `blobCount`（独立标记 `notesTruncated` / `blobsTruncated` 与汇总 `truncated`，扫描 `blobsDir` 前校验路径派生与非软链边界，遇到非 `ENOENT` 读取错误对应计数置 `null`）、`platform`、只读 Obsidian 三态 `obsidian.state`（`registered` / `installed_unregistered` / `not_installed`，绝不暴露内部 `vaultId`）以及本机已安装 Skill 摘要 `skills`。
+- **`GET /v1/vaults/:vk/backups`**：可附带可选 `displayPath` 与有界只读 `stats`。Git 树与素材树各自独立执行 **50,000** 条遍历上限，统计前校验祖先软链与 `blobsDir`；任一树触达上限时显式标记 `truncated: true` 并将被截断合计置为 `null`；`noteFileCount` 排除隐藏元数据与 `assets/blobs/`。
+- **`GET /v1/vaults/:vk/summary`**（能力 `vault.summary`）：返回 `VaultSummary`，包含目录名 `folderName`、缩写展示路径 `displayPath`、可选规范路径 `canonicalPath`、首条快照时间 `firstSnapshotAt`、累计版本数 `snapshotCount`、流式有界扫描的 `.md` 笔记数 `noteCount` 与 `assets/blobs` 素材数 `blobCount`（独立标记 `notesTruncated` / `blobsTruncated` 与汇总 `truncated`，扫描 `blobsDir` 前校验路径派生与非软链边界，遇到非 `ENOENT` 读取错误对应计数置 `null`）、`platform`、只读 Obsidian 三态 `obsidian.state`（`registered` / `installed_unregistered` / `not_installed`，绝不暴露内部 `vaultId`）以及本机已安装 Skill 摘要 `skills`。
 
 ---
 
@@ -128,7 +131,7 @@
 
 - **严格仓根固定**：按 `vaultKey` 唯一匹配有效登记，复核真实路径、根配置和仓身份，将固定仓根（`pinnedRoot`）贯穿至嵌套备份链路（不回退父目录查找），拒绝派生路径越界及 Git 存储外链。
 - **身份冲突保留**：自动登记发现同路径更换 `vault_id` 时保留冲突标记，等待显式重新登记，不静默覆盖。
-- **统一在途追踪与无重放**：IPC 与 HTTP 共用在途计数（`inFlight`）和服务端写判定，写入拿锁后二次复验仓身份。客户端断连不取消已接纳的持锁写入，调用方严禁自动重放。
+- **统一在途追踪与无重放**：IPC 与 HTTP 共用在途计数（`inFlight`）和服务端写判定，写入拿锁后二次复验仓身份与指纹。客户端断连不取消已接纳的持锁写入，调用方严禁自动重放。
 - **有界结果缓存**：最近 **128** 个写结果按来源隔离保存；HTTP 仅允许经原会话查询 `GET /v1/requests/:requestId`，无法确认时返回 `OUTCOME_UNKNOWN`。
 - **分阶段排空**：排空先停止 HTTP 接入、广播 `daemon.draining` 并关闭 SSE 流与监听，同时保留 IPC 控制面直至在途业务完成。在途业务超时返回 `drained: false`（保持实例锁）并中止更新；所有写操作完成后才清理剩余连接、移除元数据并释放实例锁。
 
@@ -136,7 +139,7 @@
 
 ## 6. 响应契约、薄失效 SSE 与监听预算
 
-- **协议层**：`@qbase/core/daemon-protocol` 定义 v1 响应、错误码与事件（保持零宿主依赖）。成功响应保留 `exitCode: 0 | 1`，异常仅返回白名单错误码，不向浏览器泄漏原始堆栈或敏感路径。
+- **协议层与错误收敛**：`@qbase/core/daemon-protocol` 定义 v1 响应、错误码与事件（保持零宿主依赖）。成功响应保留 `exitCode: 0 | 1`；业务异常仅返回白名单错误码，底层安装失败诊断信息应持续收敛，避免向前端透传本机绝对路径或原始堆栈。
 - **薄失效事件流**：`GET /v1/events[?vaultKey=<vk>]` 以 `ready` 事件起始并靠心跳保活，仅发送失效与生命周期通知，不提供历史重放。客户端重连前须匿名核对 `instance_id`，并在首次连接、重连、窗口聚焦及关键写操作前重新查询权威状态；实例变化后须重新认证。
 - **语义变更过滤**：`vaults.changed` 仅在真实成员、身份、名称、路径或监听状态变更时广播，排除单独的 `lastSeenAt` 更新。
 - **跨平台监听预算**：按物理仓库共享最多 **2** 个递归监听器（`maxWatchedVaults = 2`）。容量满时先回收处于 **5 秒**无订阅宽限期的仓库，再抢占最久未激活的仓库；被抢占或降级（`watch.degraded`）的连接仍保持打开以接收全局与业务通知。
@@ -147,11 +150,12 @@
 ## 7. 零命令行知识库引导（`vault.onboarding`）
 
 - **`GET /v1/onboarding/context`**（只读）：返回默认非云盘根目录（macOS / Linux 为 `~/qbase`，Windows 为 `%USERPROFILE%\qbase`）、会话来源 `sessionKind` 与经 `obsidian.json` 非软链校验后的只读本地 Obsidian 仓库列表，绝不暴露内部 `vaultId`。
-- **`POST /v1/vaults/probe`**（只读）：拒绝相对路径、UNC/设备命名空间、根目录与软链越界；浏览器会话仅允许探测默认根目录（及直接子目录）、已登记仓库与经核验的 Obsidian 候选目录；返回三态分类与云盘同步风险提示。
+- **`POST /v1/vaults/probe`**（只读）：拒绝相对路径、UNC/设备命名空间、根目录与软链越界；浏览器会话仅允许探测默认根目录（及直接子目录）、已登记仓库与经核验的 Obsidian 候选目录；返回四态分类（`empty_new`、`existing_qbase`、`plain_or_obsidian`、`code_repo_warning`）与云盘同步风险提示。
 - **`POST /v1/vaults/create` 与 `POST /v1/vaults/attach`**（`read_write`，纳入在途排空追踪）：
+  - `create` 支持 `layout: "standard" | "minimal"`；`attach` 支持可选确认标志 `confirmCodeRepo`；
   - 桌面端会话受信任执行本地目录新建或接入；
-  - 浏览器会话严禁对任意路径初始化：新建限定在默认根目录内，接入限定已有 `.qbase` 或本机已验证的 Obsidian 仓库，越界请求在枚举目录前即返回 `403 FORBIDDEN`；
-  - 接入代码仓特征目录未显式确认时返回 `409 CODE_REPO_CONFIRM_REQUIRED`；
+  - 浏览器会话严禁对任意路径初始化：新建限定在默认根目录内，接入限定已有 `.qbase`（须实际可读 `.qbase/config.yaml`）或本机已验证的 Obsidian 仓库，越界请求在枚举目录前即返回 `403 FORBIDDEN`；
+  - 接入代码仓特征目录未显式传入 `confirmCodeRepo: true` 时返回 `409 CODE_REPO_CONFIRM_REQUIRED`（旧兼容模式下映射至 `CONFLICT`）；
   - 非 `.qbase` 目录仅无损写入极简内核并守住 Binary Guard（不把既有二进制附件静默提交进 Git）。
 
 ---
@@ -178,4 +182,4 @@
 - **`skill-clients` 与应用接入管理（`integrations.manage`）**：
   - `GET /v1/integrations/status`（零网络只读）遵循先扩后收契约：保留既有 `clients`、`codexApp`、`obsidian` 字段 100% 向后兼容，增量提供可选 `connectors?: ExternalAppConnectorStatus[]`（含 `id`、`kind`、`label`、`detected`、`state`、`capabilities` 及可选 `guidance` / `detail`）；
   - 注册表 `probeAllDetailed()` 单次探测并对单个 connector 异常与超时（默认 **3000 ms**）独立隔离降级为 `state: "unknown"`，前端优先按 `capabilities` 驱动渲染并在连接旧版服务时平滑回退；
-  - `POST /v1/integrations/skill/install`（`read_write`，纳入排空追踪）采用严格枚举白名单（仅允许 `codex | claude | agy | pi | dsh | workbuddy`），安装前后双重校验目标路径链无软链逃逸。
+  - `POST /v1/integrations/skill/install`（`read_write`，纳入排空追踪）采用严格枚举白名单（仅允许 `codex | claude | agy | pi | dsh | workbuddy`），按三阶段守卫执行：安装前校验目标路径链无软链逃逸 → `distribution.ts` 写入前二次复验（`mkdir` 前与 `replaceFile` 前）→ 安装完成后重探最新状态返回。

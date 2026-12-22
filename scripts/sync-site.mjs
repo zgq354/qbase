@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
@@ -477,12 +477,20 @@ const specFiles = readdirSync(specDir, { withFileTypes: true })
   .sort((a, b) => {
     if (a === "protocol-v0.md") return -1;
     if (b === "protocol-v0.md") return 1;
-    return a.localeCompare(b);
+    return a < b ? -1 : a > b ? 1 : 0;
   });
+
+const expectedSpecSet = new Set(specFiles);
+const siteSpecDir = resolve(siteDir, "spec");
+for (const entry of readdirSync(siteSpecDir, { withFileTypes: true })) {
+  if (entry.isFile() && entry.name.endsWith(".md") && !expectedSpecSet.has(entry.name)) {
+    unlinkSync(resolve(siteSpecDir, entry.name));
+  }
+}
 
 const specModules = specFiles.map((file) => {
   const srcPath = resolve(specDir, file);
-  copyFileSync(srcPath, resolve(siteDir, "spec", file));
+  copyFileSync(srcPath, resolve(siteSpecDir, file));
   return {
     id: file.replace(/\.md$/, ""),
     url: `${baseUrl}/spec/${file}`,

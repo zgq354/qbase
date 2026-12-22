@@ -4,25 +4,25 @@
 - **Applies To**: `scripts/preview/**`、`site/install.sh`、`site/install.ps1`、`packages/runtime-node/src/{distribution,gui}.ts`
 - **Related**: [protocol-v0.md](protocol-v0.md)（协议总览）、[runtime-and-ipc.md](runtime-and-ipc.md)（本地运行态与 IPC/HTTP）、[desktop-shell.md](desktop-shell.md)（桌面托盘壳）、[ui-principles.md](ui-principles.md)（UI 原则）
 
-本规范定义 `qbase` 多通道发布清单、安装身份与收据、静态 UI 托管校验、内部受管入口与跨安装器锁、原子自更新事务与崩溃恢复、本机目录所有权分层及首装/卸载守卫。
+本规范定义 `qbase` 多通道发布清单、安装身份与收据、静态 UI 托管校验、内部受管入口与跨安装器锁、桌面壳更新与通道偏斜判定、原子自更新事务与崩溃恢复、本机目录所有权分层及首装/卸载守卫。
 
 ---
 
 ## 1. 安装身份、通道与收据
 
-- **不可变运行身份**：`install_id` 为规范化安装根的摘要，`release_id` 为规范化 release 目录的 SHA-256。Daemon 启动后 `install_id`、`release_id` 与 `channel` 固定不变，发现元数据（`daemon.json`）与 IPC `health` 必须一致；转发写命令要求版本与 `release_id` 均相同。
+- **不可变运行身份（权威定义）**：`install_id` 为规范化安装根的摘要，`release_id` 为规范化 release 目录的 SHA-256。本地服务启动后 `install_id`、`release_id` 与 `channel` 固定不变，发现元数据（`daemon.json`）与 IPC `health` 必须一致（CLI 写转发对版本与 `release_id` 的校验见 [runtime-and-ipc.md](runtime-and-ipc.md) §1.2）。
 - **安装模式区分**：`install.json`（schema 1）区分 `managed` 与 `portable`，`portable` 模式禁止原地自更新。
 - **通道声明一致性**：受管版保留每版 `preview.json` 作为组件收据。可选 `install.json.channel` 必须与收据一致；旧版缺字段时读取收据，两者均未声明时沿用 `preview`；非法值或冲突立即中止更新。
 - **v2 收据与持久迁移标记**：v2 更新每版写入 `release-v2.json` 并投影兼容的 `preview.json`；受管根保留持久迁移标记 `v2-migrated.json`，即便回滚至桥接版也不得清除。
 
 ---
 
-## 2. 静态 UI 托管与构建校验
+## 2. 静态 UI 托管与校验边界
 
-- Daemon 从当前 release 的 `ui/` 目录提供静态页面，逐层校验目录链、`ui-manifest.json` 以及全部资源大小与 SHA-256 摘要。
-- 构建管线支持多 chunk 异步分包，自底向上按 SHA-256 重写模块引用、校验从 `index.html` 出发的闭合依赖图可达性（零孤立文件、零悬空引用、零循环依赖），并执行体积预算门禁。
+- 本地服务从当前 release 的 `ui/` 目录提供静态页面，逐层校验目录链、`ui-manifest.json` 以及全部资源大小与 SHA-256 摘要。
+- 构建期多 chunk 异步分包、闭合依赖图可达性与体积预算门禁由 [ui-principles.md](ui-principles.md) §2 持有。
 - 仅允许访问根页面与清单登记内的静态资源，页面与全部错误响应禁止缓存（`Cache-Control: no-store`）。
-- 私有 IPC 健康检查报告 `ui_mode`、`ui_version`、`api_compat` 与 `max_scope`。完整 UI 缺失或损坏时只提供只读探针；已签发的读写会话（含桌面壳与浏览器会话）绝不静默降级到探针，须立即撤销。
+- 私有 IPC 健康检查报告 `ui_mode`、`ui_version`、`api_compat` 与 `max_scope`。完整 UI 缺失或损坏时只提供只读探针，运行中失效后的读写会话撤销规则见 [runtime-and-ipc.md](runtime-and-ipc.md) §3.1。
 
 ---
 
@@ -59,18 +59,21 @@
 
 ---
 
-## 6. 桌面壳私有控制 IPC 与原子换壳
+## 6. 桌面壳私有控制 IPC、原子换壳与通道偏斜判定
 
 - 纯 CLI 安装默认不安装桌面壳，也不启用 Loopback HTTP。
-- `qbase gui install | update | status` 通过独立的桌面壳私有控制 IPC（`shell.json`、Unix socket 或 Windows 命名管道）查询运行状态。
-- 更新桌面壳时，`quit_for_update` 绑定事务、壳实例与安装身份，撤销活跃窗口会话并优雅退出桌面壳，同时保留本机 Daemon 继续运行。
-- 更新器核验目标包签名、确认旧壳进程已退出后执行原子替换，并按 `gui-update-state.json` 与磁盘状态支持中断恢复。
+- `qbase gui install | update | status`（`qbase gui (experimental)`）通过独立的桌面壳私有控制 IPC（`shell.json`、Unix socket 或 Windows 命名管道）查询运行状态。
+- 更新桌面壳时，`quit_for_update` 绑定事务、壳实例与安装身份，撤销活跃窗口会话并优雅退出桌面壳，同时保留本地服务继续运行；更新器核验目标包签名、确认旧壳进程已退出后执行原子替换，并按 `gui-update-state.json` 与磁盘状态支持中断恢复。
+- **通道未发布一等状态（权威定义）**：当目标通道 v2 清单合法但当前平台缺失或显式声明 `null` 的 `gui` 组件时：
+  - `qbase gui status` 通过 `gui_update.state` 报告 `not_published_on_channel`（将 `unavailable` 严格留给网络、超时、清单校验或版本解析错误）；
+  - `qbase gui install` / `qbase gui update`（含 `--json`）返回错误 `code: "not_published_on_channel"` 并以退出码 **1** 退出。
+- **切轨保留桌面壳**：`qbase update` 切换或更新至不含本平台 `gui` 组件的通道且本机已装桌面壳时，绝不卸载或改动桌面壳，而是明确提示本地服务与界面已切换、现有桌面壳继续以兼容模式运行。
 
 ---
 
 ## 7. 四态实例探测、锁内原子事务与崩溃恢复
 
-### 7.1 四态实例探测与启动互斥
+### 7.1 四态实例探测与启动互斥（权威定义）
 
 | 探测状态 | 判定条件 |
 |---|---|
@@ -98,32 +101,33 @@
 
 ### 7.3 五态崩溃恢复决策
 
-| 事务前服务态 | 当前入口指向 | 恢复动作与终态 |
-|---|---|---|
-| 未运行 | 旧入口 | 保持原状并清理未完成状态 |
-| 未运行 | 新入口 | 核验后补交 `committed` |
-| 运行中 | 旧入口 | 配健康旧实例直接闭环；若旧实例已确认退出则先恢复旧实例 |
-| 运行中 | 新入口 | 配健康新实例补交 `committed`；仅确认新实例已退出后才恢复旧入口与旧实例，且仅在应恢复的服务已健康时记录 `rolled_back` |
-| 任意 | 身份冲突 / `unknown` / 退出未确认 / 恢复失败 | 保留新旧两版，停止自动切换并提示人工检查，记录 `recovery_required` |
+| 事务前服务态 | 当前入口指向 | 恢复动作 | 持久化终态 |
+|---|---|---|---|
+| 未运行 | 旧入口 | 保持原状并完成事务收口 | `rolled_back` |
+| 未运行 | 新入口 | 核验新 release 完整可用并补交迁移标记 | `committed` |
+| 运行中 | 旧入口 | 旧实例健康直接收口；若旧实例已确认退出则先核验并恢复旧实例 | `rolled_back` |
+| 运行中 | 新入口 | 新实例健康直接核验并补交；若新实例已确认退出则核验旧版、恢复旧入口与旧实例 | `committed`（新实例健康）/ `rolled_back`（旧版恢复成功） |
+| 任意 | 身份冲突 / `unknown` / 退出未确认 / 恢复失败 | 保留新旧两版，停止自动切换并提示人工检查 | 可写入时记 `recovery_required` |
 
+- 若 `update-state.json` 本身损坏或不可解析，更新器直接中止并保留新旧两版，要求人工检查入口与恢复现场（不覆写损坏事务文件）。
 - 历史早期版本的 `rolled_back` 状态同样须复验；缺失旧入口内容时，仅允许从完整核验的旧目录与元数据重建。
 
 ---
 
 ## 8. 本机目录所有权、有界 GC 与首装/卸载守卫
 
-### 8.1 三类本机目录所有权
+### 8.1 三类本机目录所有权（权威定义）
 
 | 类别 | 路径范围 | 生命周期与清理边界 |
 |---|---|---|
 | 用户资产 | `<DATA_HOME>/backups/`、`<DATA_HOME>/runtime/registry.yaml`、用户配置与 Skill | 永不自动清理，显式卸载时完整保留 |
-| 运行态与锁 | `<DATA_HOME>/runtime/{daemon,shell}.{json,sock}` 与各类锁/事务文件 | 进程级或事务级生命周期，按规程核验清理 |
+| 运行态与锁 | `<DATA_HOME>/runtime/daemon.{json,sock,lock.sqlite}`、启动门锁、`<DATA_HOME>/runtime/shell.{json,sock}` 与各类锁/事务文件 | 进程级或事务级生命周期，按规程核验清理 |
 | 受管程序与缓存 | 单一固定受管根 `<managedRoot>` 下的 `release.*` 与 `cache/` | 所有通道共享该安装根原地切轨，有界 GC 清理历史残留，卸载整体移除 |
 
 ### 8.2 受管目录有界 GC
 
-- 由更新器在同时持有安装锁、更新锁与启动门锁的状态下执行，仅在事务已达终态（`update-state.json` 缺失、`committed` 或已闭环 `rolled_back`）且 Daemon 探测非 `unknown` 时生效。
-- 保留集合始终包含：当前生效 release、上一可用回滚 release（若存在）以及当前存活 Daemon 的 release（常规至多保留 **2** 版）。
+- 由更新器在同时持有安装锁、更新锁与启动门锁的状态下执行，仅在事务已达终态（`update-state.json` 缺失、`committed` 或已闭环 `rolled_back`）且本地服务探测非 `unknown` 时生效。
+- 保留集合始终包含：当前生效 release、上一可用回滚 release（若存在）以及当前存活本地服务的 release（常规至多保留 **2** 版）。
 - 同步修剪 `cache/` 中未被保留 release 的 `preview.json` / `release-v2.json` 引用的悬空归档。
 - 主触发点为更新提交完成后，过渡期在检查无新版本时同步执行一次以收敛历史堆积；单条删除容错，遇文件占用不阻断更新。
 

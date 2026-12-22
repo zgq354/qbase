@@ -2,6 +2,8 @@
 
 - **Status**: Verified & reconciled (merged into `main`)
 
+> 规范去向：本历史变更单记录早期单清单安装范围，现行多通道分发与安装规范见 [../distribution-and-update.md](../distribution-and-update.md)。
+
 ## ADDED
 
 - `qbase --version` 离线显示本次构建版本。`qbase skill install [--target codex|claude | --dir <skills目录>]` 从官网清单校验 `qbase-vault/SKILL.md`。单客户端自动选择，多客户端交互选择，无终端须显式指定。相同内容跳过，未知内容或本地修改拒绝覆盖。

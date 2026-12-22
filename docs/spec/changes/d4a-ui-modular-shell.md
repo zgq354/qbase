@@ -3,7 +3,7 @@
 - **Status**: Implemented (D4a PR #26 + D4a+ FWA UI runtime upgrade)
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 
-> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更对应现行权威规范见 [../runtime-and-ipc.md](../runtime-and-ipc.md)、[../desktop-shell.md](../desktop-shell.md) 与 [../ui-principles.md](../ui-principles.md)。
+> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更对应现行权威规范见 [../runtime-and-ipc.md](../runtime-and-ipc.md)、[../desktop-shell.md](../desktop-shell.md)、[../ui-principles.md](../ui-principles.md) 与 [../distribution-and-update.md](../distribution-and-update.md)（§2）。
 
 ## ADDED
 

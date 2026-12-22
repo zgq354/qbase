@@ -4,7 +4,7 @@
 - **Date**: 2026-12-17
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 
-> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更对应现行权威规范见 [../desktop-shell.md](../desktop-shell.md)。
+> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更对应现行权威规范见 [../desktop-shell.md](../desktop-shell.md)、[../runtime-and-ipc.md](../runtime-and-ipc.md) 与 [../distribution-and-update.md](../distribution-and-update.md)（§7.1）。
 
 ## 验证范围
 

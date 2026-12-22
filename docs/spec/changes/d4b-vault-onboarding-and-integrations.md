@@ -3,7 +3,7 @@
 - **Status**: Proposed
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 
-> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更对应现行权威规范见 [../runtime-and-ipc.md](../runtime-and-ipc.md) 与 [../desktop-shell.md](../desktop-shell.md)。
+> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更对应现行权威规范见 [../runtime-and-ipc.md](../runtime-and-ipc.md) 与 [../desktop-shell.md](../desktop-shell.md)（注：本文中旧 `Codex.app` 唤起路径已被可插拔 `AppConnector` 适配层取代，以 [../runtime-and-ipc.md](../runtime-and-ipc.md) §8 为准）。
 
 ## ADDED
 
