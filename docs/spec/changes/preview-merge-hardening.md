@@ -3,6 +3,8 @@
 - Status — Verified & reconciled (merged into `main` via PR #20)
 - Target Spec — protocol-v0.md §8
 
+> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更对应现行权威规范见 [../distribution-and-update.md](../distribution-and-update.md)。
+
 ## MODIFIED
 
 Unix 首装按 CLI 能力选择入口。CLI 预检与发布共用双清单事务，预检只在内存写入。macOS Git 发布要求已有 v2 计划。

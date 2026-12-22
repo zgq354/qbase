@@ -1,0 +1,10 @@
+# Keep synced specs, skills, and generated site Markdown files strictly LF across platforms
+# so SHA-256 digests in site/manifest.json remain identical on Linux, macOS, and Windows.
+docs/spec/*.md text eol=lf
+site/spec/*.md text eol=lf
+skills/qbase-vault/SKILL.md text eol=lf
+site/skills/qbase-vault/SKILL.md text eol=lf
+docs/*.md text eol=lf
+site/docs/*.md text eol=lf
+site/*.md text eol=lf
+site/llms.txt text eol=lf

@@ -10,7 +10,7 @@
 
 ## 2. 目录归属
 
-- `docs/` — 文档与协议真源：面向用户的单源 Markdown（`methodology.md`、`quickstart.md`、`skill.md`、`onboarding.md`）、对外演进路线 [`roadmap.md`](docs/roadmap.md)，以及 `docs/spec/`（权威规范 `protocol-v0.md`、UI 架构与体验原则 [`ui-principles.md`](docs/spec/ui-principles.md)、标准模板 `templates/` 与轻量 Delta 变更记录 `changes/`）。
+- `docs/` — 文档与协议真源：面向用户的单源 Markdown（`methodology.md`、`quickstart.md`、`skill.md`、`onboarding.md`）、对外演进路线 [`roadmap.md`](docs/roadmap.md)，以及 `docs/spec/`（协议主入口 [`protocol-v0.md`](docs/spec/protocol-v0.md)、子规范 [`runtime-and-ipc.md`](docs/spec/runtime-and-ipc.md) / [`desktop-shell.md`](docs/spec/desktop-shell.md) / [`distribution-and-update.md`](docs/spec/distribution-and-update.md) / [`ui-principles.md`](docs/spec/ui-principles.md)、标准模板 `templates/` 与轻量 Delta 变更记录 `changes/`）。
 - `skills/qbase-vault/` — 对外分发的标准 `SKILL.md` Agent Skill 包。
 - `packages/` — 开源源码包：包含 `core`（纯 TS 协议内核）、`runtime-node`（Node 24 CLI / Daemon 与私有 Git 封装）、`ui`（纯静态 Web UI）与 `shell-tauri`（瘦身 Tauri v2 托盘壳）；后续预留 `plugins/obsidian`。
 - `examples/minimal-vault/` — 最小可跑示例仓，须保证在 Obsidian 与普通编辑器中开箱可读。
@@ -52,14 +52,14 @@
 仓库采用轻量的 **Spec-Driven** 演进模式（借鉴 OpenSpec 思路，但避免过度文档仪式），将「权威规范真源」与「单次变更 Delta」解耦：
 
 1. **真源分层**：
-   - `docs/spec/protocol-v0.md` 持有当前已被接受的权威协议与架构契约；
-   - `docs/spec/ui-principles.md` 持有 `packages/ui` 与桌面壳界面的核心 UI 架构、滚动/布局边界、本地优先缓存与交互原则；
+   - `docs/spec/protocol-v0.md` 持有 Layer-1 仓库文件协议、核心方法论、表达契约与子规范路由表；
+   - `docs/spec/runtime-and-ipc.md`、`docs/spec/desktop-shell.md`、`docs/spec/distribution-and-update.md` 与 `docs/spec/ui-principles.md` 分别持有本地运行态与 IPC/HTTP、薄桌面托盘壳、多通道分发与自更新以及 UI 架构体验的权威契约；
    - `docs/spec/changes/<slug>.md` 持有单次非平凡变更的轻量 Delta（包含 `Status`、`Target Spec`、`ADDED / MODIFIED / REMOVED` 与可测的 `Verification Scenarios`）。
 2. **四步闭环**：
    - **起草 Delta**：涉及协议字段、数据面边界、CLI 契约或同步/存储语义的非平凡改动，先在 `docs/spec/changes/<slug>.md` 明确范围、非目标与验收场景；
    - **实现与证伪测试**：在 feature branch 实现代码与对应单测/集成测试（回归用例须能真实证伪失效形态）；
    - **PR 审查与见证**：提 PR 跑通 `CI/verify` 并完成人工或独立评审见证；
-   - **合回权威规范**：经 diff 见证后同步更新 `docs/spec/protocol-v0.md`，随 PR 一次 Squash 合并入 `main`。
+   - **合回权威规范**：经 diff 见证后同步更新对应的顶层 `docs/spec/*.md` 权威规范，随 PR 一次 Squash 合并入 `main`。
 3. **务实边界**：
-   - **禁止 Agent 无见证静默改写 `docs/spec/protocol-v0.md`**；
+   - **禁止 Agent 无见证静默改写顶层 `docs/spec/*.md` 权威规范**；
    - 纯拼写修正、文档润色、单一局部 bugfix 或 CI 配置小修不强制编写 Delta，防止流于形式。

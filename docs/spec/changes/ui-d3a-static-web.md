@@ -4,6 +4,8 @@
 - **Date**: 2026-12-17
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 
+> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更对应现行权威规范见 [../distribution-and-update.md](../distribution-and-update.md)、[../runtime-and-ipc.md](../runtime-and-ipc.md)、[../desktop-shell.md](../desktop-shell.md) 与 [../ui-principles.md](../ui-principles.md)（注：本文中浏览器工作台固定只读的旧规则已被后续浏览器可写工作台演进取代，以 [../runtime-and-ipc.md](../runtime-and-ipc.md) §3 为准）。
+
 ## Scope & Non-Goals
 
 - **In Scope**:

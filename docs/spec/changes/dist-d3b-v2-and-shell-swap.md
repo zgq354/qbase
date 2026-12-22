@@ -4,6 +4,8 @@
 - **Date**: 2026-12-17
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 
+> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更对应现行权威规范见 [../distribution-and-update.md](../distribution-and-update.md) 与 [../desktop-shell.md](../desktop-shell.md)（注：本文中目标通道缺失 `gui` 组件归为 `unavailable` 的旧规则已被一等状态 `not_published_on_channel` 取代，以 [../distribution-and-update.md](../distribution-and-update.md) §6 为准）。
+
 ## Scope & Non-Goals
 
 - **In Scope**:

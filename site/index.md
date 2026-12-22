@@ -10,7 +10,7 @@
 |---|---|---|
 | 了解全站 Markdown 索引 | [`/index.md`](https://qbase.zgq.me/index.md) · [`/llms.txt`](https://qbase.zgq.me/llms.txt) | 首页纯文本版（本页）与全站 LLMs 索引 |
 | 帮用户安装与初始化 qbase | [`/onboarding.md`](https://qbase.zgq.me/onboarding.md) · [`/docs/quickstart.md`](https://qbase.zgq.me/docs/quickstart.md) | 交互式引导脚本（首选）或快速上手原文（默认 `preview` 轨） |
-| 查已安装命令、Skill 与协议 | [`/docs/skill.md`](https://qbase.zgq.me/docs/skill.md) · [`/skills/qbase-vault/SKILL.md`](https://qbase.zgq.me/skills/qbase-vault/SKILL.md) · [`/spec/protocol-v0.md`](https://qbase.zgq.me/spec/protocol-v0.md) | 完整 CLI 命令、标准 Skill 正文与 `qbase/v0` 协议规范 |
+| 查已安装命令、Skill 与协议 | [`/docs/skill.md`](https://qbase.zgq.me/docs/skill.md) · [`/skills/qbase-vault/SKILL.md`](https://qbase.zgq.me/skills/qbase-vault/SKILL.md) · [`/spec/protocol-v0.md`](https://qbase.zgq.me/spec/protocol-v0.md) | 完整 CLI 命令、标准 Skill 正文与 `qbase/v0` 协议总览（含运行态、桌面壳、分发与 UI 子规范路由） |
 | 查设计方法论与版本更新 | [`/docs/methodology.md`](https://qbase.zgq.me/docs/methodology.md) · [`/manifest.json`](https://qbase.zgq.me/manifest.json) · [`/changelog.md`](https://qbase.zgq.me/changelog.md) | 核心方法论、SHA-256 更新清单与演进日志 |
 
 ---
@@ -72,6 +72,7 @@ Quickstart:  https://qbase.zgq.me/docs/quickstart.md
 CLI & Skill: https://qbase.zgq.me/docs/skill.md
 Skill:       https://qbase.zgq.me/skills/qbase-vault/SKILL.md
 Protocol:    https://qbase.zgq.me/spec/protocol-v0.md
+Spec Index:  https://qbase.zgq.me/spec/runtime-and-ipc.md | https://qbase.zgq.me/spec/desktop-shell.md | https://qbase.zgq.me/spec/distribution-and-update.md | https://qbase.zgq.me/spec/ui-principles.md
 Manifest:    https://qbase.zgq.me/manifest.json
 ```
 

@@ -4,6 +4,8 @@
 - **Date**: 2026-12-15
 - **Target Spec**: `docs/spec/protocol-v0.md` (§6, §7, §8)
 
+> 规范去向：§6–§7 仍保留在 [../protocol-v0.md](../protocol-v0.md)，原 §8 运行态与登记簿相关现行权威规范见 [../runtime-and-ipc.md](../runtime-and-ipc.md)。
+
 ## ADDED
 
 1. **Optional `vault_id` in `.qbase/config.yaml`**:

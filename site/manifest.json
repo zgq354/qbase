@@ -4,9 +4,9 @@
   "protocol": "qbase/v0",
   "channel": "dev",
   "version": "0.1.0-dev",
-  "revision": "4760d9e",
-  "build_id": "0.1.0-dev.4760d9e",
-  "updated_at": "2026-12-22T11:15:31.144Z",
+  "revision": "e5259a6",
+  "build_id": "0.1.0-dev.e5259a6",
+  "updated_at": "2026-12-22T12:11:19.175Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -20,13 +20,40 @@
   "spec": {
     "version": "v0",
     "url": "https://qbase.zgq.me/spec/protocol-v0.md",
-    "sha256": "1eb47008107730df6646a3a9a2657c7783ed5db7722d340ad44bdd4ccc8f34e3"
+    "sha256": "4be4939fff75786b4a4c777b4457bfa177705c0f5aaf7e0bd6861a8e10810eb5",
+    "modules": [
+      {
+        "id": "protocol-v0",
+        "url": "https://qbase.zgq.me/spec/protocol-v0.md",
+        "sha256": "4be4939fff75786b4a4c777b4457bfa177705c0f5aaf7e0bd6861a8e10810eb5"
+      },
+      {
+        "id": "desktop-shell",
+        "url": "https://qbase.zgq.me/spec/desktop-shell.md",
+        "sha256": "4700e5d6d6c2f1e3be1297fea999d6ee07fc5f0e9ae1212894da351252ff9d7f"
+      },
+      {
+        "id": "distribution-and-update",
+        "url": "https://qbase.zgq.me/spec/distribution-and-update.md",
+        "sha256": "2d333bb0290f8668369f517ad4ab6dfc4a53f3248b182da9ba74ec562dfd4cdd"
+      },
+      {
+        "id": "runtime-and-ipc",
+        "url": "https://qbase.zgq.me/spec/runtime-and-ipc.md",
+        "sha256": "0ac9184dc670fb1ffc5d21d20bdb168ce70172cac76c8d2a54fca6803f0a6019"
+      },
+      {
+        "id": "ui-principles",
+        "url": "https://qbase.zgq.me/spec/ui-principles.md",
+        "sha256": "1e7ce05605f528c26ca3274ccb31f11861de90f859b0bcf5b1e02de441854a12"
+      }
+    ]
   },
   "skill": {
     "name": "qbase-vault",
     "channel": "dev",
     "version": "0.1.0-dev",
-    "build_id": "0.1.0-dev.4760d9e",
+    "build_id": "0.1.0-dev.e5259a6",
     "url": "https://qbase.zgq.me/skills/qbase-vault/SKILL.md",
     "sha256": "8d75cdc8dbf73b51cc2b2db3336cee3098219817699b8809462dcd4e6c37e4c5"
   },
