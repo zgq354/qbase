@@ -22,6 +22,7 @@ export type PreviewConfig = {
   scenario: PreviewScenario;
   theme: ThemeMode;
   viewport: PreviewViewport;
+  frame: boolean;
   autostart: PreviewAutostartMode;
   disconnectMode: PreviewDisconnectMode;
   channelSkewMode: PreviewChannelSkewMode;
@@ -35,6 +36,7 @@ export const DEFAULT_PREVIEW_CONFIG: PreviewConfig = {
   scenario: "active-workspace",
   theme: "light",
   viewport: "desktop",
+  frame: true,
   autostart: "enabled",
   disconnectMode: "expired",
   channelSkewMode: "not_published",
@@ -102,6 +104,7 @@ export function parsePreviewConfig(search: string): PreviewConfig {
   const rawScenario = params.get("scenario") ?? "";
   const rawTheme = params.get("theme") ?? "";
   const rawViewport = params.get("viewport") ?? "";
+  const rawFrame = params.get("frame");
   const rawAutostart = params.get("autostart") ?? "";
   const rawDisconnect = params.get("disconnectMode") ?? "";
   const rawChannelSkew = params.get("channelSkewMode") ?? "";
@@ -127,6 +130,7 @@ export function parsePreviewConfig(search: string): PreviewConfig {
     viewport: VALID_VIEWPORTS.has(rawViewport)
       ? (rawViewport as PreviewViewport)
       : DEFAULT_PREVIEW_CONFIG.viewport,
+    frame: rawFrame === "0" || rawFrame === "false" ? false : true,
     autostart: normalizeAutostartMode(platform, autostartRaw),
     disconnectMode: VALID_DISCONNECT.has(rawDisconnect)
       ? (rawDisconnect as PreviewDisconnectMode)
@@ -146,6 +150,9 @@ export function serializePreviewConfig(config: PreviewConfig, includeNonce = fal
   params.set("scenario", config.scenario);
   params.set("theme", config.theme);
   params.set("viewport", config.viewport);
+  if (!config.frame) {
+    params.set("frame", "0");
+  }
   if (config.host === "desktop") {
     params.set("autostart", normalizeAutostartMode(config.platform, config.autostart));
   }

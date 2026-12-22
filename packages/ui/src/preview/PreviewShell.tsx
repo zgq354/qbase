@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ThemeMode } from "../hooks";
+import { useResolvedTheme, type ThemeMode } from "../hooks";
 import {
   normalizeAutostartMode,
   parsePreviewConfig,
@@ -42,6 +42,7 @@ export function PreviewShell() {
   const [config, setConfig] = useState<PreviewConfig>(readInitialConfig);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const resolvedTheme = useResolvedTheme(config.theme);
 
   // Sync URL query params so any scenario link is shareable
   useEffect(() => {
@@ -97,8 +98,18 @@ export function PreviewShell() {
   );
 
   // Keep latest theme & autostart in ref so initial iframe URL always carries current values
-  const liveRefs = useRef({ theme: config.theme, autostart: config.autostart, viewport: config.viewport });
-  liveRefs.current = { theme: config.theme, autostart: config.autostart, viewport: config.viewport };
+  const liveRefs = useRef({
+    theme: config.theme,
+    autostart: config.autostart,
+    viewport: config.viewport,
+    frame: config.frame,
+  });
+  liveRefs.current = {
+    theme: config.theme,
+    autostart: config.autostart,
+    viewport: config.viewport,
+    frame: config.frame,
+  };
 
   const iframeSrc = useMemo(() => {
     const full: PreviewConfig = {
@@ -106,6 +117,7 @@ export function PreviewShell() {
       theme: liveRefs.current.theme,
       autostart: liveRefs.current.autostart,
       viewport: liveRefs.current.viewport,
+      frame: liveRefs.current.frame,
     };
     return `./app.html?${serializePreviewConfig(full, true)}`;
   }, [iframeKeyConfig]);
@@ -166,9 +178,20 @@ export function PreviewShell() {
 
   const viewportSpec = VIEWPORT_PRESETS[config.viewport];
   const isFluid = config.viewport === "fluid";
+  const showWindowFrame = config.frame && !isFluid;
+  const windowTitle = config.surface === "settings" ? "qbase · 设置" : "qbase";
+  const browserAddress =
+    config.surface === "settings" ? "http://127.0.0.1:54321/#/settings" : "http://127.0.0.1:54321/";
+  const frameStyleClass = !showWindowFrame
+    ? ""
+    : config.host !== "desktop"
+      ? " preview-frame-browser"
+      : config.platform === "macos"
+        ? " preview-frame-macos"
+        : " preview-frame-windows";
 
   return (
-    <div className="preview-workbench" data-shell-theme={config.theme === "dark" ? "dark" : "light"}>
+    <div className="preview-workbench" data-shell-theme={resolvedTheme}>
       <header className="preview-toolbar" aria-label="UI Fixture 控制栏">
         <div className="preview-toolbar-row">
           <div className="preview-brand">
@@ -349,6 +372,19 @@ export function PreviewShell() {
             </select>
           </label>
 
+          <label
+            className={isFluid ? "preview-toggle-label disabled" : "preview-toggle-label"}
+            title={isFluid ? "自适应撑满模式下自动隐藏窗口框" : "切换是否显示模拟窗口标题栏 / 浏览器地址栏"}
+          >
+            <input
+              type="checkbox"
+              checked={showWindowFrame}
+              disabled={isFluid}
+              onChange={(e) => setConfig((prev) => ({ ...prev, frame: e.target.checked }))}
+            />
+            <span>显示窗口框</span>
+          </label>
+
           <div className="preview-toolbar-actions">
             <button type="button" className="preview-action-btn" onClick={handleReset}>
               重置场景
@@ -362,19 +398,95 @@ export function PreviewShell() {
 
       <main className={isFluid ? "preview-stage preview-stage-fluid" : "preview-stage"}>
         <div
-          className={isFluid ? "preview-frame-wrap preview-frame-fluid" : "preview-frame-wrap"}
+          className={
+            isFluid
+              ? "preview-frame-wrap preview-frame-fluid"
+              : `preview-frame-wrap${frameStyleClass}`
+          }
           style={
             isFluid
               ? undefined
               : {
                   width: `${viewportSpec.width}px`,
-                  height: `${viewportSpec.height}px`,
                 }
           }
         >
+          {showWindowFrame && config.host === "desktop" && config.platform === "macos" && (
+            <div className="preview-chrome preview-chrome-macos" aria-label="模拟 macOS 窗口标题栏">
+              <div className="preview-macos-lights" aria-hidden="true">
+                <span className="preview-light preview-light-close" />
+                <span className="preview-light preview-light-min" />
+                <span className="preview-light preview-light-max" />
+              </div>
+              <div className="preview-macos-title">{windowTitle}</div>
+              <div className="preview-macos-spacer" aria-hidden="true" />
+            </div>
+          )}
+
+          {showWindowFrame && config.host === "desktop" && config.platform === "windows" && (
+            <div className="preview-chrome preview-chrome-windows" aria-label="模拟 Windows 11 窗口标题栏">
+              <div className="preview-win-brand">
+                <svg width="14" height="11" viewBox="3 5.5 18 14" fill="none" aria-hidden="true">
+                  <rect x="3" y="5.5" width="11" height="3.3" rx="1.65" fill="currentColor" />
+                  <rect x="16" y="5.5" width="5" height="3.3" rx="1.65" fill="currentColor" opacity="0.52" />
+                  <rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor" />
+                  <rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor" />
+                </svg>
+                <span className="preview-win-title">{windowTitle}</span>
+              </div>
+              <div className="preview-win-controls" aria-hidden="true">
+                <span className="preview-win-btn">
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                    <path d="M1 5h8" stroke="currentColor" strokeWidth="1" />
+                  </svg>
+                </span>
+                <span className="preview-win-btn">
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                    <rect x="1.5" y="1.5" width="7" height="7" rx="0.75" stroke="currentColor" strokeWidth="1" />
+                  </svg>
+                </span>
+                <span className="preview-win-btn preview-win-btn-close">
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                    <path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" strokeWidth="1.1" />
+                  </svg>
+                </span>
+              </div>
+            </div>
+          )}
+
+          {showWindowFrame && config.host !== "desktop" && (
+            <div className="preview-chrome preview-chrome-browser" aria-label="模拟浏览器地址栏">
+              <div className="preview-browser-nav" aria-hidden="true">
+                <span className="preview-browser-icon">←</span>
+                <span className="preview-browser-icon">→</span>
+                <span className="preview-browser-icon">↻</span>
+              </div>
+              <div className="preview-browser-omnibox">
+                <span className="preview-browser-host-dot" aria-hidden="true" />
+                <code className="preview-browser-url">{browserAddress}</code>
+                <span
+                  className={
+                    config.host === "browser-ro"
+                      ? "preview-browser-mode preview-browser-mode-ro"
+                      : "preview-browser-mode preview-browser-mode-rw"
+                  }
+                >
+                  {config.host === "browser-ro" ? "浏览器只读" : "浏览器可写"}
+                </span>
+              </div>
+            </div>
+          )}
+
           <iframe
             ref={iframeRef}
             className="preview-iframe"
+            style={
+              isFluid
+                ? undefined
+                : {
+                    height: `${viewportSpec.height}px`,
+                  }
+            }
             src={iframeSrc}
             title="qbase UI Fixture Preview"
           />

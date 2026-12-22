@@ -43,6 +43,12 @@ test("preview config parsing normalizes platform-specific autostart and resolves
 
   const serialized = serializePreviewConfig(defaultSkew);
   assert.deepEqual(parsePreviewConfig(serialized), defaultSkew);
+  assert.equal(defaultSkew.frame, true);
+
+  const frameless = parsePreviewConfig("?platform=macos&frame=0");
+  assert.equal(frameless.frame, false);
+  assert.match(serializePreviewConfig(frameless), /frame=0/);
+  assert.deepEqual(parsePreviewConfig(serializePreviewConfig(frameless)), frameless);
 });
 
 test("macOS active-workspace MockClient supports snapshot, backup, skill install, and native open actions", async () => {
@@ -228,11 +234,19 @@ test("channel-skew and disconnected SSE 429 scenarios behave as expected", async
 
 test("production dist contains zero preview/mock contamination and preview copy obeys public guardrails", () => {
   const assetsDir = fileURLToPath(new URL("../dist/assets", import.meta.url));
-  const forbiddenInProd = /qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|qbase-preview:/;
+  const forbiddenInProd =
+    /qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|qbase-preview:|preview-chrome-macos|preview-chrome-windows|preview-chrome-browser/;
   for (const name of readdirSync(assetsDir)) {
     const content = readFileSync(join(assetsDir, name), "utf8");
     assert.doesNotMatch(content, forbiddenInProd, `Preview/mock code leaked into production asset ${name}`);
   }
+
+  const shellSrc = readFileSync(new URL("../src/preview/PreviewShell.tsx", import.meta.url), "utf8");
+  assert.match(shellSrc, /preview-chrome-macos/);
+  assert.match(shellSrc, /preview-chrome-windows/);
+  assert.match(shellSrc, /preview-chrome-browser/);
+  assert.match(shellSrc, /http:\/\/127\.0\.0\.1:54321\//);
+  assert.match(shellSrc, /显示窗口框/);
 
   const previewDir = fileURLToPath(new URL("../src/preview", import.meta.url));
   const forbiddenJargon = /\b(D1a|D1b|D2a|D2b|D3a|D3b|D4a|D4b|D4c|D4d|Option B)\b|形态\s*A|受管核心|受管 CLI/;
