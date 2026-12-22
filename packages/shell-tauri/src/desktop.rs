@@ -518,12 +518,16 @@ impl Shell {
         }
 
         if let Some(surface) = target_surface {
-            if !reconnect && self.slot(surface).session.is_some() {
-                if let Some(w) = &self.slot(surface).window {
-                    let _ = w.unminimize();
-                    let _ = w.set_focus();
+            if !reconnect {
+                if let Some(s) = self.slot(surface).session.as_ref() {
+                    if matches!(daemon::probe(), State::Running(d) if d.current(s)) {
+                        if let Some(w) = &self.slot(surface).window {
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                        return;
+                    }
                 }
-                return;
             }
         }
 

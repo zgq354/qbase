@@ -40,6 +40,7 @@ pub struct KeepalivePolicy {
     armed: bool,
     pending_boot: bool,
     user_stopped: bool,
+    in_recovery_probation: bool,
     consecutive_failures: u8,
     tripped: bool,
     next_attempt_at: Option<Instant>,
@@ -58,11 +59,13 @@ impl KeepalivePolicy {
         self.armed = true;
         self.pending_boot = false;
         self.user_stopped = false;
+        // Consume any expired retry deadline immediately so the worker never busy-spins.
+        self.next_attempt_at = None;
         let since = *self.running_since.get_or_insert(now);
         if now.saturating_duration_since(since) >= KEEPALIVE_STABLE_WINDOW {
             self.consecutive_failures = 0;
             self.tripped = false;
-            self.next_attempt_at = None;
+            self.in_recovery_probation = false;
         }
     }
 
@@ -70,6 +73,7 @@ impl KeepalivePolicy {
         self.consecutive_failures = 0;
         self.tripped = false;
         self.user_stopped = false;
+        self.in_recovery_probation = false;
         self.next_attempt_at = None;
         self.running_since = None;
     }
@@ -92,6 +96,9 @@ impl KeepalivePolicy {
 
     /// Return how long the worker should wait before waking for the next retry deadline.
     pub fn next_wakeup(&self, now: Instant) -> Option<Duration> {
+        if self.tripped || self.user_stopped {
+            return None;
+        }
         let target = self.next_attempt_at?;
         Some(target.saturating_duration_since(now))
     }
@@ -126,15 +133,20 @@ impl KeepalivePolicy {
                     self.armed = false;
                     self.pending_boot = false;
                     self.user_stopped = true;
+                    self.in_recovery_probation = false;
+                    self.next_attempt_at = None;
                     return KeepaliveAction::Yield;
                 }
                 if self.pending_boot && !self.user_stopped {
                     if self.tripped {
+                        self.next_attempt_at = None;
                         return KeepaliveAction::CircuitTripped;
                     }
                     if self.next_attempt_at.is_some_and(|t| now < t) {
                         return KeepaliveAction::Idle;
                     }
+                    self.next_attempt_at = None;
+                    self.in_recovery_probation = true;
                     return KeepaliveAction::StartDaemon;
                 }
                 KeepaliveAction::Idle
@@ -142,14 +154,27 @@ impl KeepalivePolicy {
             // ConfirmedDead means daemon.json still exists with a dead PID (crash).
             KeepaliveProbe::ConfirmedDead => {
                 if self.user_stopped {
+                    self.next_attempt_at = None;
+                    return KeepaliveAction::Idle;
+                }
+                // A daemon revived by keepalive that crashes again before surviving the
+                // 30s stable window counts as a recovery failure and triggers backoff/breaker.
+                if self.in_recovery_probation {
+                    self.in_recovery_probation = false;
+                    if self.record_start_failure(now) {
+                        return KeepaliveAction::CircuitTripped;
+                    }
                     return KeepaliveAction::Idle;
                 }
                 if self.tripped {
+                    self.next_attempt_at = None;
                     return KeepaliveAction::CircuitTripped;
                 }
                 if self.next_attempt_at.is_some_and(|t| now < t) {
                     return KeepaliveAction::Idle;
                 }
+                self.next_attempt_at = None;
+                self.in_recovery_probation = true;
                 KeepaliveAction::StartDaemon
             }
             KeepaliveProbe::Running | KeepaliveProbe::Draining => unreachable!(),
@@ -160,6 +185,7 @@ impl KeepalivePolicy {
     /// Schedules 5s -> 15s -> 45s retries; trips the circuit breaker after all 3 retries fail (4th failure).
     pub fn record_start_failure(&mut self, now: Instant) -> bool {
         self.running_since = None;
+        self.in_recovery_probation = false;
         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
         let retry_idx = (self.consecutive_failures - 1) as usize;
         if let Some(&delay) = KEEPALIVE_BACKOFF_STEPS.get(retry_idx) {
@@ -319,30 +345,92 @@ mod tests {
     }
 
     #[test]
-    fn short_lived_restart_does_not_reset_failure_count_until_stable_window() {
+    fn short_lived_restart_counts_as_failure_and_trips_breaker_while_consuming_wakeup() {
         let mut policy = KeepalivePolicy::default();
         let t0 = Instant::now();
         policy.observe_running(t0);
 
-        // Fail once, then briefly appear running for 5s (< 30s stable window), then crash again
-        assert!(!policy.record_start_failure(t0));
-        assert_eq!(policy.consecutive_failures(), 1);
+        // Crash #0 -> StartDaemon consumes next_attempt_at and enters recovery probation
+        assert_eq!(
+            policy.evaluate(t0, KeepaliveProbe::ConfirmedDead, false),
+            KeepaliveAction::StartDaemon
+        );
+        assert_eq!(policy.next_wakeup(t0), None);
 
-        policy.observe_running(t0 + Duration::from_secs(5));
+        // Daemon briefly comes up (< 30s stable window), then crashes again -> counts failure #1 (5s backoff)
+        policy.observe_running(t0 + Duration::from_secs(2));
+        assert_eq!(policy.next_wakeup(t0 + Duration::from_secs(2)), None);
+        assert_eq!(
+            policy.evaluate(t0 + Duration::from_secs(5), KeepaliveProbe::ConfirmedDead, false),
+            KeepaliveAction::Idle
+        );
         assert_eq!(policy.consecutive_failures(), 1);
-        policy.observe_running(t0 + Duration::from_secs(10));
-        assert_eq!(policy.consecutive_failures(), 1);
+        assert_eq!(
+            policy.next_wakeup(t0 + Duration::from_secs(5)),
+            Some(Duration::from_secs(5))
+        );
 
-        // Crash again: failure count still accumulated!
-        assert!(!policy.record_start_failure(t0 + Duration::from_secs(12)));
+        // Retry #1 at +5s -> StartDaemon consumes wakeup immediately (no busy-spin!)
+        let t1 = t0 + Duration::from_secs(10);
+        assert_eq!(
+            policy.evaluate(t1, KeepaliveProbe::ConfirmedDead, false),
+            KeepaliveAction::StartDaemon
+        );
+        assert_eq!(policy.next_wakeup(t1), None);
+        // Short-lived again -> failure #2 (15s backoff)
+        policy.observe_running(t1 + Duration::from_secs(1));
+        assert_eq!(
+            policy.evaluate(t1 + Duration::from_secs(3), KeepaliveProbe::ConfirmedDead, false),
+            KeepaliveAction::Idle
+        );
         assert_eq!(policy.consecutive_failures(), 2);
 
-        // Now run stably for >= 30s -> resets failure count
-        let t_stable = t0 + Duration::from_secs(30);
-        policy.observe_running(t_stable);
-        assert_eq!(policy.consecutive_failures(), 2);
-        policy.observe_running(t_stable + KEEPALIVE_STABLE_WINDOW);
+        // Retry #2 at +15s -> short-lived again -> failure #3 (45s backoff)
+        let t2 = t1 + Duration::from_secs(18);
+        assert_eq!(
+            policy.evaluate(t2, KeepaliveProbe::ConfirmedDead, false),
+            KeepaliveAction::StartDaemon
+        );
+        policy.observe_running(t2 + Duration::from_secs(1));
+        assert_eq!(
+            policy.evaluate(t2 + Duration::from_secs(3), KeepaliveProbe::ConfirmedDead, false),
+            KeepaliveAction::Idle
+        );
+        assert_eq!(policy.consecutive_failures(), 3);
+
+        // Retry #3 at +45s -> short-lived again -> failure #4 trips circuit breaker!
+        let t3 = t2 + Duration::from_secs(48);
+        assert_eq!(
+            policy.evaluate(t3, KeepaliveProbe::ConfirmedDead, false),
+            KeepaliveAction::StartDaemon
+        );
+        policy.observe_running(t3 + Duration::from_secs(1));
+        assert_eq!(
+            policy.evaluate(t3 + Duration::from_secs(3), KeepaliveProbe::ConfirmedDead, false),
+            KeepaliveAction::CircuitTripped
+        );
+        assert!(policy.is_tripped());
+        assert_eq!(policy.next_wakeup(t3 + Duration::from_secs(3)), None);
+
+        // Reset and verify stable >= 30s clears probation & failure count
+        policy.reset_breaker();
+        let t4 = t3 + Duration::from_secs(10);
+        assert_eq!(
+            policy.evaluate(t4, KeepaliveProbe::ConfirmedDead, false),
+            KeepaliveAction::StartDaemon
+        );
+        policy.observe_running(t4 + Duration::from_secs(1));
+        policy.observe_running(t4 + Duration::from_secs(1) + KEEPALIVE_STABLE_WINDOW);
         assert_eq!(policy.consecutive_failures(), 0);
+        // Crash after stable window starts fresh without immediate failure penalty
+        assert_eq!(
+            policy.evaluate(
+                t4 + Duration::from_secs(2) + KEEPALIVE_STABLE_WINDOW,
+                KeepaliveProbe::ConfirmedDead,
+                false
+            ),
+            KeepaliveAction::StartDaemon
+        );
     }
 
     #[test]
