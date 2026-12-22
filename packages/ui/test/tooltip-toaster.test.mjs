@@ -9,16 +9,18 @@ import { stripSonnerRuntimeStyleInject } from "../vite.config.ts";
 const uiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 test("AppTooltipProvider and AppToaster are mounted once at app root with expected defaults", () => {
+  const appRootSrc = readFileSync(resolve(uiRoot, "src/AppRoot.tsx"), "utf8");
   const mainSrc = readFileSync(resolve(uiRoot, "src/main.tsx"), "utf8");
   const hooksSrc = readFileSync(resolve(uiRoot, "src/hooks.ts"), "utf8");
   const tooltipSrc = readFileSync(resolve(uiRoot, "src/components/Tooltip.tsx"), "utf8");
   const toasterSrc = readFileSync(resolve(uiRoot, "src/components/Toaster.tsx"), "utf8");
 
-  assert.equal((mainSrc.match(/<AppTooltipProvider\b/g) ?? []).length, 1);
-  assert.equal((mainSrc.match(/<AppToaster\b/g) ?? []).length, 1);
-  assert.match(mainSrc, /const resolvedTheme = useResolvedTheme\(theme\);/);
-  assert.match(mainSrc, /<AppToaster\s+theme=\{resolvedTheme\}\s*\/>/);
-  assert.match(mainSrc, /import\s+["']sonner\/dist\/styles\.css["'];/);
+  assert.match(mainSrc, /<AppRoot\b/);
+  assert.equal((appRootSrc.match(/<AppTooltipProvider\b/g) ?? []).length, 1);
+  assert.equal((appRootSrc.match(/<AppToaster\b/g) ?? []).length, 1);
+  assert.match(appRootSrc, /const resolvedTheme = useResolvedTheme\(theme\);/);
+  assert.match(appRootSrc, /<AppToaster\s+theme=\{resolvedTheme\}\s*\/>/);
+  assert.match(appRootSrc, /import\s+["']sonner\/dist\/styles\.css["'];/);
 
   assert.match(hooksSrc, /mq\.addEventListener\("change",\s*onChange\)/);
   assert.match(hooksSrc, /mq\.removeEventListener\("change",\s*onChange\)/);

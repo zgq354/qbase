@@ -1,12 +1,6 @@
 import { useEffect, useState } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
-import {
-  getAutostartStatus,
-  hostCapabilities,
-  setAutostartEnabled,
-  type AutostartStatus,
-  type Client,
-} from "../client";
+import { useHostBridge, type AutostartStatus, type Client } from "../platform/runtime";
 import { StableCopyLabel } from "../components/StableCopyLabel";
 import { toast } from "../components/Toaster";
 import { Tooltip } from "../components/Tooltip";
@@ -34,6 +28,7 @@ function truncateId(value: string): string {
 }
 
 export default function SettingsModule({ client, active, theme, onThemeChange, guiUpdate, desktop }: SettingsProps) {
+  const host = useHostBridge();
   const health = useDaemonHealthQuery(client, active);
   const updateCheck = useUpdateCheckQuery(client);
   const [releaseExpanded, setReleaseExpanded] = useState(false);
@@ -42,13 +37,13 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
   const [autostartBusy, setAutostartBusy] = useState(false);
 
   useEffect(() => {
-    if (!desktop || !hostCapabilities.autostart) {
+    if (!desktop || !host.autostart.supported) {
       setAutostart(null);
       return;
     }
     let cancelled = false;
     const refresh = () => {
-      void getAutostartStatus().then((status) => {
+      void host.autostart.getStatus().then((status) => {
         if (!cancelled) setAutostart(status);
       });
     };
@@ -58,14 +53,14 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
       cancelled = true;
       window.removeEventListener("focus", refresh);
     };
-  }, [desktop]);
+  }, [desktop, host]);
 
   async function handleToggleAutostart() {
     if (!active || !autostart?.supported || autostartBusy) return;
     const next = !(autostart.enabled || autostart.pending_approval);
     setAutostartBusy(true);
     try {
-      const updated = await setAutostartEnabled(next);
+      const updated = await host.autostart.setEnabled(next);
       setAutostart(updated);
       if (updated.pending_approval) {
         toast.info(updated.reason || "请在「系统设置 → 登录项与扩展」中允许 qbase 开机启动");

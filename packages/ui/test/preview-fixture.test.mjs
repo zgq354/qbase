@@ -22,6 +22,7 @@ import {
 import {
   createMockAutostartController,
   createMockClient,
+  createPreviewHost,
   getMockDirectoryPresets,
 } from "../preview/mocks/mock-client.ts";
 
@@ -232,6 +233,52 @@ test("channel-skew and disconnected SSE 429 scenarios behave as expected", async
   assert.equal(limited, true);
 });
 
+test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and browser modes", async () => {
+  let openedSettings = false;
+  let lastAutostart = "";
+  const macDesktop = createPreviewHost({
+    config: {
+      ...DEFAULT_PREVIEW_CONFIG,
+      platform: "macos",
+      host: "desktop",
+      scenario: "channel-skew",
+      autostart: "pending_approval",
+    },
+    onOpenSettings: () => {
+      openedSettings = true;
+    },
+    onAutostartChanged: (next) => {
+      lastAutostart = next;
+    },
+    onPickDirectory: async () => "/Users/demo/Obsidian/ReadingNotes",
+  });
+
+  assert.equal(macDesktop.host.desktop, true);
+  assert.deepEqual(macDesktop.host.guiUpdate, { state: "not_published_on_channel", channel: "preview" });
+  assert.equal(macDesktop.host.autostart.supported, true);
+  assert.equal((await macDesktop.host.autostart.getStatus()).pending_approval, true);
+  assert.equal((await macDesktop.host.autostart.setEnabled(false)).enabled, false);
+  assert.equal(lastAutostart, "disabled");
+  assert.equal(macDesktop.host.directoryPicker.supported, true);
+  assert.equal(await macDesktop.host.directoryPicker.pick(), "/Users/demo/Obsidian/ReadingNotes");
+  macDesktop.host.openSurface("settings");
+  assert.equal(openedSettings, true);
+
+  const browserRo = createPreviewHost({
+    config: {
+      ...DEFAULT_PREVIEW_CONFIG,
+      platform: "windows",
+      host: "browser-ro",
+      scenario: "active-workspace",
+    },
+  });
+  assert.equal(browserRo.host.desktop, false);
+  assert.equal(browserRo.host.autostart.supported, false);
+  assert.equal(browserRo.host.directoryPicker.supported, false);
+  assert.equal(await browserRo.host.directoryPicker.pick(), null);
+  assert.deepEqual(await browserRo.host.autostart.getStatus(), { supported: false, enabled: false });
+});
+
 test("production dist contains zero preview/mock contamination and preview copy obeys public guardrails", () => {
   const assetsDir = fileURLToPath(new URL("../dist/assets", import.meta.url));
   const forbiddenInProd =
@@ -273,5 +320,22 @@ test("production dist contains zero preview/mock contamination and preview copy 
     if (!entry.isFile()) continue;
     const content = readFileSync(join(entry.parentPath, entry.name), "utf8");
     assert.doesNotMatch(content, forbiddenJargon, `Forbidden internal jargon in preview/${entry.name}`);
+    assert.doesNotMatch(
+      content,
+      /window\.qbaseSession|__TAURI_INTERNALS__/,
+      `Global monkey-patch detected in preview/${entry.name}; use HostBridge DI instead`,
+    );
+  }
+
+  // Ensure business modules consume HostBridge instead of client.ts host globals or __TAURI_INTERNALS__
+  const modulesDir = fileURLToPath(new URL("../src/modules", import.meta.url));
+  for (const entry of readdirSync(modulesDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".tsx")) continue;
+    const content = readFileSync(join(entry.parentPath, entry.name), "utf8");
+    assert.doesNotMatch(
+      content,
+      /getAutostartStatus|setAutostartEnabled|pickVaultDirectory|hostCapabilities|__TAURI_INTERNALS__/,
+      `Module src/modules/${entry.name} must use HostBridge from src/platform/runtime instead of host globals`,
+    );
   }
 });

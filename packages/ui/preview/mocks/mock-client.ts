@@ -26,7 +26,12 @@ import {
   type VaultSummary,
   type VaultSummaryPlatform,
 } from "@qbase/core/daemon-protocol";
-import type { AutostartStatus, Client } from "../../src/client";
+import type {
+  AutostartStatus,
+  Client,
+  HostBridge,
+  Surface,
+} from "../../src/platform/runtime";
 import type {
   PreviewAutostartMode,
   PreviewConfig,
@@ -212,6 +217,83 @@ export function createMockAutostartController(
     setMode: (nextMode: PreviewAutostartMode): AutostartStatus => {
       mode = platform === "windows" && nextMode === "pending_approval" ? "enabled" : nextMode;
       return toStatus();
+    },
+  };
+}
+
+export type PreviewHostController = {
+  readonly host: HostBridge;
+  readonly setAutostartMode: (mode: PreviewAutostartMode) => void;
+};
+
+export type CreatePreviewHostOptions = {
+  config: PreviewConfig;
+  onOpenSettings?: () => void;
+  onAutostartChanged?: (nextMode: PreviewAutostartMode) => void;
+  onPickDirectory?: () => Promise<string | null>;
+};
+
+export function createPreviewHost({
+  config,
+  onOpenSettings,
+  onAutostartChanged,
+  onPickDirectory,
+}: CreatePreviewHostOptions): PreviewHostController {
+  const isDesktop = config.host === "desktop";
+  const autostartController = createMockAutostartController(
+    config.platform,
+    config.autostart,
+    onAutostartChanged,
+  );
+
+  const guiUpdate: HostBridge["guiUpdate"] = !isDesktop
+    ? { state: "unavailable" }
+    : config.scenario === "channel-skew"
+      ? config.channelSkewMode === "unavailable"
+        ? { state: "unavailable", channel: "preview" }
+        : config.channelSkewMode === "available"
+          ? { state: "available", channel: "preview" }
+          : { state: "not_published_on_channel", channel: "preview" }
+      : { state: "up_to_date", channel: "preview" };
+
+  const host: HostBridge = {
+    desktop: isDesktop,
+    initialSurface: config.surface,
+    guiUpdate,
+    expiredMessage: isDesktop ? "会话失效，等待桌面端重新连接" : "会话失效，请重新运行 qbase ui",
+    openSurface(surface: Surface) {
+      if (isDesktop) {
+        if (surface === "settings") onOpenSettings?.();
+        return;
+      }
+      if (typeof location !== "undefined") {
+        location.hash = surface === "settings" ? "#/settings" : "";
+      }
+    },
+    autostart: {
+      supported: isDesktop,
+      async getStatus() {
+        if (!isDesktop) return { supported: false, enabled: false };
+        return autostartController.getStatus();
+      },
+      async setEnabled(enabled: boolean) {
+        if (!isDesktop) return { supported: false, enabled: false };
+        return autostartController.setEnabled(enabled);
+      },
+    },
+    directoryPicker: {
+      supported: isDesktop,
+      async pick() {
+        if (!isDesktop || !onPickDirectory) return null;
+        return onPickDirectory();
+      },
+    },
+  };
+
+  return {
+    host,
+    setAutostartMode(mode: PreviewAutostartMode) {
+      autostartController.setMode(mode);
     },
   };
 }

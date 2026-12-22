@@ -1,34 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { QueryClientProvider } from "@tanstack/react-query";
-import { RouterProvider } from "@tanstack/react-router";
-import { desktop, expired, guiUpdate, initialSurface } from "../../src/client";
-import { AppToaster, toast } from "../../src/components/Toaster";
-import { AppTooltipProvider } from "../../src/components/Tooltip";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppRoot } from "../../src/AppRoot";
+import { toast } from "../../src/components/Toaster";
 import { createDaemonQueryClient } from "../../src/data/queries";
-import { useResolvedTheme, useTheme, type ThemeMode } from "../../src/hooks";
-import { AppShellContext, createAppRouter } from "../../src/router";
+import { useTheme, type ThemeMode } from "../../src/hooks";
+import { createAppRouter } from "../../src/router";
 import { useAppStore } from "../../src/store/app-store";
-import {
-  resolveGuiUpdateForConfig,
-  type IframeToParentMessage,
-  type ParentToIframeMessage,
-  type PreviewAutostartMode,
-  type PreviewConfig,
+import type {
+  IframeToParentMessage,
+  ParentToIframeMessage,
+  PreviewConfig,
 } from "../config";
 import { MockDirectoryPicker } from "../mocks/MockDirectoryPicker";
-import { createMockClient, getMockDirectoryPresets } from "../mocks/mock-client";
-import "sonner/dist/styles.css";
-import "../../src/style.css";
+import {
+  createMockClient,
+  createPreviewHost,
+  getMockDirectoryPresets,
+} from "../mocks/mock-client";
 import "./preview.css";
-
-export type PreviewHostBridge = {
-  setAutostartMode: (mode: PreviewAutostartMode) => void;
-  subscribePickerRequest: (handler: (resolve: (picked: string | null) => void) => void) => () => void;
-};
 
 export type PreviewAppProps = {
   config: PreviewConfig;
-  bridge: PreviewHostBridge;
 };
 
 function postToParent(message: IframeToParentMessage): void {
@@ -37,15 +28,36 @@ function postToParent(message: IframeToParentMessage): void {
   }
 }
 
-export function PreviewApp({ config, bridge }: PreviewAppProps) {
+export function PreviewApp({ config }: PreviewAppProps) {
   const [theme, setTheme] = useTheme();
-  const resolvedTheme = useResolvedTheme(theme);
-  const sessionExpired = useAppStore((s) => s.sessionExpired);
   const [pickerResolver, setPickerResolver] = useState<((picked: string | null) => void) | null>(null);
+  const pickerResolverRef = useRef<((picked: string | null) => void) | null>(null);
 
   const queryClient = useMemo(() => createDaemonQueryClient(), []);
   const router = useMemo(() => createAppRouter(), []);
   const directoryPresets = useMemo(() => getMockDirectoryPresets(config.platform), [config.platform]);
+
+  const requestDirectoryPick = useCallback((): Promise<string | null> => {
+    return new Promise<string | null>((resolve) => {
+      pickerResolverRef.current = resolve;
+      setPickerResolver(() => resolve);
+    });
+  }, []);
+
+  const previewHost = useMemo(
+    () =>
+      createPreviewHost({
+        config,
+        onOpenSettings: () => {
+          postToParent({ type: "qbase-preview:open-settings" });
+        },
+        onAutostartChanged: (nextMode) => {
+          postToParent({ type: "qbase-preview:autostart-changed", autostart: nextMode });
+        },
+        onPickDirectory: requestDirectoryPick,
+      }),
+    [config, requestDirectoryPick],
+  );
 
   const client = useMemo(
     () =>
@@ -62,6 +74,14 @@ export function PreviewApp({ config, bridge }: PreviewAppProps) {
     [config, queryClient],
   );
 
+  const runtime = useMemo(
+    () => ({
+      client,
+      host: previewHost.host,
+    }),
+    [client, previewHost],
+  );
+
   // Sync initial theme from URL config
   useEffect(() => {
     setTheme(config.theme);
@@ -75,20 +95,13 @@ export function PreviewApp({ config, bridge }: PreviewAppProps) {
       if (data.type === "qbase-preview:set-theme") {
         setTheme(data.theme);
       } else if (data.type === "qbase-preview:set-autostart") {
-        bridge.setAutostartMode(data.autostart);
+        previewHost.setAutostartMode(data.autostart);
         window.dispatchEvent(new Event("focus"));
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [bridge, setTheme]);
-
-  // Subscribe to simulated OS directory picker requests from mock Tauri invoke
-  useEffect(() => {
-    return bridge.subscribePickerRequest((resolve) => {
-      setPickerResolver(() => resolve);
-    });
-  }, [bridge]);
+  }, [previewHost, setTheme]);
 
   // Scenario-specific initial state triggers
   useEffect(() => {
@@ -103,12 +116,6 @@ export function PreviewApp({ config, bridge }: PreviewAppProps) {
     }
   }, [config.scenario, config.surface, config.disconnectMode, client]);
 
-  useEffect(() => {
-    if (sessionExpired) {
-      void queryClient.cancelQueries();
-    }
-  }, [sessionExpired, queryClient]);
-
   const handleThemeChange = useCallback(
     (next: ThemeMode) => {
       setTheme(next);
@@ -117,48 +124,29 @@ export function PreviewApp({ config, bridge }: PreviewAppProps) {
     [setTheme],
   );
 
-  const handleOpenDesktopSettings = useCallback(() => {
-    postToParent({ type: "qbase-preview:open-settings" });
+  const resolvePicker = useCallback((picked: string | null) => {
+    const resolve = pickerResolverRef.current;
+    pickerResolverRef.current = null;
+    setPickerResolver(null);
+    resolve?.(picked);
   }, []);
 
-  const effectiveGuiUpdate = config.host === "desktop" ? resolveGuiUpdateForConfig(config) : guiUpdate;
-
   return (
-    <AppTooltipProvider>
-      <QueryClientProvider client={queryClient}>
-        <AppShellContext.Provider
-          value={{
-            client,
-            guiUpdate: effectiveGuiUpdate,
-            desktop,
-            initialSurface,
-            expiredMessage: expired,
-            theme,
-            onThemeChange: handleThemeChange,
-            onOpenDesktopSettings: handleOpenDesktopSettings,
-          }}
-        >
-          <RouterProvider router={router} />
-        </AppShellContext.Provider>
-      </QueryClientProvider>
-
+    <AppRoot
+      runtime={runtime}
+      hostFallback={previewHost.host}
+      queryClient={queryClient}
+      router={router}
+      theme={theme}
+      onThemeChange={handleThemeChange}
+    >
       <MockDirectoryPicker
         open={Boolean(pickerResolver)}
         platform={config.platform}
         presets={directoryPresets}
-        onSelect={(picked) => {
-          const resolve = pickerResolver;
-          setPickerResolver(null);
-          resolve?.(picked);
-        }}
-        onCancel={() => {
-          const resolve = pickerResolver;
-          setPickerResolver(null);
-          resolve?.(null);
-        }}
+        onSelect={(picked) => resolvePicker(picked)}
+        onCancel={() => resolvePicker(null)}
       />
-
-      <AppToaster theme={resolvedTheme} />
-    </AppTooltipProvider>
+    </AppRoot>
   );
 }
