@@ -376,10 +376,12 @@ test("onboarding context, probe, create, and attach enforce security boundaries,
     });
     assert.equal(linkedGitRes.status, 400);
 
-    // Codex P2 regression: unborn .git repo with pre-staged photo.png must NOT commit photo.png on minimal attach
+    // Codex P2 regression: unborn .git repo with pre-staged photo.png and restrictive .gitignore
+    // must NOT commit photo.png, must succeed despite ignored AGENTS.md/.qbase/, and must keep real index synced.
     const unbornStagedDir = join(tmp, "unborn-prestaged");
     await mkdir(unbornStagedDir, { recursive: true });
     await git(unbornStagedDir, ["init", "-b", "main"]);
+    await writeFile(join(unbornStagedDir, ".gitignore"), "AGENTS.md\n.qbase/\n", "utf8");
     await writeFile(join(unbornStagedDir, "photo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     await git(unbornStagedDir, ["add", "photo.png"]);
     const unbornAttachRes = await api(server.origin, server.desktopToken, "/v1/vaults/attach", {
@@ -390,6 +392,11 @@ test("onboarding context, probe, create, and attach enforce security boundaries,
     const unbornCommitted = (await git(unbornStagedDir, ["ls-tree", "-r", "--name-only", "HEAD"])).stdout;
     assert.equal(unbornCommitted.includes("photo.png"), false);
     assert(unbornCommitted.includes(".qbase/config.yaml"));
+    assert(unbornCommitted.includes("AGENTS.md"));
+    const unbornStatus = (await git(unbornStagedDir, ["status", "--porcelain"])).stdout;
+    assert.equal(unbornStatus.includes("D  .qbase/config.yaml"), false);
+    assert.equal(unbornStatus.includes("D  AGENTS.md"), false);
+    assert(unbornStatus.includes("A  photo.png"));
 
     // P1 #5: Tracked writes were counted and draining rejects new onboarding writes with 503
     assert(trackedWrites >= 5);
