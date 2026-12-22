@@ -13,7 +13,7 @@ import type {
   VaultSummaryPlatform,
 } from "@qbase/core/daemon-protocol";
 import { runInit } from "./commands.js";
-import { LinkedPathError, rejectLinks } from "./pinned-root.js";
+import { LinkedPathError, pinnedRoot, rejectLinks } from "./pinned-root.js";
 import { loadConfig } from "./repo-fs.js";
 import { listRegisteredVaults, registerVault } from "./runtime-registry.js";
 import { listLocalObsidianVaults, type ObsidianDetectionOptions } from "./vault-summary.js";
@@ -482,10 +482,13 @@ export async function createVaultFromOnboarding(
   }
 
   try {
-    await runInit(targetPath, { name, layout, skipGit: false });
+    await pinnedRoot.run(targetPath, () => runInit(targetPath, { name, layout, skipGit: false }));
   } catch (err) {
-    if (err instanceof LinkedPathError) {
-      throw new OnboardingBadRequestError("目标目录包含符号链接，不支持初始化");
+    if (
+      err instanceof LinkedPathError ||
+      (err instanceof Error && /Unsupported linked or special Git storage/.test(err.message))
+    ) {
+      throw new OnboardingBadRequestError("目标目录包含符号链接或不受支持的 Git 存储链接，不支持初始化");
     }
     throw err;
   }
@@ -573,15 +576,20 @@ export async function attachVaultFromOnboarding(
   // Non-destructive minimal kernel initialization (never adds extra starter folders,
   // and only stages seeded metadata files so existing binary attachments respect Binary Guard).
   try {
-    await runInit(canonical, {
-      name: basename(canonical) || "vault",
-      layout: "minimal",
-      skipGit: false,
-      stageOnlySeeded: true,
-    });
+    await pinnedRoot.run(canonical, () =>
+      runInit(canonical, {
+        name: basename(canonical) || "vault",
+        layout: "minimal",
+        skipGit: false,
+        stageOnlySeeded: true,
+      }),
+    );
   } catch (err) {
-    if (err instanceof LinkedPathError) {
-      throw new OnboardingBadRequestError("目标目录包含符号链接，不支持初始化接入");
+    if (
+      err instanceof LinkedPathError ||
+      (err instanceof Error && /Unsupported linked or special Git storage/.test(err.message))
+    ) {
+      throw new OnboardingBadRequestError("目标目录包含符号链接或不受支持的 Git 存储链接，不支持初始化接入");
     }
     throw err;
   }

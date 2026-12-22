@@ -85,9 +85,9 @@ export function checkLocalPath(path: string): void {
   }
 }
 
-export async function git(cwd: string, args: string[]) {
+export async function git(cwd: string, args: string[], envOverrides?: NodeJS.ProcessEnv) {
   checkLocalPath(cwd);
-  const env = environment();
+  const env = envOverrides ? { ...environment(), ...envOverrides } : environment();
   const bare = args.includes("--bare") && args[0] === "init";
   const dir = bare ? cwd : join(cwd, ".git");
   if (args[0] === "init") {

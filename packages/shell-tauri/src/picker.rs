@@ -37,6 +37,20 @@ impl MainTrustState {
         self.active = None;
     }
 
+    /// Re-authorize a still-valid active window if trust was temporarily revoked (e.g. during
+    /// an update check yield where the daemon was not replaced). Always advances `generation`
+    /// when transitioning from revoked -> authorized so any pre-revocation in-flight picker
+    /// remains rejected.
+    pub fn ensure_authorized(&mut self, label: &str, origin: &str) {
+        let already_same = self
+            .active
+            .as_ref()
+            .is_some_and(|(l, o)| l == label && o == origin);
+        if !already_same {
+            self.authorize(label.to_string(), origin.to_string());
+        }
+    }
+
     pub fn check(&self, label: &str, url: &str) -> Option<u64> {
         let active_ref = self
             .active
@@ -150,6 +164,31 @@ mod tests {
         assert_ne!(gen1, gen2);
         assert!(!state.check_generation(gen1, "main-1", "http://127.0.0.1:43210/"));
         assert!(state.check_generation(gen2, "main-1", "http://127.0.0.1:43210/"));
+    }
+
+    #[test]
+    fn main_trust_state_reauthorizes_after_update_yield_with_new_generation() {
+        let mut state = MainTrustState::default();
+        let gen1 = state.authorize("main-1".into(), "http://127.0.0.1:43210".into());
+        // Simulate update-in-progress yield revoking trust.
+        state.revoke();
+        assert_eq!(state.check("main-1", "http://127.0.0.1:43210/"), None);
+
+        // After update yields and original daemon is still current, re-authorize advances generation.
+        state.ensure_authorized("main-1", "http://127.0.0.1:43210");
+        let gen2 = state
+            .check("main-1", "http://127.0.0.1:43210/")
+            .expect("reauthorized");
+        assert_ne!(gen1, gen2);
+        // Any picker opened before yield is still rejected.
+        assert!(!state.check_generation(gen1, "main-1", "http://127.0.0.1:43210/"));
+        assert!(state.check_generation(gen2, "main-1", "http://127.0.0.1:43210/"));
+        // Calling ensure_authorized again when already authorized keeps the same generation.
+        state.ensure_authorized("main-1", "http://127.0.0.1:43210");
+        assert_eq!(
+            state.check("main-1", "http://127.0.0.1:43210/"),
+            Some(gen2)
+        );
     }
 
     #[test]

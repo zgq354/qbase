@@ -362,6 +362,35 @@ test("onboarding context, probe, create, and attach enforce security boundaries,
     assert.equal(codeConfirmed.status, 200);
     assert.equal(decodeVaultAttach(codeConfirmed.json.data).mode, "initialized");
 
+    // Codex P1 regression: existing .git repo with symlinked .git/objects must be rejected (pinnedRoot + checkGitStorage)
+    const linkedGitObjectsDir = join(tmp, "linked-git-objects");
+    const externalObjectsTarget = join(tmp, "external-git-objects");
+    await mkdir(linkedGitObjectsDir, { recursive: true });
+    await mkdir(externalObjectsTarget, { recursive: true });
+    await git(linkedGitObjectsDir, ["init", "-b", "main"]);
+    await rm(join(linkedGitObjectsDir, ".git", "objects"), { recursive: true, force: true });
+    await symlink(externalObjectsTarget, join(linkedGitObjectsDir, ".git", "objects"));
+    const linkedGitRes = await api(server.origin, server.desktopToken, "/v1/vaults/attach", {
+      path: linkedGitObjectsDir,
+      confirmCodeRepo: true,
+    });
+    assert.equal(linkedGitRes.status, 400);
+
+    // Codex P2 regression: unborn .git repo with pre-staged photo.png must NOT commit photo.png on minimal attach
+    const unbornStagedDir = join(tmp, "unborn-prestaged");
+    await mkdir(unbornStagedDir, { recursive: true });
+    await git(unbornStagedDir, ["init", "-b", "main"]);
+    await writeFile(join(unbornStagedDir, "photo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    await git(unbornStagedDir, ["add", "photo.png"]);
+    const unbornAttachRes = await api(server.origin, server.desktopToken, "/v1/vaults/attach", {
+      path: unbornStagedDir,
+      confirmCodeRepo: true,
+    });
+    assert.equal(unbornAttachRes.status, 200);
+    const unbornCommitted = (await git(unbornStagedDir, ["ls-tree", "-r", "--name-only", "HEAD"])).stdout;
+    assert.equal(unbornCommitted.includes("photo.png"), false);
+    assert(unbornCommitted.includes(".qbase/config.yaml"));
+
     // P1 #5: Tracked writes were counted and draining rejects new onboarding writes with 503
     assert(trackedWrites >= 5);
     draining = true;

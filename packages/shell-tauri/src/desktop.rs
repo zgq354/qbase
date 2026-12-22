@@ -832,6 +832,26 @@ impl Shell {
                                             AutoReconnectDecision::WaitForRecovery => {}
                                         }
                                     }
+                                } else if let (Some(w), Some(s)) = (
+                                    self.slot(surface).window.as_ref(),
+                                    self.slot(surface).session.as_ref(),
+                                ) {
+                                    // Restore trust after an update yield when the original daemon
+                                    // remained current (new generation still invalidates pre-yield pickers).
+                                    match surface {
+                                        Surface::Main => self
+                                            .main_trust
+                                            .0
+                                            .lock()
+                                            .unwrap()
+                                            .ensure_authorized(w.label(), &s.origin),
+                                        Surface::Settings => {
+                                            let mut guard = self.settings_trust.0.lock().unwrap();
+                                            if guard.is_none() {
+                                                *guard = Some((w.label().to_string(), s.origin.clone()));
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             if reconnected {

@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { checkDerived, pinnedRoot, rejectLinks } from "./pinned-root.js";
 import { git, hasGitHead } from "./git.js";
-import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import {
   computeBlobRelativePath,
@@ -290,13 +291,23 @@ export async function runInit(
       if (options?.stageOnlySeeded) {
         const toStage = filesToSeed.map(([rel]) => rel);
         if (toStage.length > 0) {
-          await git(absRoot, ["add", "--", ...toStage]);
+          // Use an isolated temporary GIT_INDEX_FILE so pre-staged user files in an
+          // unborn Git repository are never swept into the initial metadata commit.
+          const tempIndex = join(absRoot, ".qbase/local", `init-index-${randomUUID()}.tmp`);
+          const isolatedEnv = { GIT_INDEX_FILE: tempIndex };
+          try {
+            await git(absRoot, ["add", "--", ...toStage], isolatedEnv);
+            await git(absRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"], isolatedEnv);
+            await git(absRoot, ["commit", "-m", "qbase: initial vault snapshot"], isolatedEnv);
+          } finally {
+            await rm(tempIndex, { force: true }).catch(() => {});
+          }
         }
       } else {
         await git(absRoot, ["add", "-A"]);
+        await git(absRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"]);
+        await git(absRoot, ["commit", "-m", "qbase: initial vault snapshot"]);
       }
-      await git(absRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"]);
-      await git(absRoot, ["commit", "-m", "qbase: initial vault snapshot"]);
       const { stdout } = await git(absRoot, ["rev-parse", "--short", "HEAD"]);
       initialCommit = stdout.trim();
     }
