@@ -584,7 +584,9 @@ export default function OverviewHealthModule({
                   <>
                     <span className="scope-label">最近版本</span>
                     <code>{latestVersion.commit.slice(0, 8)}</code>
-                    <span className="latest-version-msg">{latestVersion.message || "（无备注）"}</span>
+                    <Tooltip content={latestVersion.message || "（无备注）"}>
+                      <span className="latest-version-msg">{latestVersion.message || "（无备注）"}</span>
+                    </Tooltip>
                     <Tooltip content={new Date(latestVersion.date).toLocaleString()}>
                       <time className="muted-copy">{formatRelativeTime(latestVersion.date)}</time>
                     </Tooltip>

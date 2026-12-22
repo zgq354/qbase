@@ -70,7 +70,9 @@ export default function SnapshotsModule({ client, vault, showHeader = true }: Sn
                   <code className="commit-hash">{item.commit.slice(0, 8)}</code>
                 </Tooltip>
                 <div className="list-main">
-                  <span className="list-title">{item.message || "（无备注）"}</span>
+                  <Tooltip content={item.message || "（无备注）"}>
+                    <span className="list-title snapshot-msg">{item.message || "（无备注）"}</span>
+                  </Tooltip>
                 </div>
                 <Tooltip content={new Date(item.date).toLocaleString()}>
                   <time className="muted-copy">{formatRelativeTime(item.date)}</time>
