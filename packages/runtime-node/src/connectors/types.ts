@@ -3,6 +3,7 @@ import type {
   ExternalAppConnectorStatus,
   IntegrationClientStatus,
   ObsidianVaultState,
+  VaultOpenMode,
   VaultSummaryPlatform,
 } from "@qbase/core/daemon-protocol";
 
@@ -43,6 +44,26 @@ export interface CodexAppDetectionResult {
   bundleId?: string;
 }
 
+export interface WorkBuddyAppDetectionOptions {
+  platform?: ConnectorPlatform;
+  homeDir?: string;
+  env?: NodeJS.ProcessEnv;
+  appPaths?: string[];
+  dbPath?: string;
+  readPlistKey?: PlistReader;
+  verifyCodesign?: CodesignMetadataVerifier;
+}
+
+export interface WorkBuddyAppDetectionResult {
+  installed: boolean;
+  appPath?: string;
+  bundleId?: string;
+}
+
+export interface VaultOpenExecutionOptions {
+  mode?: VaultOpenMode;
+}
+
 export interface ObsidianDetectionOptions {
   platform?: ConnectorPlatform;
   homeDir?: string;
@@ -65,17 +86,20 @@ export interface ConnectorProbeContext {
   expectedSkillVersion?: string | null;
   expectedSkillSha256?: string | null;
   codexApp?: CodexAppDetectionOptions;
+  workbuddyApp?: WorkBuddyAppDetectionOptions;
   obsidian?: ObsidianDetectionOptions;
   installSkillFn?: (args: string[]) => Promise<string>;
   launchDirectory?: (dirPath: string) => Promise<void>;
   launchUri?: (uri: string) => Promise<void>;
   launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
+  launchWorkBuddyUri?: (uri: string) => Promise<void>;
   spawnDetached?: SpawnDetachedFn;
 }
 
 export interface ConnectorProbeDetails {
   client?: IntegrationClientStatus;
   codexAppInstalled?: boolean;
+  workbuddyAppInstalled?: boolean;
   obsidian?: { installed: boolean; vaultCount: number };
 }
 
@@ -91,6 +115,10 @@ export interface AppConnector {
   readonly supportedPlatforms: readonly ConnectorPlatform[];
   probe(ctx: ConnectorProbeContext): Promise<ExternalAppConnectorStatus>;
   probeDetailed?(ctx: ConnectorProbeContext): Promise<ConnectorProbeDetailedResult>;
-  openVault?(vaultCtx: VerifiedVaultContext, ctx: ConnectorProbeContext): Promise<void>;
+  openVault?(
+    vaultCtx: VerifiedVaultContext,
+    ctx: ConnectorProbeContext,
+    openOptions?: VaultOpenExecutionOptions,
+  ): Promise<void>;
   installSkill?(ctx: ConnectorProbeContext): Promise<void>;
 }

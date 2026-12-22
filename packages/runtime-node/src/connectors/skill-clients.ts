@@ -256,7 +256,9 @@ export async function installSkillForTarget(
   await installer(["--target", target]);
 }
 
-export function createSkillClientConnector(target: Exclude<SkillClientTarget, "codex">): AppConnector {
+export function createSkillClientConnector(
+  target: Exclude<SkillClientTarget, "codex" | "workbuddy">,
+): AppConnector {
   const label = CLIENT_LABELS[target];
   async function probeDetailed(ctx: ConnectorProbeContext): Promise<ConnectorProbeDetailedResult> {
     const { client, probeError } = await probeSkillClientDetailed(target, ctx);
@@ -323,5 +325,4 @@ export const skillClientConnectors: readonly AppConnector[] = [
   createSkillClientConnector("agy"),
   createSkillClientConnector("pi"),
   createSkillClientConnector("dsh"),
-  createSkillClientConnector("workbuddy"),
 ];

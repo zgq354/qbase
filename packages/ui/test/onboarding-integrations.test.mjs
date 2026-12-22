@@ -12,8 +12,10 @@ import {
 } from "@qbase/core/daemon-protocol";
 import {
   aiAssistantPriority,
+  buildCodexTerminalCommand,
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
+  resolveOverviewAiLaunchers,
   sortAiAssistantItems,
   statusPillInfo,
 } from "../src/modules/integrations-helpers.ts";
@@ -98,7 +100,7 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
         label: "Codex",
         detected: true,
         state: "linked_external",
-        capabilities: ["open_vault", "copy_launch_command", "copy_starter_prompt"],
+        capabilities: ["open_vault", "new_chat", "copy_launch_command", "copy_starter_prompt"],
         guidance: { summary: "请更新源仓库", steps: ["步骤 1"], command: "qbase skill install --target codex" },
         detail: "com.openai.codex",
       },
@@ -191,18 +193,24 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
     }
   }
 
-  // Verify Codex terminal command uses canonicalPath with safe quoting (PowerShell on win32, POSIX sh elsewhere).
+  // Verify Codex terminal command helper uses canonicalPath with safe quoting (PowerShell on win32, POSIX sh elsewhere).
   const integrationsSrc = readFileSync(new URL("../src/modules/IntegrationsModule.tsx", import.meta.url), "utf8");
+  const integrationsHelpersSrc = readFileSync(new URL("../src/modules/integrations-helpers.ts", import.meta.url), "utf8");
   assert.match(integrationsSrc, /canonicalPath/);
   assert.doesNotMatch(integrationsSrc, /cd "\$\{codexDisplayPath\}"/);
-  assert.match(integrationsSrc, /Set-Location -LiteralPath/);
-  assert.doesNotMatch(integrationsSrc, /cd \/d/);
+  assert.match(integrationsHelpersSrc, /Set-Location -LiteralPath/);
+  assert.doesNotMatch(integrationsHelpersSrc, /cd \/d/);
+
+  // Verify IntegrationsModule provides generic inline open actions for open_vault/new_chat AI connectors
+  // and converges bottom helper card to generic terminal + starter prompt copy.
+  assert.doesNotMatch(integrationsSrc, /在 Codex 中打开此知识库/);
+  assert.match(integrationsSrc, /终端与开场提示词/);
+  assert.match(integrationsSrc, /capabilities\.includes\(\s*["']new_chat["']\s*\)/);
 
   // Verify IntegrationsModule removes duplicate open-folder buttons, uses plain Chinese copy for linked_external,
   // and strictly distinguishes connectors !== undefined from legacy daemon fallback.
   assert.doesNotMatch(integrationsSrc, /handleOpen\(\s*["']folder["']\s*\)/);
   assert.doesNotMatch(integrationsSrc, /外部软链|外部符号链接/);
-  const integrationsHelpersSrc = readFileSync(new URL("../src/modules/integrations-helpers.ts", import.meta.url), "utf8");
   assert.match(integrationsHelpersSrc, /由其他目录管理/);
   assert.match(integrationsSrc, /status\.data\?\.connectors !== undefined/);
   assert.match(integrationsSrc, /capabilities\.includes\(\s*["']open_vault["']\s*\)/);
@@ -437,6 +445,106 @@ test("AI assistant list sorts stably across three priority tiers and handles app
   assert.deepEqual(
     otherClients.map((i) => i.id),
     ["cursor", "windsurf"],
+  );
+});
+
+test("resolveOverviewAiLaunchers sorts by priority, honors preferredId, and falls back cleanly", () => {
+  const status = {
+    clients: [
+      {
+        target: "codex",
+        label: "Codex",
+        detected: true,
+        skillInstalled: false,
+        expectedVersion: "0.2.0",
+        outdated: false,
+        installCommand: "qbase skill install --target codex",
+      },
+      {
+        target: "workbuddy",
+        label: "WorkBuddy",
+        detected: true,
+        skillInstalled: true,
+        installedVersion: "0.2.0",
+        expectedVersion: "0.2.0",
+        outdated: false,
+        installCommand: "qbase skill install --target workbuddy",
+      },
+    ],
+    codexApp: { installed: true },
+    obsidian: { installed: true, vaultCount: 1 },
+    connectors: [
+      {
+        id: "folder",
+        kind: "system",
+        label: "访达",
+        detected: true,
+        state: "ready",
+        capabilities: ["open_vault"],
+      },
+      {
+        id: "codex",
+        kind: "ai_agent",
+        label: "Codex",
+        detected: true,
+        state: "ready",
+        capabilities: ["open_vault", "install_skill"],
+      },
+      {
+        id: "workbuddy",
+        kind: "ai_agent",
+        label: "WorkBuddy",
+        detected: true,
+        state: "ready",
+        capabilities: ["open_vault", "new_chat", "install_skill"],
+      },
+      {
+        id: "claude",
+        kind: "ai_agent",
+        label: "Claude Code",
+        detected: true,
+        state: "ready",
+        capabilities: ["install_skill"],
+      },
+    ],
+  };
+
+  // WorkBuddy has Skill installed (tier 0) while Codex only has app detected (tier 1) -> WorkBuddy sorts first.
+  const defaultResolved = resolveOverviewAiLaunchers(status, null);
+  assert.deepEqual(defaultResolved.launchers, [
+    { id: "workbuddy", label: "WorkBuddy", supportsNewChat: true },
+    { id: "codex", label: "Codex", supportsNewChat: false },
+  ]);
+  assert.equal(defaultResolved.primary?.id, "workbuddy");
+
+  // Preferred launcher overrides default primary when still available.
+  const preferredCodex = resolveOverviewAiLaunchers(status, "codex");
+  assert.equal(preferredCodex.primary?.id, "codex");
+
+  // Unavailable preferred launcher falls back to first available launcher.
+  const stalePreferred = resolveOverviewAiLaunchers(status, "nonexistent");
+  assert.equal(stalePreferred.primary?.id, "workbuddy");
+
+  // Legacy daemon (connectors === undefined) falls back to codexApp.installed.
+  const legacyResolved = resolveOverviewAiLaunchers(
+    {
+      clients: status.clients,
+      codexApp: { installed: true },
+      obsidian: { installed: false, vaultCount: 0 },
+    },
+    null,
+  );
+  assert.deepEqual(legacyResolved.launchers, [{ id: "codex", label: "Codex", supportsNewChat: false }]);
+  assert.equal(legacyResolved.primary?.id, "codex");
+
+  // buildCodexTerminalCommand quotes safely for POSIX and Windows
+  assert.equal(
+    buildCodexTerminalCommand("/Users/demo/my's vault", "darwin"),
+    "cd '/Users/demo/my'\\''s vault' && codex",
+  );
+  assert.equal(
+    buildCodexTerminalCommand("C:\\Users\\demo\\my's vault", "win32"),
+    "Set-Location -LiteralPath 'C:\\Users\\demo\\my''s vault'; codex",
   );
 });
 

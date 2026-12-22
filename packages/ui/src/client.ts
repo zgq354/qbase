@@ -17,6 +17,8 @@ import {
   type VaultCreateLayout,
   type VaultCreateResult,
   type VaultAttachResult,
+  type VaultOpenMode,
+  type VaultOpenTarget,
   type SkillClientTarget,
   type IntegrationsStatus,
 } from "@qbase/core/daemon-protocol";
@@ -440,8 +442,13 @@ export async function connect(stop: () => void) {
       const reply = decodeReply(await res.text());
       if (!reply.ok) throw Error(reply.code);
     },
-    async openVault(key: string, target: "folder" | "obsidian" | "codex" = "folder"): Promise<void> {
-      const res = await request("vaults/" + key + "/open", AbortSignal.timeout(10000), { target });
+    async openVault(
+      key: string,
+      target: VaultOpenTarget = "folder",
+      options?: { mode?: VaultOpenMode },
+    ): Promise<void> {
+      const payload = options?.mode ? { target, mode: options.mode } : { target };
+      const res = await request("vaults/" + key + "/open", AbortSignal.timeout(10000), payload);
       const reply = decodeReply(await res.text());
       if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
     },

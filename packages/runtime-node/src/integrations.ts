@@ -14,6 +14,7 @@ import type {
   ConnectorPlatform,
   ConnectorProbeContext,
   ObsidianDetectionOptions,
+  WorkBuddyAppDetectionOptions,
 } from "./connectors/types.js";
 
 export { isSkillClientTarget, SKILL_CLIENT_TARGETS, SkillTargetLinkedError };
@@ -27,6 +28,7 @@ export interface IntegrationsOptions {
   expectedVersion?: string | null;
   expectedSha256?: string | null;
   codexApp?: CodexAppDetectionOptions;
+  workbuddyApp?: WorkBuddyAppDetectionOptions;
   obsidian?: ObsidianDetectionOptions;
   installSkillFn?: (args: string[]) => Promise<string>;
   registry?: ReadonlyConnectorRegistry;
@@ -57,6 +59,7 @@ function buildProbeContext(
           ...(effective?.expectedSha256 !== undefined ? { expectedSkillSha256: effective.expectedSha256 } : {}),
         }),
     ...(effective?.codexApp !== undefined ? { codexApp: effective.codexApp } : {}),
+    ...(effective?.workbuddyApp !== undefined ? { workbuddyApp: effective.workbuddyApp } : {}),
     ...(effective?.obsidian !== undefined ? { obsidian: effective.obsidian } : {}),
     ...(effective?.installSkillFn !== undefined ? { installSkillFn: effective.installSkillFn } : {}),
   };

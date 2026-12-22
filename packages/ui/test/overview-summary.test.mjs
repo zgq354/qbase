@@ -92,20 +92,33 @@ test("decodeVaultSummary validates valid and malformed payloads strictly", () =>
   assert.throws(() => decodeVaultSummary({ ...valid, skills: { installedCount: 1, installedClients: [123] } }));
 });
 
-test("OverviewHealthModule respects copy redlines and controlled open boundaries", () => {
+test("OverviewHealthModule respects copy redlines, deduplicated top actions, AI split button, and controlled open boundaries", () => {
   const src = readFileSync(resolve(uiRoot, "src/modules/OverviewHealthModule.tsx"), "utf8");
 
   assert.match(src, /已持续沉淀/);
   assert.match(src, /尚未保存首个版本/);
   assert.match(src, /访达打开/);
   assert.match(src, /打开文件夹/);
+  assert.match(src, /在访达中打开：/);
+  assert.match(src, /在资源管理器中打开：/);
   assert.match(src, /前往应用接入/);
   assert.match(src, /viewBox="3 5\.5 18 14"/);
+  assert.match(src, /useIntegrationsStatusQuery/);
+  assert.match(src, /className="split-btn"/);
+  assert.match(src, /className="action-menu"/);
+  assert.match(src, /AI 协作/);
+
+  // Top .accumulation-actions must not duplicate the folder-open button (vault-loc-link owns it).
+  const actionsBlockMatch = /<div className="accumulation-actions">([\s\S]*?)<\/div>\s*\)\}\s*<\/div>/.exec(src);
+  assert.ok(actionsBlockMatch, "expected .accumulation-actions block");
+  assert.doesNotMatch(actionsBlockMatch[1], /handleOpenVault\(\s*["']folder["']\s*\)/);
+  assert.match(src, /className="vault-loc-link"[\s\S]*?handleOpenVault\(\s*["']folder["']\s*\)/);
 
   // Forbidden copy and unsafe direct URI opening must never appear.
   assert.doesNotMatch(src, /守护/);
   assert.doesNotMatch(src, /青出于蓝/);
   assert.doesNotMatch(src, /obsidian:\/\//);
+  assert.doesNotMatch(src, /workbuddy:\/\//);
   assert.doesNotMatch(src, /window\.open/);
   assert.doesNotMatch(src, /\bD[1-4][a-d]?\b|Option B|形态 A/);
 

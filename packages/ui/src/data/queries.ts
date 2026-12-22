@@ -20,6 +20,8 @@ import {
   type VaultAttachResult,
   type VaultCreateLayout,
   type VaultCreateResult,
+  type VaultOpenMode,
+  type VaultOpenTarget,
   type VaultProbeResult,
   type VaultSummary,
 } from "@qbase/core/daemon-protocol";
@@ -174,9 +176,14 @@ export function useOpenBackupDirMutation(client: Client, vaultKey: string) {
   });
 }
 
+export type OpenVaultInput = VaultOpenTarget | { target: VaultOpenTarget; mode?: VaultOpenMode };
+
 export function useOpenVaultMutation(client: Client, vaultKey: string) {
   return useMutation({
-    mutationFn: (target: "folder" | "obsidian" | "codex") => client.openVault(vaultKey, target),
+    mutationFn: (input: OpenVaultInput) =>
+      typeof input === "string"
+        ? client.openVault(vaultKey, input)
+        : client.openVault(vaultKey, input.target, input.mode ? { mode: input.mode } : undefined),
   });
 }
 

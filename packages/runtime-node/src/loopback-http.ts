@@ -421,14 +421,20 @@ export async function application(request: Request, context: DaemonRequestContex
       return fail("BAD_REQUEST");
   } else if (command === "vault.open") {
     const keys = Object.keys(input);
-    if (keys.length > 1 || (keys.length === 1 && keys[0] !== "target")) return fail("BAD_REQUEST");
-    const target = keys.length === 0 ? "folder" : input.target;
+    if (keys.some((k) => k !== "target" && k !== "mode")) return fail("BAD_REQUEST");
+    const target = "target" in input ? input.target : "folder";
     if (
       typeof target !== "string" ||
       target.includes("\0") ||
-      (target !== "folder" && target !== "obsidian" && target !== "codex")
+      (target !== "folder" && target !== "obsidian" && target !== "codex" && target !== "workbuddy")
     )
       return fail("BAD_REQUEST");
+    if ("mode" in input) {
+      if (target !== "workbuddy" || (input.mode !== "default" && input.mode !== "new")) {
+        return fail("BAD_REQUEST");
+      }
+      args.mode = input.mode;
+    }
     args.target = target;
   } else if (post && (typeof expectedVaultFingerprint !== "string" || !fingerprintPattern.test(expectedVaultFingerprint)))
     return fail("BAD_REQUEST");

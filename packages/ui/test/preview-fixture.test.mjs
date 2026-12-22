@@ -104,6 +104,9 @@ test("macOS active-workspace MockClient supports snapshot, backup, skill install
     integrationsBefore.connectors?.find((c) => c.id === "codex")?.capabilities.includes("open_vault"),
     true,
   );
+  const macWorkbuddy = integrationsBefore.connectors?.find((c) => c.id === "workbuddy");
+  assert.equal(macWorkbuddy?.capabilities.includes("open_vault"), true);
+  assert.equal(macWorkbuddy?.capabilities.includes("new_chat"), true);
   const agyBefore = integrationsBefore.clients.find((c) => c.target === "agy");
   assert.equal(agyBefore.skillInstalled, false);
 
@@ -121,9 +124,13 @@ test("macOS active-workspace MockClient supports snapshot, backup, skill install
   await client.openVault(mainVault.vaultKey, "folder");
   await client.openVault(mainVault.vaultKey, "obsidian");
   await client.openVault(mainVault.vaultKey, "codex");
-  assert.equal(nativeEvents.length, 3);
+  await client.openVault(mainVault.vaultKey, "workbuddy");
+  await client.openVault(mainVault.vaultKey, "workbuddy", { mode: "new" });
+  assert.equal(nativeEvents.length, 5);
   assert.match(nativeEvents[0].message, /访达/);
   assert.match(nativeEvents[2].message, /Codex Desktop App/);
+  assert.match(nativeEvents[3].message, /WorkBuddy/);
+  assert.match(nativeEvents[4].message, /WorkBuddy 中新建对话/);
 });
 
 test("Windows MockClient uses win32 paths, Explorer copy, no Codex Desktop App, and HKCU autostart without pending_approval", async () => {
@@ -151,9 +158,14 @@ test("Windows MockClient uses win32 paths, Explorer copy, no Codex Desktop App, 
     integrations.connectors?.find((c) => c.id === "codex")?.capabilities.includes("copy_launch_command"),
     true,
   );
+  const winWorkbuddy = integrations.connectors?.find((c) => c.id === "workbuddy");
+  assert.equal(winWorkbuddy?.capabilities.includes("open_vault"), true);
+  assert.equal(winWorkbuddy?.capabilities.includes("new_chat"), true);
 
   await client.openVault(vaults[0].vaultKey, "folder");
   assert.match(nativeEvents[0].message, /文件资源管理器/);
+  await client.openVault(vaults[0].vaultKey, "workbuddy", { mode: "new" });
+  assert.match(nativeEvents[1].message, /WorkBuddy 中新建对话/);
   await assert.rejects(
     () => client.openVault(vaults[0].vaultKey, "codex"),
     (err) => err?.code === "CONFLICT",
