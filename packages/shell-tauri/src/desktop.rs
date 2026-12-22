@@ -999,6 +999,8 @@ pub fn run() {
             }
         }))
         .setup(move |app| {
+            let background = std::env::args().any(|arg| arg == crate::autostart::BACKGROUND_ARG)
+                || crate::autostart::launched_as_login_item();
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let menu = Menu::new(app)?;
@@ -1069,7 +1071,7 @@ pub fn run() {
                 move || handle.exit(0),
             )?;
             crate::bootstrap::refresh();
-            control.send(if std::env::args().any(|arg| arg == "--background") {
+            control.send(if background {
                 Event::Boot
             } else {
                 Event::Open(Surface::Main)

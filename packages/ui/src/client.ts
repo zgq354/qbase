@@ -32,6 +32,7 @@ export type HostCapabilities = {
 export type AutostartStatus = {
   supported: boolean;
   enabled: boolean;
+  pending_approval?: boolean;
   reason?: string;
 };
 
@@ -172,10 +173,16 @@ function parseAutostartStatus(raw: unknown): AutostartStatus {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { supported: false, enabled: false };
   }
-  const obj = raw as { supported?: unknown; enabled?: unknown; reason?: unknown };
+  const obj = raw as {
+    supported?: unknown;
+    enabled?: unknown;
+    pending_approval?: unknown;
+    reason?: unknown;
+  };
   return {
     supported: obj.supported === true,
     enabled: obj.enabled === true,
+    ...(obj.pending_approval === true ? { pending_approval: true } : {}),
     ...(typeof obj.reason === "string" && obj.reason ? { reason: obj.reason } : {}),
   };
 }
