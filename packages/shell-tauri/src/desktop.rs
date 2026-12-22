@@ -29,6 +29,39 @@ use tauri::{
 #[derive(Clone, Default)]
 struct SettingsTrust(Arc<Mutex<Option<(String, String)>>>);
 
+#[derive(Clone, Default)]
+struct MainTrust(Arc<Mutex<crate::picker::MainTrustState>>);
+
+#[tauri::command(rename_all = "snake_case")]
+async fn pick_vault_directory(
+    window: WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+    trust: tauri::State<'_, MainTrust>,
+) -> Result<Option<String>, String> {
+    if !matches!(request.body(), tauri::ipc::InvokeBody::Json(v) if v.as_object().is_some_and(|args| args.is_empty()))
+    {
+        return Err("unexpected directory picker arguments".into());
+    }
+    let url = window.url().map_err(|_| "invalid window")?;
+    let expected_gen = trust
+        .0
+        .lock()
+        .unwrap()
+        .check(window.label(), url.as_str())
+        .ok_or_else(|| "untrusted window".to_string())?;
+    let picked = crate::picker::pick_vault_directory().await?;
+    let after_url = window.url().map_err(|_| "invalid window")?;
+    if !trust
+        .0
+        .lock()
+        .unwrap()
+        .check_generation(expected_gen, window.label(), after_url.as_str())
+    {
+        return Err("untrusted window".into());
+    }
+    Ok(picked)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 fn get_autostart_status(
     window: WebviewWindow,
@@ -189,6 +222,7 @@ struct Shell {
     status: MenuItem<tauri::Wry>,
     main: WindowSlot,
     settings: WindowSlot,
+    main_trust: MainTrust,
     settings_trust: SettingsTrust,
     aux: Option<AuxWindow>,
     serial: u64,
@@ -250,8 +284,9 @@ impl Shell {
         }
     }
     fn destroy_surface(&mut self, surface: Surface) {
-        if surface == Surface::Settings {
-            *self.settings_trust.0.lock().unwrap() = None;
+        match surface {
+            Surface::Main => self.main_trust.0.lock().unwrap().revoke(),
+            Surface::Settings => *self.settings_trust.0.lock().unwrap() = None,
         }
         self.slot_mut(surface).destroy();
         self.sync_activation_policy();
@@ -262,6 +297,7 @@ impl Shell {
         }
     }
     fn destroy_all(&mut self) {
+        self.main_trust.0.lock().unwrap().revoke();
         *self.settings_trust.0.lock().unwrap() = None;
         self.main.destroy();
         self.settings.destroy();
@@ -392,8 +428,15 @@ impl Shell {
         let s = self.slot(surface).session.as_ref().unwrap();
         let url = WebviewUrl::External(s.origin.parse().unwrap());
         let label = format!("{}-{}", surface.as_str(), self.serial);
-        if surface == Surface::Settings {
-            *self.settings_trust.0.lock().unwrap() = Some((label.clone(), s.origin.clone()));
+        match surface {
+            Surface::Main => {
+                self.main_trust
+                    .0
+                    .lock()
+                    .unwrap()
+                    .authorize(label.clone(), s.origin.clone());
+            }
+            Surface::Settings => *self.settings_trust.0.lock().unwrap() = Some((label.clone(), s.origin.clone())),
         }
         let target = format!("{}/", s.origin);
         let settings_trigger = format!("{}/#surface=settings", s.origin);
@@ -532,7 +575,7 @@ impl Shell {
         }
 
         if paths::launcher().is_err() && !reconnect {
-            self.status("请安装受管 CLI");
+            self.status("请安装本地服务");
             if !browser && !boot {
                 self.show_aux(id, "install.html")
             }
@@ -747,6 +790,8 @@ impl Shell {
                     // Mandatory Yield #1: check update activity BEFORE any daemon::probe()
                     // so we never contend on daemon.lock.sqlite during qbase update.
                     if is_update_in_progress(&paths::preview()) {
+                        self.main_trust.0.lock().unwrap().revoke();
+                        *self.settings_trust.0.lock().unwrap() = None;
                         self.keepalive_starting = None;
                         continue;
                     }
@@ -757,6 +802,7 @@ impl Shell {
                         let state = daemon::probe();
                         let probe = Self::probe_to_keepalive(&state);
                         if matches!(state, State::Unknown(daemon::Unknown::Draining)) {
+                            self.main_trust.0.lock().unwrap().revoke();
                             *self.settings_trust.0.lock().unwrap() = None;
                         } else {
                             let mut reconnected = false;
@@ -765,8 +811,9 @@ impl Shell {
                                     |s| !matches!(&state, State::Running(d) if d.current(s)),
                                 );
                                 if stale {
-                                    if surface == Surface::Settings {
-                                        *self.settings_trust.0.lock().unwrap() = None;
+                                    match surface {
+                                        Surface::Main => self.main_trust.0.lock().unwrap().revoke(),
+                                        Surface::Settings => *self.settings_trust.0.lock().unwrap() = None,
                                     }
                                     if self.active(id) {
                                         match decide_auto_reconnect(
@@ -783,6 +830,26 @@ impl Shell {
                                                 self.status("已停止（按需启动）");
                                             }
                                             AutoReconnectDecision::WaitForRecovery => {}
+                                        }
+                                    }
+                                } else if let (Some(w), Some(s)) = (
+                                    self.slot(surface).window.as_ref(),
+                                    self.slot(surface).session.as_ref(),
+                                ) {
+                                    // Restore trust after an update yield when the original daemon
+                                    // remained current (new generation still invalidates pre-yield pickers).
+                                    match surface {
+                                        Surface::Main => self
+                                            .main_trust
+                                            .0
+                                            .lock()
+                                            .unwrap()
+                                            .ensure_authorized(w.label(), &s.origin),
+                                        Surface::Settings => {
+                                            let mut guard = self.settings_trust.0.lock().unwrap();
+                                            if guard.is_none() {
+                                                *guard = Some((w.label().to_string(), s.origin.clone()));
+                                            }
                                         }
                                     }
                                 }
@@ -950,14 +1017,18 @@ pub fn run() {
     let second = control.clone();
     #[cfg(target_os = "macos")]
     let reopen = control.clone();
+    let main_trust = MainTrust::default();
+    let main_trust_for_shell = main_trust.clone();
     let settings_trust = SettingsTrust::default();
     let settings_trust_for_shell = settings_trust.clone();
     tauri::Builder::default()
+        .manage(main_trust)
         .manage(settings_trust)
         .invoke_handler(tauri::generate_handler![
             bootstrap_managed_core,
             get_autostart_status,
-            set_autostart_enabled
+            set_autostart_enabled,
+            pick_vault_directory
         ])
         .plugin(tauri_plugin_single_instance::init(move |_, args, _| {
             if !args.iter().any(|arg| arg == "--background")
@@ -1050,6 +1121,7 @@ pub fn run() {
                 status,
                 main: WindowSlot::default(),
                 settings: WindowSlot::default(),
+                main_trust: main_trust_for_shell,
                 settings_trust: settings_trust_for_shell,
                 aux: None,
                 serial: 0,

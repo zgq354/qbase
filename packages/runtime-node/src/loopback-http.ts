@@ -3,6 +3,21 @@ import { verifiedEntry, vaults, businessCode, compatible } from "./http-business
 import { VaultEvents } from "./vault-events.js";
 import { resolveRegisteredVaultStrict } from "./runtime-registry.js";
 import { probe } from "./probe.js";
+import {
+  attachVaultFromOnboarding,
+  createVaultFromOnboarding,
+  getOnboardingContext,
+  OnboardingBadRequestError,
+  OnboardingConflictError,
+  OnboardingForbiddenError,
+  probeVaultPath,
+} from "./onboarding.js";
+import {
+  getIntegrationsStatus,
+  installIntegrationSkill,
+  isSkillClientTarget,
+  SkillTargetLinkedError,
+} from "./integrations.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
@@ -134,12 +149,13 @@ export interface DaemonRequestContext {
   health(): Record<string, unknown>;
   execute(req: DaemonExecRequest, owner: string, expectedFingerprint?: string): Promise<DaemonExecResult>;
   outcome(key: string): unknown;
+  trackWrite?: <T>(fn: () => Promise<T>) => Promise<T>;
   credentials: Credentials;
   events: VaultEvents;
 }
 
-function fail(code: ErrorCode) {
-  return Response.json({ ok: false, code, error: code }, { status: errorStatus[code] });
+function fail(code: ErrorCode, message?: string) {
+  return Response.json({ ok: false, code, error: message || code }, { status: errorStatus[code] });
 }
 
 const success = (data: unknown, exitCode = 0) => Response.json({ ok: true, exitCode, data });
@@ -234,6 +250,130 @@ export async function application(request: Request, context: DaemonRequestContex
     credentials.touch(session);
     return success(await vaults(session.scope === "read_write"));
   }
+  if (path === "/v1/onboarding/context") {
+    if (post) return fail("METHOD");
+    credentials.touch(session);
+    try {
+      return success(await getOnboardingContext(session.kind));
+    } catch {
+      return fail("EXEC_FAILED");
+    }
+  }
+  if (path === "/v1/vaults/probe") {
+    if (!post) return fail("METHOD");
+    const input = await body(request);
+    if (input instanceof Response) return input;
+    if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
+    if (context.health().draining) return fail("DRAINING");
+    const keys = Object.keys(input);
+    if (keys.length !== 1 || keys[0] !== "path" || typeof input.path !== "string") {
+      return fail("BAD_REQUEST");
+    }
+    try {
+      const result = await probeVaultPath(input.path, session.kind);
+      credentials.touch(session);
+      return success(result);
+    } catch (err) {
+      if (err instanceof OnboardingBadRequestError) return fail("BAD_REQUEST", err.message);
+      if (err instanceof OnboardingForbiddenError) return fail("FORBIDDEN", err.message);
+      return fail("EXEC_FAILED");
+    }
+  }
+  if (path === "/v1/vaults/create") {
+    if (!post) return fail("METHOD");
+    if (session.scope !== "read_write") return fail("FORBIDDEN");
+    const input = await body(request);
+    if (input instanceof Response) return input;
+    if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
+    if (request.signal.aborted || context.health().draining) return fail("DRAINING");
+    const allowedKeys = new Set(["name", "parentDir", "layout"]);
+    if (Object.keys(input).some((k) => !allowedKeys.has(k))) return fail("BAD_REQUEST");
+    if (typeof input.name !== "string") return fail("BAD_REQUEST");
+    if (input.parentDir !== undefined && typeof input.parentDir !== "string") return fail("BAD_REQUEST");
+    if (input.layout !== "standard" && input.layout !== "minimal") return fail("BAD_REQUEST");
+    const run = async () =>
+      createVaultFromOnboarding({
+        name: input.name,
+        parentDir: input.parentDir,
+        layout: input.layout,
+        sessionKind: session.kind,
+      });
+    try {
+      const created = await (context.trackWrite ? context.trackWrite(run) : run());
+      credentials.touch(session);
+      void context.events.registryChanged();
+      return success(created);
+    } catch (err) {
+      if (context.health().draining) return fail("DRAINING");
+      if (err instanceof OnboardingBadRequestError) return fail("BAD_REQUEST", err.message);
+      if (err instanceof OnboardingForbiddenError) return fail("FORBIDDEN", err.message);
+      if (err instanceof OnboardingConflictError)
+        return fail(compatible(err.code, session.negotiatedApiCompat), err.message);
+      return fail("EXEC_FAILED");
+    }
+  }
+  if (path === "/v1/vaults/attach") {
+    if (!post) return fail("METHOD");
+    if (session.scope !== "read_write") return fail("FORBIDDEN");
+    const input = await body(request);
+    if (input instanceof Response) return input;
+    if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
+    if (request.signal.aborted || context.health().draining) return fail("DRAINING");
+    const allowedKeys = new Set(["path", "confirmCodeRepo"]);
+    if (Object.keys(input).some((k) => !allowedKeys.has(k))) return fail("BAD_REQUEST");
+    if (typeof input.path !== "string") return fail("BAD_REQUEST");
+    if (input.confirmCodeRepo !== undefined && typeof input.confirmCodeRepo !== "boolean") return fail("BAD_REQUEST");
+    const run = async () =>
+      attachVaultFromOnboarding({
+        path: input.path,
+        confirmCodeRepo: input.confirmCodeRepo,
+        sessionKind: session.kind,
+      });
+    try {
+      const attached = await (context.trackWrite ? context.trackWrite(run) : run());
+      credentials.touch(session);
+      void context.events.registryChanged();
+      return success(attached);
+    } catch (err) {
+      if (context.health().draining) return fail("DRAINING");
+      if (err instanceof OnboardingBadRequestError) return fail("BAD_REQUEST", err.message);
+      if (err instanceof OnboardingForbiddenError) return fail("FORBIDDEN", err.message);
+      if (err instanceof OnboardingConflictError)
+        return fail(compatible(err.code, session.negotiatedApiCompat), err.message);
+      return fail("EXEC_FAILED");
+    }
+  }
+  if (path === "/v1/integrations/status") {
+    if (post) return fail("METHOD");
+    credentials.touch(session);
+    try {
+      return success(await getIntegrationsStatus());
+    } catch {
+      return fail("EXEC_FAILED");
+    }
+  }
+  if (path === "/v1/integrations/skill/install") {
+    if (!post) return fail("METHOD");
+    if (session.scope !== "read_write") return fail("FORBIDDEN");
+    const input = await body(request);
+    if (input instanceof Response) return input;
+    if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
+    if (request.signal.aborted || context.health().draining) return fail("DRAINING");
+    const keys = Object.keys(input);
+    if (keys.length !== 1 || keys[0] !== "target" || !isSkillClientTarget(input.target)) {
+      return fail("BAD_REQUEST");
+    }
+    const run = async () => installIntegrationSkill(input.target);
+    try {
+      const updated = await (context.trackWrite ? context.trackWrite(run) : run());
+      credentials.touch(session);
+      return success(updated);
+    } catch (err) {
+      if (context.health().draining) return fail("DRAINING");
+      if (err instanceof SkillTargetLinkedError) return fail("BAD_REQUEST", err.message);
+      return fail("EXEC_FAILED", err instanceof Error ? err.message : undefined);
+    }
+  }
   if (path === "/v1/events") {
     if (post) return fail("METHOD");
     const match = /^\?vaultKey=(vk_[a-f0-9]{16})$/.exec(search);
@@ -283,7 +423,11 @@ export async function application(request: Request, context: DaemonRequestContex
     const keys = Object.keys(input);
     if (keys.length > 1 || (keys.length === 1 && keys[0] !== "target")) return fail("BAD_REQUEST");
     const target = keys.length === 0 ? "folder" : input.target;
-    if (typeof target !== "string" || target.includes("\0") || (target !== "folder" && target !== "obsidian"))
+    if (
+      typeof target !== "string" ||
+      target.includes("\0") ||
+      (target !== "folder" && target !== "obsidian" && target !== "codex")
+    )
       return fail("BAD_REQUEST");
     args.target = target;
   } else if (post && (typeof expectedVaultFingerprint !== "string" || !fingerprintPattern.test(expectedVaultFingerprint)))

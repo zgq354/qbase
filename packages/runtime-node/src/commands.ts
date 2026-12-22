@@ -1,6 +1,7 @@
-import { checkDerived, pinnedRoot } from "./pinned-root.js";
+import { randomUUID } from "node:crypto";
+import { checkDerived, pinnedRoot, rejectLinks } from "./pinned-root.js";
 import { git, hasGitHead } from "./git.js";
-import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import {
   computeBlobRelativePath,
@@ -165,11 +166,11 @@ updated: ${today}
 
 async function writeIfMissing(filePath: string, content: string): Promise<boolean> {
   try {
-    await stat(filePath);
-    return false;
-  } catch {
-    await writeFile(filePath, content, "utf8");
+    await writeFile(filePath, content, { encoding: "utf8", flag: "wx" });
     return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "EEXIST") return false;
+    throw err;
   }
 }
 
@@ -182,15 +183,63 @@ export interface InitResult {
   backups?: BackupSyncTargetResult[];
 }
 
+function createWelcomeReadme(name: string): string {
+  return `# ${name}
+
+欢迎来到你的本地知识库。这里的所有文档都是普通 Markdown 文件，你可以用 Obsidian 或任意编辑器自由读写，也可以直接交给 AI 助手协作整理。
+
+## 推荐起步目录
+
+- \`daily/\` — 日常随手记录与时间流日志
+- \`projects/\` — 有明确目标与截止点的项目推进
+- \`wiki/\` — 跨项目沉淀下来的稳定概念与参考资料
+- \`assets/blobs/\` — 由 \`qbase\` 自动管理的只读图片与附件
+
+> 你可以随时按自己的习惯增减目录，或直接在 \`AGENTS.md\` 的「我的自定义规则」中写下个人偏好。
+`;
+}
+
 export async function runInit(
   targetDir: string,
-  options?: { name?: string; skipGit?: boolean; skipBackup?: boolean },
+  options?: {
+    name?: string;
+    skipGit?: boolean;
+    skipBackup?: boolean;
+    layout?: "full" | "standard" | "minimal";
+    stageOnlySeeded?: boolean;
+  },
 ): Promise<InitResult> {
   const absRoot = resolve(targetDir);
+  const protectedDerivedPaths = [
+    ".qbase/local",
+    ".qbase/local/write.lock.sqlite",
+    ".qbase/local/write.lock.info.json",
+    ".qbase/local/backup.yaml",
+    ".qbase/local/device.yaml",
+    ".qbase/data/assets/index.yaml",
+    ".qbase/data/workspaces/index.yaml",
+  ];
+  await rejectLinks(absRoot);
+  for (const rel of protectedDerivedPaths) {
+    await checkDerived(absRoot, rel);
+  }
   await mkdir(join(absRoot, ".qbase/local"), { recursive: true });
   return withVaultWriteLock(absRoot, { command: "init", cwd: absRoot }, async () => {
+  await rejectLinks(absRoot);
+  for (const rel of protectedDerivedPaths) {
+    await checkDerived(absRoot, rel);
+  }
   const name = options?.name ?? basename(absRoot);
+  const layout = options?.layout ?? "full";
   const config = createDefaultConfig(name, generateVaultId());
+
+  const standardRoleKeys = ["daily", "projects", "wiki"] as const;
+  const roleKeysToCreate: Array<keyof typeof config.roles> =
+    layout === "minimal"
+      ? []
+      : layout === "standard"
+        ? [...standardRoleKeys]
+        : (Object.keys(config.roles) as Array<keyof typeof config.roles>);
 
   const createdFiles: string[] = [];
   const dirs = [
@@ -199,10 +248,11 @@ export async function runInit(
     ".qbase/skills",
     ".qbase/local",
     config.assets.blobsDir,
-    ...Object.values(config.roles),
+    ...roleKeysToCreate.map((k) => config.roles[k]),
   ];
 
   for (const dir of dirs) {
+    await checkDerived(absRoot, dir);
     await mkdir(join(absRoot, dir), { recursive: true });
   }
 
@@ -215,16 +265,25 @@ export async function runInit(
     [".gitignore", DEFAULT_GITIGNORE],
   ];
 
-  for (const [roleKey, readme] of Object.entries(ROLE_READMES)) {
-    const folder = config.roles[roleKey as keyof typeof config.roles];
-    filesToSeed.push([`${folder}/README.md`, readme]);
+  if (layout === "standard") {
+    filesToSeed.push(["README.md", createWelcomeReadme(name)]);
   }
 
-  const today = new Date().toISOString().slice(0, 10);
-  filesToSeed.push([`${config.roles.wiki}/index.md`, createDefaultWikiIndex(today)]);
-  filesToSeed.push([`${config.roles.wiki}/log.md`, createDefaultWikiLog(today)]);
+  for (const roleKey of roleKeysToCreate) {
+    const readme = ROLE_READMES[roleKey];
+    if (readme) {
+      filesToSeed.push([`${config.roles[roleKey]}/README.md`, readme]);
+    }
+  }
+
+  if (roleKeysToCreate.includes("wiki")) {
+    const today = new Date().toISOString().slice(0, 10);
+    filesToSeed.push([`${config.roles.wiki}/index.md`, createDefaultWikiIndex(today)]);
+    filesToSeed.push([`${config.roles.wiki}/log.md`, createDefaultWikiLog(today)]);
+  }
 
   for (const [relPath, content] of filesToSeed) {
+    await checkDerived(absRoot, relPath);
     const wrote = await writeIfMissing(join(absRoot, relPath), content);
     if (wrote) createdFiles.push(relPath);
   }
@@ -232,6 +291,7 @@ export async function runInit(
   let gitInitialized = false;
   let initialCommit: string | undefined;
   if (!options?.skipGit) {
+    await checkDerived(absRoot, ".git");
     try {
       await stat(join(absRoot, ".git"));
     } catch {
@@ -240,9 +300,29 @@ export async function runInit(
     }
 
     if (!(await hasGitHead(absRoot))) {
-      await git(absRoot, ["add", "-A"]);
-      await git(absRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"]);
-      await git(absRoot, ["commit", "-m", "qbase: initial vault snapshot"]);
+      if (options?.stageOnlySeeded) {
+        const toStage = [...createdFiles];
+        if (toStage.length > 0) {
+          // Use an isolated temporary GIT_INDEX_FILE so pre-staged user files in an
+          // unborn Git repository are never swept into the initial metadata commit.
+          const tempIndex = join(absRoot, ".qbase/local", `init-index-${randomUUID()}.tmp`);
+          const isolatedEnv = { GIT_INDEX_FILE: tempIndex };
+          try {
+            await git(absRoot, ["add", "-f", "--", ...toStage], isolatedEnv);
+            await git(absRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"], isolatedEnv);
+            await git(absRoot, ["commit", "-m", "qbase: initial vault snapshot"], isolatedEnv);
+          } finally {
+            await rm(tempIndex, { force: true }).catch(() => {});
+          }
+          // Sync the newly committed metadata into the real index while preserving any pre-staged user files.
+          await git(absRoot, ["add", "-f", "--", ...toStage]);
+          await git(absRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"]);
+        }
+      } else {
+        await git(absRoot, ["add", "-A"]);
+        await git(absRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"]);
+        await git(absRoot, ["commit", "-m", "qbase: initial vault snapshot"]);
+      }
       const { stdout } = await git(absRoot, ["rev-parse", "--short", "HEAD"]);
       initialCommit = stdout.trim();
     }

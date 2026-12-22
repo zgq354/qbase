@@ -8,6 +8,7 @@ mod desktop;
 mod keepalive;
 mod lifecycle;
 mod paths;
+mod picker;
 mod transport;
 fn main() {
     #[cfg(feature = "desktop")]

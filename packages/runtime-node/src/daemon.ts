@@ -55,6 +55,8 @@ export const DAEMON_CAPABILITIES = [
   "backup.sync",
   "vault.summary",
   "vault.open",
+  "vault.onboarding",
+  "integrations.manage",
   "workspace.init",
   "workspace.list",
   "workspace.archive",
@@ -422,7 +424,12 @@ async function executeVaultCommandInDaemon(
         data = await runVaultSummary(cwd);
         break;
       case "vault.open": {
-        if (args.target !== undefined && args.target !== "folder" && args.target !== "obsidian") {
+        if (
+          args.target !== undefined &&
+          args.target !== "folder" &&
+          args.target !== "obsidian" &&
+          args.target !== "codex"
+        ) {
           throw new Error(`Invalid vault.open target: ${String(args.target)}`);
         }
         const target: VaultOpenTarget = args.target ?? "folder";
@@ -615,8 +622,18 @@ export async function startDaemonServer(options?: {
       const { token, ipc_path, ...publicInfo } = info;
       return { ...publicInfo, ...ui.capability, draining, in_flight: inFlight };
     };
+    async function trackWrite<T>(fn: () => Promise<T>): Promise<T> {
+      if (draining) throw new DaemonUnavailableError("Daemon draining");
+      inFlight++;
+      try {
+        return await fn();
+      } finally {
+        if (--inFlight === 0 && draining) drained.resolve();
+      }
+    }
+
     const http = new Loopback(
-      { health, execute: executeTrackedCommand, outcome: (key) => recentResults.get(key) },
+      { health, execute: executeTrackedCommand, outcome: (key) => recentResults.get(key), trackWrite },
       (origin) => {
         try {
           writeFileSync(tmpPath, JSON.stringify({ ...info, http_origin: origin }), { mode: 0o600, flag: "wx" });

@@ -3,12 +3,22 @@ import {
   decodeEvent,
   decodeOutcome,
   decodeUpdateCheck,
+  decodeVaultProbe,
+  decodeVaultCreate,
+  decodeVaultAttach,
+  decodeIntegrationsStatus,
   type DaemonHealth,
   type GuiUpdate,
   type Scope,
   type Outcome,
   type DaemonEvent,
   type UpdateCheckReport,
+  type VaultProbeResult,
+  type VaultCreateLayout,
+  type VaultCreateResult,
+  type VaultAttachResult,
+  type SkillClientTarget,
+  type IntegrationsStatus,
 } from "@qbase/core/daemon-protocol";
 
 export type { DaemonHealth };
@@ -16,6 +26,7 @@ export type Surface = "main" | "settings";
 
 export type HostCapabilities = {
   autostart?: boolean;
+  directory_picker?: boolean;
 };
 
 export type AutostartStatus = {
@@ -151,9 +162,10 @@ function parseHostCapabilities(raw: unknown): HostCapabilities {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return {};
   }
-  const obj = raw as { autostart?: unknown };
+  const obj = raw as { autostart?: unknown; directory_picker?: unknown };
   return {
     ...(typeof obj.autostart === "boolean" ? { autostart: obj.autostart } : {}),
+    ...(typeof obj.directory_picker === "boolean" ? { directory_picker: obj.directory_picker } : {}),
   };
 }
 
@@ -208,6 +220,20 @@ export async function setAutostartEnabled(enabled: boolean): Promise<AutostartSt
     throw new Error("当前桌面壳版本暂不支持开机自动启动配置");
   }
   return parseAutostartStatus(await invoke("set_autostart_enabled", { enabled }));
+}
+
+export async function pickVaultDirectory(): Promise<string | null> {
+  if (!desktop || !hostCapabilities.directory_picker) {
+    return null;
+  }
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (typeof invoke !== "function") {
+    throw new Error("当前桌面壳版本暂不支持原生目录选择");
+  }
+  const result = await invoke("pick_vault_directory", {});
+  if (result === null || result === undefined) return null;
+  if (typeof result === "string" && result.trim()) return result;
+  return null;
 }
 
 const rawHash = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
@@ -414,10 +440,49 @@ export async function connect(stop: () => void) {
       const reply = decodeReply(await res.text());
       if (!reply.ok) throw Error(reply.code);
     },
-    async openVault(key: string, target: "folder" | "obsidian" = "folder"): Promise<void> {
+    async openVault(key: string, target: "folder" | "obsidian" | "codex" = "folder"): Promise<void> {
       const res = await request("vaults/" + key + "/open", AbortSignal.timeout(10000), { target });
       const reply = decodeReply(await res.text());
-      if (!reply.ok) throw Error(reply.code);
+      if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
+    },
+    async probeVault(path: string, signal?: AbortSignal): Promise<VaultProbeResult> {
+      const res = await request(
+        "vaults/probe",
+        signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
+        { path },
+      );
+      const reply = decodeReply(await res.text());
+      if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
+      return decodeVaultProbe(reply.data);
+    },
+    async createVault(payload: {
+      name: string;
+      parentDir?: string;
+      layout: VaultCreateLayout;
+    }): Promise<VaultCreateResult> {
+      const body = payload.parentDir
+        ? { name: payload.name, parentDir: payload.parentDir, layout: payload.layout }
+        : { name: payload.name, layout: payload.layout };
+      const res = await request("vaults/create", AbortSignal.timeout(60000), body);
+      const reply = decodeReply(await res.text());
+      if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
+      return decodeVaultCreate(reply.data);
+    },
+    async attachVault(payload: { path: string; confirmCodeRepo?: boolean }): Promise<VaultAttachResult> {
+      const body =
+        payload.confirmCodeRepo !== undefined
+          ? { path: payload.path, confirmCodeRepo: payload.confirmCodeRepo }
+          : { path: payload.path };
+      const res = await request("vaults/attach", AbortSignal.timeout(60000), body);
+      const reply = decodeReply(await res.text());
+      if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
+      return decodeVaultAttach(reply.data);
+    },
+    async installIntegrationSkill(target: SkillClientTarget): Promise<IntegrationsStatus> {
+      const res = await request("integrations/skill/install", AbortSignal.timeout(30000), { target });
+      const reply = decodeReply(await res.text());
+      if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
+      return decodeIntegrationsStatus(reply.data);
     },
     async write(
       key: string,

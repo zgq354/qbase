@@ -1,7 +1,30 @@
 import type { Plugin } from "vite";
 
 const SONNER_ENTRY_RE = /[\\/]sonner[\\/]dist[\\/]index\.m?js(?:\?.*)?$/;
+const STYLE_SINGLETON_RE = /[\\/]react-style-singleton[\\/]/;
 const CREATE_STYLE_RE = /createElement\s*\(\s*['"]style['"]\s*\)/;
+
+/**
+ * Radix Dialog depends on `react-remove-scroll` -> `react-style-singleton`, which
+ * contains `document.createElement('style')`. Even though Dialog runs with `modal={false}`
+ * and uses static CSS scroll locking, neutralizing `react-style-singleton` at build time
+ * ensures zero `createElement("style")` code exists anywhere in the emitted CSP bundle.
+ */
+export function stripStyleSingletonRuntimeInject(): Plugin {
+  return {
+    name: "qbase-strip-style-singleton-runtime-inject",
+    enforce: "pre",
+    transform(code, id) {
+      if (!STYLE_SINGLETON_RE.test(id)) return null;
+      if (!CREATE_STYLE_RE.test(code)) return null;
+      const next = code.replace(
+        /document\.createElement\s*\(\s*['"]style['"]\s*\)/g,
+        "({ setAttribute() {}, appendChild() {}, remove() {}, styleSheet: null })",
+      );
+      return { code: next, map: null };
+    },
+  };
+}
 
 /**
  * Sonner v2 calls `__insertCSS(...)` at module evaluation time, which appends a
@@ -60,7 +83,7 @@ export function stripSonnerRuntimeStyleInject(): Plugin {
 
 export default {
   base: "./",
-  plugins: [stripSonnerRuntimeStyleInject()],
+  plugins: [stripSonnerRuntimeStyleInject(), stripStyleSingletonRuntimeInject()],
   build: {
     modulePreload: false,
     sourcemap: false,

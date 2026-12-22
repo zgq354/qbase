@@ -5,7 +5,7 @@ edition = "2021"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-plugin-single-instance", "dep:tauri-build", "dep:open"]
+desktop = ["dep:tauri", "dep:tauri-plugin-single-instance", "dep:tauri-build", "dep:open", "dep:rfd"]
 custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
@@ -15,6 +15,7 @@ tauri-build = { version = "2", features = [], optional = true }
 tauri = { version = "2", features = ["tray-icon"], optional = true }
 tauri-plugin-single-instance = { version = "2", optional = true }
 open = { version = "5", optional = true }
+rfd = { version = "0.15", optional = true }
 anyhow = "1"
 semver = "1"
 getrandom = "0.3"

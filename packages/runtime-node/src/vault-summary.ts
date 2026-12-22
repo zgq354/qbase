@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { access, lstat, opendir, readFile, realpath, stat } from "node:fs/promises";
+import { access, lstat, opendir, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import type { ObsidianVaultState, VaultSummary, VaultSummaryPlatform } from "@qbase/core/daemon-protocol";
 import { formatDisplayPath, launchDirectoryOpener } from "./backup.js";
 import { skillClientHomes } from "./distribution.js";
@@ -17,12 +17,25 @@ export class ObsidianVaultNotRegisteredError extends Error {
   }
 }
 
+export class CodexAppNotInstalledError extends Error {
+  constructor(message = "Codex desktop app is not installed") {
+    super(message);
+    this.name = "CodexAppNotInstalledError";
+  }
+}
+
 export const OBSIDIAN_VAULT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 const MAX_SUMMARY_ENTRIES = 50_000;
 const IGNORED_NOTE_DIRS = new Set([".git", ".qbase", ".obsidian", ".workbuddy", "node_modules"]);
 
-export type VaultOpenTarget = "folder" | "obsidian";
+export type VaultOpenTarget = "folder" | "obsidian" | "codex";
+
+export interface CodexAppDetectionOptions {
+  platform?: VaultSummaryPlatform;
+  homeDir?: string;
+  appPaths?: string[];
+}
 
 export interface ObsidianDetectionOptions {
   platform?: VaultSummaryPlatform;
@@ -52,22 +65,28 @@ export interface VaultSummaryOptions {
 export interface VaultOpenOptions {
   platform?: VaultSummaryPlatform;
   obsidian?: ObsidianDetectionOptions;
+  codexApp?: CodexAppDetectionOptions;
   launchDirectory?: (dirPath: string) => Promise<void>;
   launchUri?: (uri: string) => Promise<void>;
+  launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
 }
 
 // Optional test-only runtime hooks for loopback integration tests.
 let openHooks: {
   obsidian?: ObsidianDetectionOptions;
+  codexApp?: CodexAppDetectionOptions;
   launchDirectory?: (dirPath: string) => Promise<void>;
   launchUri?: (uri: string) => Promise<void>;
+  launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
 } | null = null;
 
 export function setVaultOpenHooksForTest(
   hooks: {
     obsidian?: ObsidianDetectionOptions;
+    codexApp?: CodexAppDetectionOptions;
     launchDirectory?: (dirPath: string) => Promise<void>;
     launchUri?: (uri: string) => Promise<void>;
+    launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
   } | null,
 ): void {
   openHooks = hooks;
@@ -190,6 +209,183 @@ export async function detectObsidianVault(
   }
 
   return { state: "not_installed" };
+}
+
+function isUnsafeRemoteOrRelativePath(raw: string): boolean {
+  if (!raw || raw.includes("\0")) return true;
+  if (/^\\\\/.test(raw) || /^\/\/[^/]/.test(raw)) return true;
+  if (/^\\[?.]\\/.test(raw)) return true;
+  if (process.platform === "win32" && !/^[A-Za-z]:[\\/]/.test(raw)) return true;
+  return !isAbsolute(raw);
+}
+
+export async function listLocalObsidianVaults(
+  options?: ObsidianDetectionOptions,
+): Promise<{ installed: boolean; vaults: Array<{ name: string; path: string }> }> {
+  const effective = options ?? openHooks?.obsidian;
+  const platform = effective?.platform ?? normalizePlatform();
+  const home = effective?.homeDir ?? homedir();
+  const env = effective?.env ?? process.env;
+  const defaults = defaultObsidianPaths(platform, home, env);
+  const configPath = effective?.configPath ?? defaults.configPath;
+  const appPaths = effective?.appPaths ?? defaults.appPaths;
+
+  let configExists = false;
+  const vaults: Array<{ name: string; path: string }> = [];
+  const seen = new Set<string>();
+
+  try {
+    await rejectLinks(configPath);
+    const cfgInfo = await lstat(configPath);
+    if (!cfgInfo.isFile() || cfgInfo.isSymbolicLink()) {
+      throw Object.assign(new Error("Invalid obsidian.json"), { code: "EINVAL" });
+    }
+    const raw = await readFile(configPath, "utf8");
+    configExists = true;
+    const parsed = JSON.parse(raw) as { vaults?: Record<string, { path?: unknown }> } | null;
+    if (parsed && typeof parsed === "object" && parsed.vaults && typeof parsed.vaults === "object") {
+      for (const [id, entry] of Object.entries(parsed.vaults)) {
+        if (!OBSIDIAN_VAULT_ID_PATTERN.test(id)) continue;
+        if (!entry || typeof entry !== "object" || typeof entry.path !== "string") continue;
+        const vaultPath = entry.path;
+        if (isUnsafeRemoteOrRelativePath(vaultPath)) continue;
+        try {
+          await rejectLinks(vaultPath);
+          const info = await lstat(vaultPath);
+          if (info.isSymbolicLink() || !info.isDirectory()) continue;
+          const canonical = await realpath(vaultPath);
+          if (canonical !== resolve(vaultPath)) continue;
+          const markerInfo = await lstat(join(canonical, ".obsidian"));
+          if (markerInfo.isSymbolicLink() || !markerInfo.isDirectory()) continue;
+          const fsStat = await stat(canonical, { bigint: true }).catch(() => null);
+          const identityKey =
+            fsStat && fsStat.ino !== 0n ? `${fsStat.dev}:${fsStat.ino}` : normalizeComparePath(canonical, platform);
+          if (seen.has(identityKey)) continue;
+          seen.add(identityKey);
+          vaults.push({ name: basename(canonical) || canonical, path: canonical });
+        } catch {
+          // Skip missing, linked, non-Obsidian, or inaccessible entries.
+        }
+      }
+    }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code && code !== "ENOENT" && code !== "ENOTDIR" && code !== "LINKED_PATH" && code !== "EINVAL") {
+      configExists = await pathAccessible(configPath);
+    }
+  }
+
+  let installed = configExists;
+  if (!installed) {
+    for (const appPath of appPaths) {
+      if (await pathAccessible(appPath)) {
+        installed = true;
+        break;
+      }
+    }
+  }
+
+  vaults.sort((a, b) => a.name.localeCompare(b.name));
+  return { installed, vaults };
+}
+
+const CODEX_BUNDLE_ID_PATTERN = /<key>CFBundleIdentifier<\/key>\s*<string>\s*com\.openai\.codex(?:\.[^<\s]+)?\s*<\/string>/i;
+
+async function isValidMacOsCodexBundle(bundlePath: string): Promise<boolean> {
+  if (!bundlePath.endsWith(".app")) return false;
+  await rejectLinks(bundlePath);
+  const info = await lstat(bundlePath);
+  if (info.isSymbolicLink() || !info.isDirectory()) return false;
+
+  const plistPath = join(bundlePath, "Contents", "Info.plist");
+  await rejectLinks(plistPath);
+  const plistInfo = await lstat(plistPath);
+  if (plistInfo.isSymbolicLink() || !plistInfo.isFile()) return false;
+  const plistRaw = await readFile(plistPath, "utf8");
+  if (!CODEX_BUNDLE_ID_PATTERN.test(plistRaw)) return false;
+
+  const macosDir = join(bundlePath, "Contents", "MacOS");
+  await rejectLinks(macosDir);
+  const macosInfo = await lstat(macosDir);
+  if (macosInfo.isSymbolicLink() || !macosInfo.isDirectory()) return false;
+  const entries = await readdir(macosDir);
+  for (const name of entries) {
+    const exePath = join(macosDir, name);
+    try {
+      const exeInfo = await lstat(exePath);
+      if (!exeInfo.isSymbolicLink() && exeInfo.isFile()) {
+        await access(exePath, constants.X_OK);
+        return true;
+      }
+    } catch {
+      // Continue checking executables under Contents/MacOS
+    }
+  }
+  return false;
+}
+
+export async function detectCodexApp(
+  options?: CodexAppDetectionOptions,
+): Promise<{ installed: boolean; appPath?: string }> {
+  const effective = options ?? openHooks?.codexApp;
+  const platform = effective?.platform ?? normalizePlatform();
+  const home = effective?.homeDir ?? homedir();
+  const candidates =
+    effective?.appPaths ??
+    (platform === "darwin" ? ["/Applications/Codex.app", join(home, "Applications", "Codex.app")] : []);
+
+  for (const candidate of candidates) {
+    if (!candidate || candidate.includes("\0") || isUnsafeRemoteOrRelativePath(candidate)) continue;
+    try {
+      if (platform === "darwin") {
+        if (await isValidMacOsCodexBundle(candidate)) {
+          return { installed: true, appPath: await realpath(candidate) };
+        }
+      }
+    } catch {
+      // Not present or invalid bundle at this candidate path.
+    }
+  }
+  return { installed: false };
+}
+
+async function launchCodexApp(
+  appPath: string,
+  vaultPath: string,
+  platform: VaultSummaryPlatform = normalizePlatform(),
+): Promise<void> {
+  if (platform !== "darwin") {
+    throw new CodexAppNotInstalledError("Codex desktop app launch is only supported on macOS");
+  }
+  // Revalidate immediately before launch.
+  const rechecked = await detectCodexApp({ platform, appPaths: [appPath] });
+  if (!rechecked.installed || !rechecked.appPath) {
+    throw new CodexAppNotInstalledError();
+  }
+  await new Promise<void>((resolveOp, rejectOp) => {
+    let settled = false;
+    const done = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) rejectOp(err);
+      else resolveOp();
+    };
+    const child = spawn("/usr/bin/open", ["-a", rechecked.appPath!, vaultPath], {
+      stdio: "ignore",
+      detached: true,
+    });
+    child.once("error", (err) => done(err));
+    child.once("exit", (code, signal) => {
+      if (code === 0) return done();
+      done(new Error(`Codex opener exited with code=${code ?? "null"}, signal=${signal ?? "null"}`));
+    });
+    const timer = setTimeout(() => {
+      child.unref();
+      done();
+    }, 1500);
+    timer.unref?.();
+  });
 }
 
 export async function detectInstalledSkills(
@@ -428,6 +624,7 @@ export async function runVaultSummary(cwd: string, options?: VaultSummaryOptions
   return {
     folderName: basename(canonicalRoot) || canonicalRoot,
     displayPath: formatDisplayPath(canonicalRoot),
+    canonicalPath: canonicalRoot,
     firstSnapshotAt: history.firstSnapshotAt,
     snapshotCount: history.snapshotCount,
     noteCount: noteScan.count,
@@ -495,7 +692,7 @@ export async function runVaultOpen(
   target: VaultOpenTarget = "folder",
   options?: VaultOpenOptions,
 ): Promise<{ opened: true; target: VaultOpenTarget }> {
-  if (target !== "folder" && target !== "obsidian") {
+  if (target !== "folder" && target !== "obsidian" && target !== "codex") {
     throw new Error("Unsupported open target");
   }
   const repoRoot = await findQbaseRoot(cwd);
@@ -514,6 +711,19 @@ export async function runVaultOpen(
     const opener = options?.launchDirectory ?? openHooks?.launchDirectory ?? launchDirectoryOpener;
     await opener(canonical);
     return { opened: true, target: "folder" };
+  }
+
+  if (target === "codex") {
+    const detected = await detectCodexApp(options?.codexApp ?? openHooks?.codexApp);
+    if (!detected.installed || !detected.appPath) {
+      throw new CodexAppNotInstalledError();
+    }
+    const codexOpener =
+      options?.launchCodex ??
+      openHooks?.launchCodex ??
+      ((appPath: string, vaultPath: string) => launchCodexApp(appPath, vaultPath, options?.platform));
+    await codexOpener(detected.appPath, canonical);
+    return { opened: true, target: "codex" };
   }
 
   const detected = await detectObsidianVault(canonical, options?.obsidian ?? openHooks?.obsidian);

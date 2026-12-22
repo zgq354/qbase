@@ -69,7 +69,8 @@ pub fn script(origin: &str, token: &str, scope: &str, surface: &str, modern: boo
             "surface": surface,
             "gui_update": crate::bootstrap::hint(),
             "host_capabilities": {
-                "autostart": crate::autostart::is_supported()
+                "autostart": crate::autostart::is_supported(),
+                "directory_picker": crate::picker::is_supported()
             }
         })
     } else {
@@ -95,6 +96,7 @@ mod tests {
                 assert_eq!(js.contains(r#""token":"secret""#), modern);
                 assert_eq!(js.contains(&format!(r#""surface":"{surface}""#)), modern);
                 assert_eq!(js.contains(r#""host_capabilities""#), modern);
+                assert_eq!(js.contains(r#""directory_picker":true"#), modern);
             }
         }
     }
