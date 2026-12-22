@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 pub const MAX_MENU_DEPTH: usize = 3;
-pub const MAX_MENU_NODES: usize = 128;
+pub const MAX_MENU_NODES: usize = 256;
 pub const MAX_LABEL_CHARS: usize = 120;
 pub const MAX_ACTION_ID_BYTES: usize = 64;
 pub const DYNAMIC_ID_PREFIX: &str = "dyn:";
@@ -25,6 +25,19 @@ pub fn format_status_label(text: &str) -> String {
         Some(s) => format!("服务 · {s}"),
         None => "服务".to_string(),
     }
+}
+
+pub fn escape_mnemonic_for_os(label: &str, escape_ampersand: bool) -> String {
+    if escape_ampersand {
+        label.replace('&', "&&")
+    } else {
+        label.to_string()
+    }
+}
+
+#[cfg(feature = "desktop")]
+fn escape_native_mnemonic(label: &str) -> String {
+    escape_mnemonic_for_os(label, !cfg!(target_os = "macos"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +64,34 @@ pub struct ParsedTrayMenu {
     pub actions: HashMap<String, String>,
 }
 
+/// Retains the current and previous generation of `dyn:<gen>:<idx>` -> opaque `action_id`
+/// mappings so an in-flight click from the previous menu never routes to the wrong action.
+#[derive(Debug, Default, Clone)]
+pub struct ActionRegistry {
+    current: HashMap<String, String>,
+    previous: HashMap<String, String>,
+}
+
+impl ActionRegistry {
+    pub fn replace(&mut self, next: HashMap<String, String>) {
+        self.previous = std::mem::take(&mut self.current);
+        self.current = next;
+    }
+
+    #[allow(dead_code)]
+    pub fn clear(&mut self) {
+        self.previous.clear();
+        self.current.clear();
+    }
+
+    pub fn resolve(&self, shell_id: &str) -> Option<String> {
+        self.current
+            .get(shell_id)
+            .or_else(|| self.previous.get(shell_id))
+            .cloned()
+    }
+}
+
 pub fn sanitize_label(raw: &str) -> Option<String> {
     let cleaned: String = raw
         .chars()
@@ -71,6 +112,7 @@ fn is_valid_action_id(raw: &str) -> bool {
 
 fn parse_nodes(
     raw_items: &[Value],
+    generation: u64,
     depth: usize,
     node_count: &mut usize,
     next_action_idx: &mut usize,
@@ -114,6 +156,11 @@ fn parse_nodes(
                 if !is_valid_action_id(action_id) {
                     continue;
                 }
+                let enabled = match obj.get("enabled") {
+                    None => true,
+                    Some(Value::Bool(b)) => *b,
+                    Some(_) => continue,
+                };
                 let Some(label) = obj
                     .get("label")
                     .and_then(|v| v.as_str())
@@ -121,8 +168,7 @@ fn parse_nodes(
                 else {
                     continue;
                 };
-                let enabled = obj.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
-                let shell_id = format!("{DYNAMIC_ID_PREFIX}{}", *next_action_idx);
+                let shell_id = format!("{DYNAMIC_ID_PREFIX}{generation}:{}", *next_action_idx);
                 *next_action_idx += 1;
                 *node_count += 1;
                 actions.insert(shell_id.clone(), action_id.to_string());
@@ -148,8 +194,14 @@ fn parse_nodes(
                 };
                 // Reserve one slot for the submenu node itself.
                 *node_count += 1;
-                let sub_items =
-                    parse_nodes(children, depth + 1, node_count, next_action_idx, actions);
+                let sub_items = parse_nodes(
+                    children,
+                    generation,
+                    depth + 1,
+                    node_count,
+                    next_action_idx,
+                    actions,
+                );
                 if sub_items.is_empty() {
                     *node_count -= 1;
                     continue;
@@ -169,7 +221,7 @@ fn parse_nodes(
     out
 }
 
-pub fn parse_tray_menu(raw: &Value) -> Result<ParsedTrayMenu> {
+pub fn parse_tray_menu(raw: &Value, generation: u64) -> Result<ParsedTrayMenu> {
     let obj = raw
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("tray menu payload must be an object"))?;
@@ -191,7 +243,14 @@ pub fn parse_tray_menu(raw: &Value) -> Result<ParsedTrayMenu> {
     let mut node_count = 0usize;
     let mut next_action_idx = 0usize;
     let mut actions = HashMap::new();
-    let items = parse_nodes(raw_items, 0, &mut node_count, &mut next_action_idx, &mut actions);
+    let items = parse_nodes(
+        raw_items,
+        generation,
+        0,
+        &mut node_count,
+        &mut next_action_idx,
+        &mut actions,
+    );
 
     Ok(ParsedTrayMenu {
         revision,
@@ -209,7 +268,8 @@ fn build_submenu(
 ) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>> {
     let sub_id = format!("dyn:sub:{}", *next_aux_id);
     *next_aux_id += 1;
-    let submenu = tauri::menu::Submenu::with_id(app, sub_id, label, true)?;
+    let escaped = escape_native_mnemonic(label);
+    let submenu = tauri::menu::Submenu::with_id(app, sub_id, escaped, true)?;
     append_nodes(app, &submenu, items, next_aux_id)?;
     Ok(submenu)
 }
@@ -247,7 +307,8 @@ fn append_nodes<C: MenuContainer>(
             SanitizedNode::Header { label } => {
                 let hdr_id = format!("dyn:hdr:{}", *next_aux_id);
                 *next_aux_id += 1;
-                let item = MenuItem::with_id(app, hdr_id, label, false, None::<&str>)?;
+                let escaped = escape_native_mnemonic(label);
+                let item = MenuItem::with_id(app, hdr_id, escaped, false, None::<&str>)?;
                 container.append_item(&item)?;
             }
             SanitizedNode::Separator => {
@@ -259,7 +320,8 @@ fn append_nodes<C: MenuContainer>(
                 label,
                 enabled,
             } => {
-                let item = MenuItem::with_id(app, shell_id, label, *enabled, None::<&str>)?;
+                let escaped = escape_native_mnemonic(label);
+                let item = MenuItem::with_id(app, shell_id, escaped, *enabled, None::<&str>)?;
                 container.append_item(&item)?;
             }
             SanitizedNode::Submenu { label, items } => {
@@ -348,10 +410,10 @@ mod tests {
 
     #[test]
     fn rejects_invalid_version_or_shape() {
-        assert!(parse_tray_menu(&json!({"version": 2, "revision": "r1", "items": []})).is_err());
-        assert!(parse_tray_menu(&json!({"version": 1, "revision": "", "items": []})).is_err());
-        assert!(parse_tray_menu(&json!({"version": 1, "revision": "r1", "items": {}})).is_err());
-        assert!(parse_tray_menu(&json!([])).is_err());
+        assert!(parse_tray_menu(&json!({"version": 2, "revision": "r1", "items": []}), 1).is_err());
+        assert!(parse_tray_menu(&json!({"version": 1, "revision": "", "items": []}), 1).is_err());
+        assert!(parse_tray_menu(&json!({"version": 1, "revision": "r1", "items": {}}), 1).is_err());
+        assert!(parse_tray_menu(&json!([]), 1).is_err());
     }
 
     #[test]
@@ -389,9 +451,12 @@ mod tests {
                 }
             ]
         });
-        let parsed = parse_tray_menu(&payload).unwrap();
+        let parsed = parse_tray_menu(&payload, 7).unwrap();
         assert_eq!(parsed.actions.len(), 1);
-        assert_eq!(parsed.actions.get("dyn:0").map(String::as_str), Some("act_ok"));
+        assert_eq!(
+            parsed.actions.get("dyn:7:0").map(String::as_str),
+            Some("act_ok")
+        );
         let SanitizedNode::Submenu { items: l1, .. } = &parsed.items[0] else {
             panic!("expected level 1 submenu");
         };
@@ -406,46 +471,63 @@ mod tests {
     }
 
     #[test]
-    fn enforces_max_node_cap_128() {
-        let items: Vec<Value> = (0..200)
+    fn enforces_max_node_cap_256() {
+        let items: Vec<Value> = (0..320)
             .map(|i| json!({ "kind": "action", "id": format!("act_{i:04}"), "label": format!("Item {i}") }))
             .collect();
-        let parsed = parse_tray_menu(&json!({
-            "version": 1,
-            "revision": "rev-cap",
-            "items": items
-        }))
+        let parsed = parse_tray_menu(
+            &json!({
+                "version": 1,
+                "revision": "rev-cap",
+                "items": items
+            }),
+            1,
+        )
         .unwrap();
         assert_eq!(count_nodes(&parsed.items), MAX_MENU_NODES);
         assert_eq!(parsed.actions.len(), MAX_MENU_NODES);
     }
 
     #[test]
-    fn sanitizes_control_chars_truncates_long_labels_and_skips_empty() {
+    fn sanitizes_control_chars_truncates_long_labels_skips_empty_and_invalid_enabled() {
         let long_label = "中".repeat(150);
-        let parsed = parse_tray_menu(&json!({
-            "version": 1,
-            "revision": "rev-san",
-            "items": [
-                { "kind": "header", "label": "  \u{0000}\u{001f}\u{007f}  " },
-                { "kind": "action", "id": "act_1", "label": "  Codex\u{0007}\n打开\u{007f} " },
-                { "kind": "action", "id": "act_2", "label": long_label },
-                { "kind": "action", "id": "bad\nid", "label": "Should Skip Bad Id" }
-            ]
-        }))
+        let parsed = parse_tray_menu(
+            &json!({
+                "version": 1,
+                "revision": "rev-san",
+                "items": [
+                    { "kind": "header", "label": "  \u{0000}\u{001f}\u{007f}  " },
+                    { "kind": "action", "id": "act_1", "label": "  Codex\u{0007}\n打开\u{007f} " },
+                    { "kind": "action", "id": "act_2", "label": long_label, "enabled": false },
+                    { "kind": "action", "id": "act_bad_enabled", "label": "Bad Enabled", "enabled": "yes" },
+                    { "kind": "action", "id": "bad\nid", "label": "Should Skip Bad Id" }
+                ]
+            }),
+            2,
+        )
         .unwrap();
         assert_eq!(parsed.items.len(), 2);
         match &parsed.items[0] {
-            SanitizedNode::Action { label, shell_id, .. } => {
-                assert_eq!(shell_id, "dyn:0");
+            SanitizedNode::Action {
+                label,
+                shell_id,
+                enabled,
+            } => {
+                assert_eq!(shell_id, "dyn:2:0");
                 assert_eq!(label, "Codex打开");
+                assert!(*enabled);
             }
             _ => panic!("expected action"),
         }
         match &parsed.items[1] {
-            SanitizedNode::Action { label, shell_id, .. } => {
-                assert_eq!(shell_id, "dyn:1");
+            SanitizedNode::Action {
+                label,
+                shell_id,
+                enabled,
+            } => {
+                assert_eq!(shell_id, "dyn:2:1");
                 assert_eq!(label.chars().count(), MAX_LABEL_CHARS);
+                assert!(!*enabled);
             }
             _ => panic!("expected action"),
         }
@@ -453,20 +535,23 @@ mod tests {
 
     #[test]
     fn collapses_leading_trailing_and_consecutive_separators() {
-        let parsed = parse_tray_menu(&json!({
-            "version": 1,
-            "revision": "rev-sep",
-            "items": [
-                { "kind": "separator" },
-                { "kind": "separator" },
-                { "kind": "action", "id": "act_a", "label": "A" },
-                { "kind": "separator" },
-                { "kind": "separator" },
-                { "kind": "action", "id": "act_b", "label": "B" },
-                { "kind": "separator" },
-                { "kind": "separator" }
-            ]
-        }))
+        let parsed = parse_tray_menu(
+            &json!({
+                "version": 1,
+                "revision": "rev-sep",
+                "items": [
+                    { "kind": "separator" },
+                    { "kind": "separator" },
+                    { "kind": "action", "id": "act_a", "label": "A" },
+                    { "kind": "separator" },
+                    { "kind": "separator" },
+                    { "kind": "action", "id": "act_b", "label": "B" },
+                    { "kind": "separator" },
+                    { "kind": "separator" }
+                ]
+            }),
+            1,
+        )
         .unwrap();
         assert_eq!(parsed.items.len(), 3);
         assert!(matches!(parsed.items[0], SanitizedNode::Action { .. }));
@@ -475,30 +560,71 @@ mod tests {
     }
 
     #[test]
-    fn isolates_dynamic_ids_from_fixed_base_ids() {
-        let parsed = parse_tray_menu(&json!({
-            "version": 1,
-            "revision": "rev-collide",
-            "items": [
-                { "kind": "action", "id": "quit", "label": "Fake Quit" },
-                { "kind": "action", "id": "open", "label": "Fake Open" },
-                { "kind": "action", "id": "settings", "label": "Fake Settings" },
-                { "kind": "action", "id": "browser", "label": "Fake Browser" },
-                { "kind": "action", "id": "status", "label": "Fake Status" }
-            ]
-        }))
+    fn isolates_dynamic_ids_with_generation_and_two_gen_registry() {
+        let gen1 = parse_tray_menu(
+            &json!({
+                "version": 1,
+                "revision": "rev-1",
+                "items": [
+                    { "kind": "action", "id": "quit", "label": "Fake Quit" },
+                    { "kind": "action", "id": "open", "label": "Fake Open" }
+                ]
+            }),
+            1,
+        )
         .unwrap();
-        for (idx, node) in parsed.items.iter().enumerate() {
+        let gen2 = parse_tray_menu(
+            &json!({
+                "version": 1,
+                "revision": "rev-2",
+                "items": [
+                    { "kind": "action", "id": "act_new_zero", "label": "New Zero" }
+                ]
+            }),
+            2,
+        )
+        .unwrap();
+        let gen3 = parse_tray_menu(
+            &json!({
+                "version": 1,
+                "revision": "rev-3",
+                "items": [
+                    { "kind": "action", "id": "act_gen3", "label": "Gen 3" }
+                ]
+            }),
+            3,
+        )
+        .unwrap();
+
+        for (idx, node) in gen1.items.iter().enumerate() {
             let SanitizedNode::Action { shell_id, .. } = node else {
                 panic!("expected action");
             };
-            assert_eq!(shell_id, &format!("dyn:{idx}"));
+            assert_eq!(shell_id, &format!("dyn:1:{idx}"));
             assert!(!matches!(
                 shell_id.as_str(),
                 ID_OPEN | ID_SETTINGS | ID_BROWSER | ID_STATUS | ID_QUIT
             ));
         }
-        assert_eq!(parsed.actions.get("dyn:0").map(String::as_str), Some("quit"));
+
+        let mut reg = ActionRegistry::default();
+        reg.replace(gen1.actions);
+        reg.replace(gen2.actions);
+        // Late click on gen 1 item 0 still resolves to gen 1's action, never misrouted to gen 2 item 0.
+        assert_eq!(reg.resolve("dyn:1:0").as_deref(), Some("quit"));
+        assert_eq!(reg.resolve("dyn:2:0").as_deref(), Some("act_new_zero"));
+
+        // After gen 3 replaces gen 2, gen 1 is evicted while gen 2 remains in previous.
+        reg.replace(gen3.actions);
+        assert_eq!(reg.resolve("dyn:1:0"), None);
+        assert_eq!(reg.resolve("dyn:2:0").as_deref(), Some("act_new_zero"));
+        assert_eq!(reg.resolve("dyn:3:0").as_deref(), Some("act_gen3"));
+    }
+
+    #[test]
+    fn escapes_ampersands_only_on_mnemonic_platforms() {
+        assert_eq!(escape_mnemonic_for_os("R&D Vault & Notes", true), "R&&D Vault && Notes");
+        assert_eq!(escape_mnemonic_for_os("R&D Vault & Notes", false), "R&D Vault & Notes");
     }
 
     #[test]

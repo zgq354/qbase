@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, realpath } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import {
   vaultKeyPattern,
   type ExternalAppConnectorStatus,
@@ -11,9 +11,15 @@ import {
   type VaultSummaryPlatform,
 } from "@qbase/core/daemon-protocol";
 import { detectObsidianVaultsBatch } from "./connectors/obsidian.js";
-import { normalizePlatform } from "./connectors/primitives.js";
+import { isUnsafeRemoteOrRelativePath, normalizePlatform } from "./connectors/primitives.js";
 import { getIntegrationsStatus } from "./integrations.js";
-import { registryEntries, resolveRegisteredVaultStrict, type VaultRegistryEntry } from "./runtime-registry.js";
+import { pinnedRoot, rejectLinks } from "./pinned-root.js";
+import {
+  computeVaultKey,
+  registryEntries,
+  resolveRegisteredVaultStrict,
+  type VaultRegistryEntry,
+} from "./runtime-registry.js";
 import {
   CodexAppNotInstalledError,
   ObsidianVaultNotRegisteredError,
@@ -35,6 +41,7 @@ export interface TrayMenuSnapshot {
 
 export interface TrayActionBinding {
   vaultKey: string;
+  vaultId?: string | undefined;
   target: VaultOpenTarget;
   mode?: VaultOpenMode;
 }
@@ -52,13 +59,16 @@ export class TrayActionError extends Error {
 }
 
 export const MAX_TRAY_VAULTS = 20;
+export const MAX_TRAY_MENU_NODES = 256;
 export const MAX_TRAY_ACTIONS_PER_SNAPSHOT = 256;
 export const INTEGRATIONS_CACHE_TTL_MS = 30_000;
 export const MENU_CACHE_TTL_MS = 5_000;
-const MAX_ACTION_ID_LENGTH = 64;
+const MAX_ACTION_ID_BYTES = 64;
+const VAULT_VALIDATION_BATCH_SIZE = 5;
 
 export interface TrayMenuVaultCandidate {
   vaultKey: string;
+  vaultId?: string | undefined;
   name: string;
   path: string;
   lastSeenAt: string;
@@ -73,7 +83,7 @@ export interface TrayMenuControllerOptions {
   getIntegrationsStatus?: () => Promise<IntegrationsStatus>;
   listVaults?: () => Promise<TrayMenuVaultCandidate[]>;
   detectObsidianBatch?: (canonicalPaths: readonly string[]) => Promise<Map<string, boolean>>;
-  resolveVaultStrict?: (vaultKey: string) => Promise<{ path: string }>;
+  resolveVaultStrict?: (vaultKey: string) => Promise<{ path: string; vaultId?: string | undefined }>;
   openVault?: (
     cwd: string,
     target: VaultOpenTarget,
@@ -90,11 +100,12 @@ interface ResolvedAiLauncher {
 export function computeTrayActionId(
   instanceId: string,
   vaultKey: string,
+  vaultId: string | undefined,
   target: VaultOpenTarget,
   mode?: VaultOpenMode,
 ): string {
   const digest = createHash("sha256")
-    .update(JSON.stringify([instanceId, vaultKey, target, mode ?? "default"]))
+    .update(JSON.stringify([instanceId, vaultKey, vaultId ?? null, target, mode ?? "default"]))
     .digest("hex")
     .slice(0, 16);
   return `act_${digest}`;
@@ -105,6 +116,17 @@ function computeMenuRevision(items: readonly TrayMenuNode[]): string {
     .update(JSON.stringify({ version: 1, items }))
     .digest("hex")
     .slice(0, 16);
+}
+
+function countMenuNodes(nodes: readonly TrayMenuNode[]): number {
+  let total = 0;
+  for (const node of nodes) {
+    total += 1;
+    if (node.kind === "submenu") {
+      total += countMenuNodes(node.items);
+    }
+  }
+  return total;
 }
 
 function isSupportedAiOpenTarget(id: string): id is "codex" | "workbuddy" {
@@ -202,32 +224,85 @@ function parseTimestamp(iso: string): number {
   return Number.isFinite(ts) ? ts : 0;
 }
 
-async function defaultListVaults(): Promise<TrayMenuVaultCandidate[]> {
+function orderByRecency<T extends { vaultKey: string; name: string; lastSeenAt: string }>(
+  items: readonly T[],
+  lastActiveVaultKey: string | null,
+): T[] {
+  const byRecency = [...items].sort((a, b) => {
+    const diff = parseTimestamp(b.lastSeenAt) - parseTimestamp(a.lastSeenAt);
+    if (diff !== 0) return diff;
+    return a.name.localeCompare(b.name) || a.vaultKey.localeCompare(b.vaultKey);
+  });
+  if (!lastActiveVaultKey) return byRecency;
+  const activeIdx = byRecency.findIndex((v) => v.vaultKey === lastActiveVaultKey);
+  if (activeIdx <= 0) return byRecency;
+  const [active] = byRecency.splice(activeIdx, 1);
+  return [active!, ...byRecency];
+}
+
+async function validateRegistryVaultEntry(
+  v: VaultRegistryEntry,
+  platform: VaultSummaryPlatform,
+): Promise<TrayMenuVaultCandidate | null> {
+  if (v.conflict || !vaultKeyPattern.test(v.vaultKey)) return null;
+  if (isUnsafeRemoteOrRelativePath(v.path, platform)) return null;
+  try {
+    await rejectLinks(v.path);
+    const dirInfo = await lstat(v.path);
+    if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) return null;
+    const canonical = await realpath(v.path);
+    if (canonical !== resolve(v.path)) return null;
+    if (computeVaultKey(canonical) !== v.vaultKey) return null;
+
+    const cfgPath = join(canonical, ".qbase", "config.yaml");
+    await rejectLinks(cfgPath);
+    const cfgInfo = await lstat(cfgPath);
+    if (cfgInfo.isSymbolicLink() || !cfgInfo.isFile()) return null;
+
+    return {
+      vaultKey: v.vaultKey,
+      ...(v.vaultId !== undefined ? { vaultId: v.vaultId } : {}),
+      name: v.name,
+      path: canonical,
+      lastSeenAt: v.lastSeenAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function defaultListVaults(
+  platform: VaultSummaryPlatform,
+  lastActiveVaultKey: string | null,
+): Promise<TrayMenuVaultCandidate[]> {
   const entries = await registryEntries();
-  const valid = entries.filter((v: VaultRegistryEntry) => !v.conflict);
-  const checked = await Promise.all(
-    valid.map(async (v): Promise<TrayMenuVaultCandidate | null> => {
-      try {
-        const cfg = await stat(join(v.path, ".qbase", "config.yaml"));
-        if (!cfg.isFile()) return null;
-        const canonical = await realpath(v.path).catch(() => v.path);
-        return {
-          vaultKey: v.vaultKey,
-          name: v.name,
-          path: canonical,
-          lastSeenAt: v.lastSeenAt,
-        };
-      } catch {
-        return null;
+  const ordered = orderByRecency(entries, lastActiveVaultKey);
+  const seenKeys = new Set<string>();
+  const deduped: VaultRegistryEntry[] = [];
+  for (const entry of ordered) {
+    if (!vaultKeyPattern.test(entry.vaultKey) || seenKeys.has(entry.vaultKey)) continue;
+    seenKeys.add(entry.vaultKey);
+    deduped.push(entry);
+  }
+
+  const results: TrayMenuVaultCandidate[] = [];
+  for (let i = 0; i < deduped.length && results.length < MAX_TRAY_VAULTS; i += VAULT_VALIDATION_BATCH_SIZE) {
+    const batch = deduped.slice(i, i + VAULT_VALIDATION_BATCH_SIZE);
+    const validated = await Promise.all(batch.map((entry) => validateRegistryVaultEntry(entry, platform)));
+    for (const candidate of validated) {
+      if (candidate) {
+        results.push(candidate);
+        if (results.length >= MAX_TRAY_VAULTS) break;
       }
-    }),
-  );
-  return checked.filter((v): v is TrayMenuVaultCandidate => v !== null);
+    }
+  }
+  return results;
 }
 
 export function isValidTrayActionId(value: unknown): value is string {
   if (typeof value !== "string") return false;
-  if (value.length === 0 || value.length > MAX_ACTION_ID_LENGTH) return false;
+  const byteLen = Buffer.byteLength(value, "utf8");
+  if (byteLen === 0 || byteLen > MAX_ACTION_ID_BYTES) return false;
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
     if (code <= 0x1f || code === 0x7f) return false;
@@ -242,9 +317,9 @@ export class TrayMenuController {
   private readonly integrationsCacheTtlMs: number;
   private readonly menuCacheTtlMs: number;
   private readonly fetchIntegrations: () => Promise<IntegrationsStatus>;
-  private readonly listVaultsFn: () => Promise<TrayMenuVaultCandidate[]>;
+  private readonly listVaultsFn?: () => Promise<TrayMenuVaultCandidate[]>;
   private readonly detectObsidianBatchFn: (canonicalPaths: readonly string[]) => Promise<Map<string, boolean>>;
-  private readonly resolveVaultStrictFn: (vaultKey: string) => Promise<{ path: string }>;
+  private readonly resolveVaultStrictFn: (vaultKey: string) => Promise<{ path: string; vaultId?: string | undefined }>;
   private readonly openVaultFn: (
     cwd: string,
     target: VaultOpenTarget,
@@ -262,6 +337,7 @@ export class TrayMenuController {
 
   private menuCache: { snapshot: TrayMenuSnapshot; builtAt: number } | null = null;
   private menuGeneration = 0;
+  private menuInFlight: { gen: number; promise: Promise<TrayMenuSnapshot> } | null = null;
 
   constructor(options: TrayMenuControllerOptions) {
     this.instanceId = options.instanceId;
@@ -270,7 +346,7 @@ export class TrayMenuController {
     this.integrationsCacheTtlMs = options.integrationsCacheTtlMs ?? INTEGRATIONS_CACHE_TTL_MS;
     this.menuCacheTtlMs = options.menuCacheTtlMs ?? MENU_CACHE_TTL_MS;
     this.fetchIntegrations = options.getIntegrationsStatus ?? (() => getIntegrationsStatus());
-    this.listVaultsFn = options.listVaults ?? defaultListVaults;
+    if (options.listVaults) this.listVaultsFn = options.listVaults;
     this.detectObsidianBatchFn = options.detectObsidianBatch ?? ((paths) => detectObsidianVaultsBatch(paths));
     this.resolveVaultStrictFn = options.resolveVaultStrict ?? resolveRegisteredVaultStrict;
     this.openVaultFn = options.openVault ?? runVaultOpen;
@@ -290,6 +366,7 @@ export class TrayMenuController {
   invalidate(options?: { integrations?: boolean }): void {
     this.menuGeneration++;
     this.menuCache = null;
+    this.menuInFlight = null;
     if (options?.integrations) {
       this.integrationsGeneration++;
       this.integrationsCache = null;
@@ -328,13 +405,30 @@ export class TrayMenuController {
       return this.menuCache.snapshot;
     }
     const gen = this.menuGeneration;
+    if (this.menuInFlight && this.menuInFlight.gen === gen) {
+      return this.menuInFlight.promise;
+    }
 
+    const activeVaultAtStart = this.lastActiveVaultKey;
+    const promise = this.buildSnapshot(gen, activeVaultAtStart).finally(() => {
+      if (this.menuInFlight?.promise === promise) {
+        this.menuInFlight = null;
+      }
+    });
+    this.menuInFlight = { gen, promise };
+    return promise;
+  }
+
+  private async buildSnapshot(gen: number, activeVaultAtStart: string | null): Promise<TrayMenuSnapshot> {
     const [rawVaults, integrations] = await Promise.all([
-      this.listVaultsFn().catch(() => [] as TrayMenuVaultCandidate[]),
+      (this.listVaultsFn
+        ? this.listVaultsFn()
+        : defaultListVaults(this.platform, activeVaultAtStart)
+      ).catch(() => [] as TrayMenuVaultCandidate[]),
       this.getCachedIntegrations(),
     ]);
 
-    const sortedVaults = this.orderVaults(rawVaults).slice(0, MAX_TRAY_VAULTS);
+    const sortedVaults = orderByRecency(rawVaults, activeVaultAtStart).slice(0, MAX_TRAY_VAULTS);
     const obsidianMap =
       sortedVaults.length > 0
         ? await this.detectObsidianBatchFn(sortedVaults.map((v) => v.path)).catch(() => new Map<string, boolean>())
@@ -343,84 +437,105 @@ export class TrayMenuController {
     const newChatLaunchers = aiLaunchers.filter((l) => l.supportsNewChat);
     const folderLabel = this.platform === "darwin" ? "在访达中打开" : "打开文件夹";
 
-    const nextActions = new Map<string, TrayActionBinding>();
-    const registerAction = (
-      vaultKey: string,
-      target: VaultOpenTarget,
-      label: string,
-      mode?: VaultOpenMode,
-    ): TrayMenuNode | null => {
-      if (nextActions.size >= MAX_TRAY_ACTIONS_PER_SNAPSHOT) return null;
-      const id = computeTrayActionId(this.instanceId, vaultKey, target, mode);
-      nextActions.set(id, { vaultKey, target, ...(mode !== undefined ? { mode } : {}) });
-      return { kind: "action", id, label };
-    };
-
-    const buildVaultActionNodes = (vault: TrayMenuVaultCandidate): TrayMenuNode[] => {
+    const buildVaultActionSubtree = (
+      vault: TrayMenuVaultCandidate,
+    ): { nodes: TrayMenuNode[]; actions: Map<string, TrayActionBinding> } => {
       const nodes: TrayMenuNode[] = [];
+      const actions = new Map<string, TrayActionBinding>();
+      const makeAction = (target: VaultOpenTarget, label: string, mode?: VaultOpenMode): TrayMenuNode => {
+        const id = computeTrayActionId(this.instanceId, vault.vaultKey, vault.vaultId, target, mode);
+        actions.set(id, {
+          vaultKey: vault.vaultKey,
+          ...(vault.vaultId !== undefined ? { vaultId: vault.vaultId } : {}),
+          target,
+          ...(mode !== undefined ? { mode } : {}),
+        });
+        return { kind: "action", id, label };
+      };
+
       if (obsidianMap.get(vault.path) === true) {
-        const node = registerAction(vault.vaultKey, "obsidian", "Obsidian 打开");
-        if (node) nodes.push(node);
+        nodes.push(makeAction("obsidian", "Obsidian 打开"));
       }
       for (const launcher of aiLaunchers) {
-        const node = registerAction(vault.vaultKey, launcher.id, `${launcher.label} 打开`);
-        if (node) nodes.push(node);
+        nodes.push(makeAction(launcher.id, `${launcher.label} 打开`));
       }
       if (newChatLaunchers.length > 0) {
-        const subItems: TrayMenuNode[] = [];
-        for (const launcher of newChatLaunchers) {
-          const node = registerAction(vault.vaultKey, launcher.id, `在 ${launcher.label} 中新建对话`, "new");
-          if (node) subItems.push(node);
-        }
-        if (subItems.length > 0) {
-          nodes.push({ kind: "submenu", label: "新建 AI 对话", items: subItems });
-        }
+        const subItems = newChatLaunchers.map((launcher) =>
+          makeAction(launcher.id, `在 ${launcher.label} 中新建对话`, "new"),
+        );
+        nodes.push({ kind: "submenu", label: "新建 AI 对话", items: subItems });
       }
-      const folderNode = registerAction(vault.vaultKey, "folder", folderLabel);
-      if (folderNode) nodes.push(folderNode);
-      return nodes;
+      nodes.push(makeAction("folder", folderLabel));
+      return { nodes, actions };
     };
 
+    const nextActions = new Map<string, TrayActionBinding>();
     const items: TrayMenuNode[] = [];
-    if (sortedVaults.length === 1) {
-      const only = sortedVaults[0]!;
-      items.push({ kind: "header", label: only.name });
-      items.push(...buildVaultActionNodes(only));
-    } else if (sortedVaults.length >= 2) {
-      const [activeVault, ...others] = sortedVaults;
-      items.push({ kind: "header", label: activeVault!.name });
-      items.push(...buildVaultActionNodes(activeVault!));
-      const otherSubmenus: TrayMenuNode[] = [];
-      for (const vault of others) {
-        const vaultNodes = buildVaultActionNodes(vault);
-        if (vaultNodes.length > 0) {
-          otherSubmenus.push({
+    let usedNodes = 0;
+
+    if (sortedVaults.length >= 1) {
+      const activeVault = sortedVaults[0]!;
+      const activeSubtree = buildVaultActionSubtree(activeVault);
+      const activeNodes: TrayMenuNode[] = [{ kind: "header", label: activeVault.name }, ...activeSubtree.nodes];
+      const activeNodeCount = countMenuNodes(activeNodes);
+      if (
+        activeNodeCount <= MAX_TRAY_MENU_NODES &&
+        activeSubtree.actions.size <= MAX_TRAY_ACTIONS_PER_SNAPSHOT
+      ) {
+        items.push(...activeNodes);
+        usedNodes += activeNodeCount;
+        for (const [k, v] of activeSubtree.actions) nextActions.set(k, v);
+      }
+
+      if (sortedVaults.length >= 2) {
+        const otherSubmenus: TrayMenuNode[] = [];
+        // Account for separator + "其他知识库" wrapper submenu once at least one other vault fits.
+        const wrapperOverhead = 2;
+        for (const vault of sortedVaults.slice(1)) {
+          const vaultSubtree = buildVaultActionSubtree(vault);
+          const vaultSubmenu: TrayMenuNode = {
             kind: "submenu",
             label: vault.name,
-            items: vaultNodes,
+            items: vaultSubtree.nodes,
+          };
+          const neededNodes = countMenuNodes([vaultSubmenu]);
+          const totalIfAdded =
+            usedNodes + (otherSubmenus.length === 0 ? wrapperOverhead : 0) + neededNodes;
+          if (
+            totalIfAdded > MAX_TRAY_MENU_NODES ||
+            nextActions.size + vaultSubtree.actions.size > MAX_TRAY_ACTIONS_PER_SNAPSHOT
+          ) {
+            // Whole-vault budgeting: stop instead of truncating a vault submenu mid-way.
+            break;
+          }
+          if (otherSubmenus.length === 0) {
+            usedNodes += wrapperOverhead;
+          }
+          otherSubmenus.push(vaultSubmenu);
+          usedNodes += neededNodes;
+          for (const [k, v] of vaultSubtree.actions) nextActions.set(k, v);
+        }
+        if (otherSubmenus.length > 0) {
+          items.push({ kind: "separator" });
+          items.push({
+            kind: "submenu",
+            label: "其他知识库",
+            items: otherSubmenus,
           });
         }
-      }
-      if (otherSubmenus.length > 0) {
-        items.push({ kind: "separator" });
-        items.push({
-          kind: "submenu",
-          label: "其他知识库",
-          items: otherSubmenus,
-        });
       }
     }
 
     const revision = computeMenuRevision(items);
     const snapshot: TrayMenuSnapshot = { version: 1, revision, items };
 
-    if (this.currentRevision !== null && this.currentRevision !== revision) {
-      this.previousActions = this.currentActions;
-    }
-    this.currentRevision = revision;
-    this.currentActions = nextActions;
-
+    // Atomic generation-guarded publish: stale concurrent builds are discarded.
     if (this.menuGeneration === gen) {
+      if (this.currentRevision !== null && this.currentRevision !== revision) {
+        this.previousActions = this.currentActions;
+      }
+      this.currentRevision = revision;
+      this.currentActions = nextActions;
       this.menuCache = { snapshot, builtAt: this.now() };
     }
     return snapshot;
@@ -440,20 +555,27 @@ export class TrayMenuController {
       throw new TrayActionError("NOT_FOUND", "Action not found");
     }
 
-    let entry: { path: string };
+    let entry: { path: string; vaultId?: string | undefined };
     try {
       entry = await this.resolveVaultStrictFn(binding.vaultKey);
     } catch {
       throw new TrayActionError("CONFLICT", "Vault unavailable");
     }
 
+    if ((entry.vaultId ?? undefined) !== (binding.vaultId ?? undefined)) {
+      throw new TrayActionError("CONFLICT", "Vault identity changed");
+    }
+
     try {
-      const result = await this.openVaultFn(
-        entry.path,
-        binding.target,
-        binding.mode !== undefined ? { mode: binding.mode } : undefined,
+      const result = await pinnedRoot.run(entry.path, () =>
+        this.openVaultFn(
+          entry.path,
+          binding.target,
+          binding.mode !== undefined ? { mode: binding.mode } : undefined,
+        ),
       );
-      this.setLastActiveVaultKey(binding.vaultKey);
+      this.lastActiveVaultKey = binding.vaultKey;
+      this.invalidate({ integrations: false });
       return result;
     } catch (err) {
       if (
@@ -465,18 +587,5 @@ export class TrayMenuController {
       }
       throw new TrayActionError("EXEC_FAILED", "Failed to open vault");
     }
-  }
-
-  private orderVaults(vaults: readonly TrayMenuVaultCandidate[]): TrayMenuVaultCandidate[] {
-    const byRecency = [...vaults].sort((a, b) => {
-      const diff = parseTimestamp(b.lastSeenAt) - parseTimestamp(a.lastSeenAt);
-      if (diff !== 0) return diff;
-      return a.name.localeCompare(b.name) || a.vaultKey.localeCompare(b.vaultKey);
-    });
-    if (!this.lastActiveVaultKey) return byRecency;
-    const activeIdx = byRecency.findIndex((v) => v.vaultKey === this.lastActiveVaultKey);
-    if (activeIdx <= 0) return byRecency;
-    const [active] = byRecency.splice(activeIdx, 1);
-    return [active!, ...byRecency];
   }
 }

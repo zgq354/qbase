@@ -11,9 +11,8 @@ use crate::{
     paths, tray_menu,
 };
 use std::{
-    collections::HashMap,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, Sender},
         Arc, Mutex,
     },
@@ -225,8 +224,9 @@ struct Shell {
     control: Control,
     status: Arc<Mutex<MenuItem<tauri::Wry>>>,
     status_text: Arc<Mutex<String>>,
-    tray_actions: Arc<Mutex<HashMap<String, String>>>,
-    tray_menu_revision: Option<String>,
+    tray_actions: Arc<Mutex<tray_menu::ActionRegistry>>,
+    installed_revision: Arc<Mutex<Option<String>>>,
+    menu_apply_seq: Arc<AtomicU64>,
     last_tray_menu_refresh: Instant,
     dev_mode: bool,
     main: WindowSlot,
@@ -246,55 +246,70 @@ struct Shell {
 impl Shell {
     fn status(&self, text: &str) {
         *self.status_text.lock().unwrap() = text.to_string();
-        let _ = self
-            .status
-            .lock()
-            .unwrap()
-            .set_text(tray_menu::format_status_label(text));
+        // Clone MenuItem and release the mutex BEFORE invoking any Tauri call on the main thread.
+        let item = self.status.lock().unwrap().clone();
+        let formatted = tray_menu::format_status_label(text);
+        let _ = self.app.run_on_main_thread(move || {
+            let _ = item.set_text(formatted);
+        });
+    }
+    fn current_installed_revision(&self) -> Option<String> {
+        self.installed_revision.lock().unwrap().clone()
     }
     fn apply_tray_menu(&mut self, parsed: Option<tray_menu::ParsedTrayMenu>) {
         let next_revision = parsed.as_ref().map(|p| p.revision.clone());
-        if self.tray_menu_revision == next_revision {
+        if self.current_installed_revision() == next_revision {
             return;
         }
+        let seq = self.menu_apply_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let dynamic_items = parsed.as_ref().map(|p| p.items.clone());
         let next_actions = parsed.map(|p| p.actions).unwrap_or_default();
         let app = self.app.clone();
         let status_handle = self.status.clone();
         let status_text_handle = self.status_text.clone();
         let actions_handle = self.tray_actions.clone();
+        let installed_rev_handle = self.installed_revision.clone();
+        let seq_handle = self.menu_apply_seq.clone();
         let dev_mode = self.dev_mode;
-        if self
-            .app
-            .run_on_main_thread(move || {
-                let current_status = status_text_handle.lock().unwrap().clone();
-                if let Ok((menu, new_status)) = tray_menu::build_tray_menu(
-                    &app,
-                    dynamic_items.as_deref(),
-                    &current_status,
-                    dev_mode,
-                ) {
-                    if let Some(tray) = app.tray_by_id("main") {
-                        if tray.set_menu(Some(menu)).is_ok() {
-                            *status_handle.lock().unwrap() = new_status;
-                            *actions_handle.lock().unwrap() = next_actions;
-                        }
+        let _ = self.app.run_on_main_thread(move || {
+            if seq_handle.load(Ordering::SeqCst) != seq {
+                return;
+            }
+            let current_status = status_text_handle.lock().unwrap().clone();
+            if let Ok((menu, new_status)) = tray_menu::build_tray_menu(
+                &app,
+                dynamic_items.as_deref(),
+                &current_status,
+                dev_mode,
+            ) {
+                if seq_handle.load(Ordering::SeqCst) != seq {
+                    return;
+                }
+                if let Some(tray) = app.tray_by_id("main") {
+                    if tray.set_menu(Some(menu)).is_ok()
+                        && seq_handle.load(Ordering::SeqCst) == seq
+                    {
+                        *status_handle.lock().unwrap() = new_status;
+                        actions_handle.lock().unwrap().replace(next_actions);
+                        *installed_rev_handle.lock().unwrap() = next_revision;
                     }
                 }
-            })
-            .is_ok()
-        {
-            self.tray_menu_revision = next_revision;
-        }
+            }
+        });
     }
     fn refresh_tray_menu_from(&mut self, daemon: &daemon::Daemon) {
+        // Mandatory Yield #1: centralized update guard before any IPC call.
+        if is_update_in_progress(&paths::preview()) {
+            return;
+        }
         self.last_tray_menu_refresh = Instant::now();
         if !daemon.supports_tray_menu() {
             self.apply_tray_menu(None);
             return;
         }
         if let Ok(raw) = daemon.tray_menu() {
-            match tray_menu::parse_tray_menu(&raw) {
+            let gen = self.menu_apply_seq.load(Ordering::SeqCst) + 1;
+            match tray_menu::parse_tray_menu(&raw, gen) {
                 Ok(parsed) => self.apply_tray_menu(Some(parsed)),
                 Err(_) => self.apply_tray_menu(None),
             }
@@ -780,7 +795,6 @@ impl Shell {
                     }
                     if s.reachable() {
                         self.status("运行中");
-                        self.refresh_tray_menu_from(&d);
                         if browser {
                             let _ =
                                 open::that_detached(format!("{}/#ticket={}", s.origin, s.token));
@@ -789,6 +803,7 @@ impl Shell {
                         } else {
                             s.logout();
                         }
+                        self.refresh_tray_menu_from(&d);
                         return;
                     }
                     if !browser {
@@ -1034,7 +1049,7 @@ impl Shell {
             match daemon::probe() {
                 State::Running(d) => {
                     let _ = crate::control::connected(d.instance());
-                    if self.tray_menu_revision.is_none()
+                    if self.current_installed_revision().is_none()
                         || self.last_tray_menu_refresh.elapsed() >= TRAY_MENU_REFRESH_INTERVAL
                     {
                         self.refresh_tray_menu_from(&d);
@@ -1176,8 +1191,7 @@ pub fn run() {
                 tray_menu::build_tray_menu(app.handle(), None, "", dev_mode)?;
             let status = Arc::new(Mutex::new(status_item));
             let status_text = Arc::new(Mutex::new(String::new()));
-            let tray_actions: Arc<Mutex<HashMap<String, String>>> =
-                Arc::new(Mutex::new(HashMap::new()));
+            let tray_actions = Arc::new(Mutex::new(tray_menu::ActionRegistry::default()));
             let tray_actions_for_events = tray_actions.clone();
             let clicks = control.clone();
             let mut tray = TrayIconBuilder::with_id("main");
@@ -1211,9 +1225,8 @@ pub fn run() {
                     tray_menu::ID_BROWSER => clicks.send(Event::Browser),
                     tray_menu::ID_QUIT => clicks.send(Event::Quit),
                     id if id.starts_with(tray_menu::DYNAMIC_ID_PREFIX) => {
-                        if let Some(action_id) =
-                            tray_actions_for_events.lock().unwrap().get(id).cloned()
-                        {
+                        let resolved = tray_actions_for_events.lock().unwrap().resolve(id);
+                        if let Some(action_id) = resolved {
                             clicks.send(Event::TrayAction(action_id));
                         }
                     }
@@ -1238,7 +1251,8 @@ pub fn run() {
                 status,
                 status_text,
                 tray_actions,
-                tray_menu_revision: None,
+                installed_revision: Arc::new(Mutex::new(None)),
+                menu_apply_seq: Arc::new(AtomicU64::new(0)),
                 last_tray_menu_refresh: Instant::now(),
                 dev_mode,
                 main: WindowSlot::default(),

@@ -204,26 +204,36 @@ export async function detectObsidianVaultsBatch(
   }
 
   const registeredDevIno = new Set<string>();
-  const registeredPaths = new Set<string>();
+  const registeredFallbackPaths = new Set<string>();
+  const registeredAllPaths = new Set<string>();
 
   for (const { path: vaultPath } of entries) {
     const entryCanonical = await validateObsidianCandidateVault(vaultPath, platform, false);
     if (!entryCanonical) continue;
+    const normPath = normalizeComparePath(entryCanonical, platform);
+    registeredAllPaths.add(normPath);
     const entryStat = await stat(entryCanonical, { bigint: true }).catch(() => null);
     if (entryStat && entryStat.ino !== 0n) {
       registeredDevIno.add(`${entryStat.dev}:${entryStat.ino}`);
+    } else {
+      registeredFallbackPaths.add(normPath);
     }
-    registeredPaths.add(normalizeComparePath(entryCanonical, platform));
   }
 
   await Promise.all(
     canonicalVaultRoots.map(async (root) => {
+      const targetNorm = normalizeComparePath(root, platform);
       const targetStat = await stat(root, { bigint: true }).catch(() => null);
-      if (targetStat && targetStat.ino !== 0n && registeredDevIno.has(`${targetStat.dev}:${targetStat.ino}`)) {
-        result.set(root, true);
+      if (targetStat && targetStat.ino !== 0n) {
+        if (
+          registeredDevIno.has(`${targetStat.dev}:${targetStat.ino}`) ||
+          registeredFallbackPaths.has(targetNorm)
+        ) {
+          result.set(root, true);
+        }
         return;
       }
-      if (registeredPaths.has(normalizeComparePath(root, platform))) {
+      if (registeredAllPaths.has(targetNorm)) {
         result.set(root, true);
       }
     }),

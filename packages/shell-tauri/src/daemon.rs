@@ -384,9 +384,10 @@ mod tests {
             anyhow::bail!("missing healthy managed daemon")
         };
         // Verify declarative tray menu works over private IPC at 0 TCP ports before http.ensure.
+        ensure!(d.0.get("http_origin").is_none());
         ensure!(d.supports_tray_menu());
         let raw_tray = d.tray_menu()?;
-        let parsed_tray = crate::tray_menu::parse_tray_menu(&raw_tray)?;
+        let parsed_tray = crate::tray_menu::parse_tray_menu(&raw_tray, 1)?;
         ensure!(!parsed_tray.revision.is_empty());
         ensure!(!parsed_tray.items.is_empty());
         ensure!(parsed_tray.items.iter().any(|n| matches!(
@@ -394,6 +395,11 @@ mod tests {
             crate::tray_menu::SanitizedNode::Submenu { label, .. } if label == "其他知识库"
         )));
         ensure!(d.tray_action("act_0000000000000000").is_err());
+        // Confirm tray.menu / tray.action still did not trigger http.ensure (0 TCP ports).
+        let State::Running(still_zero_port) = probe() else {
+            anyhow::bail!("daemon disappeared after tray ipc")
+        };
+        ensure!(still_zero_port.0.get("http_origin").is_none());
         let s = d.issue(false)?;
         ensure!(s.reachable() && s.modern && s.scope == "read_write");
         let page = http()

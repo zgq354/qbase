@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -9,9 +9,12 @@ import { runInit } from "./commands.js";
 import { detectObsidianVaultsBatch } from "./connectors/obsidian.js";
 import { sendIpcRequest, startDaemonServer } from "./daemon.js";
 import { setIntegrationsHooksForTest } from "./integrations.js";
+import { pinnedRoot } from "./pinned-root.js";
 import { computeVaultKey, registerVault } from "./runtime-registry.js";
 import {
   computeTrayActionId,
+  isValidTrayActionId,
+  MAX_TRAY_MENU_NODES,
   MAX_TRAY_VAULTS,
   TrayActionError,
   TrayMenuController,
@@ -84,10 +87,11 @@ function makeIntegrations(overrides?: Partial<IntegrationsStatus>): Integrations
   };
 }
 
-function makeVault(idx: number, lastSeenAt: string): TrayMenuVaultCandidate {
+function makeVault(idx: number, lastSeenAt: string, vaultId = `vid_${idx}`): TrayMenuVaultCandidate {
   const path = `/virtual/vault-${idx}`;
   return {
     vaultKey: computeVaultKey(path),
+    vaultId,
     name: `Vault ${idx}`,
     path,
     lastSeenAt,
@@ -144,7 +148,7 @@ test("tray-menu: 1 vault renders flat menu with 3-tier AI priority, Obsidian, ne
   // Action IDs are opaque act_<16hex> and never leak path or vaultKey.
   const openAction = snap.items[1] as Extract<TrayMenuNode, { kind: "action" }>;
   assert.match(openAction.id, /^act_[0-9a-f]{16}$/);
-  assert.equal(openAction.id, computeTrayActionId("d_test0002", vault.vaultKey, "obsidian"));
+  assert.equal(openAction.id, computeTrayActionId("d_test0002", vault.vaultKey, vault.vaultId, "obsidian"));
   assert.ok(!JSON.stringify(snap).includes(vault.path));
   assert.ok(!JSON.stringify(snap).includes(vault.vaultKey));
 
@@ -198,7 +202,7 @@ test("tray-menu: 2+ vaults promote active vault, nest others up to depth 3, and 
     resolveVaultStrict: async (vk) => {
       const found = vaults.find((v) => v.vaultKey === vk);
       if (!found) throw new Error("missing");
-      return { path: found.path };
+      return { path: found.path, vaultId: found.vaultId };
     },
     openVault: async (cwd, target, opts) => {
       opened.push({ cwd, target, ...(opts?.mode ? { mode: opts.mode } : {}) });
@@ -281,7 +285,10 @@ test("tray-menu: keeps previous snapshot action table for refresh race tolerance
     listVaults: async () => activeList,
     getIntegrationsStatus: async () => makeIntegrations({ connectors: [] }),
     detectObsidianBatch: async (paths) => new Map(paths.map((p) => [p, false])),
-    resolveVaultStrict: async (vk) => ({ path: `/resolved/${vk}` }),
+    resolveVaultStrict: async (vk) => {
+      const found = [makeVault(1, ""), makeVault(2, ""), makeVault(3, "")].find((v) => v.vaultKey === vk);
+      return { path: `/resolved/${vk}`, vaultId: found?.vaultId };
+    },
     openVault: async (cwd, target) => {
       opened.push(cwd);
       return { opened: true, target };
@@ -311,8 +318,10 @@ test("tray-menu: keeps previous snapshot action table for refresh race tolerance
     (err: unknown) => err instanceof TrayActionError && err.code === "NOT_FOUND",
   );
 
-  // Tampered / invalid action IDs rejected safely
-  for (const badId of ["", "x".repeat(65), "act_bad\nid", "act_nonexistent", null, 123]) {
+  // Tampered / invalid action IDs rejected safely (including >64 UTF-8 bytes)
+  assert.equal(isValidTrayActionId("中".repeat(22)), false); // 66 UTF-8 bytes > 64
+  assert.equal(isValidTrayActionId("中".repeat(21)), true); // 63 UTF-8 bytes <= 64
+  for (const badId of ["", "x".repeat(65), "中".repeat(22), "act_bad\nid", "act_nonexistent", null, 123]) {
     await assert.rejects(
       () => controller.executeAction(badId),
       (err: unknown) => err instanceof TrayActionError && (err.code === "BAD_REQUEST" || err.code === "NOT_FOUND"),
@@ -320,13 +329,113 @@ test("tray-menu: keeps previous snapshot action table for refresh race tolerance
   }
 });
 
-test("tray-menu: detectObsidianVaultsBatch reads obsidian.json once and matches dev/ino across vaults", async () => {
+test("tray-menu: P1-1 pinnedRoot prevents parent vault drift and P2-5 rejects vaultId change at same path", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "qbase-tray-pin-"));
+  try {
+    const parent = join(dir, "parent");
+    const child = join(parent, "child");
+    await runInit(parent, { skipBackup: true });
+    await runInit(child, { skipBackup: true });
+
+    const childKey = computeVaultKey(child);
+    let currentVaultId = "vid_original";
+    let observedPinnedRoot: string | undefined;
+
+    const controller = new TrayMenuController({
+      instanceId: "d_pin_test",
+      platform: "darwin",
+      listVaults: async () => [
+        { vaultKey: childKey, vaultId: currentVaultId, name: "child", path: child, lastSeenAt: "2026-12-22T10:00:00.000Z" },
+      ],
+      getIntegrationsStatus: async () => makeIntegrations({ connectors: [] }),
+      detectObsidianBatch: async (paths) => new Map(paths.map((p) => [p, false])),
+      resolveVaultStrict: async () => ({ path: child, vaultId: currentVaultId }),
+      openVault: async (cwd, target) => {
+        observedPinnedRoot = pinnedRoot.getStore();
+        // Simulate real runVaultOpen behavior: findQbaseRoot must respect pinnedRoot and fail if child config is gone.
+        const { findQbaseRoot } = await import("./repo-fs.js");
+        await findQbaseRoot(cwd);
+        return { opened: true, target };
+      },
+    });
+
+    const snap1 = await controller.getSnapshot();
+    const act1 = snap1.items.find((n): n is Extract<TrayMenuNode, { kind: "action" }> => n.kind === "action")!;
+
+    // Normal execution runs inside pinnedRoot.run(child)
+    await controller.executeAction(act1.id);
+    assert.equal(observedPinnedRoot, child);
+
+    // P1-1: Remove child .qbase/config.yaml; pinnedRoot prevents findQbaseRoot from drifting up to parent vault!
+    await rm(join(child, ".qbase", "config.yaml"));
+    await assert.rejects(
+      () => controller.executeAction(act1.id),
+      (err: unknown) => err instanceof TrayActionError && err.code === "EXEC_FAILED",
+    );
+
+    // P2-5: Same path re-registered with a new vaultId invalidates old action_id
+    currentVaultId = "vid_replaced";
+    await assert.rejects(
+      () => controller.executeAction(act1.id),
+      (err: unknown) => err instanceof TrayActionError && err.code === "CONFLICT",
+    );
+    const newId = computeTrayActionId("d_pin_test", childKey, "vid_replaced", "folder");
+    assert.notEqual(newId, act1.id);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("tray-menu: P2-1 out-of-order concurrent build after invalidate never pollutes action table", async () => {
+  const slowRelease = Promise.withResolvers<TrayMenuVaultCandidate[]>();
+  let callNum = 0;
+
+  const controller = new TrayMenuController({
+    instanceId: "d_race_test",
+    platform: "darwin",
+    listVaults: async () => {
+      callNum++;
+      if (callNum === 1) return slowRelease.promise;
+      return [makeVault(2, "2026-12-22T12:00:00.000Z")];
+    },
+    getIntegrationsStatus: async () => makeIntegrations({ connectors: [] }),
+    detectObsidianBatch: async (paths) => new Map(paths.map((p) => [p, false])),
+  });
+
+  // Start slow gen-0 build
+  const slowSnapPromise = controller.getSnapshot();
+  // Invalidate -> advances to gen-1 and builds fresh snapshot with Vault 2
+  controller.invalidate();
+  const fastSnap = await controller.getSnapshot();
+  const fastAction = fastSnap.items.find((n): n is Extract<TrayMenuNode, { kind: "action" }> => n.kind === "action")!;
+  assert.ok(controller.resolveAction(fastAction.id));
+
+  // Now complete the stale gen-0 build with Vault 1
+  slowRelease.resolve([makeVault(1, "2026-12-22T10:00:00.000Z")]);
+  const staleSnap = await slowSnapPromise;
+  const staleAction = staleSnap.items.find((n): n is Extract<TrayMenuNode, { kind: "action" }> => n.kind === "action")!;
+
+  // Stale build must NOT have overwritten currentActions or evicted fastAction
+  assert.equal(controller.resolveAction(staleAction.id), null);
+  assert.ok(controller.resolveAction(fastAction.id));
+});
+
+test("tray-menu: P2-8 detectObsidianVaultsBatch respects distinct dev/ino even on case-insensitive platform match", async () => {
   const dir = await mkdtemp(join(tmpdir(), "qbase-obs-batch-"));
   try {
-    const v1 = join(dir, "vault-one");
-    const v2 = join(dir, "vault-two");
+    const v1 = join(dir, "VaultOne");
+    const v2 = join(dir, "vaultone");
     await mkdir(v1, { recursive: true });
-    await mkdir(v2, { recursive: true });
+    let distinctDirs = false;
+    try {
+      await mkdir(v2);
+      distinctDirs = true;
+    } catch {
+      // Case-insensitive host filesystem cannot create both
+    }
+    const vOther = join(dir, "vault-two");
+    await mkdir(vOther, { recursive: true });
+
     const cfgPath = join(dir, "obsidian.json");
     await writeFile(
       cfgPath,
@@ -338,14 +447,48 @@ test("tray-menu: detectObsidianVaultsBatch reads obsidian.json once and matches 
       "utf8",
     );
 
-    const matched = await detectObsidianVaultsBatch([v1, v2], {
+    // Explicitly simulate darwin (case-insensitive normalizeComparePath) on Linux distinct inodes:
+    const targets = distinctDirs ? [v1, v2, vOther] : [v1, vOther];
+    const matched = await detectObsidianVaultsBatch(targets, {
+      platform: "darwin",
       configPath: cfgPath,
       appPaths: [],
     });
     assert.equal(matched.get(v1), true);
-    assert.equal(matched.get(v2), false);
+    assert.equal(matched.get(vOther), false);
+    if (distinctDirs) {
+      assert.equal(matched.get(v2), false, "distinct dev/ino must not false-match via lowercased path fallback");
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("tray-menu: whole-vault node budgeting stays <= 256 and never truncates a vault submenu mid-way", async () => {
+  const vaults: TrayMenuVaultCandidate[] = [];
+  for (let i = 1; i <= 20; i++) {
+    vaults.push(makeVault(i, `2026-12-${String(i).padStart(2, "0")}T00:00:00.000Z`));
+  }
+  const controller = new TrayMenuController({
+    instanceId: "d_budget_test",
+    platform: "darwin",
+    listVaults: async () => vaults,
+    getIntegrationsStatus: async () => makeIntegrations(),
+    detectObsidianBatch: async (paths) => new Map(paths.map((p) => [p, true])),
+  });
+  const snap = await controller.getSnapshot();
+  const count = (nodes: readonly TrayMenuNode[]): number =>
+    nodes.reduce((acc, n) => acc + 1 + (n.kind === "submenu" ? count(n.items) : 0), 0);
+  assert.ok(count(snap.items) <= MAX_TRAY_MENU_NODES);
+  const others = snap.items.find(
+    (n): n is Extract<TrayMenuNode, { kind: "submenu" }> => n.kind === "submenu" && n.label === "其他知识库",
+  );
+  assert.ok(others);
+  for (const sub of others.items) {
+    assert.equal(sub.kind, "submenu");
+    const last = (sub as Extract<TrayMenuNode, { kind: "submenu" }>).items.at(-1);
+    assert.equal(last?.kind, "action");
+    assert.equal((last as Extract<TrayMenuNode, { kind: "action" }>).label, "在访达中打开");
   }
 });
 
@@ -509,10 +652,92 @@ test("daemon IPC: tray.menu and tray.action enforce quadruple identity, draining
     });
     assert.equal(integrationsCalls, callsBefore + 1);
 
-    // 8. Draining daemon rejects tray.menu and tray.action while an in-flight write holds drain open
+    // 8. P2-6: Symlink vault path injected into registry.yaml is filtered out by defaultListVaults
+    if (process.platform !== "win32") {
+      const symPath = join(base, "vault-symlink");
+      await symlink(v1, symPath);
+      const { resolveRuntimePaths } = await import("./runtime-registry.js");
+      const rPaths = await resolveRuntimePaths();
+      const { readFile: rf, writeFile: wf } = await import("node:fs/promises");
+      const rawReg = await rf(rPaths.registryPath, "utf8");
+      const symKey = computeVaultKey(symPath);
+      const injected = rawReg.replace(
+        "vaults:\n",
+        `vaults:\n  - vault_key: ${symKey}\n    path: ${symPath}\n    name: symlink-vault\n    last_seen_at: "2099-01-01T00:00:00.000Z"\n    watch_enabled: true\n`,
+      );
+      await wf(rPaths.registryPath, injected, "utf8");
+      await sendIpcRequest(info.ipc_path, {
+        id: randomUUID(),
+        token: info.token,
+        op: "registry.changed",
+        payload: identityPayload,
+      });
+      const { response: symCheckMenu } = await sendIpcRequest(info.ipc_path, {
+        id: randomUUID(),
+        token: info.token,
+        op: "tray.menu",
+        payload: identityPayload,
+      });
+      assert.ok(!JSON.stringify(symCheckMenu.data).includes("symlink-vault"));
+      await wf(rPaths.registryPath, rawReg, "utf8");
+    }
+
+    // 9. P2-4: shutdown waits for in-flight tray.action before reporting drained: true
+    const actionStarted = Promise.withResolvers<void>();
+    const releaseAction = Promise.withResolvers<void>();
+    await daemon.close();
+    daemon = await startDaemonServer({
+      trayMenuOptions: {
+        getIntegrationsStatus: async () => makeIntegrations({ connectors: [] }),
+        openVault: async (_cwd, target) => {
+          actionStarted.resolve();
+          await releaseAction.promise;
+          return { opened: true, target };
+        },
+      },
+    });
+    const dAction = daemon.info;
+    const dActionIdent = {
+      instance_id: dAction.instance_id,
+      install_id: dAction.install_id,
+      release_id: dAction.release_id,
+      channel: dAction.channel,
+    };
+    const { response: dActionMenu } = await sendIpcRequest(dAction.ipc_path, {
+      id: randomUUID(),
+      token: dAction.token,
+      op: "tray.menu",
+      payload: dActionIdent,
+    });
+    const firstAct = ((dActionMenu.data as { items: TrayMenuNode[] }).items).find(
+      (n): n is Extract<TrayMenuNode, { kind: "action" }> => n.kind === "action",
+    )!;
+    const inFlightAct = sendIpcRequest(dAction.ipc_path, {
+      id: randomUUID(),
+      token: dAction.token,
+      op: "tray.action",
+      payload: { ...dActionIdent, action_id: firstAct.id },
+    });
+    try {
+      await actionStarted.promise;
+      // Short drainTimeoutMs must report drained: false while tray.action is still running
+      const { response: earlyShut } = await sendIpcRequest(dAction.ipc_path, {
+        id: randomUUID(),
+        token: dAction.token,
+        op: "shutdown",
+        payload: { expectedInstanceId: dAction.instance_id, drainTimeoutMs: 60 },
+      });
+      assert.equal(earlyShut.ok, true);
+      assert.equal((earlyShut.data as { drained: boolean }).drained, false);
+    } finally {
+      releaseAction.resolve();
+      await inFlightAct.catch(() => {});
+    }
+    await daemon.close();
+
+    // 10. Draining daemon rejects tray.menu and tray.action while an in-flight write holds drain open
     const releaseWrite = Promise.withResolvers<void>();
     const writeStarted = Promise.withResolvers<void>();
-    await daemon.close();
     daemon = await startDaemonServer({
       onBeforeExec: async (req) => {
         if (req.command === "snapshot.save") {
@@ -545,47 +770,52 @@ test("daemon IPC: tray.menu and tray.action enforce quadruple identity, draining
         isWrite: true,
       },
     });
-    await writeStarted.promise;
+    let shutdownPromise: ReturnType<typeof sendIpcRequest> | undefined;
+    try {
+      await writeStarted.promise;
 
-    const shutdownPromise = sendIpcRequest(d2.ipc_path, {
-      id: randomUUID(),
-      token: d2.token,
-      op: "shutdown",
-      payload: { expectedInstanceId: d2.instance_id, drainTimeoutMs: 5000 },
-    });
-    // Wait briefly for daemon to flip draining=true
-    for (let i = 0; i < 20; i++) {
-      const { response: h } = await sendIpcRequest(d2.ipc_path, {
+      shutdownPromise = sendIpcRequest(d2.ipc_path, {
         id: randomUUID(),
         token: d2.token,
-        op: "health",
+        op: "shutdown",
+        payload: { expectedInstanceId: d2.instance_id, drainTimeoutMs: 5000 },
       });
-      if ((h.data as { draining?: boolean }).draining === true) break;
-      await new Promise((r) => setTimeout(r, 10));
+      // Wait briefly for daemon to flip draining=true
+      for (let i = 0; i < 20; i++) {
+        const { response: h } = await sendIpcRequest(d2.ipc_path, {
+          id: randomUUID(),
+          token: d2.token,
+          op: "health",
+        });
+        if ((h.data as { draining?: boolean }).draining === true) break;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+
+      const { response: drainMenu } = await sendIpcRequest(d2.ipc_path, {
+        id: randomUUID(),
+        token: d2.token,
+        op: "tray.menu",
+        payload: d2Ident,
+      });
+      assert.equal(drainMenu.ok, false);
+      assert.equal(drainMenu.code, "DAEMON_UNAVAILABLE");
+
+      const { response: drainAct } = await sendIpcRequest(d2.ipc_path, {
+        id: randomUUID(),
+        token: d2.token,
+        op: "tray.action",
+        payload: { ...d2Ident, action_id: "act_0000000000000000" },
+      });
+      assert.equal(drainAct.ok, false);
+      assert.equal(drainAct.code, "DAEMON_UNAVAILABLE");
+    } finally {
+      releaseWrite.resolve();
+      await writePromise.catch(() => {});
     }
-
-    const { response: drainMenu } = await sendIpcRequest(d2.ipc_path, {
-      id: randomUUID(),
-      token: d2.token,
-      op: "tray.menu",
-      payload: d2Ident,
-    });
-    assert.equal(drainMenu.ok, false);
-    assert.equal(drainMenu.code, "DAEMON_UNAVAILABLE");
-
-    const { response: drainAct } = await sendIpcRequest(d2.ipc_path, {
-      id: randomUUID(),
-      token: d2.token,
-      op: "tray.action",
-      payload: { ...d2Ident, action_id: "act_0000000000000000" },
-    });
-    assert.equal(drainAct.ok, false);
-    assert.equal(drainAct.code, "DAEMON_UNAVAILABLE");
-
-    releaseWrite.resolve();
-    await writePromise;
-    const { response: shutResp } = await shutdownPromise;
-    assert.equal(shutResp.ok, true);
+    if (shutdownPromise) {
+      const { response: shutResp } = await shutdownPromise;
+      assert.equal(shutResp.ok, true);
+    }
     daemon = undefined;
   } finally {
     setVaultOpenHooksForTest(null);

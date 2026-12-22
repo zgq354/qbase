@@ -831,14 +831,21 @@ export async function startDaemonServer(options?: {
                 return;
               }
               try {
-                const res = await trayMenu.executeAction(p.action_id);
+                const res = await trackWrite(() => trayMenu.executeAction(p.action_id));
                 writeResponse(socket, {
                   id: req.id,
                   ok: true,
                   data: { opened: res.opened, instance_id: info.instance_id },
                 });
               } catch (err) {
-                if (err instanceof TrayActionError) {
+                if (err instanceof DaemonUnavailableError) {
+                  writeResponse(socket, {
+                    id: req.id,
+                    ok: false,
+                    code: "DAEMON_UNAVAILABLE",
+                    error: "Daemon unavailable",
+                  });
+                } else if (err instanceof TrayActionError) {
                   writeResponse(socket, {
                     id: req.id,
                     ok: false,

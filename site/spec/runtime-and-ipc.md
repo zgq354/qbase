@@ -48,9 +48,9 @@
   - `http.revoke_session` 校验 IPC `token`、`expectedInstanceId` 与 `session_token`（桌面壳侧的额外实例健康复核见 [desktop-shell.md](desktop-shell.md) §3）。
 - **声明式托盘快捷菜单（`tray.menu` 与 `tray.action`）**：
   - `health.capabilities` 声明 `"tray.menu"` 与 `"tray.action"`，全程走私有 IPC（0 TCP 端口，不触发 `http.ensure`）；
-  - `tray.menu` 返回 `{ version: 1, revision, items, instance_id }`：最多 20 仓，单次构建仅读取一次 `obsidian.json` 供全部仓按 `dev`/`ino` 匹配，复用 30 秒内存缓存的 `IntegrationsStatus`（在 `skill/install` 或 `registry.changed` 时失效）；0 仓返回空列表，1 仓顶层平铺，2+ 仓顶层平铺活跃仓并将余仓收拢进「其他知识库」子菜单（最大嵌套深度 3）；
-  - 每个可执行项携带不透明 `action_id`（`act_<16hex>`，基于 `[instanceId, vaultKey, target, mode ?? "default"]` 的 SHA-256 前 16 位），真实映射仅保存在本地服务内存动作表（保留当前与上一版共 2 份快照映射以容忍刷新竞态，每版上限 256 项），不向客户端暴露仓路径或 `vaultId`；
-  - `tray.action` 校验 `action_id`（非空且 ≤ 64 字节、无控制字符）并查内存动作表，经 `resolveRegisteredVaultStrict` 与 `runVaultOpen` 安全原语执行；成功后晋升该仓为顶层活跃仓并失效菜单缓存，未命中返回 `NOT_FOUND` 且禁止泄漏绝对路径或原始堆栈；Loopback HTTP 单仓请求（`/v1/vaults/:vk/...`）同步更新内存活跃仓，使工作台与托盘自然对齐。
+  - `tray.menu` 返回 `{ version: 1, revision, items, instance_id }`：最多 20 仓、按整仓预算受统一 **256 节点**上限约束（绝不半途截断单个仓子菜单）；仓候选经有界批次非软链与配置校验；批量 Obsidian 探测单次读取 `obsidian.json`（两侧均具非零 `dev`/`ino` 时严格按同身份判定），外部应用整合探测另有 30 秒内存缓存（在 `skill/install` 或 `registry.changed` 时失效）；0 仓返回空列表，1 仓顶层平铺，2+ 仓顶层平铺活跃仓并将余仓收拢进「其他知识库」子菜单（最大嵌套深度 3）；
+  - 菜单节点中的可执行项以 `id` 字段携带不透明标识（`act_<16hex>`，基于 `[instanceId, vaultKey, vaultId, target, mode ?? "default"]` 的 SHA-256 前 16 位），真实映射仅保存在本地服务内存动作表（按 generation 原子发布，保留当前与上一版共 2 份快照映射以容忍刷新竞态，每版上限 256 项），不向客户端暴露仓路径或 `vaultId`；
+  - `tray.action` 接收请求载荷字段 `action_id`（非空且 ≤ 64 UTF-8 字节、无控制字符）并纳入 `inFlight` 排空追踪；查内存动作表后经 `resolveRegisteredVaultStrict` 复核 `vaultId` 一致性并在 `pinnedRoot.run` 隔离上下文中调用 `runVaultOpen`；成功后晋升该仓为顶层活跃仓并失效菜单缓存，未命中返回 `NOT_FOUND` 且禁止泄漏绝对路径或原始堆栈；Loopback HTTP 单仓请求（`/v1/vaults/:vk/...`）同步更新内存活跃仓，使工作台与托盘自然对齐。
 - **按需单次监听与原子发布**：首次并发调用 `http.ensure` 共享一次 `127.0.0.1:0` 监听启动，原子发布可选 `http_origin` 至 `daemon.json` 后才允许签发凭证；发布失败时立即关闭监听器并回退未启动态，进入排空后禁止迟到发布。
 - **IPC 优先原则**：客户端必须先经私有 IPC 确认运行态，`http_origin` 仅作发现提示，不得绕过 IPC 身份核验。
 - **跨平台 IPC 与元数据 ACL**：
