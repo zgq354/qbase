@@ -107,6 +107,12 @@ test("OverviewHealthModule respects copy redlines, deduplicated top actions, AI 
   assert.match(src, /className="split-btn"/);
   assert.match(src, /className="action-menu"/);
   assert.match(src, /AI 协作/);
+  assert.match(src, /复制 Codex 终端命令/);
+  assert.match(src, /aria-controls=/);
+  assert.match(src, /ArrowDown/);
+  assert.match(src, /ArrowUp/);
+  assert.match(src, /integrationsError/);
+  assert.match(src, /setPreferredAiLauncher/);
 
   // Top .accumulation-actions must not duplicate the folder-open button (vault-loc-link owns it).
   const actionsBlockMatch = /<div className="accumulation-actions">([\s\S]*?)<\/div>\s*\)\}\s*<\/div>/.exec(src);

@@ -13,6 +13,7 @@ import {
 import {
   aiAssistantPriority,
   buildCodexTerminalCommand,
+  hasCopyLaunchCommandCapability,
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
   resolveOverviewAiLaunchers,
@@ -100,17 +101,80 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
         label: "Codex",
         detected: true,
         state: "linked_external",
-        capabilities: ["open_vault", "new_chat", "copy_launch_command", "copy_starter_prompt"],
+        capabilities: ["open_vault", "copy_launch_command", "copy_starter_prompt"],
         guidance: { summary: "请更新源仓库", steps: ["步骤 1"], command: "qbase skill install --target codex" },
         detail: "com.openai.codex",
       },
+      {
+        id: "workbuddy",
+        kind: "ai_agent",
+        label: "WorkBuddy",
+        detected: true,
+        state: "ready",
+        capabilities: ["open_vault", "copy_starter_prompt", "install_skill"],
+        supportsNewChat: true,
+      },
     ],
   });
-  assert.equal(expandedIntegrations.connectors?.length, 1);
+  assert.equal(expandedIntegrations.connectors?.length, 2);
   assert.equal(expandedIntegrations.connectors?.[0]?.state, "linked_external");
+  assert.equal(expandedIntegrations.connectors?.[1]?.supportsNewChat, true);
   assert.equal(expandedIntegrations.clients[0].linkedExternal, true);
 
-  // Reject invalid connector payload
+  // P1-5 cross-version regression: frozen legacy `main` decoder (strictly 4 capabilities, ignores optional supportsNewChat)
+  // must accept new server responses carrying supportsNewChat: true.
+  const legacyCapabilities = ["open_vault", "install_skill", "copy_launch_command", "copy_starter_prompt"];
+  const legacyDecodeConnector = (c) =>
+    c !== null &&
+    typeof c === "object" &&
+    !Array.isArray(c) &&
+    typeof c.id === "string" &&
+    c.id.length > 0 &&
+    ["system", "editor", "ai_agent"].includes(c.kind) &&
+    typeof c.label === "string" &&
+    c.label.length > 0 &&
+    typeof c.detected === "boolean" &&
+    ["ready", "installed_unregistered", "not_installed", "skill_outdated", "linked_external", "unknown"].includes(c.state) &&
+    Array.isArray(c.capabilities) &&
+    c.capabilities.every((cap) => typeof cap === "string" && legacyCapabilities.includes(cap));
+  assert.equal(expandedIntegrations.connectors?.every(legacyDecodeConnector), true);
+
+  // Reject invalid connector payload (including unknown "new_chat" capability or non-boolean supportsNewChat)
+  assert.throws(() =>
+    decodeIntegrationsStatus({
+      clients: [],
+      codexApp: { installed: false },
+      obsidian: { installed: false, vaultCount: 0 },
+      connectors: [
+        {
+          id: "workbuddy",
+          kind: "ai_agent",
+          label: "WorkBuddy",
+          detected: true,
+          state: "ready",
+          capabilities: ["open_vault", "new_chat"],
+        },
+      ],
+    }),
+  );
+  assert.throws(() =>
+    decodeIntegrationsStatus({
+      clients: [],
+      codexApp: { installed: false },
+      obsidian: { installed: false, vaultCount: 0 },
+      connectors: [
+        {
+          id: "workbuddy",
+          kind: "ai_agent",
+          label: "WorkBuddy",
+          detected: true,
+          state: "ready",
+          capabilities: ["open_vault"],
+          supportsNewChat: "yes",
+        },
+      ],
+    }),
+  );
   assert.throws(() =>
     decodeIntegrationsStatus({
       clients: [],
@@ -201,11 +265,12 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   assert.match(integrationsHelpersSrc, /Set-Location -LiteralPath/);
   assert.doesNotMatch(integrationsHelpersSrc, /cd \/d/);
 
-  // Verify IntegrationsModule provides generic inline open actions for open_vault/new_chat AI connectors
+  // Verify IntegrationsModule provides generic inline open actions for open_vault/supportsNewChat AI connectors
   // and converges bottom helper card to generic terminal + starter prompt copy.
   assert.doesNotMatch(integrationsSrc, /在 Codex 中打开此知识库/);
   assert.match(integrationsSrc, /终端与开场提示词/);
-  assert.match(integrationsSrc, /capabilities\.includes\(\s*["']new_chat["']\s*\)/);
+  assert.match(integrationsSrc, /复制 Codex 终端命令/);
+  assert.match(integrationsSrc, /connector\?\.supportsNewChat/);
 
   // Verify IntegrationsModule removes duplicate open-folder buttons, uses plain Chinese copy for linked_external,
   // and strictly distinguishes connectors !== undefined from legacy daemon fallback.
@@ -496,7 +561,8 @@ test("resolveOverviewAiLaunchers sorts by priority, honors preferredId, and fall
         label: "WorkBuddy",
         detected: true,
         state: "ready",
-        capabilities: ["open_vault", "new_chat", "install_skill"],
+        capabilities: ["open_vault", "install_skill"],
+        supportsNewChat: true,
       },
       {
         id: "claude",
@@ -537,14 +603,36 @@ test("resolveOverviewAiLaunchers sorts by priority, honors preferredId, and fall
   assert.deepEqual(legacyResolved.launchers, [{ id: "codex", label: "Codex", supportsNewChat: false }]);
   assert.equal(legacyResolved.primary?.id, "codex");
 
-  // buildCodexTerminalCommand quotes safely for POSIX and Windows
+  // buildCodexTerminalCommand quotes safely for POSIX and Windows (including Unicode curly single quotes and ErrorAction Stop)
   assert.equal(
     buildCodexTerminalCommand("/Users/demo/my's vault", "darwin"),
     "cd '/Users/demo/my'\\''s vault' && codex",
   );
   assert.equal(
     buildCodexTerminalCommand("C:\\Users\\demo\\my's vault", "win32"),
-    "Set-Location -LiteralPath 'C:\\Users\\demo\\my''s vault'; codex",
+    "Set-Location -LiteralPath 'C:\\Users\\demo\\my''s vault' -ErrorAction Stop; if ($?) { codex }",
+  );
+  assert.equal(
+    buildCodexTerminalCommand("C:\\Users\\demo\\a\u2018b\u2019c", "win32"),
+    "Set-Location -LiteralPath ('C:\\Users\\demo\\a' + [char]0x2018 + 'b' + [char]0x2019 + 'c') -ErrorAction Stop; if ($?) { codex }",
+  );
+  assert.equal(hasCopyLaunchCommandCapability(status), false);
+  assert.equal(
+    hasCopyLaunchCommandCapability({
+      ...status,
+      connectors: [
+        ...status.connectors,
+        {
+          id: "codex",
+          kind: "ai_agent",
+          label: "Codex",
+          detected: true,
+          state: "ready",
+          capabilities: ["copy_launch_command"],
+        },
+      ],
+    }),
+    true,
   );
 });
 

@@ -52,6 +52,7 @@ export interface WorkBuddyAppDetectionOptions {
   dbPath?: string;
   readPlistKey?: PlistReader;
   verifyCodesign?: CodesignMetadataVerifier;
+  findSession?: (vaultRoot: string) => Promise<string | null>;
 }
 
 export interface WorkBuddyAppDetectionResult {
@@ -92,7 +93,7 @@ export interface ConnectorProbeContext {
   launchDirectory?: (dirPath: string) => Promise<void>;
   launchUri?: (uri: string) => Promise<void>;
   launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
-  launchWorkBuddyUri?: (uri: string) => Promise<void>;
+  launchWorkBuddyUri?: (uri: string, appPath?: string) => Promise<void>;
   spawnDetached?: SpawnDetachedFn;
 }
 

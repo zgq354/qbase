@@ -5,9 +5,9 @@
 
 ## ADDED
 
-1. **协议层能力增量与 `openVault` 模式（`packages/core/src/daemon-protocol.ts`）**：
-   - `@qbase/core` 保持零宿主依赖；`ExternalAppConnectorCapability` 增量加入 `"new_chat"`，decoder 严格校验白名单且保持对老客户端兼容。
-   - 新增 `VaultOpenTarget = "folder" | "obsidian" | "codex" | "workbuddy"` 与 `VaultOpenMode = "default" | "new"`。
+1. **协议层向后兼容扩展与 `openVault` 模式（`packages/core/src/daemon-protocol.ts`）**：
+   - `@qbase/core` 保持零宿主依赖；`ExternalAppConnectorCapability` 严格维持原有 4 个稳定枚举值（`"open_vault" | "install_skill" | "copy_launch_command" | "copy_starter_prompt"`），确保老版客户端 `decodeIntegrationsStatus` 100% 兼容。
+   - 在 `ExternalAppConnectorStatus` 上新增可选布尔字段 `supportsNewChat?: boolean`；新增 `VaultOpenTarget = "folder" | "obsidian" | "codex" | "workbuddy"` 与 `VaultOpenMode = "default" | "new"`。
 
 2. **独立 WorkBuddy Connector（`packages/runtime-node/src/connectors/workbuddy.ts`）**：
    - 从 `skill-clients.ts` 独立成专属 `AppConnector` 并在 `registry.ts` 注册。
@@ -15,38 +15,37 @@
      - macOS：扫描 `["/Applications/WorkBuddy.app", "~/Applications/WorkBuddy.app"]`，复用 `inspectMacOsAppBundle` 校验精确 `CFBundleIdentifier === "com.tencent.workbuddy.mac"`，唤起前对非 `/Applications/` 路径追加离线 `/usr/bin/codesign -dv` 元数据核验；
      - Windows：扫描 `%LOCALAPPDATA%\Programs\WorkBuddy\WorkBuddy.exe` 与 `%LOCALAPPDATA%\WorkBuddy\WorkBuddy.exe`（经 `isUnsafeRemoteOrRelativePath` + `rejectLinks` + `lstat` 普通文件校验，零联网零 `PATH`）；
      - Linux：返回 `installed: false`。
-   - **能力声明**：探测到桌面应用时声明 `"open_vault"`、`"new_chat"`、`"copy_starter_prompt"`，未命中外部软链时含 `"install_skill"`。
+   - **能力声明**：探测到桌面应用时声明 `"open_vault"`、`"copy_starter_prompt"` 与 `supportsNewChat: true`，未命中外部软链时含 `"install_skill"`。
    - **只读历史会话匹配（`findLatestWorkBuddySessionForVault`）**：
-     - 使用 Node 24 内置 `node:sqlite` 的 `DatabaseSync(dbPath, { readOnly: true })` 只读读取 `~/.workbuddy/workbuddy.db`（先执行 `rejectLinks` + `lstat` 普通文件校验，绝不创建/写入文件或 WAL）；
-     - 有界查询最近 200 条未删除会话（`deleted_at IS NULL OR deleted_at <= 0` 按 `updated_at DESC LIMIT 200`），按 `normalizeComparePath` 与本地非软链 `dev`/`ino` 匹配当前规范仓根；
-     - 校验 `sessionId` 符合 `/^[A-Za-z0-9._-]{1,128}$/`，且绝不向前端 DTO 暴露 `sessionId`；缺失、损坏、缺表或锁库异常静默降级为 `null`。
-   - **Deep Link 唤起**：
-     - 唤起前执行 `reverifyVaultDirectory`（`dev`/`ino` 防 TOCTOU）与二次安装核验；
-     - 默认（`mode !== "new"` 且命中近期会话）唤起 `workbuddy://chat/<encodedSessionId>` 直接续聊；
-     - 新建（`mode === "new"`）或无历史会话唤起 `workbuddy://task?action=start&cwd=<encodedVaultRoot>&prompt=<encodedStarterPrompt>&skills=qbase-vault&promptAnimation=none`（预填输入框，不自动发送）；
-     - 统一校验 `workbuddy://` 前缀、无控制字符/空字节与长度上限（4096 字符），经固定绝对路径无 shell 启动器拉起（macOS `/usr/bin/open`、Windows 校验 `SystemRoot` 后 `%SystemRoot%\System32\rundll32.exe url.dll,FileProtocolHandler <uri>`）。
+     - 校验主库不超过 256 MiB，且 `workbuddy.db` 及若存在的 `-wal` / `-shm` 辅助文件均经 `rejectLinks` + `lstat` 核验为非软链普通文件；使用 Node 24 内置 `node:sqlite` 以 `{ readOnly: true }` 只读连接查询（不执行应用层写入，不可写/锁定 WAL 环境下优雅降级为新开对话）；
+     - SQL 层加类型与长度约束（`typeof(id)='text' AND length(id)<=128 AND typeof(cwd)='text' AND length(cwd)<=4096`），先精确匹配 `cwd = ? LIMIT 1`，未命中再有界扫描最近 200 条未删除会话（文件 `lstat` 上限 50 次）；仅在逐字符相等或双方有效 inode `dev`/`ino` 一致时命中，绝不因大小写或末尾反斜杠误命中跨仓会话；
+     - 校验 `sessionId` 符合 `/^(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}$/`，且绝不向前端 DTO 暴露 `sessionId`；缺失、损坏、缺表或锁库异常静默降级为 `null`。
+   - **Deep Link 防劫持唤起与 TOCTOU 收口**：
+     - 在查库与构造 URI 完成后、紧邻启动器调用前执行 `reverifyVaultDirectory`（`dev`/`ino` 防 TOCTOU）；
+     - 默认（`mode !== "new"` 且命中近期会话）唤起 `workbuddy://chat/<encodedSessionId>` 直接续聊；新建或无历史会话唤起 `workbuddy://task?action=start&cwd=<encodedVaultRoot>&prompt=<encodedStarterPrompt>&skills=qbase-vault&promptAnimation=none`（预填输入框，不自动发送）；
+     - 严格校验 URI 仅匹配 `workbuddy://chat/<validSessionId>` 或 `workbuddy://task?action=start&...`、禁止控制字符与原始双引号 `"`、长度上限 4096 字符；macOS 经 `/usr/bin/open -a <verifiedBundle> <uri>`、Windows 直接经 `<verifiedExe> <uri>`（`shell: false`）绑定已验证应用本体唤起。
 
 3. **前端概览顶部去重与 AI Split Button（`packages/ui`）**：
-   - `integrations-helpers.ts` 收拢 `PREFERRED_AI_LAUNCHER_STORAGE_KEY`、`resolveOverviewAiLaunchers`、`AI_STARTER_PROMPT` 与 `buildCodexTerminalCommand`。
-   - 概览顶部 `.accumulation-actions` 移除重复的「访达打开 / 打开文件夹」按钮（目录链接 `个人知识库 ↗` 升级 Tooltip 为「在访达中打开 / 在资源管理器中打开 / 打开文件夹」），保留 `Obsidian` 快捷按钮，并新增复用 `useIntegrationsStatusQuery` 缓存的 AI 助手 Split Button（`[ <常用助手> | ▾ ]` / 降级 `AI 协作 ▾`），下拉菜单支持所有可直开助手打开、支持 `new_chat` 的助手新建对话、复制终端命令、复制首次对话提示词与跳转应用接入，支持点击外部与 `Escape` 关闭且零运行时 `<style>` 注入。
-   - 应用接入页将 `open_vault` 升级为 AI 助手列表通用行内动作，底部收敛为通用的「终端与开场提示词」辅助卡。
+   - `integrations-helpers.ts` 收拢 `PREFERRED_AI_LAUNCHER_STORAGE_KEY`、`resolveOverviewAiLaunchers`、`hasCopyLaunchCommandCapability`、`AI_STARTER_PROMPT` 与 `buildCodexTerminalCommand`（Windows PowerShell 安全转义 ASCII/Unicode 弯单引号并附 `-ErrorAction Stop; if ($?) { codex }`）。
+   - `app-store.ts` 共享 `preferredAiLauncher` 状态并在 `openVault` 成功后才持久化；`invalidateAllOperational` 纳入 `integrationsStatus`。
+   - 概览顶部 `.accumulation-actions` 移除重复的「访达打开 / 打开文件夹」按钮（目录链接升级 Tooltip），保留 `Obsidian` 快捷按钮，并新增复用 `useIntegrationsStatusQuery` 缓存的 AI 助手 Split Button（含完整 WAI-ARIA 键盘导航、`aria-controls` / `id`、错误可见重试提示与零运行时 `<style>` 注入）。
+   - 应用接入页将 `open_vault` / `supportsNewChat` 升级为 AI 助手列表通用行内动作，底部收敛为通用的「终端与开场提示词」辅助卡。
 
 ## MODIFIED
 
-1. **`POST /v1/vaults/:vk/open`（`loopback-http.ts` / `daemon.ts` / `vault-summary.ts` / `http-business.ts`）**：
-   - 白名单扩展至 `folder | obsidian | codex | workbuddy`，仅接受 `{}` 或 `{ target, mode? }`，严格拒绝未知键、非法 `mode` 或非 `workbuddy` target 携带 `mode`（`400 BAD_REQUEST`）；
+1. **`POST /v1/vaults/:vk/open` 与 IPC `vault.open`（`vault-summary.ts` / `loopback-http.ts` / `daemon.ts` / `http-business.ts`）**：
+   - 共用 `parseVaultOpenArgs`，白名单扩展至 `folder | obsidian | codex | workbuddy`，仅接受 `{}` 或 `{ target, mode? }`，严格拒绝未知键、非法 `mode` 或非 `workbuddy` target 携带 `mode`（HTTP 返回 `400 BAD_REQUEST`）；
    - `WorkBuddyAppNotInstalledError` 映射为 `409 CONFLICT`。
 2. **`docs/spec/runtime-and-ipc.md`（§4.2、§8）**：同步更新路由表与 WorkBuddy Connector 契约。
 
 ## Non-Goals
 
-- 不向 WorkBuddy 自动发送消息（仅预填输入框），不修改或写入 `~/.workbuddy/workbuddy.db`。
+- 不向 WorkBuddy 自动发送消息（仅预填输入框），不对 `~/.workbuddy/workbuddy.db` 执行应用层写入。
 - 不在前端 DTO 或页面中暴露 WorkBuddy 内部 `sessionId`。
 
 ## Verification Scenarios
 
-1. **WorkBuddy Connector 与只读 SQLite（`packages/runtime-node/src/connectors.test.ts`）**：
-   - macOS `WorkBuddy.app` 与 Windows `WorkBuddy.exe` 探测、错误 Bundle / 软链拒绝、非 `/Applications/` 离线 codesign 校验；
-   - 真实 `node:sqlite` 只读临时 `workbuddy.db` 续聊匹配（过滤 `deleted_at > 0`、取最新 `updated_at`、绝不泄露 `sessionId`）、`mode: "new"` 或无历史会话回退 `workbuddy://task?action=start&cwd=...&skills=qbase-vault`、损坏/缺失 DB 降级、TOCTOU 复验与 HTTP `POST /v1/vaults/:vk/open` 参数白名单校验。
-2. **前端契约与 Preview Mock（`packages/ui/test/`）**：
-   - `resolveOverviewAiLaunchers` 排序、偏好记忆与失效回退；概览去掉重复 `访达打开` 并保留目录直开 + AI Split Button；应用接入页通用行内直开；Preview Mock（macOS/Windows）与 CSP 零 `<style>` 验证。
+1. **WorkBuddy Connector、安全边界与只读 SQLite（`packages/runtime-node/src/connectors.test.ts`）**：
+   - macOS `open -a <verifiedBundle> <uri>` 与 Windows `<verifiedExe> <uri>` 绑定验证；查库期间替换仓目录触发 TOCTOU 拒绝且启动器调用为 0；WAL/SHM 软链与超限主库安全降级；大小写敏感目录与末尾反斜杠目录不误命中；HTTP/IPC 共享 `parseVaultOpenArgs` 校验；所有 `runInit` 测试隔离 `QBASE_DATA_HOME`。
+2. **跨版本旧客户端解码器兼容与前端契约（`packages/ui/test/`）**：
+   - 固化老版 `main` `decodeIntegrationsStatus` 规则验证带 `supportsNewChat: true` 的新响应 100% 兼容；`resolveOverviewAiLaunchers` 排序与偏好回退；PowerShell 弯单引号与 `-ErrorAction Stop` 校验；Split Button WAI-ARIA 键盘与错误提示；Preview Mock 参数校验顺序与 CSP 零 `<style>` 验证。

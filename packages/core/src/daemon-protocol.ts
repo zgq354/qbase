@@ -158,7 +158,6 @@ export type SkillClientTarget = "codex" | "claude" | "agy" | "pi" | "dsh" | "wor
 export type ExternalAppConnectorKind = "system" | "editor" | "ai_agent";
 export type ExternalAppConnectorCapability =
   | "open_vault"
-  | "new_chat"
   | "install_skill"
   | "copy_launch_command"
   | "copy_starter_prompt";
@@ -183,6 +182,7 @@ export type ExternalAppConnectorStatus = {
   detected: boolean;
   state: ExternalAppConnectorState;
   capabilities: ExternalAppConnectorCapability[];
+  supportsNewChat?: boolean;
   guidance?: ExternalAppConnectorGuidance;
   detail?: string;
 };
@@ -469,13 +469,7 @@ const connectorStates = [
   "linked_external",
   "unknown",
 ];
-const connectorCapabilities = [
-  "open_vault",
-  "new_chat",
-  "install_skill",
-  "copy_launch_command",
-  "copy_starter_prompt",
-];
+const connectorCapabilities = ["open_vault", "install_skill", "copy_launch_command", "copy_starter_prompt"];
 function validConnectorGuidance(g: any): boolean {
   return (
     g !== null &&
@@ -499,6 +493,7 @@ function validExternalAppConnector(c: any): boolean {
     bool(c.detected) &&
     connectorStates.includes(c.state) &&
     list(c.capabilities, (cap) => string(cap) && connectorCapabilities.includes(cap)) &&
+    (c.supportsNewChat === undefined || bool(c.supportsNewChat)) &&
     (c.guidance === undefined || validConnectorGuidance(c.guidance)) &&
     (c.detail === undefined || string(c.detail))
   );

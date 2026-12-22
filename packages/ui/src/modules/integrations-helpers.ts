@@ -29,17 +29,46 @@ export type OverviewAiLauncher = {
   supportsNewChat: boolean;
 };
 
+function quotePowerShellLiteral(value: string): string {
+  // PowerShell treats Unicode curly single quotes (U+2018..U+201B) as string delimiters too.
+  if (!/[\u2018\u2019\u201A\u201B]/.test(value)) {
+    return `'${value.replace(/'/g, "''")}'`;
+  }
+  const parts: string[] = [];
+  let last = 0;
+  for (const match of value.matchAll(/[\u2018\u2019\u201A\u201B]/g)) {
+    const idx = match.index!;
+    if (idx > last) {
+      parts.push(`'${value.slice(last, idx).replace(/'/g, "''")}'`);
+    }
+    const code = match[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0");
+    parts.push(`[char]0x${code}`);
+    last = idx + match[0].length;
+  }
+  if (last < value.length) {
+    parts.push(`'${value.slice(last).replace(/'/g, "''")}'`);
+  }
+  return `(${parts.join(" + ")})`;
+}
+
 export function buildCodexTerminalCommand(
   canonicalPath: string,
   platform?: VaultSummaryPlatform,
 ): string {
   if (!canonicalPath) return "";
   if (platform === "win32") {
-    const escaped = canonicalPath.replace(/'/g, "''");
-    return `Set-Location -LiteralPath '${escaped}'; codex`;
+    return `Set-Location -LiteralPath ${quotePowerShellLiteral(canonicalPath)} -ErrorAction Stop; if ($?) { codex }`;
   }
   const escaped = canonicalPath.replace(/'/g, "'\\''");
   return `cd '${escaped}' && codex`;
+}
+
+export function hasCopyLaunchCommandCapability(status: IntegrationsStatus | undefined): boolean {
+  if (!status) return false;
+  if (status.connectors === undefined) return true;
+  return status.connectors.some(
+    (c) => c.kind === "ai_agent" && c.capabilities.includes("copy_launch_command"),
+  );
 }
 
 export function readPreferredAiLauncher(): string | null {
@@ -52,10 +81,14 @@ export function readPreferredAiLauncher(): string | null {
   }
 }
 
-export function writePreferredAiLauncher(id: string): void {
+export function writePreferredAiLauncher(id: string | null): void {
   try {
     if (typeof localStorage === "undefined") return;
-    localStorage.setItem(PREFERRED_AI_LAUNCHER_STORAGE_KEY, id);
+    if (id && id.trim()) {
+      localStorage.setItem(PREFERRED_AI_LAUNCHER_STORAGE_KEY, id.trim());
+    } else {
+      localStorage.removeItem(PREFERRED_AI_LAUNCHER_STORAGE_KEY);
+    }
   } catch {
     // Ignore storage quota or private-mode errors
   }
@@ -159,7 +192,7 @@ export function resolveOverviewAiLaunchers(
     .map((item) => ({
       id: item.id,
       label: item.label,
-      supportsNewChat: Boolean(item.connector?.capabilities.includes("new_chat")),
+      supportsNewChat: Boolean(item.connector?.supportsNewChat),
     }));
 
   const preferred = preferredId ? launchers.find((l) => l.id === preferredId) ?? null : null;

@@ -106,7 +106,8 @@ test("macOS active-workspace MockClient supports snapshot, backup, skill install
   );
   const macWorkbuddy = integrationsBefore.connectors?.find((c) => c.id === "workbuddy");
   assert.equal(macWorkbuddy?.capabilities.includes("open_vault"), true);
-  assert.equal(macWorkbuddy?.capabilities.includes("new_chat"), true);
+  assert.equal(macWorkbuddy?.supportsNewChat, true);
+  assert.equal(macWorkbuddy?.capabilities.includes("new_chat"), false);
   const agyBefore = integrationsBefore.clients.find((c) => c.target === "agy");
   assert.equal(agyBefore.skillInstalled, false);
 
@@ -160,12 +161,18 @@ test("Windows MockClient uses win32 paths, Explorer copy, no Codex Desktop App, 
   );
   const winWorkbuddy = integrations.connectors?.find((c) => c.id === "workbuddy");
   assert.equal(winWorkbuddy?.capabilities.includes("open_vault"), true);
-  assert.equal(winWorkbuddy?.capabilities.includes("new_chat"), true);
+  assert.equal(winWorkbuddy?.supportsNewChat, true);
+  assert.equal(winWorkbuddy?.capabilities.includes("new_chat"), false);
 
   await client.openVault(vaults[0].vaultKey, "folder");
   assert.match(nativeEvents[0].message, /文件资源管理器/);
   await client.openVault(vaults[0].vaultKey, "workbuddy", { mode: "new" });
   assert.match(nativeEvents[1].message, /WorkBuddy 中新建对话/);
+  // Invalid mode on non-workbuddy target must return BAD_REQUEST before CONFLICT.
+  await assert.rejects(
+    () => client.openVault(vaults[0].vaultKey, "codex", { mode: "new" }),
+    (err) => err?.code === "BAD_REQUEST",
+  );
   await assert.rejects(
     () => client.openVault(vaults[0].vaultKey, "codex"),
     (err) => err?.code === "CONFLICT",

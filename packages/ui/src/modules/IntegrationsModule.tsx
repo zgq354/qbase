@@ -22,10 +22,10 @@ import { useAppStore } from "../store/app-store";
 import {
   AI_STARTER_PROMPT,
   buildCodexTerminalCommand,
+  hasCopyLaunchCommandCapability,
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
   statusPillInfo,
-  writePreferredAiLauncher,
   type AiAssistantViewItem,
 } from "./integrations-helpers";
 
@@ -33,6 +33,7 @@ export {
   AI_STARTER_PROMPT,
   aiAssistantPriority,
   buildCodexTerminalCommand,
+  hasCopyLaunchCommandCapability,
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
   PREFERRED_AI_LAUNCHER_STORAGE_KEY,
@@ -86,8 +87,12 @@ async function copyToClipboard(text: string): Promise<boolean> {
 export default function IntegrationsModule({ client, vault, showHeader = true }: IntegrationsModuleProps) {
   const queryClient = useQueryClient();
   const sessionExpired = useAppStore((s) => s.sessionExpired);
+  const connection = useAppStore((s) => (s.sessionExpired ? "已断开" : s.connection));
+  const setPreferredAiLauncher = useAppStore((s) => s.setPreferredAiLauncher);
   const active = !sessionExpired && client.isActive();
+  const isDisconnected = connection !== "已连接";
   const writable = client.scope === "read_write" && active;
+  const canOpenVault = writable && vault.writable && !isDisconnected;
 
   const status = useIntegrationsStatusQuery(client, active);
   const summary = useVaultSummaryQuery(client, vault.vaultKey, active);
@@ -168,6 +173,10 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
 
   const canonicalVaultPath = summary.data?.canonicalPath ?? "";
   const vaultDisplayPath = summary.data?.displayPath ?? "";
+  const canCopyLaunchCommand = useMemo(
+    () => hasCopyLaunchCommandCapability(status.data),
+    [status.data],
+  );
   const codexTerminalCmd = useMemo(
     () => buildCodexTerminalCommand(canonicalVaultPath, summary.data?.platform),
     [canonicalVaultPath, summary.data?.platform],
@@ -194,11 +203,12 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     label: string,
     mode?: VaultOpenMode,
   ) => {
-    if (target === "codex" || target === "workbuddy") {
-      writePreferredAiLauncher(target);
-    }
+    if (!canOpenVault || openVaultMutation.isPending) return;
     try {
       await openVaultMutation.mutateAsync(mode ? { target, mode } : target);
+      if (target === "codex" || target === "workbuddy") {
+        setPreferredAiLauncher(target);
+      }
     } catch (err) {
       toast.error(`无法打开 ${label}`, {
         description: err instanceof Error ? err.message : String(err),
@@ -222,7 +232,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
           ? connector?.capabilities.includes("open_vault")
           : item.id === "codex" && status.data?.codexApp.installed),
     );
-    const canNewChatItem = Boolean(openTarget && hasConnectors && connector?.capabilities.includes("new_chat"));
+    const canNewChatItem = Boolean(openTarget && hasConnectors && connector?.supportsNewChat);
     const isInstalling = clientInfo ? installingTarget === clientInfo.target : false;
     const actionLabel = isInstalling
       ? "处理中…"
@@ -266,7 +276,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
             <button
               type="button"
               className="mini-btn"
-              disabled={!writable || openVaultMutation.isPending}
+              disabled={!canOpenVault || openVaultMutation.isPending}
               onClick={() => void handleOpen(openTarget, item.label)}
             >
               打开
@@ -276,7 +286,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
             <button
               type="button"
               className="mini-btn"
-              disabled={!writable || openVaultMutation.isPending}
+              disabled={!canOpenVault || openVaultMutation.isPending}
               onClick={() => void handleOpen(openTarget, item.label, "new")}
             >
               新建对话
@@ -380,14 +390,16 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
             </div>
           </div>
           <div className="action-row">
-            <button
-              type="button"
-              className="mini-btn"
-              disabled={!codexTerminalCmd}
-              onClick={() => void flashCopied("codex-cli", codexTerminalCmd, "已复制终端启动命令")}
-            >
-              <StableCopyLabel copied={copiedId === "codex-cli"} idleLabel="复制终端启动命令" />
-            </button>
+            {canCopyLaunchCommand && (
+              <button
+                type="button"
+                className="mini-btn"
+                disabled={!codexTerminalCmd}
+                onClick={() => void flashCopied("codex-cli", codexTerminalCmd, "已复制 Codex 终端命令")}
+              >
+                <StableCopyLabel copied={copiedId === "codex-cli"} idleLabel="复制 Codex 终端命令" />
+              </button>
+            )}
             <button
               type="button"
               className="mini-btn"
@@ -416,7 +428,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
             <button
               type="button"
               className="btn-primary btn-sm"
-              disabled={!writable || openVaultMutation.isPending}
+              disabled={!canOpenVault || openVaultMutation.isPending}
               onClick={() => void handleOpen("obsidian", "Obsidian")}
             >
               用 Obsidian 打开当前知识库

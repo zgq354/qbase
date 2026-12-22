@@ -74,6 +74,7 @@ export function invalidateVaultOperational(queryClient: QueryClient, vaultKey: s
 
 export function invalidateAllOperational(queryClient: QueryClient, activeVaultKey: string): void {
   void queryClient.invalidateQueries({ queryKey: qbaseKeys.vaults });
+  void queryClient.invalidateQueries({ queryKey: qbaseKeys.integrationsStatus });
   if (activeVaultKey) invalidateVaultOperational(queryClient, activeVaultKey);
 }
 

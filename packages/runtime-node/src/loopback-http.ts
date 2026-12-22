@@ -18,6 +18,7 @@ import {
   isSkillClientTarget,
   SkillTargetLinkedError,
 } from "./integrations.js";
+import { parseVaultOpenArgs } from "./vault-summary.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
@@ -420,22 +421,10 @@ export async function application(request: Request, context: DaemonRequestContex
     )
       return fail("BAD_REQUEST");
   } else if (command === "vault.open") {
-    const keys = Object.keys(input);
-    if (keys.some((k) => k !== "target" && k !== "mode")) return fail("BAD_REQUEST");
-    const target = "target" in input ? input.target : "folder";
-    if (
-      typeof target !== "string" ||
-      target.includes("\0") ||
-      (target !== "folder" && target !== "obsidian" && target !== "codex" && target !== "workbuddy")
-    )
-      return fail("BAD_REQUEST");
-    if ("mode" in input) {
-      if (target !== "workbuddy" || (input.mode !== "default" && input.mode !== "new")) {
-        return fail("BAD_REQUEST");
-      }
-      args.mode = input.mode;
-    }
-    args.target = target;
+    const parsed = parseVaultOpenArgs(input);
+    if (!parsed) return fail("BAD_REQUEST");
+    args.target = parsed.target;
+    if (parsed.mode !== undefined) args.mode = parsed.mode;
   } else if (post && (typeof expectedVaultFingerprint !== "string" || !fingerprintPattern.test(expectedVaultFingerprint)))
     return fail("BAD_REQUEST");
   if (

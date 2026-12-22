@@ -11,7 +11,7 @@ import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/pr
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { formatDisplayPath, runBackupAdd, runBackupList, runBackupOpen, runBackupRemove, runBackupSync } from "./backup.js";
-import { runVaultOpen, runVaultSummary, type VaultOpenMode, type VaultOpenTarget } from "./vault-summary.js";
+import { parseVaultOpenArgs, runVaultOpen, runVaultSummary } from "./vault-summary.js";
 import {
   runAssetAdd,
   runAssetIngest,
@@ -424,24 +424,11 @@ async function executeVaultCommandInDaemon(
         data = await runVaultSummary(cwd);
         break;
       case "vault.open": {
-        if (
-          args.target !== undefined &&
-          args.target !== "folder" &&
-          args.target !== "obsidian" &&
-          args.target !== "codex" &&
-          args.target !== "workbuddy"
-        ) {
-          throw new Error(`Invalid vault.open target: ${String(args.target)}`);
+        const parsed = parseVaultOpenArgs(args);
+        if (!parsed) {
+          throw new Error("Invalid vault.open arguments");
         }
-        const target: VaultOpenTarget = args.target ?? "folder";
-        let mode: VaultOpenMode | undefined;
-        if (args.mode !== undefined) {
-          if (target !== "workbuddy" || (args.mode !== "default" && args.mode !== "new")) {
-            throw new Error(`Invalid vault.open mode: ${String(args.mode)}`);
-          }
-          mode = args.mode;
-        }
-        data = await runVaultOpen(cwd, target, mode ? { mode } : undefined);
+        data = await runVaultOpen(cwd, parsed.target, parsed.mode ? { mode: parsed.mode } : undefined);
         break;
       }
       case "backup.remove":

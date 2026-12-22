@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Outcome, Vault, VaultOpenMode, VaultSummary } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { StableCopyLabel } from "../components/StableCopyLabel";
@@ -18,9 +18,8 @@ import { isVaultHandoffPending, useAppStore, type WriteFeedback } from "../store
 import {
   AI_STARTER_PROMPT,
   buildCodexTerminalCommand,
-  readPreferredAiLauncher,
+  hasCopyLaunchCommandCapability,
   resolveOverviewAiLaunchers,
-  writePreferredAiLauncher,
 } from "./integrations-helpers";
 
 export type { WriteFeedback };
@@ -119,6 +118,8 @@ export default function OverviewHealthModule({
   const handoffByVault = useAppStore((s) => s.handoffByVault);
   const handoffPending = isVaultHandoffPending(vault.vaultKey, handoffByVault);
   const skillGuideDismissed = useAppStore((s) => s.skillGuideDismissed);
+  const preferredAiId = useAppStore((s) => s.preferredAiLauncher);
+  const setPreferredAiLauncher = useAppStore((s) => s.setPreferredAiLauncher);
 
   const active = !sessionExpired && client.isActive();
   const summary = useVaultSummaryQuery(client, vault.vaultKey, active);
@@ -136,10 +137,12 @@ export default function OverviewHealthModule({
   const [copyFailed, setCopyFailed] = useState(false);
   const [showObsidianGuide, setShowObsidianGuide] = useState(false);
   const [aiMenuOpen, setAiMenuOpen] = useState(false);
-  const [preferredAiId, setPreferredAiId] = useState<string | null>(() => readPreferredAiLauncher());
   const [now, setNow] = useState(() => new Date());
   const copyTimerRef = useRef<number | undefined>(undefined);
   const aiMenuRef = useRef<HTMLDivElement | null>(null);
+  const aiMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const aiMenuListRef = useRef<HTMLDivElement | null>(null);
+  const aiMenuId = useId();
 
   useEffect(() => {
     return () => {
@@ -184,8 +187,17 @@ export default function OverviewHealthModule({
 
   useEffect(() => {
     if (!aiMenuOpen) return;
+    const focusFirstItem = () => {
+      const items = aiMenuListRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+      items?.[0]?.focus();
+    };
+    const rafId = window.requestAnimationFrame(focusFirstItem);
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setAiMenuOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setAiMenuOpen(false);
+        aiMenuTriggerRef.current?.focus();
+      }
     };
     const onPointerDown = (e: PointerEvent) => {
       if (aiMenuRef.current && !aiMenuRef.current.contains(e.target as Node)) {
@@ -195,6 +207,7 @@ export default function OverviewHealthModule({
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("pointerdown", onPointerDown);
     return () => {
+      window.cancelAnimationFrame(rafId);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("pointerdown", onPointerDown);
     };
@@ -203,6 +216,7 @@ export default function OverviewHealthModule({
   const summaryError = summary.error ? String(summary.error) : "";
   const statusError = status.error ? String(status.error) : "";
   const backupsError = backups.error ? String(backups.error) : "";
+  const integrationsError = integrations.error ? String(integrations.error) : "";
   const reportError = report.error ? String(report.error) : "";
 
   function handleRunCheck() {
@@ -264,13 +278,43 @@ export default function OverviewHealthModule({
 
   async function handleOpenAi(target: "codex" | "workbuddy", label: string, mode?: VaultOpenMode) {
     setAiMenuOpen(false);
-    setPreferredAiId(target);
-    writePreferredAiLauncher(target);
     if (!canOpenVault || openVaultMutation.isPending) return;
     try {
       await openVaultMutation.mutateAsync(mode ? { target, mode } : target);
+      setPreferredAiLauncher(target);
     } catch {
       toast.error(`无法在 ${label} 中打开此知识库，请确认应用已安装并就绪。`);
+    }
+  }
+
+  function handleAiMenuKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    const items = Array.from(
+      aiMenuListRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [],
+    );
+    if (e.key === "Tab") {
+      setAiMenuOpen(false);
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setAiMenuOpen(false);
+      aiMenuTriggerRef.current?.focus();
+      return;
+    }
+    if (items.length === 0) return;
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      items[(currentIndex + 1) % items.length]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(currentIndex - 1 + items.length) % items.length]?.focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      items[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      items[items.length - 1]?.focus();
     }
   }
 
@@ -350,13 +394,24 @@ export default function OverviewHealthModule({
     () => resolveOverviewAiLaunchers(integrations.data, preferredAiId),
     [integrations.data, preferredAiId],
   );
+  const canCopyLaunchCommand = useMemo(
+    () => hasCopyLaunchCommandCapability(integrations.data),
+    [integrations.data],
+  );
   const codexTerminalCmd = useMemo(
     () => (sum?.canonicalPath ? buildCodexTerminalCommand(sum.canonicalPath, sum.platform) : ""),
     [sum?.canonicalPath, sum?.platform],
   );
 
   const renderAiActionMenu = () => (
-    <div className="action-menu" role="menu" aria-label="AI 助手操作">
+    <div
+      id={aiMenuId}
+      ref={aiMenuListRef}
+      className="action-menu"
+      role="menu"
+      aria-label="AI 助手操作"
+      onKeyDown={handleAiMenuKeyDown}
+    >
       {aiLaunchers.map((launcher) => (
         <button
           key={`open:${launcher.id}`}
@@ -384,17 +439,17 @@ export default function OverviewHealthModule({
           </button>
         ))}
       {aiLaunchers.length > 0 && <div className="action-menu-sep" role="separator" />}
-      {codexTerminalCmd && (
+      {canCopyLaunchCommand && codexTerminalCmd && (
         <button
           type="button"
           className="action-menu-item"
           role="menuitem"
           onClick={() => {
             setAiMenuOpen(false);
-            handleCopyText(codexTerminalCmd, "已复制终端启动命令");
+            handleCopyText(codexTerminalCmd, "已复制 Codex 终端命令");
           }}
         >
-          复制终端启动命令
+          复制 Codex 终端命令
         </button>
       )}
       <button
@@ -571,10 +626,12 @@ export default function OverviewHealthModule({
                       </button>
                     </Tooltip>
                     <button
+                      ref={aiMenuTriggerRef}
                       type="button"
                       className="split-btn-caret"
                       aria-label="更多 AI 助手操作"
                       aria-haspopup="menu"
+                      aria-controls={aiMenuOpen ? aiMenuId : undefined}
                       aria-expanded={aiMenuOpen}
                       onClick={() => setAiMenuOpen((v) => !v)}
                     >
@@ -583,9 +640,11 @@ export default function OverviewHealthModule({
                   </div>
                 ) : (
                   <button
+                    ref={aiMenuTriggerRef}
                     type="button"
                     className="compact-btn"
                     aria-haspopup="menu"
+                    aria-controls={aiMenuOpen ? aiMenuId : undefined}
                     aria-expanded={aiMenuOpen}
                     onClick={() => setAiMenuOpen((v) => !v)}
                   >
@@ -605,6 +664,18 @@ export default function OverviewHealthModule({
           <div className="inline-alert">
             <span className="muted-copy">无法刷新知识库摘要：{summaryError}（当前显示上次读取结果）</span>
             <button type="button" className="mini-btn" onClick={() => void summary.refetch()}>
+              重试
+            </button>
+          </div>
+        )}
+
+        {integrationsError && sum && (
+          <div className="inline-alert">
+            <span className="muted-copy">
+              无法读取 AI 助手接入状态：{integrationsError}
+              {integrations.data ? "（当前显示上次读取结果）" : ""}
+            </span>
+            <button type="button" className="mini-btn" onClick={() => void integrations.refetch()}>
               重试
             </button>
           </div>

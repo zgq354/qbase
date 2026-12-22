@@ -78,7 +78,7 @@ export interface VaultOpenOptions {
   launchDirectory?: (dirPath: string) => Promise<void>;
   launchUri?: (uri: string) => Promise<void>;
   launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
-  launchWorkBuddyUri?: (uri: string) => Promise<void>;
+  launchWorkBuddyUri?: (uri: string, appPath?: string) => Promise<void>;
 }
 
 // Optional test-only runtime hooks for loopback integration tests.
@@ -89,7 +89,7 @@ let openHooks: {
   launchDirectory?: (dirPath: string) => Promise<void>;
   launchUri?: (uri: string) => Promise<void>;
   launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
-  launchWorkBuddyUri?: (uri: string) => Promise<void>;
+  launchWorkBuddyUri?: (uri: string, appPath?: string) => Promise<void>;
 } | null = null;
 
 export function setVaultOpenHooksForTest(
@@ -100,7 +100,7 @@ export function setVaultOpenHooksForTest(
     launchDirectory?: (dirPath: string) => Promise<void>;
     launchUri?: (uri: string) => Promise<void>;
     launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
-    launchWorkBuddyUri?: (uri: string) => Promise<void>;
+    launchWorkBuddyUri?: (uri: string, appPath?: string) => Promise<void>;
   } | null,
 ): void {
   openHooks = hooks;
@@ -386,6 +386,35 @@ export async function launchExternalUri(
   platform: VaultSummaryPlatform = normalizePlatform(),
 ): Promise<void> {
   return launchObsidianUri(uri, platform);
+}
+
+export function parseVaultOpenArgs(
+  input: unknown,
+): { target: VaultOpenTarget; mode?: VaultOpenMode } | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return null;
+  }
+  const obj = input as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (keys.some((k) => k !== "target" && k !== "mode")) {
+    return null;
+  }
+  const hasTarget = Object.hasOwn(obj, "target") && obj.target !== undefined;
+  const target = hasTarget ? obj.target : "folder";
+  if (
+    typeof target !== "string" ||
+    target.includes("\0") ||
+    (target !== "folder" && target !== "obsidian" && target !== "codex" && target !== "workbuddy")
+  ) {
+    return null;
+  }
+  if (Object.hasOwn(obj, "mode") && obj.mode !== undefined) {
+    if (target !== "workbuddy" || (obj.mode !== "default" && obj.mode !== "new")) {
+      return null;
+    }
+    return { target, mode: obj.mode };
+  }
+  return { target };
 }
 
 export async function runVaultOpen(

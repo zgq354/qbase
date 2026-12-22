@@ -14,7 +14,6 @@ import {
   normalizeComparePath,
   normalizePlatform,
   resolveSystemExecutable,
-  resolveValidatedSystemRoot,
   reverifyVaultDirectory,
   spawnDetachedFixed,
   verifyMacOsCodesignMetadata,
@@ -37,12 +36,14 @@ import type {
 } from "./types.js";
 
 export const WORKBUDDY_MACOS_BUNDLE_IDS = ["com.tencent.workbuddy.mac"] as const;
-export const WORKBUDDY_SESSION_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+export const WORKBUDDY_SESSION_ID_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}$/;
 export const MAX_WORKBUDDY_URI_LENGTH = 4096;
+export const MAX_WORKBUDDY_DB_BYTES = 256 * 1024 * 1024; // 256 MiB
 export const WORKBUDDY_STARTER_PROMPT =
   "请先阅读当前知识库的 AGENTS.md 了解目录结构与协作约定，然后帮我看看有哪些待整理的内容或记录今天的笔记。";
 
 const WORKBUDDY_SESSION_SCAN_LIMIT = 200;
+const MAX_WORKBUDDY_CWD_STATS = 50;
 
 export class WorkBuddyAppNotInstalledError extends Error {
   constructor(message = "WorkBuddy desktop app is not installed") {
@@ -129,6 +130,17 @@ export interface FindWorkBuddySessionOptions {
   dbPath?: string;
 }
 
+async function verifyOptionalSqliteSidecar(sidecarPath: string): Promise<boolean> {
+  try {
+    await rejectLinks(sidecarPath);
+    const info = await lstat(sidecarPath);
+    return !info.isSymbolicLink() && info.isFile();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    return code === "ENOENT";
+  }
+}
+
 export async function findLatestWorkBuddySessionForVault(
   canonicalVaultRoot: string,
   options?: FindWorkBuddySessionOptions,
@@ -144,8 +156,18 @@ export async function findLatestWorkBuddySessionForVault(
   try {
     await rejectLinks(dbPath);
     const dbInfo = await lstat(dbPath);
-    if (dbInfo.isSymbolicLink() || !dbInfo.isFile()) return null;
+    if (dbInfo.isSymbolicLink() || !dbInfo.isFile() || dbInfo.size > MAX_WORKBUDDY_DB_BYTES) {
+      return null;
+    }
   } catch {
+    return null;
+  }
+
+  // Verify SQLite WAL/SHM sidecar files if present; reject symlinks or non-regular files.
+  if (
+    !(await verifyOptionalSqliteSidecar(`${dbPath}-wal`)) ||
+    !(await verifyOptionalSqliteSidecar(`${dbPath}-shm`))
+  ) {
     return null;
   }
 
@@ -156,8 +178,28 @@ export async function findLatestWorkBuddySessionForVault(
   let rows: Array<{ id?: unknown; cwd?: unknown }> = [];
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
+    // Fast path: exact cwd match in SQLite before scanning up to 200 recent sessions.
+    const exactStmt = db.prepare(
+      `SELECT id FROM sessions
+       WHERE (deleted_at IS NULL OR deleted_at <= 0)
+         AND typeof(id) = 'text' AND length(id) <= 128
+         AND typeof(cwd) = 'text' AND length(cwd) <= 4096
+         AND cwd = ?
+       ORDER BY updated_at DESC
+       LIMIT 1`,
+    );
+    const exactRow = exactStmt.get(canonicalVaultRoot) as { id?: unknown } | undefined;
+    if (typeof exactRow?.id === "string" && WORKBUDDY_SESSION_ID_PATTERN.test(exactRow.id)) {
+      return exactRow.id;
+    }
+
     const stmt = db.prepare(
-      `SELECT id, cwd FROM sessions WHERE (deleted_at IS NULL OR deleted_at <= 0) ORDER BY updated_at DESC LIMIT ${WORKBUDDY_SESSION_SCAN_LIMIT}`,
+      `SELECT id, cwd FROM sessions
+       WHERE (deleted_at IS NULL OR deleted_at <= 0)
+         AND typeof(id) = 'text' AND length(id) <= 128
+         AND typeof(cwd) = 'text' AND length(cwd) <= 4096
+       ORDER BY updated_at DESC
+       LIMIT ${WORKBUDDY_SESSION_SCAN_LIMIT}`,
     );
     rows = stmt.all() as Array<{ id?: unknown; cwd?: unknown }>;
   } catch {
@@ -170,37 +212,40 @@ export async function findLatestWorkBuddySessionForVault(
     }
   }
 
+  let statAttempts = 0;
   for (const row of rows) {
     const id = row?.id;
     const cwd = row?.cwd;
     if (typeof id !== "string" || !WORKBUDDY_SESSION_ID_PATTERN.test(id)) continue;
     if (typeof cwd !== "string" || !cwd || cwd.includes("\0")) continue;
+    if (isUnsafeRemoteOrRelativePath(cwd, platform)) continue;
 
-    if (normalizeComparePath(cwd, platform) === targetNorm) {
+    // Exact byte-for-byte match fast path.
+    if (cwd === canonicalVaultRoot) {
       return id;
     }
 
-    if (!isUnsafeRemoteOrRelativePath(cwd, platform)) {
-      try {
-        await rejectLinks(cwd);
-        const entryInfo = await lstat(cwd, { bigint: true });
-        if (entryInfo.isSymbolicLink() || !entryInfo.isDirectory()) continue;
-        if (
-          targetStat &&
-          targetStat.ino !== 0n &&
-          entryInfo.ino !== 0n &&
-          entryInfo.dev === targetStat.dev &&
-          entryInfo.ino === targetStat.ino
-        ) {
+    if (statAttempts >= MAX_WORKBUDDY_CWD_STATS) break;
+    statAttempts++;
+
+    try {
+      await rejectLinks(cwd);
+      const entryInfo = await lstat(cwd, { bigint: true });
+      if (entryInfo.isSymbolicLink() || !entryInfo.isDirectory()) continue;
+      if (targetStat && targetStat.ino !== 0n && entryInfo.ino !== 0n) {
+        // When both sides have valid inodes, decide strictly by (dev, ino) to prevent
+        // case-sensitive or trailing-backslash cross-vault collisions.
+        if (entryInfo.dev === targetStat.dev && entryInfo.ino === targetStat.ino) {
           return id;
         }
-        const entryCanonical = await realpath(cwd);
-        if (normalizeComparePath(entryCanonical, platform) === targetNorm) {
-          return id;
-        }
-      } catch {
-        // Skip unreadable or vanished session directories
+        continue;
       }
+      const entryCanonical = await realpath(cwd);
+      if (normalizeComparePath(entryCanonical, platform) === targetNorm) {
+        return id;
+      }
+    } catch {
+      // Skip unreadable or vanished session directories
     }
   }
 
@@ -221,33 +266,44 @@ export function buildWorkBuddyOpenUri(
 }
 
 export function assertValidWorkBuddyUri(uri: string): void {
-  if (!uri.startsWith("workbuddy://")) {
-    throw new Error("Unsupported WorkBuddy URI scheme");
-  }
-  if (/[\x00-\x1f\x7f]/.test(uri)) {
-    throw new Error("WorkBuddy URI contains disallowed control characters");
-  }
   if (uri.length > MAX_WORKBUDDY_URI_LENGTH) {
     throw new Error("WorkBuddy URI exceeds maximum length");
   }
+  if (/[\x00-\x1f\x7f"]/.test(uri)) {
+    throw new Error("WorkBuddy URI contains disallowed control characters or quotes");
+  }
+  if (uri.startsWith("workbuddy://chat/")) {
+    const id = uri.slice("workbuddy://chat/".length);
+    if (!WORKBUDDY_SESSION_ID_PATTERN.test(id)) {
+      throw new Error("Invalid WorkBuddy chat session identifier");
+    }
+    return;
+  }
+  if (uri.startsWith("workbuddy://task?action=start&")) {
+    return;
+  }
+  throw new Error("Unsupported WorkBuddy URI");
 }
 
 export async function launchWorkBuddyUri(
   uri: string,
+  appPath: string,
   platform: ConnectorPlatform = normalizePlatform(),
   env: NodeJS.ProcessEnv = process.env,
   spawnFn: SpawnDetachedFn = spawnDetachedFixed,
 ): Promise<void> {
   assertValidWorkBuddyUri(uri);
   if (platform === "darwin") {
-    await spawnFn(resolveSystemExecutable("open", env), [uri], { platform: "darwin" });
+    // Bind explicitly to the verified .app bundle so hijacked URL handlers cannot intercept workbuddy://.
+    await spawnFn(resolveSystemExecutable("open", env), ["-a", appPath, uri], { platform: "darwin" });
     return;
   }
   if (platform === "win32") {
-    const systemRoot = resolveValidatedSystemRoot(env);
-    await spawnFn(resolveSystemExecutable("rundll32", env), ["url.dll,FileProtocolHandler", uri], {
+    // Launch the verified WorkBuddy.exe directly with the workbuddy:// URI argument
+    // (WorkBuddy's Electron main process parses workbuddy:// from argv).
+    await spawnFn(appPath, [uri], {
       platform: "win32",
-      cwd: systemRoot,
+      ignoreExitCodeOnWin32: false,
     });
     return;
   }
@@ -270,7 +326,7 @@ async function probeWorkBuddyDetailed(ctx: ConnectorProbeContext): Promise<Conne
 
   if (skillOutcome.probeError) {
     const capabilities: ExternalAppConnectorCapability[] = canOpenVault
-      ? ["open_vault", "new_chat", "copy_starter_prompt"]
+      ? ["open_vault", "copy_starter_prompt"]
       : [];
     return {
       status: {
@@ -280,6 +336,7 @@ async function probeWorkBuddyDetailed(ctx: ConnectorProbeContext): Promise<Conne
         detected: app.installed,
         state: "unknown",
         capabilities,
+        ...(canOpenVault ? { supportsNewChat: true } : {}),
         detail: "无法访问客户端配置目录",
       },
       details: {
@@ -290,7 +347,7 @@ async function probeWorkBuddyDetailed(ctx: ConnectorProbeContext): Promise<Conne
   }
 
   const capabilities: ExternalAppConnectorCapability[] = [
-    ...(canOpenVault ? (["open_vault", "new_chat", "copy_starter_prompt"] as const) : []),
+    ...(canOpenVault ? (["open_vault", "copy_starter_prompt"] as const) : []),
     ...(skill.linkedExternal ? [] : (["install_skill"] as const)),
   ];
 
@@ -313,6 +370,7 @@ async function probeWorkBuddyDetailed(ctx: ConnectorProbeContext): Promise<Conne
     detected: skill.detected || app.installed,
     state,
     capabilities,
+    ...(canOpenVault ? { supportsNewChat: true } : {}),
     ...(skill.linkedExternal
       ? {
           guidance: {
@@ -371,30 +429,40 @@ export const workbuddyConnector: AppConnector = {
       }
     }
 
-    await reverifyVaultDirectory(vaultCtx);
-
     const mode: VaultOpenMode = openOptions?.mode ?? "default";
     const sessionId =
       mode === "new"
         ? null
-        : await findLatestWorkBuddySessionForVault(vaultCtx.vaultRoot, {
-            platform: effectivePlatform,
-            homeDir: workbuddyOpts.homeDir ?? ctx.homeDir,
-            ...(workbuddyOpts.dbPath !== undefined ? { dbPath: workbuddyOpts.dbPath } : {}),
-          });
+        : workbuddyOpts.findSession
+          ? await workbuddyOpts.findSession(vaultCtx.vaultRoot)
+          : await findLatestWorkBuddySessionForVault(vaultCtx.vaultRoot, {
+              platform: effectivePlatform,
+              homeDir: workbuddyOpts.homeDir ?? ctx.homeDir,
+              ...(workbuddyOpts.dbPath !== undefined ? { dbPath: workbuddyOpts.dbPath } : {}),
+            });
 
     const uri = buildWorkBuddyOpenUri(vaultCtx.vaultRoot, sessionId, mode);
     assertValidWorkBuddyUri(uri);
 
+    // Reverify vault directory identity immediately before invoking the launcher to eliminate
+    // any TOCTOU window during SQLite session lookup.
+    await reverifyVaultDirectory(vaultCtx);
+
     if (ctx.launchWorkBuddyUri) {
-      await ctx.launchWorkBuddyUri(uri);
+      await ctx.launchWorkBuddyUri(uri, detected.appPath);
       return;
     }
     if (ctx.launchUri) {
       await ctx.launchUri(uri);
       return;
     }
-    await launchWorkBuddyUri(uri, effectivePlatform, workbuddyOpts.env ?? ctx.env, ctx.spawnDetached);
+    await launchWorkBuddyUri(
+      uri,
+      detected.appPath,
+      effectivePlatform,
+      workbuddyOpts.env ?? ctx.env,
+      ctx.spawnDetached,
+    );
   },
 
   async installSkill(ctx: ConnectorProbeContext): Promise<void> {

@@ -417,9 +417,10 @@ function buildConnectorsFromIntegrations(
         detected: c.detected || canOpen,
         state: state === "not_installed" && canOpen ? "ready" : state,
         capabilities: [
-          ...(canOpen ? (["open_vault", "new_chat", "copy_starter_prompt"] as const) : []),
+          ...(canOpen ? (["open_vault", "copy_starter_prompt"] as const) : []),
           ...(c.linkedExternal ? [] : (["install_skill"] as const)),
         ],
+        ...(canOpen ? { supportsNewChat: true } : {}),
         ...(c.linkedExternal
           ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
           : {}),
@@ -1028,6 +1029,14 @@ export function createMockClient({
       options?: { mode?: "default" | "new" },
     ): Promise<void> {
       requireWritable();
+      if (target !== "folder" && target !== "obsidian" && target !== "codex" && target !== "workbuddy") {
+        throw Object.assign(new Error("BAD_REQUEST"), { code: "BAD_REQUEST" });
+      }
+      if (options?.mode !== undefined) {
+        if (target !== "workbuddy" || (options.mode !== "default" && options.mode !== "new")) {
+          throw Object.assign(new Error("BAD_REQUEST"), { code: "BAD_REQUEST" });
+        }
+      }
       const state = vaultsMap.get(key);
       if (!state) throw new Error("NOT_FOUND");
       if (target === "obsidian" && state.summary.obsidian.state !== "registered") {
@@ -1035,9 +1044,6 @@ export function createMockClient({
       }
       if (target === "codex" && config.platform !== "macos") {
         throw Object.assign(new Error("CONFLICT"), { code: "CONFLICT" });
-      }
-      if (options?.mode !== undefined && target !== "workbuddy") {
-        throw Object.assign(new Error("BAD_REQUEST"), { code: "BAD_REQUEST" });
       }
       const path = state.summary.displayPath;
       let message = "";
