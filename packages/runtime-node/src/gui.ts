@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, dirname, basename } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import type { GuiUpdate } from "@qbase/core/daemon-protocol";
 import { isProcessAlive, sendIpcRequest } from "./daemon.js";
 import { checkSocketDirectory, windowsAcl } from "./ipc-security.js";
 import type { InstallIdentity } from "./install-identity.js";
@@ -10,6 +11,82 @@ import { resolveRuntimePaths } from "./runtime-registry.js";
 import { component, origin, project, checksum, label } from "./manifest-v2.js";
 import { competitors, guard, guiTarget, inspect, mac, place, present, run, signer } from "./gui-native.js";
 import { unzip } from "./windows-archive.js";
+
+export class GuiNotPublishedOnChannelError extends Error {
+  readonly code = "GUI_NOT_PUBLISHED_ON_CHANNEL";
+  readonly channel: string;
+  readonly platform: string;
+
+  constructor(channel: string, platform: string) {
+    super(
+      `Desktop shell is not published on the "${channel}" channel for ${platform} (not_published_on_channel). Existing desktop shell installations continue running in compatibility mode.`,
+    );
+    this.name = "GuiNotPublishedOnChannelError";
+    this.channel = channel;
+    this.platform = platform;
+  }
+}
+
+function parseSemverTuple(raw: string): { major: number; minor: number; patch: number; pre: string } | null {
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(raw.trim());
+  if (!m) return null;
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    pre: m[4] ?? "",
+  };
+}
+
+function compareSemver(a: string, b: string): number | null {
+  const pa = parseSemverTuple(a);
+  const pb = parseSemverTuple(b);
+  if (!pa || !pb) return null;
+  if (pa.major !== pb.major) return pa.major - pb.major;
+  if (pa.minor !== pb.minor) return pa.minor - pb.minor;
+  if (pa.patch !== pb.patch) return pa.patch - pb.patch;
+  if (pa.pre === pb.pre) return 0;
+  if (!pa.pre) return 1;
+  if (!pb.pre) return -1;
+  return pa.pre < pb.pre ? -1 : 1;
+}
+
+export function classifyGuiManifestAvailability(
+  manifest: unknown,
+  channel: string,
+  platform: string,
+  currentVersion?: string | null,
+): GuiUpdate {
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+    return { state: "unavailable" };
+  }
+  const m = manifest as Record<string, unknown>;
+  if (m.schema_version !== 2 || m.channel !== channel) {
+    return { state: "unavailable" };
+  }
+  const components = m.components as Record<string, unknown> | undefined;
+  const platforms = components?.platforms as Record<string, unknown> | undefined;
+  const plat = platforms?.[platform] as Record<string, unknown> | undefined;
+  if (!plat || typeof plat !== "object" || Array.isArray(plat)) {
+    return { state: "unavailable" };
+  }
+  const gui = plat.gui as Record<string, unknown> | null | undefined;
+  if (gui === undefined || gui === null) {
+    return { state: "not_published_on_channel", channel };
+  }
+  if (typeof gui !== "object" || Array.isArray(gui) || typeof gui.gui_version !== "string") {
+    return { state: "unavailable" };
+  }
+  if (!parseSemverTuple(gui.gui_version)) {
+    return { state: "unavailable" };
+  }
+  if (!currentVersion) {
+    return { state: "available", channel };
+  }
+  const cmp = compareSemver(gui.gui_version, currentVersion);
+  if (cmp === null) return { state: "unavailable" };
+  return { state: cmp > 0 ? "available" : "up_to_date", channel };
+}
 
 export interface GuiTransaction {
   schema_version: 1;
@@ -119,7 +196,34 @@ export async function guiOperation(id: InstallIdentity, services: Services, acti
   const file = join(id.installRoot, "gui-update-state.json");
   const exists = await present(file);
   if (!action && !exists) return;
-  if (action === "status") return (await shell(id))?.status ?? { running: false };
+  if (action === "status") {
+    const runningShell = await shell(id);
+    const platform = process.platform + "-" + process.arch;
+    const currentVersion =
+      typeof runningShell?.status.gui_version === "string"
+        ? runningShell.status.gui_version
+        : await guiTarget()
+            .then((t) => inspect(t))
+            .then((info) => info?.version ?? null)
+            .catch(() => null);
+    let gui_update: GuiUpdate = { state: "unavailable" };
+    try {
+      const manifest = JSON.parse(
+        (await services.download(origin + "/channels/v2/" + id.channel + ".json", 1048576, 10000)).toString(),
+      );
+      gui_update = classifyGuiManifestAvailability(manifest, id.channel, platform, currentVersion);
+    } catch {
+      gui_update = { state: "unavailable" };
+    }
+    return runningShell
+      ? { running: true, ...runningShell.status, channel: id.channel, gui_update }
+      : {
+          running: false,
+          ...(currentVersion ? { gui_version: currentVersion } : {}),
+          channel: id.channel,
+          gui_update,
+        };
+  }
   async function save(tx: GuiTransaction, state: GuiTransaction["state"]) {
     tx.state = state;
     if (["committed", "rolled_back"].includes(state)) tx.finished_at = new Date().toISOString();
@@ -267,7 +371,7 @@ export async function guiOperation(id: InstallIdentity, services: Services, acti
   );
   project(manifest, id.channel, platform);
   const gui = manifest.components.platforms[platform].gui;
-  guard(gui, "No signed GUI available for this platform");
+  if (!gui) throw new GuiNotPublishedOnChannelError(id.channel, platform);
   const ref = component("gui", gui, "zip");
   const bytes = await services.download(origin + "/" + ref.path, ref.size, 180000);
   guard(

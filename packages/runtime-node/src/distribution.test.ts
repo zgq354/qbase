@@ -1285,13 +1285,27 @@ exit 1
   assert.deepEqual(res2.cached, ["git", "ui"]);
   assert.ok(steps2.some((m) => m.includes(`2/7 命中本地缓存 ui (${shortUi})，正在解压...`)), `Expected UI cache-hit step in:\n${steps2.join("\n")}`);
 
-  // 3. No-op update on v2 -> cached includes ui
+  // 3. No-op update on v2 -> cached includes ui, and when a desktop shell is installed on a channel
+  // without a gui component, emits a compatibility notice without touching the desktop shell.
   const release2 = (await readFile(launcherPath, "utf8")).match(/dir="([^"]+)"/)![1]!;
   const res3 = await runSelfUpdate({
     installDir: release2,
     launcherPath,
     getDaemonStatus: async () => ({ state: "absent", running: false }),
+    detectDesktopShell: async () => false,
   });
   assert.equal(res3.updated, false);
   assert.deepEqual(res3.cached, ["node", "git", "cli", "ui"]);
+  assert.equal(res3.guiCompatibilityNotice, undefined);
+
+  const res4 = await runSelfUpdate({
+    installDir: release2,
+    launcherPath,
+    getDaemonStatus: async () => ({ state: "absent", running: false }),
+    detectDesktopShell: async () => true,
+  });
+  assert.equal(res4.updated, false);
+  assert.equal(res4.guiCompatibilityNotice?.state, "not_published_on_channel");
+  assert.equal(res4.guiCompatibilityNotice?.channel, "preview");
+  assert.match(res4.guiCompatibilityNotice?.message ?? "", /兼容模式/);
 });

@@ -63,7 +63,15 @@ impl Gate {
 }
 pub fn script(origin: &str, token: &str, scope: &str, surface: &str, modern: bool) -> String {
     let grant = if modern {
-        serde_json::json!({"token":token,"scope":scope,"surface":surface,"gui_update":crate::bootstrap::hint()})
+        serde_json::json!({
+            "token": token,
+            "scope": scope,
+            "surface": surface,
+            "gui_update": crate::bootstrap::hint(),
+            "host_capabilities": {
+                "autostart": crate::autostart::is_supported()
+            }
+        })
     } else {
         serde_json::json!(token)
     };
@@ -86,6 +94,7 @@ mod tests {
                 assert_eq!(js.contains(r#""scope":"read""#), modern);
                 assert_eq!(js.contains(r#""token":"secret""#), modern);
                 assert_eq!(js.contains(&format!(r#""surface":"{surface}""#)), modern);
+                assert_eq!(js.contains(r#""host_capabilities""#), modern);
             }
         }
     }

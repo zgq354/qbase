@@ -1,0 +1,49 @@
+# Delta: 桌面壳开机自启、礼让保活与跨通道/跨版本偏斜兼容契约
+
+- **Status**: Proposed
+- **Target Spec**: `docs/spec/protocol-v0.md` (§8)
+
+## ADDED
+
+1. **窄 OS 宿主偏好命令与设置窗信任门禁（桌面壳开机自启）**：
+   - 保持零仓库业务 `tauri::command` 与零 Loopback HTTP 暴露边界，仅面向桌面壳当前活跃的独立设置窗（`settings-*`）开放极窄的 OS 宿主偏好命令：`get_autostart_status` 与 `set_autostart_enabled(enabled: bool)`，返回 `{ supported, enabled, reason? }`。
+   - 命令执行前强制校验调用窗口 `label` 与当前活跃设置窗精确一致、`window.url()` 去除 fragment 后精确等于活跃设置会话的 `<origin>/`，并严格校验请求体字段集合（零多余键）。
+   - 平台实现与路径资格守卫：
+     - **macOS**：写入用户级 `~/Library/LaunchAgents/me.zgq.qbase.tray.plist`（`Label = me.zgq.qbase.tray`、`ProgramArguments = [<canonical_exe>, "--background"]`、`RunAtLoad = true`、`KeepAlive = false`，0 `sudo`、0 `SMAppService` 弹窗，兼容 APFS 原地替换）。
+     - **Windows**：写入当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下 `qbase = "<canonical_exe>" --background`（0 UAC，兼容原地替换）。
+     - **Linux**：返回 `{ supported: false, enabled: false }`。
+     - 关闭时彻底移除对应 plist 文件或注册表值；开启与状态核验时拒绝废纸篓（`/.Trash/`、`/Trash/`、`$Recycle.Bin`）、macOS AppTranslocation（`/AppTranslocation/`）与只读挂载卷（`/Volumes/`），且仅当已登记项指向当前规范可执行路径并携带 `--background` 时返回 `enabled: true`。
+   - 设置界面（`SettingsModule`）仅在 `desktop === true` 且壳侧声明 `host_capabilities.autostart === true` 并返回 `supported: true` 时渲染「开机自动启动」开关，浏览器模式与旧版桌面壳优雅省略。
+2. **Daemon 0 端口冷启动与礼让保活策略**：
+   - 桌面壳经 `--background` 启动时，若受管核心已就绪，主动以 0 TCP 端口拉起 Daemon（`qbase daemon start`，不提前触发 `http.ensure`）；若受管核心未安装，仅静默驻留托盘不弹出安装窗。
+   - 后台保活采用低频巡检 + 指数退避（5s → 15s → 45s）+ 3 次连续失败熔断（熔断后停止自动重试并在托盘标示异常，用户点击 Open / Reconnect 时重置熔断器）。
+   - **强制礼让 #1（更新与排空礼让）**：检测到受管根 `update.lock.sqlite` 已被占用（非阻塞 `BEGIN IMMEDIATE; ROLLBACK;`）、`update-state.json` 或 `gui-update-state.json` 处于非终态（非 `committed` / `rolled_back`）或 Daemon 健康检查回报 `draining: true` 时静默退避，绝不累加失败计数或与 `qbase update` 抢锁。
+   - **强制礼让 #2（显式停服礼让）**：区分用户显式停服（`qbase daemon stop` 优雅退出并删除 `daemon.json` 导致的 `Running → Absent`）与进程崩溃（残留死 PID 的 `ConfirmedDead`），绝不复活用户主动停止的 Daemon；待 Daemon 再次被观测为 `Running` 时自动重新布防崩溃保活。
+3. **跨通道与跨版本偏斜兼容契约**：
+   - **能力协商取代版本与通道猜测**：Daemon IPC 与 HTTP `/v1/health` 暴露 `ipc_protocol_version` 与可选 `capabilities: string[]`；桌面壳仅在 `ipc_protocol_version` 超出支持区间（`[1..=1]`）时 Fail-Closed 并给出明确升级指引，功能可用性依据 `capabilities` 与特性字段判定，不依赖通道名或 `semver` 猜测。
+   - **先扩后收（Expand-and-Contract）**：`window.qbaseSession` 增加可选 `host_capabilities`（如 `{ autostart: true }`），新 UI 探测后再调用壳侧命令，兼容旧版桌面壳。
+   - **一等状态 `not_published_on_channel`**：`@qbase/core/daemon-protocol` 的 `GuiUpdate` 扩展为 `"unavailable" | "up_to_date" | "available" | "not_published_on_channel"`（附可选 `channel`）；当通道 v2 清单合法但当前平台缺失或 `null` 的 `gui` 组件时，桌面壳后台刷新与 `qbase gui status` / `install` / `update` 统一报告 `not_published_on_channel`（将 `unavailable` 严格留给网络、超时、清单校验或版本解析失败）；设置界面以中性信息横幅展示兼容模式说明。
+   - **切轨与冷启动护栏**：`qbase update` 切换或更新至不含本平台 `gui` 组件的通道且本机已安装桌面壳时，绝不卸载或改动桌面壳，并在结果与终端输出明确给出兼容模式提示；桌面壳冷启动安装页明确标注各通道的核心与桌面壳发布差异。
+
+## MODIFIED
+
+1. **`docs/spec/protocol-v0.md` §8「形态 A 桌面托盘壳」「会话与窗口」「Shell 更新与 Desktop-first」**：
+   - 明确窄 OS 宿主偏好命令的窗口信任门禁与零仓库业务命令边界；
+   - 补充 `--background` 0 端口冷启动、指数退避熔断与两类强制礼让规则；
+   - 明确能力协商、`not_published_on_channel` 一等状态、Expand-and-Contract 注入契约以及切轨保留桌面壳护栏。
+
+## REMOVED
+
+无。旧版 Daemon 缺失 `capabilities` 字段或旧版桌面壳缺失 `host_capabilities` 字段时均保持向后兼容。
+
+## Verification Scenarios
+
+1. **桌面壳自启、信任门禁与保活单测（`packages/shell-tauri` `cargo test`）**：
+   - `autostart`: 覆盖设置窗精确 label/origin 信任校验、废纸篓/AppTranslocation/`/Volumes/` 路径拒绝、macOS plist XML 转义生成与精确匹配、Windows `Run` 命令行引用生成与大小写无关匹配。
+   - `keepalive`: 覆盖崩溃复活指数退避（5s → 15s → 45s）与 3 次熔断及重置、显式停服（`Running → Absent`）礼让与重布防、更新锁与非终态 `update-state.json` / `gui-update-state.json` / `draining` 静默礼让不触发熔断。
+   - `daemon` / `bootstrap` / `lifecycle`: 覆盖 `ipc_protocol_version` 区间协商、`capabilities` 可选解析、`evaluate_gui_hint` 四态（`available` / `up_to_date` / `not_published_on_channel` / `unavailable`）与 `host_capabilities` 注入。
+2. **核心与分发单测（`packages/runtime-node`）**：
+   - `gui.test.ts`: 验证 `classifyGuiManifestAvailability` 四态判定与 `GuiNotPublishedOnChannelError`。
+   - `distribution.test.ts`: 验证目标通道 v2 清单无 `gui` 组件且本机已装桌面壳时，不卸载桌面壳并返回 `guiCompatibilityNotice`。
+3. **UI 构建与安全边界校验（`packages/ui`）**：
+   - `pnpm verify` 与 `node bundle.mjs --verify` 全量通过（入口 gzip ≤ 180 KB、`dist/` ≤ 4 MB、严格 CSP）。

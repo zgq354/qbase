@@ -1,4 +1,5 @@
-import {guiOperation} from "./gui.js";
+import { guiOperation } from "./gui.js";
+import { guiTarget, present as guiPathPresent } from "./gui-native.js";
 import {unzip} from "./windows-archive.js";
 import { extractTar } from "./archive.js";
 import { checksum, fullUi, project, validateReceipt } from "./manifest-v2.js";
@@ -276,6 +277,12 @@ export async function checkUpdates(options?: SelfUpdateOptions) {
   return (await planUpdate(identity.installDir, route(identity.channel, options?.channel))).report;
 }
 
+export interface GuiCompatibilityNotice {
+  state: "not_published_on_channel";
+  channel: Channel;
+  message: string;
+}
+
 export interface SelfUpdateResult extends ReturnType<typeof route> {
   updated: boolean;
   fromVersion: string;
@@ -285,6 +292,7 @@ export interface SelfUpdateResult extends ReturnType<typeof route> {
   launcherPath: string;
   outdatedSkills: string[];
   daemonRestarted?: boolean;
+  guiCompatibilityNotice?: GuiCompatibilityNotice;
 }
 
 export interface SelfUpdateOptions {
@@ -300,6 +308,16 @@ export interface SelfUpdateOptions {
   stopDaemon?: typeof stopDaemon;
   startDaemon?: (opts: StartDaemonBackgroundOptions) => Promise<DaemonInfo>;
   renameFile?: (from: string, to: string) => Promise<void>;
+  detectDesktopShell?: () => Promise<boolean>;
+}
+
+async function detectInstalledDesktopShell(): Promise<boolean> {
+  try {
+    const target = await guiTarget();
+    return await guiPathPresent(target);
+  } catch {
+    return false;
+  }
 }
 
 function supportedPreviewPlatform(): string {
@@ -691,6 +709,17 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
     step(`1/7 检查 ${platform} ${routing.targetChannel} (${routing.channelSource})...`);
     const { v2, report, manifestBytes, hashes, outdatedSkills } = await planUpdate(installDir, routing);
     const { version: fromVersion, available: toVersion } = report;
+    const desktopShellInstalled =
+      v2 && !v2.hasGui
+        ? await (options?.detectDesktopShell ?? detectInstalledDesktopShell)().catch(() => false)
+        : false;
+    const guiCompatibilityNotice: GuiCompatibilityNotice | undefined = desktopShellInstalled
+      ? {
+          state: "not_published_on_channel",
+          channel: routing.targetChannel,
+          message: `核心与 Web UI 位于 ${routing.targetChannel} 通道；该通道暂未发布桌面壳更新，已安装的桌面壳保持原样并以兼容模式继续运行。`,
+        }
+      : undefined;
     if (!report.needsUpdate) {
       // Transitional catch-up patch: prune legacy pre-GC leftovers even when already up to date.
       // May be retired once pre-GC installations have aged out.
@@ -704,6 +733,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
         cached: v2 ? [...parts, "ui"] : [...parts],
         launcherPath,
         outdatedSkills,
+        ...(guiCompatibilityNotice ? { guiCompatibilityNotice } : {}),
       };
     }
 
@@ -836,6 +866,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
         launcherPath,
         outdatedSkills,
         ...(daemonRestarted ? { daemonRestarted: true } : {}),
+        ...(guiCompatibilityNotice ? { guiCompatibilityNotice } : {}),
       };
     } finally {
       if (!keepStageDir) {

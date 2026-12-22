@@ -3,6 +3,7 @@ import {
   decodeEvent,
   decodeOutcome,
   decodeUpdateCheck,
+  type DaemonHealth,
   type GuiUpdate,
   type Scope,
   type Outcome,
@@ -10,20 +11,17 @@ import {
   type UpdateCheckReport,
 } from "@qbase/core/daemon-protocol";
 
+export type { DaemonHealth };
 export type Surface = "main" | "settings";
 
-export type DaemonHealth = {
-  pid?: number;
-  instance_id?: string;
-  install_id?: string;
-  release_id?: string;
-  channel?: string;
-  daemon_version?: string;
-  ui_mode?: string;
-  ui_version?: string | null;
-  max_scope?: string;
-  draining?: boolean;
-  in_flight?: number;
+export type HostCapabilities = {
+  autostart?: boolean;
+};
+
+export type AutostartStatus = {
+  supported: boolean;
+  enabled: boolean;
+  reason?: string;
 };
 
 type Grant = {
@@ -32,11 +30,15 @@ type Grant = {
   expiresAt?: number;
   gui_update?: GuiUpdate;
   surface?: Surface;
+  host_capabilities?: HostCapabilities;
 };
 
 declare global {
   interface Window {
     qbaseSession?: string | Grant;
+    __TAURI_INTERNALS__?: {
+      invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+    };
   }
 }
 
@@ -127,14 +129,79 @@ function clearBrowserSession(expectedInstance?: string, expectedToken?: string):
   } catch {}
 }
 
+function parseGuiUpdate(raw: unknown): GuiUpdate {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { state: "unavailable" };
+  }
+  const obj = raw as { state?: unknown; channel?: unknown };
+  const channel = typeof obj.channel === "string" && obj.channel ? obj.channel : undefined;
+  if (
+    obj.state === "available" ||
+    obj.state === "up_to_date" ||
+    obj.state === "not_published_on_channel" ||
+    obj.state === "unavailable"
+  ) {
+    return channel ? { state: obj.state, channel } : { state: obj.state };
+  }
+  return { state: "unavailable" };
+}
+
+function parseHostCapabilities(raw: unknown): HostCapabilities {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  const obj = raw as { autostart?: unknown };
+  return {
+    ...(typeof obj.autostart === "boolean" ? { autostart: obj.autostart } : {}),
+  };
+}
+
+function parseAutostartStatus(raw: unknown): AutostartStatus {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { supported: false, enabled: false };
+  }
+  const obj = raw as { supported?: unknown; enabled?: unknown; reason?: unknown };
+  return {
+    supported: obj.supported === true,
+    enabled: obj.enabled === true,
+    ...(typeof obj.reason === "string" && obj.reason ? { reason: obj.reason } : {}),
+  };
+}
+
 let injected = window.qbaseSession;
 delete window.qbaseSession;
 
 export const desktop = !!injected;
 export const guiUpdate: GuiUpdate =
-  typeof injected === "object" && injected?.gui_update?.state === "available"
-    ? { state: "available" }
-    : { state: "unavailable" };
+  typeof injected === "object" ? parseGuiUpdate(injected?.gui_update) : { state: "unavailable" };
+export const hostCapabilities: HostCapabilities =
+  typeof injected === "object" ? parseHostCapabilities(injected?.host_capabilities) : {};
+
+export async function getAutostartStatus(): Promise<AutostartStatus> {
+  if (!desktop || !hostCapabilities.autostart) {
+    return { supported: false, enabled: false };
+  }
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (typeof invoke !== "function") {
+    return { supported: false, enabled: false };
+  }
+  try {
+    return parseAutostartStatus(await invoke("get_autostart_status", {}));
+  } catch {
+    return { supported: false, enabled: false };
+  }
+}
+
+export async function setAutostartEnabled(enabled: boolean): Promise<AutostartStatus> {
+  if (!desktop || !hostCapabilities.autostart) {
+    return { supported: false, enabled: false };
+  }
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (typeof invoke !== "function") {
+    throw new Error("当前桌面壳版本暂不支持开机自动启动配置");
+  }
+  return parseAutostartStatus(await invoke("set_autostart_enabled", { enabled }));
+}
 
 const rawHash = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
 let ticket = new URLSearchParams(rawHash).get("ticket");

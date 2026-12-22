@@ -151,11 +151,40 @@ async function main(): Promise<void> {
   }
   if (cmd === "--update-capabilities") return console.log(JSON.stringify(channels));
   if (cmd === "gui") {
-    const action=argv[1];
-    if ((action!=="install"&&action!=="update"&&action!=="status")||argv.slice(2).some(v=>v!=="--json"))
+    const action = argv[1];
+    const rest = argv.slice(2);
+    if ((action !== "install" && action !== "update" && action !== "status") || rest.some((v) => v !== "--json"))
       throw Error("Usage: qbase gui install | update | status [--json]");
-    const {gui}=await import("./distribution.js");
-    return console.log(JSON.stringify(await gui(action)));
+    const json = rest.includes("--json");
+    const { gui } = await import("./distribution.js");
+    const result = await gui(action);
+    if (json || action !== "status") {
+      return console.log(JSON.stringify(result, null, 2));
+    }
+    const status = result as {
+      running?: boolean;
+      gui_version?: string;
+      pid?: number;
+      channel?: string;
+      gui_update?: { state?: string; channel?: string };
+    };
+    const runningLabel = status.running
+      ? `running (pid=${status.pid ?? "?"}, version=${status.gui_version ?? "?"})`
+      : `stopped${status.gui_version ? ` (installed=${status.gui_version})` : ""}`;
+    console.log(`qbase gui: ${runningLabel}, channel=${status.channel ?? "unknown"}`);
+    const updateState = status.gui_update?.state ?? "unavailable";
+    if (updateState === "not_published_on_channel") {
+      console.log(
+        `Desktop shell update status: not_published_on_channel (the "${status.gui_update?.channel ?? status.channel ?? "current"}" channel does not publish a desktop shell build for this platform; existing desktop shell continues in compatibility mode).`,
+      );
+    } else if (updateState === "available") {
+      console.log("Desktop shell update status: available (run `qbase gui update`).");
+    } else if (updateState === "up_to_date") {
+      console.log("Desktop shell update status: up_to_date.");
+    } else {
+      console.log("Desktop shell update status: unavailable (could not verify remote channel manifest).");
+    }
+    return;
   }
   if (cmd === "update") {
     const check = argv[1] === "check";
@@ -188,6 +217,9 @@ async function main(): Promise<void> {
       console.log(
         `Updated qbase ${result.fromVersion} -> ${result.toVersion} (downloaded=${result.downloaded.join(",") || "none"}, cached=${result.cached.join(",") || "none"}${result.daemonRestarted ? ", daemon=restarted" : ""})`,
       );
+    }
+    if (result.guiCompatibilityNotice) {
+      console.log(`Note: ${result.guiCompatibilityNotice.message}`);
     }
     if (result.outdatedSkills.length > 0) {
       console.log(

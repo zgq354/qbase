@@ -86,32 +86,68 @@ pub fn hint() -> Value {
         .clone()
         .unwrap_or_else(|| json!({"state":"unavailable"}))
 }
-fn compare(remote: &str) -> &'static str {
-    let Ok(v) = semver::Version::parse(remote) else {
+fn compare_versions(remote: &str, current: &str) -> &'static str {
+    let (Ok(v), Ok(cur)) = (semver::Version::parse(remote), semver::Version::parse(current)) else {
         return "unavailable";
     };
     if !v.build.is_empty() {
         return "unavailable";
     }
-    if v > semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap() {
+    if v > cur {
         "available"
     } else {
         "up_to_date"
     }
 }
+
+pub fn evaluate_gui_hint(
+    manifest: &Value,
+    channel: &str,
+    platform: &str,
+    current_version: &str,
+) -> Value {
+    let Some(plat) = manifest
+        .get("components")
+        .and_then(|c| c.get("platforms"))
+        .and_then(|p| p.get(platform))
+        .and_then(|p| p.as_object())
+    else {
+        return json!({"state": "unavailable"});
+    };
+    match plat.get("gui") {
+        None | Some(Value::Null) => json!({
+            "state": "not_published_on_channel",
+            "channel": channel,
+        }),
+        Some(gui) => {
+            let Some(remote) = gui.get("gui_version").and_then(|v| v.as_str()) else {
+                return json!({"state": "unavailable"});
+            };
+            let state = compare_versions(remote, current_version);
+            if state == "unavailable" {
+                json!({"state": "unavailable"})
+            } else {
+                json!({"state": state, "channel": channel})
+            }
+        }
+    }
+}
+
 pub fn refresh() {
     std::thread::spawn(|| {
         let mut retry = 60;
         loop {
-            let result = paths::launcher().and_then(|file| manifest(&file.channel));
+            let result = paths::launcher()
+                .and_then(|file| manifest(&file.channel).map(|v| (file.channel, v)));
             let delay = match result {
-                Ok(v) => {
-                    let state = compare(
-                        v["components"]["platforms"][platform()]["gui"]["gui_version"]
-                            .as_str()
-                            .unwrap_or(""),
+                Ok((channel, v)) => {
+                    let hint = evaluate_gui_hint(
+                        &v,
+                        &channel,
+                        platform(),
+                        env!("CARGO_PKG_VERSION"),
                     );
-                    *HINT.lock().unwrap() = Some(json!({"state":state}));
+                    *HINT.lock().unwrap() = Some(hint);
                     retry = 60;
                     21600
                 }
@@ -366,9 +402,105 @@ mod tests {
             assert!(!trusted("install", url));
         }
         assert!(!trusted("view-1", "tauri://localhost/install.html"));
-        assert_eq!(compare("1.0.0-beta.1"), "available");
-        assert_eq!(compare("0.0.1"), "up_to_date");
-        assert_eq!(compare("1.2"), "unavailable");
+        assert_eq!(compare_versions("1.0.0-beta.1", "0.1.0"), "available");
+        assert_eq!(compare_versions("0.0.1", "0.1.0"), "up_to_date");
+        assert_eq!(compare_versions("1.2", "0.1.0"), "unavailable");
+    }
+
+    #[test]
+    fn gui_hint_distinguishes_all_four_states() {
+        let available = json!({
+            "schema_version": 2,
+            "channel": "canary",
+            "components": {
+                "platforms": {
+                    "darwin-arm64": {
+                        "gui": { "gui_version": "0.2.0" }
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            evaluate_gui_hint(&available, "canary", "darwin-arm64", "0.1.0"),
+            json!({"state": "available", "channel": "canary"})
+        );
+        assert_eq!(
+            evaluate_gui_hint(&available, "canary", "darwin-arm64", "0.2.0"),
+            json!({"state": "up_to_date", "channel": "canary"})
+        );
+
+        // Missing gui key on valid v2 manifest -> not_published_on_channel
+        let missing_gui = json!({
+            "schema_version": 2,
+            "channel": "preview",
+            "components": {
+                "platforms": {
+                    "darwin-arm64": {
+                        "cli": { "sha256": "a".repeat(64) }
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            evaluate_gui_hint(&missing_gui, "preview", "darwin-arm64", "0.1.0"),
+            json!({"state": "not_published_on_channel", "channel": "preview"})
+        );
+
+        // Explicit gui: null -> not_published_on_channel
+        let null_gui = json!({
+            "schema_version": 2,
+            "channel": "preview",
+            "components": {
+                "platforms": {
+                    "darwin-arm64": {
+                        "gui": null
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            evaluate_gui_hint(&null_gui, "preview", "darwin-arm64", "0.1.0"),
+            json!({"state": "not_published_on_channel", "channel": "preview"})
+        );
+
+        // Unparseable version or build metadata -> unavailable
+        let bad_version = json!({
+            "schema_version": 2,
+            "channel": "canary",
+            "components": {
+                "platforms": {
+                    "darwin-arm64": {
+                        "gui": { "gui_version": "not-a-semver" }
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            evaluate_gui_hint(&bad_version, "canary", "darwin-arm64", "0.1.0"),
+            json!({"state": "unavailable"})
+        );
+
+        let build_meta = json!({
+            "schema_version": 2,
+            "channel": "canary",
+            "components": {
+                "platforms": {
+                    "darwin-arm64": {
+                        "gui": { "gui_version": "0.2.0+build.1" }
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            evaluate_gui_hint(&build_meta, "canary", "darwin-arm64", "0.1.0"),
+            json!({"state": "unavailable"})
+        );
+
+        // Missing platform -> unavailable
+        assert_eq!(
+            evaluate_gui_hint(&missing_gui, "preview", "win32-x64", "0.1.0"),
+            json!({"state": "unavailable"})
+        );
     }
 }
 

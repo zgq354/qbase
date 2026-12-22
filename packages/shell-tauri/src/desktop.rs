@@ -1,5 +1,9 @@
 use crate::{
     daemon::{self, Session, State},
+    keepalive::{
+        is_update_in_progress, KeepaliveAction, KeepalivePolicy, KeepaliveProbe,
+        KEEPALIVE_POLL_INTERVAL,
+    },
     lifecycle::{
         aux_window_size, label_matches, script, should_commit_handoff, should_process_attempt,
         should_show_wait_window, Gate,
@@ -10,7 +14,7 @@ use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
-        Arc,
+        Arc, Mutex,
     },
     thread,
     time::{Duration, Instant},
@@ -21,6 +25,48 @@ use tauri::{
     webview::NewWindowResponse,
     AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
+
+#[derive(Clone, Default)]
+struct SettingsTrust(Arc<Mutex<Option<(String, String)>>>);
+
+#[tauri::command(rename_all = "snake_case")]
+fn get_autostart_status(
+    window: WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+    trust: tauri::State<'_, SettingsTrust>,
+) -> Result<serde_json::Value, String> {
+    if !matches!(request.body(), tauri::ipc::InvokeBody::Json(v) if v.as_object().is_some_and(|args| args.is_empty()))
+    {
+        return Err("unexpected autostart arguments".into());
+    }
+    let url = window.url().map_err(|_| "invalid window")?;
+    let active = trust.0.lock().unwrap().clone();
+    let active_ref = active.as_ref().map(|(l, o)| (l.as_str(), o.as_str()));
+    if !crate::autostart::trusted_settings_window(active_ref, window.label(), url.as_str()) {
+        return Err("untrusted window".into());
+    }
+    Ok(crate::autostart::status().to_json())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn set_autostart_enabled(
+    window: WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+    trust: tauri::State<'_, SettingsTrust>,
+    enabled: bool,
+) -> Result<serde_json::Value, String> {
+    if !matches!(request.body(), tauri::ipc::InvokeBody::Json(v) if v.as_object().is_some_and(|args| args.len() == 1 && args.get("enabled").is_some_and(|b| b.is_boolean())))
+    {
+        return Err("unexpected autostart arguments".into());
+    }
+    let url = window.url().map_err(|_| "invalid window")?;
+    let active = trust.0.lock().unwrap().clone();
+    let active_ref = active.as_ref().map(|(l, o)| (l.as_str(), o.as_str()));
+    if !crate::autostart::trusted_settings_window(active_ref, window.label(), url.as_str()) {
+        return Err("untrusted window".into());
+    }
+    crate::autostart::set_enabled(enabled).map(|s| s.to_json())
+}
 
 #[tauri::command(rename_all = "snake_case")]
 async fn bootstrap_managed_core(
@@ -143,9 +189,13 @@ struct Shell {
     status: MenuItem<tauri::Wry>,
     main: WindowSlot,
     settings: WindowSlot,
+    settings_trust: SettingsTrust,
     aux: Option<AuxWindow>,
     serial: u64,
     starting: Option<std::process::Child>,
+    keepalive: KeepalivePolicy,
+    keepalive_starting: Option<Instant>,
+    last_keepalive_check: Instant,
     #[cfg(target_os = "windows")]
     windows_light_tray: bool,
 }
@@ -200,6 +250,9 @@ impl Shell {
         }
     }
     fn destroy_surface(&mut self, surface: Surface) {
+        if surface == Surface::Settings {
+            *self.settings_trust.0.lock().unwrap() = None;
+        }
         self.slot_mut(surface).destroy();
         self.sync_activation_policy();
     }
@@ -209,6 +262,7 @@ impl Shell {
         }
     }
     fn destroy_all(&mut self) {
+        *self.settings_trust.0.lock().unwrap() = None;
         self.main.destroy();
         self.settings.destroy();
         if let Some(old) = self.aux.take() {
@@ -338,6 +392,9 @@ impl Shell {
         let s = self.slot(surface).session.as_ref().unwrap();
         let url = WebviewUrl::External(s.origin.parse().unwrap());
         let label = format!("{}-{}", surface.as_str(), self.serial);
+        if surface == Surface::Settings {
+            *self.settings_trust.0.lock().unwrap() = Some((label.clone(), s.origin.clone()));
+        }
         let target = format!("{}/", s.origin);
         let settings_trigger = format!("{}/#surface=settings", s.origin);
         let used = AtomicBool::new(false);
@@ -433,6 +490,10 @@ impl Shell {
             _ => (None, false),
         };
 
+        if target_surface.is_some() {
+            self.keepalive.reset_breaker();
+        }
+
         if let Some(surface) = target_surface {
             if !reconnect && self.slot(surface).session.is_some() {
                 if let Some(w) = &self.slot(surface).window {
@@ -448,6 +509,10 @@ impl Shell {
             if !browser && !boot {
                 self.show_aux(id, "install.html")
             }
+            return;
+        }
+        if boot && is_update_in_progress(&paths::preview()) {
+            self.status("等待更新完成");
             return;
         }
         self.status("正在连接");
@@ -468,6 +533,14 @@ impl Shell {
                 self.starting = None;
             }
             if !started && self.starting.is_none() && state.startable() {
+                if is_update_in_progress(&paths::preview()) {
+                    if boot {
+                        self.status("等待更新完成");
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(350));
+                    continue;
+                }
                 if let Ok(file) = paths::launcher() {
                     started = true;
                     self.starting = self
@@ -480,7 +553,20 @@ impl Shell {
             if matches!(state, State::Unknown(daemon::Unknown::Foreign)) {
                 break;
             }
+            if matches!(
+                state,
+                State::Unknown(daemon::Unknown::IncompatibleProtocol { .. })
+            ) {
+                self.status("协议版本不兼容，请更新核心或桌面壳");
+                return;
+            }
+            if matches!(state, State::Unknown(daemon::Unknown::Draining)) && boot {
+                self.status("服务正在更新或排空");
+                return;
+            }
             if let State::Running(d) = state {
+                self.keepalive.observe_running();
+                self.keepalive_starting = None;
                 if crate::control::connected(d.instance()).is_err() {
                     self.status("无法更新桌面控制信息");
                     return;
@@ -611,9 +697,98 @@ impl Shell {
                             self.connect(id, Event::Reconnect(surface))
                         }
                     }
+                    self.poll_keepalive();
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 _ => {}
+            }
+        }
+    }
+    fn poll_keepalive(&mut self) {
+        let now = Instant::now();
+        if let Some(started_at) = self.keepalive_starting {
+            if let State::Running(d) = daemon::probe() {
+                let _ = crate::control::connected(d.instance());
+                self.keepalive.observe_running();
+                self.keepalive_starting = None;
+                self.starting = None;
+                self.status("运行中");
+                return;
+            }
+            let exited = self
+                .starting
+                .as_mut()
+                .is_none_or(|child| matches!(child.try_wait(), Ok(Some(_))));
+            if exited || started_at.elapsed() >= Duration::from_secs(15) {
+                if exited {
+                    self.starting = None;
+                }
+                self.keepalive_starting = None;
+                if self.keepalive.record_start_failure(now) {
+                    self.status("后台服务异常，请点击 Open qbase 重试");
+                }
+            }
+            return;
+        }
+        if self.last_keepalive_check.elapsed() < KEEPALIVE_POLL_INTERVAL {
+            return;
+        }
+        self.last_keepalive_check = now;
+        if self
+            .starting
+            .as_mut()
+            .is_some_and(|child| matches!(child.try_wait(), Ok(Some(_))))
+        {
+            self.starting = None;
+        }
+        if self.starting.is_some() {
+            return;
+        }
+        let update_busy = is_update_in_progress(&paths::preview());
+        let probe = if paths::launcher().is_err() {
+            KeepaliveProbe::NoLauncher
+        } else {
+            match daemon::probe() {
+                State::Running(d) => {
+                    let _ = crate::control::connected(d.instance());
+                    KeepaliveProbe::Running
+                }
+                State::Absent => KeepaliveProbe::Absent,
+                State::ConfirmedDead => KeepaliveProbe::ConfirmedDead,
+                State::Unknown(daemon::Unknown::Draining) => KeepaliveProbe::Draining,
+                State::Unknown(daemon::Unknown::Foreign) => KeepaliveProbe::Foreign,
+                State::Unknown(daemon::Unknown::IncompatibleProtocol { .. }) => {
+                    self.status("协议版本不兼容，请更新核心或桌面壳");
+                    KeepaliveProbe::Incompatible
+                }
+                State::Unknown(daemon::Unknown::Unverified) => KeepaliveProbe::Unverified,
+            }
+        };
+        match self.keepalive.evaluate(now, probe, update_busy) {
+            KeepaliveAction::Idle => {}
+            KeepaliveAction::Yield => {
+                if self.keepalive.is_user_stopped() {
+                    self.status("已停止（按需启动）");
+                }
+            }
+            KeepaliveAction::CircuitTripped => {
+                self.status("后台服务异常，请点击 Open qbase 重试");
+            }
+            KeepaliveAction::StartDaemon => {
+                if let Ok(file) = paths::launcher() {
+                    match paths::start(file) {
+                        Ok(child) => {
+                            self.starting = Some(child);
+                            self.keepalive_starting = Some(now);
+                            self.status("正在恢复后台服务");
+                        }
+                        Err(_) => {
+                            if self.keepalive.record_start_failure(now) {
+                                self.status("后台服务异常，请点击 Open qbase 重试");
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -667,8 +842,15 @@ pub fn run() {
     let second = control.clone();
     #[cfg(target_os = "macos")]
     let reopen = control.clone();
+    let settings_trust = SettingsTrust::default();
+    let settings_trust_for_shell = settings_trust.clone();
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![bootstrap_managed_core])
+        .manage(settings_trust)
+        .invoke_handler(tauri::generate_handler![
+            bootstrap_managed_core,
+            get_autostart_status,
+            set_autostart_enabled
+        ])
         .plugin(tauri_plugin_single_instance::init(move |_, args, _| {
             if !args.iter().any(|arg| arg == "--background")
                 && crate::control::launch_allowed().unwrap_or(false)
@@ -758,9 +940,13 @@ pub fn run() {
                 status,
                 main: WindowSlot::default(),
                 settings: WindowSlot::default(),
+                settings_trust: settings_trust_for_shell,
                 aux: None,
                 serial: 0,
                 starting: None,
+                keepalive: KeepalivePolicy::default(),
+                keepalive_starting: None,
+                last_keepalive_check: Instant::now(),
                 #[cfg(target_os = "windows")]
                 windows_light_tray,
             };
