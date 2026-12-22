@@ -18,12 +18,12 @@ import {
   type PreviewViewport,
 } from "../config";
 
-const SCENARIO_OPTIONS: Array<{ value: PreviewScenario; label: string }> = [
-  { value: "active-workspace", label: "多仓活跃工作台" },
-  { value: "zero-vault", label: "0 仓冷启动欢迎页" },
-  { value: "onboarding-edge", label: "接入边角态与目录选择" },
-  { value: "channel-skew", label: "跨通道兼容态" },
-  { value: "disconnected", label: "会话断开 / SSE 429" },
+const SCENARIO_OPTIONS: Array<{ value: PreviewScenario; label: string; shortLabel: string }> = [
+  { value: "active-workspace", label: "多仓活跃工作台", shortLabel: "活跃工作台" },
+  { value: "zero-vault", label: "0 仓冷启动欢迎页", shortLabel: "0 仓冷启动" },
+  { value: "onboarding-edge", label: "接入边角态与目录选择", shortLabel: "接入边角态" },
+  { value: "channel-skew", label: "跨通道兼容态", shortLabel: "跨通道兼容" },
+  { value: "disconnected", label: "会话断开 / SSE 429", shortLabel: "会话断开" },
 ];
 
 const HOST_OPTIONS: Array<{ value: PreviewHostMode; label: string }> = [
@@ -50,6 +50,14 @@ export function PreviewShell() {
     const nextUrl = `${window.location.pathname}?${query}${window.location.hash}`;
     window.history.replaceState(null, "", nextUrl);
   }, [config]);
+
+  // Sync browser tab title with active platform and scenario
+  useEffect(() => {
+    const platformLabel = config.platform === "macos" ? "macOS" : "Windows";
+    const scenarioShort =
+      SCENARIO_OPTIONS.find((opt) => opt.value === config.scenario)?.shortLabel ?? "活跃工作台";
+    document.title = `qbase · 界面预览 · ${platformLabel} · ${scenarioShort}`;
+  }, [config.platform, config.scenario]);
 
   // Listen for iframe-to-parent sync messages
   useEffect(() => {
@@ -192,7 +200,7 @@ export function PreviewShell() {
 
   return (
     <div className="preview-workbench" data-shell-theme={resolvedTheme}>
-      <header className="preview-toolbar" aria-label="UI Fixture 控制栏">
+      <header className="preview-toolbar" aria-label="界面预览控制栏">
         <div className="preview-toolbar-row">
           <div className="preview-brand">
             <svg width="16" height="13" viewBox="3 5.5 18 14" fill="none" aria-hidden="true">
@@ -201,7 +209,7 @@ export function PreviewShell() {
               <rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor" />
               <rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor" />
             </svg>
-            <strong>qbase Fixture</strong>
+            <strong>qbase 预览</strong>
           </div>
 
           <div className="preview-control-group">

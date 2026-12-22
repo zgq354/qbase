@@ -1,15 +1,15 @@
 /* Outer Preview Workbench Shell */
 .preview-workbench {
-  --pw-bg: #eef2f7;
+  --pw-bg: #f5f7fa;
   --pw-bar-bg: #ffffff;
-  --pw-border: #d5dde8;
-  --pw-text: #141c26;
-  --pw-muted: #5a677a;
+  --pw-border: #dce3ec;
+  --pw-text: #121821;
+  --pw-muted: #586477;
   --pw-accent: #1f6e82;
   --pw-accent-soft: #e2f1f5;
-  --pw-control-bg: #f6f8fb;
-  --pw-shadow: 0 18px 48px rgba(15, 23, 42, 0.14);
-  --pw-chrome-bg: #f3f5f8;
+  --pw-control-bg: #f3f6fa;
+  --pw-shadow: 0 18px 48px rgba(15, 23, 42, 0.13);
+  --pw-chrome-bg: #f1f4f8;
   --pw-chrome-border: #dce3ec;
   --pw-chrome-text: #273242;
   --pw-omnibox-bg: #ffffff;
@@ -26,19 +26,19 @@
 }
 
 .preview-workbench[data-shell-theme="dark"] {
-  --pw-bg: #0c1015;
-  --pw-bar-bg: #151b23;
-  --pw-border: #273140;
-  --pw-text: #e6edf5;
-  --pw-muted: #8d9cb0;
+  --pw-bg: #101419;
+  --pw-bar-bg: #161c24;
+  --pw-border: #293240;
+  --pw-text: #edf2f7;
+  --pw-muted: #909fb3;
   --pw-accent: #64b6ca;
-  --pw-accent-soft: #17303a;
-  --pw-control-bg: #1c2430;
-  --pw-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
-  --pw-chrome-bg: #1b222c;
-  --pw-chrome-border: #2a3444;
+  --pw-accent-soft: #18313a;
+  --pw-control-bg: #1c232d;
+  --pw-shadow: 0 18px 48px rgba(0, 0, 0, 0.48);
+  --pw-chrome-bg: #1a212b;
+  --pw-chrome-border: #293240;
   --pw-chrome-text: #d7e0ec;
-  --pw-omnibox-bg: #12171e;
+  --pw-omnibox-bg: #11161d;
   --pw-win-hover: rgba(255, 255, 255, 0.09);
 }
 
@@ -46,7 +46,7 @@
   flex-shrink: 0;
   background: var(--pw-bar-bg);
   border-bottom: 1px solid var(--pw-border);
-  padding: 8px 14px;
+  padding: 7px 14px;
   z-index: 10;
 }
 
@@ -54,7 +54,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 6px 10px;
 }
 
 .preview-brand {
@@ -64,7 +64,9 @@
   color: var(--pw-accent);
   font-size: 13px;
   letter-spacing: -0.01em;
-  padding-right: 4px;
+  padding-right: 6px;
+  margin-right: 2px;
+  border-right: 1px solid var(--pw-border);
 }
 
 .preview-brand strong {
@@ -122,7 +124,8 @@
   border-radius: 6px;
   font: inherit;
   font-size: 12px;
-  padding: 4px 8px;
+  padding: 3px 8px;
+  height: 26px;
   cursor: pointer;
 }
 
@@ -167,9 +170,11 @@
   border-radius: 6px;
   font: inherit;
   font-size: 12px;
-  padding: 4px 10px;
+  padding: 3px 10px;
+  height: 26px;
   cursor: pointer;
   white-space: nowrap;
+  transition: border-color 120ms ease, color 120ms ease;
 }
 
 .preview-action-btn:hover {
