@@ -517,11 +517,17 @@ test("integrations status, Codex bundle validation, symlinked skill rejection, a
       },
     });
 
-    const launchedCodex: Array<{ app: string; vault: string }> = [];
+    const launchedCodexUris: Array<{ uri: string; appPath?: string }> = [];
     setVaultOpenHooksForTest({
-      codexApp: { platform: "darwin", appPaths: [validCodexApp], readPlistKey: readXmlPlistKeyForTest },
-      launchCodex: async (app, vault) => {
-        launchedCodex.push({ app, vault });
+      codexApp: {
+        platform: "darwin",
+        appPaths: [validCodexApp],
+        codexHomeDir: join(tmp, "missing-codex-state"),
+        readPlistKey: readXmlPlistKeyForTest,
+        verifyCodesign: async () => true,
+      },
+      launchCodexUri: async (uri, appPath) => {
+        launchedCodexUris.push({ uri, ...(appPath ? { appPath } : {}) });
       },
     });
 
@@ -565,8 +571,9 @@ test("integrations status, Codex bundle validation, symlinked skill rejection, a
 
     // Vault open with target: "codex"
     await runVaultOpen(vaultDir, "codex");
-    assert.equal(launchedCodex.length, 1);
-    assert.equal(launchedCodex[0]!.app, await stat(validCodexApp).then(() => validCodexApp));
+    assert.equal(launchedCodexUris.length, 1);
+    assert.equal(launchedCodexUris[0]!.appPath, await stat(validCodexApp).then(() => validCodexApp));
+    assert.ok(launchedCodexUris[0]!.uri.startsWith("codex://new?path="));
 
     // Empty / invalid Codex app bundle returns CodexAppNotInstalledError
     setVaultOpenHooksForTest({

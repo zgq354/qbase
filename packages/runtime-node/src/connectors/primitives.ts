@@ -101,6 +101,17 @@ export function assertAbsoluteExecutablePath(cmd: string, platform: ConnectorPla
   }
 }
 
+export async function verifyOptionalSqliteSidecar(sidecarPath: string): Promise<boolean> {
+  try {
+    await rejectLinks(sidecarPath);
+    const info = await lstat(sidecarPath);
+    return !info.isSymbolicLink() && info.isFile();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    return code === "ENOENT";
+  }
+}
+
 export async function verifyVaultDirectory(
   cwd: string,
   platform: ConnectorPlatform = normalizePlatform(),

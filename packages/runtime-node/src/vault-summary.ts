@@ -78,6 +78,7 @@ export interface VaultOpenOptions {
   launchDirectory?: (dirPath: string) => Promise<void>;
   launchUri?: (uri: string) => Promise<void>;
   launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
+  launchCodexUri?: (uri: string, appPath?: string) => Promise<void>;
   launchWorkBuddyUri?: (uri: string, appPath?: string) => Promise<void>;
 }
 
@@ -89,6 +90,7 @@ let openHooks: {
   launchDirectory?: (dirPath: string) => Promise<void>;
   launchUri?: (uri: string) => Promise<void>;
   launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
+  launchCodexUri?: (uri: string, appPath?: string) => Promise<void>;
   launchWorkBuddyUri?: (uri: string, appPath?: string) => Promise<void>;
 } | null = null;
 
@@ -100,6 +102,7 @@ export function setVaultOpenHooksForTest(
     launchDirectory?: (dirPath: string) => Promise<void>;
     launchUri?: (uri: string) => Promise<void>;
     launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
+    launchCodexUri?: (uri: string, appPath?: string) => Promise<void>;
     launchWorkBuddyUri?: (uri: string, appPath?: string) => Promise<void>;
   } | null,
 ): void {
@@ -409,7 +412,10 @@ export function parseVaultOpenArgs(
     return null;
   }
   if (Object.hasOwn(obj, "mode") && obj.mode !== undefined) {
-    if (target !== "workbuddy" || (obj.mode !== "default" && obj.mode !== "new")) {
+    if (
+      (target !== "workbuddy" && target !== "codex") ||
+      (obj.mode !== "default" && obj.mode !== "new")
+    ) {
       return null;
     }
     return { target, mode: obj.mode };
@@ -426,7 +432,10 @@ export async function runVaultOpen(
     throw new Error("Unsupported open target");
   }
   if (options?.mode !== undefined) {
-    if (target !== "workbuddy" || (options.mode !== "default" && options.mode !== "new")) {
+    if (
+      (target !== "workbuddy" && target !== "codex") ||
+      (options.mode !== "default" && options.mode !== "new")
+    ) {
       throw new Error("Unsupported open mode");
     }
   }
@@ -438,6 +447,7 @@ export async function runVaultOpen(
   const launchDirectory = options?.launchDirectory ?? openHooks?.launchDirectory;
   const launchUri = options?.launchUri ?? openHooks?.launchUri;
   const launchCodex = options?.launchCodex ?? openHooks?.launchCodex;
+  const launchCodexUri = options?.launchCodexUri ?? openHooks?.launchCodexUri;
   const launchWorkBuddyUri = options?.launchWorkBuddyUri ?? openHooks?.launchWorkBuddyUri;
   const probeCtx: ConnectorProbeContext = {
     platform,
@@ -449,6 +459,7 @@ export async function runVaultOpen(
     ...(launchDirectory !== undefined ? { launchDirectory } : {}),
     ...(launchUri !== undefined ? { launchUri } : {}),
     ...(launchCodex !== undefined ? { launchCodex } : {}),
+    ...(launchCodexUri !== undefined ? { launchCodexUri } : {}),
     ...(launchWorkBuddyUri !== undefined ? { launchWorkBuddyUri } : {}),
   };
 

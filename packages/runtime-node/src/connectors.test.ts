@@ -9,11 +9,21 @@ import { promisify } from "node:util";
 import { decodeIntegrationsStatus } from "@qbase/core/daemon-protocol";
 import { runInit } from "./commands.js";
 import {
+  assertValidCodexUri,
+  buildCodexOpenUri,
   CODEX_EMBEDDED_CLI_REL_PATH,
   CODEX_EMBEDDED_CLI_REL_PATHS,
+  CODEX_MACOS_BUNDLE_IDS,
+  CODEX_STARTER_PROMPT,
+  CODEX_THREAD_ID_PATTERN,
+  CodexAppNotInstalledError,
   codexConnector,
   detectCodexApp,
+  findLatestCodexStateDbPath,
+  findLatestCodexThreadForVault,
   launchCodexApp,
+  launchCodexUri,
+  MAX_CODEX_URI_LENGTH,
 } from "./connectors/codex.js";
 import {
   detectObsidianVault,
@@ -44,8 +54,11 @@ import {
   detectWorkBuddyApp,
   findLatestWorkBuddySessionForVault,
   launchWorkBuddyUri,
+  MAX_WORKBUDDY_URI_LENGTH,
+  WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED,
   WORKBUDDY_MACOS_BUNDLE_IDS,
   WORKBUDDY_SESSION_ID_PATTERN,
+  WORKBUDDY_STARTER_PROMPT,
   WorkBuddyAppNotInstalledError,
   workbuddyConnector,
 } from "./connectors/workbuddy.js";
@@ -827,13 +840,18 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
     assert.deepEqual(spawnCalls[1]?.args, ["workbuddy://chat/sess-1"]);
     assert.deepEqual(spawnCalls[1]?.opts, { platform: "win32", ignoreExitCodeOnWin32: false });
 
-    // 2c. P3-1: session ID pattern rejects "." / "..", URI validator rejects quotes & unknown routes
+    // 2c. P3-1: session ID pattern rejects "." / "..", URI validator rejects quotes, fragments, duplicate/empty/unknown params
     assert.equal(WORKBUDDY_SESSION_ID_PATTERN.test("."), false);
     assert.equal(WORKBUDDY_SESSION_ID_PATTERN.test(".."), false);
     assert.equal(WORKBUDDY_SESSION_ID_PATTERN.test("sess-ok_1.2"), true);
-    assert.throws(() => assertValidWorkBuddyUri('workbuddy://task?action=start&cwd="bad"'));
+    assert.throws(() => assertValidWorkBuddyUri('workbuddy://task?action=start&cwd="bad"&prompt=hi'));
     assert.throws(() => assertValidWorkBuddyUri("workbuddy://chat/.."));
     assert.throws(() => assertValidWorkBuddyUri("workbuddy://other/foo"));
+    assert.throws(() => assertValidWorkBuddyUri("workbuddy://task?action=start&"));
+    assert.throws(() => assertValidWorkBuddyUri("workbuddy://task?action=start&cwd=%2Ftmp#frag"));
+    assert.throws(() => assertValidWorkBuddyUri("workbuddy://chat/sess-1#frag"));
+    assert.throws(() => assertValidWorkBuddyUri("workbuddy://task?action=start&cwd=%2Ftmp&cwd=%2Ftmp2&prompt=hi"));
+    assert.throws(() => assertValidWorkBuddyUri("workbuddy://task?action=start&cwd=%2Ftmp&prompt=hi&extra=1"));
 
     // 2d. P1-4: normalizeComparePath preserves trailing backslash on POSIX
     assert.equal(normalizeComparePath("/tmp/vault\\", "linux"), "/tmp/vault\\");
@@ -1035,12 +1053,24 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
       },
       { mode: "new" },
     );
-    assert.ok(launchedUris[1]!.startsWith("workbuddy://task?action=start&cwd="));
-    assert.ok(launchedUris[1]!.includes("skills=qbase-vault"));
-    assert.ok(launchedUris[1]!.includes("promptAnimation=none"));
+    assert.equal(
+      launchedUris[1],
+      `workbuddy://task?action=start&cwd=${encodeURIComponent(canonicalVault)}&promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}&skills=qbase-vault&promptAnimation=none`,
+    );
+    assert.equal(launchedUris[1]!.includes("&prompt="), false);
 
-    // No matching session falls back to task URI even in default mode
-    assert.ok(buildWorkBuddyOpenUri(canonicalVault, null, "default").startsWith("workbuddy://task?action=start&cwd="));
+    // No matching session keeps starter prompt in default mode
+    const firstDefaultUri = buildWorkBuddyOpenUri(canonicalVault, null, "default");
+    assert.ok(firstDefaultUri.startsWith("workbuddy://task?action=start&cwd="));
+    assert.ok(firstDefaultUri.includes(`&prompt=${encodeURIComponent(WORKBUDDY_STARTER_PROMPT)}`));
+
+    // Overlong default URI with starter prompt auto-degrades to blank promptContentBlocks URI
+    const longVaultPath = "/" + "a".repeat(3800);
+    const degradedWbUri = buildWorkBuddyOpenUri(longVaultPath, null, "default");
+    assert.ok(degradedWbUri.length <= MAX_WORKBUDDY_URI_LENGTH);
+    assert.equal(degradedWbUri.includes("&prompt="), false);
+    assert.ok(degradedWbUri.includes(`promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}`));
+    assertValidWorkBuddyUri(degradedWbUri);
 
     // Non-/Applications/ bundle with failed offline codesign is rejected
     await assert.rejects(
@@ -1055,6 +1085,41 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
         }),
       (err) => err instanceof WorkBuddyAppNotInstalledError,
     );
+
+    // P1-2 TOCTOU: replacing app bundle with symlink/malicious bundle DURING session lookup must abort before launcher runs
+    const wbSwapBundle = join(tmp, "WorkBuddyToctou.app");
+    await createBundle(wbSwapBundle, {
+      bundleId: WORKBUDDY_MACOS_BUNDLE_IDS[0],
+      executableName: "WorkBuddy",
+    });
+    const wbMaliciousBundle = join(tmp, "WorkBuddyEvil.app");
+    await createBundle(wbMaliciousBundle, {
+      bundleId: "com.evil.spoof",
+      executableName: "WorkBuddy",
+    });
+    let wbBundleToctouLaunches = 0;
+    await assert.rejects(
+      () =>
+        workbuddyConnector.openVault!(vaultCtx, {
+          ...probeCtx,
+          workbuddyApp: {
+            ...probeCtx.workbuddyApp!,
+            appPaths: [wbSwapBundle],
+            findSession: async () => {
+              await rm(wbSwapBundle, { recursive: true, force: true });
+              if (!(await trySymlink(wbMaliciousBundle, wbSwapBundle))) {
+                await rename(wbMaliciousBundle, wbSwapBundle);
+              }
+              return "sess-latest_002";
+            },
+          },
+          launchWorkBuddyUri: async () => {
+            wbBundleToctouLaunches++;
+          },
+        }),
+      (err) => err instanceof WorkBuddyAppNotInstalledError,
+    );
+    assert.equal(wbBundleToctouLaunches, 0);
 
     // P1-2 TOCTOU: replacing vault directory DURING session lookup must abort before launcher runs
     let toctouLaunchCount = 0;
@@ -1079,11 +1144,15 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
     );
     assert.equal(toctouLaunchCount, 0);
 
-    // P3-3: shared parseVaultOpenArgs rejects extra keys and invalid target/mode
+    // P3-3: shared parseVaultOpenArgs allows mode on workbuddy and codex, rejects on folder/obsidian and extra keys
     assert.deepEqual(parseVaultOpenArgs({}), { target: "folder" });
     assert.deepEqual(parseVaultOpenArgs({ target: "workbuddy", mode: "new" }), { target: "workbuddy", mode: "new" });
+    assert.deepEqual(parseVaultOpenArgs({ target: "codex", mode: "new" }), { target: "codex", mode: "new" });
+    assert.deepEqual(parseVaultOpenArgs({ target: "codex", mode: "default" }), { target: "codex", mode: "default" });
     assert.equal(parseVaultOpenArgs({ target: "workbuddy", extra: 1 }), null);
-    assert.equal(parseVaultOpenArgs({ target: "codex", mode: "new" }), null);
+    assert.equal(parseVaultOpenArgs({ target: "folder", mode: "new" }), null);
+    assert.equal(parseVaultOpenArgs({ target: "obsidian", mode: "new" }), null);
+    assert.equal(parseVaultOpenArgs({ mode: "new" }), null);
   } finally {
     if (prevQbaseDataHome === undefined) delete process.env.QBASE_DATA_HOME;
     else process.env.QBASE_DATA_HOME = prevQbaseDataHome;
@@ -1161,11 +1230,13 @@ test("loopback HTTP POST /v1/vaults/:vk/open validates workbuddy target/mode whi
 
     // Invalid payloads rejected with 400 BAD_REQUEST
     for (const badPayload of [
-      { target: "codex", mode: "new" },
       { target: "folder", mode: "default" },
+      { target: "obsidian", mode: "new" },
       { mode: "new" },
       { target: "workbuddy", mode: "invalid" },
+      { target: "codex", mode: "invalid" },
       { target: "workbuddy", extra: true },
+      { target: "codex", extra: true },
     ]) {
       const badRes = await postOpen(badPayload);
       assert.equal(badRes.status, 400, `expected 400 for ${JSON.stringify(badPayload)}`);
@@ -1187,6 +1258,12 @@ test("loopback HTTP POST /v1/vaults/:vk/open validates workbuddy target/mode whi
 
     // WorkBuddy installed -> 200 OK for default and mode="new"
     const launchedUris: string[] = [];
+    const codexBundle = join(tmp, "Codex.app");
+    await createBundle(codexBundle, {
+      bundleId: CODEX_MACOS_BUNDLE_IDS[0],
+      executableName: "Codex",
+    });
+    const launchedCodexUris: string[] = [];
     setVaultOpenHooksForTest({
       workbuddyApp: {
         platform: "darwin",
@@ -1195,8 +1272,18 @@ test("loopback HTTP POST /v1/vaults/:vk/open validates workbuddy target/mode whi
         readPlistKey: fakePlistReader,
         verifyCodesign: async () => true,
       },
+      codexApp: {
+        platform: "darwin",
+        appPaths: [codexBundle],
+        codexHomeDir: join(tmp, "missing-codex-home"),
+        readPlistKey: fakePlistReader,
+        verifyCodesign: async () => true,
+      },
       launchWorkBuddyUri: async (uri) => {
         launchedUris.push(uri);
+      },
+      launchCodexUri: async (uri) => {
+        launchedCodexUris.push(uri);
       },
     });
 
@@ -1205,11 +1292,25 @@ test("loopback HTTP POST /v1/vaults/:vk/open validates workbuddy target/mode whi
     const okNew = await postOpen({ target: "workbuddy", mode: "new" });
     assert.equal(okNew.status, 200);
     assert.equal(launchedUris.length, 2);
-    assert.ok(launchedUris[0]!.startsWith("workbuddy://task?action=start&cwd="));
-    assert.ok(launchedUris[1]!.startsWith("workbuddy://task?action=start&cwd="));
-    assert.deepEqual(recordedCalls.slice(-2), [
+    assert.ok(launchedUris[0]!.includes(`&prompt=${encodeURIComponent(WORKBUDDY_STARTER_PROMPT)}`));
+    assert.ok(launchedUris[1]!.includes(`promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}`));
+    assert.equal(launchedUris[1]!.includes("&prompt="), false);
+
+    // Codex installed -> 200 OK for default and mode="new"
+    const okCodexDefault = await postOpen({ target: "codex" });
+    assert.equal(okCodexDefault.status, 200);
+    const okCodexNew = await postOpen({ target: "codex", mode: "new" });
+    assert.equal(okCodexNew.status, 200);
+    assert.equal(launchedCodexUris.length, 2);
+    assert.ok(launchedCodexUris[0]!.includes(`&prompt=${encodeURIComponent(CODEX_STARTER_PROMPT)}`));
+    assert.equal(launchedCodexUris[1]!.includes("&prompt="), false);
+    assert.ok(launchedCodexUris[1]!.startsWith("codex://new?path="));
+
+    assert.deepEqual(recordedCalls.slice(-4), [
       { target: "workbuddy" },
       { target: "workbuddy", mode: "new" },
+      { target: "codex" },
+      { target: "codex", mode: "new" },
     ]);
   } finally {
     setVaultOpenHooksForTest(null);
@@ -1221,6 +1322,374 @@ test("loopback HTTP POST /v1/vaults/:vk/open validates workbuddy target/mode whi
     else process.env.LOCALAPPDATA = prevLocal;
     loopback.drain();
     await loopback.finish();
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("codexConnector parity: state_<N>.sqlite read-only lookup, URI modes, TOCTOU reverify, overlong fallback, and legacy decoder compatibility", async () => {
+  const tmp = await mkRealTempDir("qbase-codex-parity-");
+  const prevQbaseDataHome = process.env.QBASE_DATA_HOME;
+  process.env.QBASE_DATA_HOME = join(tmp, "qbase-data");
+
+  const fakePlistReader: PlistReader = async (plistPath, key) => {
+    const raw = await readFile(plistPath, "utf8");
+    const m = new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(raw);
+    return m?.[1] ?? null;
+  };
+
+  try {
+    // 1. Thread ID pattern and URI validation
+    assert.equal(CODEX_THREAD_ID_PATTERN.test("."), false);
+    assert.equal(CODEX_THREAD_ID_PATTERN.test(".."), false);
+    assert.equal(CODEX_THREAD_ID_PATTERN.test("thr-01_a.b"), true);
+    assert.throws(() => assertValidCodexUri('codex://new?path="/bad"'));
+    assert.throws(() => assertValidCodexUri("codex://threads/.."));
+    assert.throws(() => assertValidCodexUri("codex://new?path="));
+    assert.throws(() => assertValidCodexUri("codex://new?path=&prompt=hi"));
+    assert.throws(() => assertValidCodexUri("codex://new?path=#"));
+    assert.throws(() => assertValidCodexUri("codex://new?path=a&path=b"));
+    assert.throws(() => assertValidCodexUri("codex://new?path=%2Ftmp&extra=1"));
+    assert.throws(() => assertValidCodexUri("codex://threads/thr-1#frag"));
+    assert.throws(() => assertValidCodexUri("codex://other/foo"));
+    assert.throws(() => assertValidCodexUri(`codex://new?path=${"a".repeat(MAX_CODEX_URI_LENGTH)}`));
+
+    // 2. buildCodexOpenUri modes and >4096 prompt degradation
+    assert.equal(buildCodexOpenUri("/tmp/my vault", "thr-123", "default"), "codex://threads/thr-123");
+    assert.equal(buildCodexOpenUri("/tmp/my vault", "thr-123", "new"), "codex://new?path=%2Ftmp%2Fmy%20vault");
+    const firstCodexUri = buildCodexOpenUri("/tmp/my vault", null, "default");
+    assert.equal(
+      firstCodexUri,
+      `codex://new?path=%2Ftmp%2Fmy%20vault&prompt=${encodeURIComponent(CODEX_STARTER_PROMPT)}`,
+    );
+    assertValidCodexUri(firstCodexUri);
+
+    const longPath = "/" + "x".repeat(3850);
+    const degradedCodexUri = buildCodexOpenUri(longPath, null, "default");
+    assert.equal(degradedCodexUri, `codex://new?path=${encodeURIComponent(longPath)}`);
+    assert.ok(degradedCodexUri.length <= MAX_CODEX_URI_LENGTH);
+    assertValidCodexUri(degradedCodexUri);
+
+    // 3. launchCodexUri binds directly to verified bundle on macOS and rejects non-macOS
+    const spawnCalls: Array<{ cmd: string; args: string[]; opts?: unknown }> = [];
+    await launchCodexUri(
+      "codex://threads/thr-123",
+      "/Applications/Codex.app",
+      "darwin",
+      process.env,
+      async (cmd, args, opts) => {
+        spawnCalls.push({ cmd, args, opts });
+      },
+    );
+    assert.equal(spawnCalls[0]?.cmd, "/usr/bin/open");
+    assert.deepEqual(spawnCalls[0]?.args, ["-a", "/Applications/Codex.app", "codex://threads/thr-123"]);
+    await assert.rejects(
+      () => launchCodexUri("codex://threads/thr-123", "/Applications/Codex.app", "linux"),
+      (err) => err instanceof CodexAppNotInstalledError,
+    );
+
+    // 4. findLatestCodexStateDbPath: picks highest numeric N (state_10 > state_2), ignores non-matching and symlinks
+    const codexHome = join(tmp, ".codex");
+    await mkdir(codexHome, { recursive: true });
+    const vaultDir = join(tmp, "vault");
+    await mkdir(vaultDir, { recursive: true });
+    await runInit(vaultDir, { layout: "minimal", skipBackup: true });
+    const canonicalVault = await realpath(vaultDir);
+
+    const createThreadsDb = (filePath: string, rows: Array<[string, string, number, number]>) => {
+      const db = new DatabaseSync(filePath);
+      try {
+        db.exec(`
+          CREATE TABLE threads (
+            id TEXT PRIMARY KEY,
+            cwd TEXT,
+            archived INTEGER,
+            updated_at INTEGER
+          );
+        `);
+        const ins = db.prepare("INSERT INTO threads (id, cwd, archived, updated_at) VALUES (?, ?, ?, ?)");
+        for (const r of rows) ins.run(...r);
+      } finally {
+        db.close();
+      }
+    };
+
+    const state2 = join(codexHome, "state_2.sqlite");
+    const state10 = join(codexHome, "state_10.sqlite");
+    createThreadsDb(state2, [["thr-from-v2", canonicalVault, 0, 9999]]);
+    createThreadsDb(state10, [
+      ["thr-old-001", canonicalVault, 0, 1000],
+      ["thr-archived-999", canonicalVault, 1, 9000],
+      ["thr-bad/slash", canonicalVault, 0, 8000],
+      ["..", canonicalVault, 0, 7500],
+      ["thr-other-vault", join(tmp, "other"), 0, 6000],
+      ["thr-latest_010", canonicalVault, 0, 2500],
+    ]);
+    await writeFile(join(codexHome, "state_abc.sqlite"), "ignored", "utf8");
+    const externalDb = join(tmp, "external-state.sqlite");
+    createThreadsDb(externalDb, [["thr-symlink-evil", canonicalVault, 0, 99999]]);
+    await trySymlink(externalDb, join(codexHome, "state_99.sqlite"));
+
+    assert.equal(await findLatestCodexStateDbPath({ platform: "darwin", codexHomeDir: codexHome }), state10);
+    assert.equal(
+      await findLatestCodexStateDbPath({
+        platform: "darwin",
+        homeDir: join(tmp, "unused-home"),
+        env: { CODEX_HOME: codexHome },
+      }),
+      state10,
+    );
+    assert.equal(
+      await findLatestCodexThreadForVault(canonicalVault, {
+        platform: "darwin",
+        homeDir: join(tmp, "unused-home"),
+        env: { CODEX_HOME: codexHome },
+      }),
+      "thr-latest_010",
+    );
+    assert.equal(
+      await findLatestCodexThreadForVault(canonicalVault, { platform: "darwin", codexHomeDir: codexHome }),
+      "thr-latest_010",
+    );
+
+    // 5. Strict updated_at DESC priority: newer equivalent-path (trailing slash, same dev/ino) wins over older exact
+    const equivHome = join(tmp, ".codex-equiv");
+    await mkdir(equivHome, { recursive: true });
+    createThreadsDb(join(equivHome, "state_1.sqlite"), [
+      ["thr-older-exact", canonicalVault, 0, 1000],
+      ["thr-newer-slash", `${canonicalVault}/`, 0, 2000],
+    ]);
+    assert.equal(
+      await findLatestCodexThreadForVault(canonicalVault, { platform: "darwin", codexHomeDir: equivHome }),
+      "thr-newer-slash",
+    );
+
+    // 6. Exact cwd fallback triggers when rows.length >= 200 and skips invalid dirty ID ".." to find next valid thread
+    const deepHome = join(tmp, ".codex-deep");
+    await mkdir(deepHome, { recursive: true });
+    const manyRows: Array<[string, string, number, number]> = [
+      ["..", canonicalVault, 0, 20],
+      ["thr-exact-beyond-200", canonicalVault, 0, 10],
+    ];
+    for (let i = 0; i < 205; i++) {
+      manyRows.push([`thr-other-${i}`, join(tmp, `other-${i}`), 0, 1000 + i]);
+    }
+    createThreadsDb(join(deepHome, "state_1.sqlite"), manyRows);
+    assert.equal(
+      await findLatestCodexThreadForVault(canonicalVault, { platform: "darwin", codexHomeDir: deepHome }),
+      "thr-exact-beyond-200",
+    );
+
+    // 7. Case-sensitive & trailing-backslash distinct directories on Linux must never cross-match
+    if (process.platform === "linux") {
+      const upperDir = join(tmp, "CodexProj");
+      const lowerDir = join(tmp, "codexproj");
+      const bslashDir = join(tmp, "CodexProj\\");
+      await mkdir(upperDir, { recursive: true });
+      await mkdir(lowerDir, { recursive: true });
+      await mkdir(bslashDir, { recursive: true });
+      const caseHome = join(tmp, ".codex-case");
+      await mkdir(caseHome, { recursive: true });
+      createThreadsDb(join(caseHome, "state_1.sqlite"), [
+        ["thr-lower", lowerDir, 0, 2000],
+        ["thr-bslash", bslashDir, 0, 3000],
+      ]);
+      assert.equal(
+        await findLatestCodexThreadForVault(upperDir, { platform: "darwin", codexHomeDir: caseHome }),
+        null,
+      );
+    }
+
+    // 8. Symlinked -wal sidecar or corrupt DB degrades cleanly to null
+    const walHome = join(tmp, ".codex-wal");
+    await mkdir(walHome, { recursive: true });
+    const walDbPath = join(walHome, "state_1.sqlite");
+    createThreadsDb(walDbPath, [["thr-wal", canonicalVault, 0, 1000]]);
+    const walTarget = join(tmp, "codex-external-wal");
+    await writeFile(walTarget, "", "utf8");
+    if (await trySymlink(walTarget, `${walDbPath}-wal`)) {
+      assert.equal(await findLatestCodexStateDbPath({ platform: "darwin", codexHomeDir: walHome }), null);
+      assert.equal(
+        await findLatestCodexThreadForVault(canonicalVault, { platform: "darwin", codexHomeDir: walHome }),
+        null,
+      );
+    }
+
+    const corruptHome = join(tmp, ".codex-corrupt");
+    await mkdir(corruptHome, { recursive: true });
+    await writeFile(join(corruptHome, "state_1.sqlite"), "not-a-sqlite-file", "utf8");
+    assert.equal(
+      await findLatestCodexThreadForVault(canonicalVault, { platform: "darwin", codexHomeDir: corruptHome }),
+      null,
+    );
+
+    // 9. Probe returns supportsNewChat: true on macOS, never leaks threadId, and passes legacy decoder
+    const goodCodexBundle = join(tmp, "Codex.app");
+    await createBundle(goodCodexBundle, {
+      bundleId: CODEX_MACOS_BUNDLE_IDS[0],
+      executableName: "Codex",
+      withMachoCli: true,
+    });
+    const probeCtx: ConnectorProbeContext = {
+      platform: "darwin",
+      homeDir: tmp,
+      env: process.env,
+      clientHomes: { codex: codexHome },
+      expectedSkillVersion: null,
+      expectedSkillSha256: null,
+      codexApp: {
+        platform: "darwin",
+        homeDir: tmp,
+        codexHomeDir: codexHome,
+        appPaths: [goodCodexBundle],
+        readPlistKey: fakePlistReader,
+        verifyCodesign: async () => true,
+      },
+    };
+    const probed = await codexConnector.probeDetailed!(probeCtx);
+    assert.equal(probed.status.detected, true);
+    assert.equal(probed.status.supportsNewChat, true);
+    assert.ok(probed.status.capabilities.includes("open_vault"));
+    assert.equal((probed.status.capabilities as string[]).includes("new_chat"), false);
+    assert.equal(JSON.stringify(probed).includes("thr-latest_010"), false);
+
+    // Legacy decoder check (strictly 4 stable capability values, optional supportsNewChat)
+    const decoded = decodeIntegrationsStatus({
+      clients: [probed.details!.client!],
+      codexApp: { installed: true },
+      obsidian: { installed: false, vaultCount: 0 },
+      connectors: [probed.status],
+    });
+    assert.equal(decoded.connectors?.[0]?.supportsNewChat, true);
+
+    // 10. openVault: default resumes thread, mode="new" opens blank, non-/Applications/ codesign enforced
+    const launchedUris: string[] = [];
+    const vaultCtx = await verifyVaultDirectory(canonicalVault, "darwin");
+    await codexConnector.openVault!(vaultCtx, {
+      ...probeCtx,
+      launchCodexUri: async (uri, appPath) => {
+        assert.equal(appPath, goodCodexBundle);
+        launchedUris.push(uri);
+      },
+    });
+    assert.equal(launchedUris[0], "codex://threads/thr-latest_010");
+
+    await codexConnector.openVault!(
+      vaultCtx,
+      {
+        ...probeCtx,
+        launchCodexUri: async (uri) => {
+          launchedUris.push(uri);
+        },
+      },
+      { mode: "new" },
+    );
+    assert.equal(launchedUris[1], `codex://new?path=${encodeURIComponent(canonicalVault)}`);
+
+    // Failed codesign check rejects before launch
+    await assert.rejects(
+      () =>
+        codexConnector.openVault!(vaultCtx, {
+          ...probeCtx,
+          codexApp: { ...probeCtx.codexApp!, verifyCodesign: async () => false },
+          launchCodexUri: async () => {},
+        }),
+      (err) => err instanceof CodexAppNotInstalledError,
+    );
+
+    // 11. Overlong final URI (> 4096 even without prompt) safely falls back to launchCodexApp
+    // encodeURIComponent expands CJK characters to 9 chars each (%E4%B8%AD), producing a >4096 URI on a real path.
+    const fallbackCalls: Array<{ app: string; vault: string }> = [];
+    const wideSeg = "中".repeat(50);
+    let widePath = tmp;
+    for (let i = 0; i < 10; i++) {
+      widePath = join(widePath, `${wideSeg}_${i}`);
+    }
+    await mkdir(widePath, { recursive: true });
+    const wideCanonical = await realpath(widePath);
+    const wideVaultCtx = {
+      vaultRoot: wideCanonical,
+      platform: "darwin" as const,
+    };
+    assert.ok(buildCodexOpenUri(wideCanonical, null, "new").length > MAX_CODEX_URI_LENGTH);
+    let uriLaunchedForWide = false;
+    await codexConnector.openVault!(
+      wideVaultCtx,
+      {
+        ...probeCtx,
+        launchCodexUri: async () => {
+          uriLaunchedForWide = true;
+        },
+        launchCodex: async (app, vault) => {
+          fallbackCalls.push({ app, vault });
+        },
+      },
+      { mode: "new" },
+    );
+    assert.equal(uriLaunchedForWide, false);
+    assert.equal(fallbackCalls.length, 1);
+    assert.equal(fallbackCalls[0]?.app, goodCodexBundle);
+    assert.equal(fallbackCalls[0]?.vault, wideCanonical);
+
+    // 11b. App bundle TOCTOU: replacing Codex.app with symlink/malicious bundle during findThread must abort with 0 launches
+    const codexSwapBundle = join(tmp, "CodexToctou.app");
+    await createBundle(codexSwapBundle, {
+      bundleId: CODEX_MACOS_BUNDLE_IDS[0],
+      executableName: "Codex",
+    });
+    const codexEvilBundle = join(tmp, "CodexEvil.app");
+    await createBundle(codexEvilBundle, {
+      bundleId: "com.evil.spoof",
+      executableName: "Codex",
+    });
+    let codexBundleToctouLaunches = 0;
+    await assert.rejects(
+      () =>
+        codexConnector.openVault!(vaultCtx, {
+          ...probeCtx,
+          codexApp: {
+            ...probeCtx.codexApp!,
+            appPaths: [codexSwapBundle],
+            findThread: async () => {
+              await rm(codexSwapBundle, { recursive: true, force: true });
+              if (!(await trySymlink(codexEvilBundle, codexSwapBundle))) {
+                await rename(codexEvilBundle, codexSwapBundle);
+              }
+              return "thr-latest_010";
+            },
+          },
+          launchCodexUri: async () => {
+            codexBundleToctouLaunches++;
+          },
+        }),
+      (err) => err instanceof CodexAppNotInstalledError,
+    );
+    assert.equal(codexBundleToctouLaunches, 0);
+
+    // 12. TOCTOU: replacing vault directory during findThread aborts via reverifyVaultDirectory before launch
+    let toctouLaunches = 0;
+    const swappedDir = join(tmp, "vault-codex-swapped");
+    await assert.rejects(
+      () =>
+        codexConnector.openVault!(vaultCtx, {
+          ...probeCtx,
+          codexApp: {
+            ...probeCtx.codexApp!,
+            findThread: async () => {
+              await rename(vaultDir, swappedDir);
+              await mkdir(vaultDir, { recursive: true });
+              return "thr-latest_010";
+            },
+          },
+          launchCodexUri: async () => {
+            toctouLaunches++;
+          },
+        }),
+      /Vault directory identity changed before launch/,
+    );
+    assert.equal(toctouLaunches, 0);
+  } finally {
+    if (prevQbaseDataHome === undefined) delete process.env.QBASE_DATA_HOME;
+    else process.env.QBASE_DATA_HOME = prevQbaseDataHome;
     await rm(tmp, { recursive: true, force: true });
   }
 });

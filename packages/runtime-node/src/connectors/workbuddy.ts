@@ -17,6 +17,7 @@ import {
   reverifyVaultDirectory,
   spawnDetachedFixed,
   verifyMacOsCodesignMetadata,
+  verifyOptionalSqliteSidecar,
 } from "./primitives.js";
 import {
   installSkillForTarget,
@@ -42,6 +43,13 @@ export const MAX_WORKBUDDY_DB_BYTES = 256 * 1024 * 1024; // 256 MiB
 export const WORKBUDDY_STARTER_PROMPT =
   "请先阅读当前知识库的 AGENTS.md 了解目录结构与协作约定，然后帮我看看有哪些待整理的内容或记录今天的笔记。";
 
+// WorkBuddy Desktop 5.13.2 requires a prompt payload on `workbuddy://task?action=start` to bind
+// `cwd` and `skills=qbase-vault` into a new conversation; passing an empty text content block
+// (`[{"type":"text","text":""}]`) opens a blank composer without injecting starter copy.
+// See docs/spec/runtime-and-ipc.md §8.3 for the vendor-private contract and degradation rules.
+export const WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED =
+  "%5B%7B%22type%22%3A%22text%22%2C%22text%22%3A%22%22%7D%5D";
+
 const WORKBUDDY_SESSION_SCAN_LIMIT = 200;
 const MAX_WORKBUDDY_CWD_STATS = 50;
 
@@ -64,8 +72,8 @@ export function defaultWorkBuddyWindowsCandidates(home: string, env: NodeJS.Proc
   ];
 }
 
-export function defaultWorkBuddyDbPath(home: string): string {
-  return join(home, ".workbuddy", "workbuddy.db");
+export function defaultWorkBuddyDbPath(home: string, env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.WORKBUDDY_HOME?.trim() || join(home, ".workbuddy"), "workbuddy.db");
 }
 
 async function inspectWindowsWorkBuddyExe(candidate: string): Promise<string | null> {
@@ -127,18 +135,8 @@ export async function detectWorkBuddyApp(
 export interface FindWorkBuddySessionOptions {
   platform?: ConnectorPlatform;
   homeDir?: string;
+  env?: NodeJS.ProcessEnv;
   dbPath?: string;
-}
-
-async function verifyOptionalSqliteSidecar(sidecarPath: string): Promise<boolean> {
-  try {
-    await rejectLinks(sidecarPath);
-    const info = await lstat(sidecarPath);
-    return !info.isSymbolicLink() && info.isFile();
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException | null)?.code;
-    return code === "ENOENT";
-  }
 }
 
 export async function findLatestWorkBuddySessionForVault(
@@ -147,7 +145,8 @@ export async function findLatestWorkBuddySessionForVault(
 ): Promise<string | null> {
   const platform = options?.platform ?? normalizePlatform();
   const home = options?.homeDir ?? homedir();
-  const dbPath = options?.dbPath ?? defaultWorkBuddyDbPath(home);
+  const env = options?.env ?? process.env;
+  const dbPath = options?.dbPath ?? defaultWorkBuddyDbPath(home, env);
 
   if (!dbPath || dbPath.includes("\0") || isUnsafeRemoteOrRelativePath(dbPath, platform)) {
     return null;
@@ -201,11 +200,14 @@ export async function findLatestWorkBuddySessionForVault(
            AND typeof(cwd) = 'text' AND length(cwd) <= 4096
            AND cwd = ?
          ORDER BY updated_at DESC
-         LIMIT 1`,
+         LIMIT 10`,
       );
-      const exactRow = exactStmt.get(canonicalVaultRoot) as { id?: unknown } | undefined;
-      if (typeof exactRow?.id === "string" && WORKBUDDY_SESSION_ID_PATTERN.test(exactRow.id)) {
-        exactFallbackId = exactRow.id;
+      const exactRows = exactStmt.all(canonicalVaultRoot) as Array<{ id?: unknown }>;
+      for (const exactRow of exactRows) {
+        if (typeof exactRow?.id === "string" && WORKBUDDY_SESSION_ID_PATTERN.test(exactRow.id)) {
+          exactFallbackId = exactRow.id;
+          break;
+        }
       }
     }
   } catch {
@@ -258,18 +260,38 @@ export async function findLatestWorkBuddySessionForVault(
   return exactFallbackId;
 }
 
+function buildWorkBuddyBlankTaskUri(vaultRoot: string): string {
+  return `workbuddy://task?action=start&cwd=${encodeURIComponent(vaultRoot)}&promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}&skills=qbase-vault&promptAnimation=none`;
+}
+
 export function buildWorkBuddyOpenUri(
   vaultRoot: string,
   sessionId: string | null,
   mode: VaultOpenMode = "default",
 ): string {
-  if (mode !== "new" && sessionId && WORKBUDDY_SESSION_ID_PATTERN.test(sessionId)) {
+  if (mode === "new") {
+    return buildWorkBuddyBlankTaskUri(vaultRoot);
+  }
+  if (sessionId && WORKBUDDY_SESSION_ID_PATTERN.test(sessionId)) {
     return `workbuddy://chat/${encodeURIComponent(sessionId)}`;
   }
-  return `workbuddy://task?action=start&cwd=${encodeURIComponent(vaultRoot)}&prompt=${encodeURIComponent(
+  const withStarter = `workbuddy://task?action=start&cwd=${encodeURIComponent(vaultRoot)}&prompt=${encodeURIComponent(
     WORKBUDDY_STARTER_PROMPT,
   )}&skills=qbase-vault&promptAnimation=none`;
+  if (withStarter.length > MAX_WORKBUDDY_URI_LENGTH) {
+    return buildWorkBuddyBlankTaskUri(vaultRoot);
+  }
+  return withStarter;
 }
+
+const WORKBUDDY_TASK_ALLOWED_PARAMS = new Set([
+  "action",
+  "cwd",
+  "prompt",
+  "promptContentBlocks",
+  "skills",
+  "promptAnimation",
+]);
 
 export function assertValidWorkBuddyUri(uri: string): void {
   if (uri.length > MAX_WORKBUDDY_URI_LENGTH) {
@@ -278,14 +300,54 @@ export function assertValidWorkBuddyUri(uri: string): void {
   if (/[\x00-\x1f\x7f"]/.test(uri)) {
     throw new Error("WorkBuddy URI contains disallowed control characters or quotes");
   }
+  if (uri.includes("#")) {
+    throw new Error("WorkBuddy URI must not contain a fragment");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(uri);
+  } catch {
+    throw new Error("Malformed WorkBuddy URI");
+  }
+  if (
+    parsed.protocol !== "workbuddy:" ||
+    parsed.hash !== "" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    parsed.port !== ""
+  ) {
+    throw new Error("Unsupported WorkBuddy URI");
+  }
   if (uri.startsWith("workbuddy://chat/")) {
+    if (parsed.hostname !== "chat" || parsed.search !== "") {
+      throw new Error("Invalid WorkBuddy chat URI");
+    }
     const id = uri.slice("workbuddy://chat/".length);
     if (!WORKBUDDY_SESSION_ID_PATTERN.test(id)) {
       throw new Error("Invalid WorkBuddy chat session identifier");
     }
     return;
   }
-  if (uri.startsWith("workbuddy://task?action=start&")) {
+  if (parsed.hostname === "task" && (parsed.pathname === "" || parsed.pathname === "/")) {
+    const seen = new Map<string, string>();
+    for (const [key, value] of parsed.searchParams.entries()) {
+      if (!WORKBUDDY_TASK_ALLOWED_PARAMS.has(key)) {
+        throw new Error(`Unsupported WorkBuddy URI query parameter: ${key}`);
+      }
+      if (seen.has(key)) {
+        throw new Error(`Duplicate WorkBuddy URI query parameter: ${key}`);
+      }
+      seen.set(key, value);
+    }
+    if (seen.get("action") !== "start") {
+      throw new Error("WorkBuddy task URI requires action=start");
+    }
+    if (!seen.get("cwd")) {
+      throw new Error("WorkBuddy task URI requires a non-empty cwd");
+    }
+    if (!seen.get("prompt") && !seen.get("promptContentBlocks")) {
+      throw new Error("WorkBuddy task URI requires non-empty prompt or promptContentBlocks");
+    }
     return;
   }
   throw new Error("Unsupported WorkBuddy URI");
@@ -446,18 +508,42 @@ export const workbuddyConnector: AppConnector = {
           : await findLatestWorkBuddySessionForVault(vaultCtx.vaultRoot, {
               platform: effectivePlatform,
               homeDir: workbuddyOpts.homeDir ?? ctx.homeDir,
+              env: workbuddyOpts.env ?? ctx.env,
               ...(workbuddyOpts.dbPath !== undefined ? { dbPath: workbuddyOpts.dbPath } : {}),
             });
 
     const uri = buildWorkBuddyOpenUri(vaultCtx.vaultRoot, sessionId, mode);
     assertValidWorkBuddyUri(uri);
 
-    // Reverify vault directory identity immediately before invoking the launcher to eliminate
-    // any TOCTOU window during SQLite session lookup.
+    // Reverify vault directory identity and app bundle/executable immediately before invoking
+    // the launcher to eliminate TOCTOU windows during async SQLite session lookup.
     await reverifyVaultDirectory(vaultCtx);
+    let verifiedAppPath = detected.appPath;
+    if (effectivePlatform === "darwin") {
+      const reverifiedApp = await inspectMacOsAppBundle(detected.appPath, WORKBUDDY_MACOS_BUNDLE_IDS, {
+        ...(workbuddyOpts.readPlistKey ? { readPlistKey: workbuddyOpts.readPlistKey } : {}),
+      });
+      if (!reverifiedApp) {
+        throw new WorkBuddyAppNotInstalledError("WorkBuddy bundle changed or became invalid before launch");
+      }
+      if (!reverifiedApp.bundlePath.startsWith("/Applications/")) {
+        const verifyCodesign = workbuddyOpts.verifyCodesign ?? verifyMacOsCodesignMetadata;
+        const signedOk = await verifyCodesign(reverifiedApp.bundlePath, reverifiedApp.bundleId);
+        if (!signedOk) {
+          throw new WorkBuddyAppNotInstalledError("WorkBuddy bundle failed offline codesign metadata check");
+        }
+      }
+      verifiedAppPath = reverifiedApp.bundlePath;
+    } else if (effectivePlatform === "win32") {
+      const reverifiedExe = await inspectWindowsWorkBuddyExe(detected.appPath);
+      if (!reverifiedExe) {
+        throw new WorkBuddyAppNotInstalledError("WorkBuddy executable changed or became invalid before launch");
+      }
+      verifiedAppPath = reverifiedExe;
+    }
 
     if (ctx.launchWorkBuddyUri) {
-      await ctx.launchWorkBuddyUri(uri, detected.appPath);
+      await ctx.launchWorkBuddyUri(uri, verifiedAppPath);
       return;
     }
     if (ctx.launchUri) {
@@ -466,7 +552,7 @@ export const workbuddyConnector: AppConnector = {
     }
     await launchWorkBuddyUri(
       uri,
-      detected.appPath,
+      verifiedAppPath,
       effectivePlatform,
       workbuddyOpts.env ?? ctx.env,
       ctx.spawnDetached,
