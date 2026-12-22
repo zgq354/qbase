@@ -1,7 +1,14 @@
 import type {
   ExternalAppConnectorStatus,
   IntegrationClientStatus,
+  IntegrationsStatus,
+  VaultSummaryPlatform,
 } from "@qbase/core/daemon-protocol";
+
+export const PREFERRED_AI_LAUNCHER_STORAGE_KEY = "qbase:preferred-ai-launcher:v1";
+
+export const AI_STARTER_PROMPT =
+  "请先阅读当前知识库的 AGENTS.md 了解目录结构与协作约定，然后帮我看看有哪些待整理的内容或记录今天的笔记。";
 
 export type AiAssistantViewItem = {
   id: string;
@@ -15,6 +22,97 @@ export type StatusPillInfo = {
   label: string;
   className: string;
 };
+
+export type OverviewAiLauncher = {
+  id: "codex" | "workbuddy";
+  label: string;
+  supportsNewChat: boolean;
+};
+
+function quotePowerShellLiteral(value: string): string {
+  // PowerShell treats Unicode curly single quotes (U+2018..U+201B) as string delimiters too.
+  if (!/[\u2018\u2019\u201A\u201B]/.test(value)) {
+    return `'${value.replace(/'/g, "''")}'`;
+  }
+  const parts: string[] = [];
+  let last = 0;
+  for (const match of value.matchAll(/[\u2018\u2019\u201A\u201B]/g)) {
+    const idx = match.index!;
+    if (idx > last) {
+      parts.push(`'${value.slice(last, idx).replace(/'/g, "''")}'`);
+    }
+    const code = match[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0");
+    parts.push(`[char]0x${code}`);
+    last = idx + match[0].length;
+  }
+  if (last < value.length) {
+    parts.push(`'${value.slice(last).replace(/'/g, "''")}'`);
+  }
+  return `(${parts.join(" + ")})`;
+}
+
+export function buildCodexTerminalCommand(
+  canonicalPath: string,
+  platform?: VaultSummaryPlatform,
+): string {
+  if (!canonicalPath) return "";
+  if (platform === "win32") {
+    return `Set-Location -LiteralPath ${quotePowerShellLiteral(canonicalPath)} -ErrorAction Stop; if ($?) { codex }`;
+  }
+  const escaped = canonicalPath.replace(/'/g, "'\\''");
+  return `cd '${escaped}' && codex`;
+}
+
+export function hasDetectedAiAgent(status: IntegrationsStatus | undefined): boolean {
+  if (!status) return false;
+  const hasActiveClient = status.clients.some(
+    (c) => c.detected || c.skillInstalled || Boolean(c.linkedExternal),
+  );
+  if (status.connectors !== undefined) {
+    return (
+      status.connectors.some(
+        (c) => c.kind === "ai_agent" && (c.detected || c.capabilities.includes("open_vault")),
+      ) || hasActiveClient
+    );
+  }
+  return status.codexApp.installed || hasActiveClient;
+}
+
+export function hasCopyLaunchCommandCapability(status: IntegrationsStatus | undefined): boolean {
+  if (!status) return false;
+  if (status.connectors !== undefined) {
+    return status.connectors.some(
+      (c) => c.kind === "ai_agent" && c.detected && c.capabilities.includes("copy_launch_command"),
+    );
+  }
+  return (
+    status.codexApp.installed ||
+    status.clients.some((c) => c.target === "codex" && (c.detected || c.skillInstalled))
+  );
+}
+
+export function readPreferredAiLauncher(): string | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(PREFERRED_AI_LAUNCHER_STORAGE_KEY);
+    return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writePreferredAiLauncher(id: string | null): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (id && id.trim()) {
+      localStorage.setItem(PREFERRED_AI_LAUNCHER_STORAGE_KEY, id.trim());
+    } else {
+      localStorage.removeItem(PREFERRED_AI_LAUNCHER_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
 
 /**
  * Three-tier priority for AI assistant list ordering:
@@ -56,6 +154,70 @@ export function partitionAiAssistantItems<T extends AiAssistantViewItem>(
     }
   }
   return { detectedClients, otherClients };
+}
+
+function isSupportedAiOpenTarget(id: string): id is "codex" | "workbuddy" {
+  return id === "codex" || id === "workbuddy";
+}
+
+export function resolveOverviewAiLaunchers(
+  status: IntegrationsStatus | undefined,
+  preferredId?: string | null,
+): { primary: OverviewAiLauncher | null; launchers: OverviewAiLauncher[] } {
+  if (!status) {
+    return { primary: null, launchers: [] };
+  }
+
+  const clientByTarget = new Map<string, IntegrationClientStatus>();
+  for (const c of status.clients) {
+    clientByTarget.set(c.target, c);
+  }
+
+  let viewItems: AiAssistantViewItem[] = [];
+  if (status.connectors !== undefined) {
+    viewItems = status.connectors
+      .filter(
+        (c) =>
+          c.kind === "ai_agent" &&
+          c.capabilities.includes("open_vault") &&
+          isSupportedAiOpenTarget(c.id),
+      )
+      .map((c) => {
+        const clientInfo = clientByTarget.get(c.id);
+        return {
+          id: c.id,
+          label: c.label,
+          detected: c.detected,
+          connector: c,
+          ...(clientInfo ? { client: clientInfo } : {}),
+        };
+      });
+  } else if (status.codexApp.installed) {
+    const codexClient = clientByTarget.get("codex");
+    viewItems = [
+      {
+        id: "codex",
+        label: codexClient?.label ?? "Codex",
+        detected: true,
+        ...(codexClient ? { client: codexClient } : {}),
+      },
+    ];
+  }
+
+  const sorted = sortAiAssistantItems(viewItems);
+  const launchers: OverviewAiLauncher[] = sorted
+    .filter((item): item is AiAssistantViewItem & { id: "codex" | "workbuddy" } =>
+      isSupportedAiOpenTarget(item.id),
+    )
+    .map((item) => ({
+      id: item.id,
+      label: item.label,
+      supportsNewChat: Boolean(item.connector?.supportsNewChat),
+    }));
+
+  const preferred = preferredId ? launchers.find((l) => l.id === preferredId) ?? null : null;
+  const primary = preferred ?? launchers[0] ?? null;
+  return { primary, launchers };
 }
 
 export function statusPillInfo(item: AiAssistantViewItem): StatusPillInfo {

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import type { Outcome, Vault, VaultSummary } from "@qbase/core/daemon-protocol";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import type { Outcome, Vault, VaultOpenMode, VaultSummary } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { StableCopyLabel } from "../components/StableCopyLabel";
 import { toast } from "../components/Toaster";
 import { Tooltip } from "../components/Tooltip";
 import {
+  useIntegrationsStatusQuery,
   useOpenVaultMutation,
   useVaultBackupsQuery,
   useVaultCheckQuery,
@@ -14,6 +15,13 @@ import {
 } from "../data/queries";
 import { computeAccumulationDays, formatBytes, formatRelativeTime } from "../format";
 import { isVaultHandoffPending, useAppStore, type WriteFeedback } from "../store/app-store";
+import {
+  AI_STARTER_PROMPT,
+  buildCodexTerminalCommand,
+  hasCopyLaunchCommandCapability,
+  hasDetectedAiAgent,
+  resolveOverviewAiLaunchers,
+} from "./integrations-helpers";
 
 export type { WriteFeedback };
 
@@ -111,12 +119,15 @@ export default function OverviewHealthModule({
   const handoffByVault = useAppStore((s) => s.handoffByVault);
   const handoffPending = isVaultHandoffPending(vault.vaultKey, handoffByVault);
   const skillGuideDismissed = useAppStore((s) => s.skillGuideDismissed);
+  const preferredAiId = useAppStore((s) => s.preferredAiLauncher);
+  const setPreferredAiLauncher = useAppStore((s) => s.setPreferredAiLauncher);
 
   const active = !sessionExpired && client.isActive();
   const summary = useVaultSummaryQuery(client, vault.vaultKey, active);
   const status = useVaultStatusQuery(client, vault.vaultKey, active);
   const latest = useVaultSnapshotsQuery(client, vault.vaultKey, active);
   const backups = useVaultBackupsQuery(client, vault.vaultKey, active);
+  const integrations = useIntegrationsStatusQuery(client, active);
   const report = useVaultCheckQuery(client, vault.vaultKey);
   const openVaultMutation = useOpenVaultMutation(client, vault.vaultKey);
 
@@ -126,8 +137,13 @@ export default function OverviewHealthModule({
   const [copiedPath, setCopiedPath] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [showObsidianGuide, setShowObsidianGuide] = useState(false);
+  const [aiMenuOpen, setAiMenuOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const copyTimerRef = useRef<number | undefined>(undefined);
+  const aiMenuRef = useRef<HTMLDivElement | null>(null);
+  const aiMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const aiMenuListRef = useRef<HTMLDivElement | null>(null);
+  const aiMenuId = useId();
 
   useEffect(() => {
     return () => {
@@ -170,9 +186,38 @@ export default function OverviewHealthModule({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [showObsidianGuide]);
 
+  useEffect(() => {
+    if (!aiMenuOpen) return;
+    const focusFirstItem = () => {
+      const items = aiMenuListRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+      items?.[0]?.focus();
+    };
+    const rafId = window.requestAnimationFrame(focusFirstItem);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setAiMenuOpen(false);
+        aiMenuTriggerRef.current?.focus();
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (aiMenuRef.current && !aiMenuRef.current.contains(e.target as Node)) {
+        setAiMenuOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [aiMenuOpen]);
+
   const summaryError = summary.error ? String(summary.error) : "";
   const statusError = status.error ? String(status.error) : "";
   const backupsError = backups.error ? String(backups.error) : "";
+  const integrationsError = integrations.error ? String(integrations.error) : "";
   const reportError = report.error ? String(report.error) : "";
 
   function handleRunCheck() {
@@ -232,6 +277,66 @@ export default function OverviewHealthModule({
     }
   }
 
+  async function handleOpenAi(target: "codex" | "workbuddy", label: string, mode?: VaultOpenMode) {
+    setAiMenuOpen(false);
+    if (!canOpenVault || openVaultMutation.isPending) return;
+    try {
+      await openVaultMutation.mutateAsync(mode ? { target, mode } : target);
+      setPreferredAiLauncher(target);
+    } catch {
+      toast.error(`无法在 ${label} 中打开此知识库，请确认应用已安装并就绪。`);
+    }
+  }
+
+  function handleAiMenuKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    const items = Array.from(
+      aiMenuListRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [],
+    );
+    if (e.key === "Tab") {
+      setAiMenuOpen(false);
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setAiMenuOpen(false);
+      aiMenuTriggerRef.current?.focus();
+      return;
+    }
+    if (items.length === 0) return;
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      items[(currentIndex + 1) % items.length]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(currentIndex - 1 + items.length) % items.length]?.focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      items[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  }
+
+  function handleCopyText(text: string, successMessage: string) {
+    const onFail = () => {
+      toast.error("复制失败，请手动复制");
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).then(
+        () => toast.success(successMessage),
+        () => {
+          if (fallbackCopyText(text)) toast.success(successMessage);
+          else onFail();
+        },
+      );
+      return;
+    }
+    if (fallbackCopyText(text)) toast.success(successMessage);
+    else onFail();
+  }
+
   function markCopied() {
     setCopyFailed(false);
     setCopiedPath(true);
@@ -277,8 +382,112 @@ export default function OverviewHealthModule({
 
   const accumulationDays = sum ? computeAccumulationDays(sum.firstSnapshotAt, now) : null;
   const folderActionLabel = sum?.platform === "darwin" ? "访达打开" : "打开文件夹";
+  const folderOpenTooltip = sum
+    ? sum.platform === "darwin"
+      ? `在访达中打开：${sum.displayPath}`
+      : sum.platform === "win32"
+        ? `在资源管理器中打开：${sum.displayPath}`
+        : `打开文件夹：${sum.displayPath}`
+    : undefined;
   const obsidianState = sum?.obsidian.state ?? "not_installed";
   const showSkillGuide = Boolean(sum && sum.skills.installedCount === 0 && !skillGuideDismissed);
+  const { primary: primaryAi, launchers: aiLaunchers } = useMemo(
+    () => resolveOverviewAiLaunchers(integrations.data, preferredAiId),
+    [integrations.data, preferredAiId],
+  );
+  const integrationsLoading = !integrations.data && !integrationsError;
+  const hasAnyAiAgent = useMemo(() => hasDetectedAiAgent(integrations.data), [integrations.data]);
+  const aiMenuAvailable = Boolean(primaryAi || hasAnyAiAgent || integrationsError);
+  const canCopyLaunchCommand = useMemo(
+    () => hasCopyLaunchCommandCapability(integrations.data),
+    [integrations.data],
+  );
+  const codexTerminalCmd = useMemo(
+    () => (sum?.canonicalPath ? buildCodexTerminalCommand(sum.canonicalPath, sum.platform) : ""),
+    [sum?.canonicalPath, sum?.platform],
+  );
+
+  useEffect(() => {
+    if (!aiMenuAvailable && aiMenuOpen) {
+      setAiMenuOpen(false);
+    }
+  }, [aiMenuAvailable, aiMenuOpen]);
+
+  const renderAiActionMenu = () => (
+    <div
+      id={aiMenuId}
+      ref={aiMenuListRef}
+      className="action-menu"
+      role="menu"
+      aria-label="AI 助手操作"
+      onKeyDown={handleAiMenuKeyDown}
+    >
+      {aiLaunchers.map((launcher) => (
+        <button
+          key={`open:${launcher.id}`}
+          type="button"
+          className="action-menu-item"
+          role="menuitem"
+          disabled={!canOpenVault || openVaultMutation.isPending}
+          onClick={() => void handleOpenAi(launcher.id, launcher.label)}
+        >
+          在 {launcher.label} 中打开
+        </button>
+      ))}
+      {aiLaunchers
+        .filter((launcher) => launcher.supportsNewChat)
+        .map((launcher) => (
+          <button
+            key={`new:${launcher.id}`}
+            type="button"
+            className="action-menu-item"
+            role="menuitem"
+            disabled={!canOpenVault || openVaultMutation.isPending}
+            onClick={() => void handleOpenAi(launcher.id, launcher.label, "new")}
+          >
+            在 {launcher.label} 中新建对话
+          </button>
+        ))}
+      {aiLaunchers.length > 0 && <div className="action-menu-sep" role="separator" />}
+      {canCopyLaunchCommand && codexTerminalCmd && (
+        <button
+          type="button"
+          className="action-menu-item"
+          role="menuitem"
+          onClick={() => {
+            setAiMenuOpen(false);
+            handleCopyText(codexTerminalCmd, "已复制 Codex 终端命令");
+          }}
+        >
+          复制 Codex 终端命令
+        </button>
+      )}
+      <button
+        type="button"
+        className="action-menu-item"
+        role="menuitem"
+        onClick={() => {
+          setAiMenuOpen(false);
+          handleCopyText(AI_STARTER_PROMPT, "已复制首次对话引导提示词");
+        }}
+      >
+        复制首次对话提示词
+      </button>
+      {onNavigateIntegrations && (
+        <button
+          type="button"
+          className="action-menu-item"
+          role="menuitem"
+          onClick={() => {
+            setAiMenuOpen(false);
+            onNavigateIntegrations();
+          }}
+        >
+          管理应用接入…
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <div className="module-stack">
@@ -333,7 +542,7 @@ export default function OverviewHealthModule({
                   <div className="accumulation-meta">
                     <span className="accumulation-loc">
                       {canOpenVault ? (
-                        <Tooltip content={sum.displayPath}>
+                        <Tooltip content={folderOpenTooltip}>
                           <button
                             type="button"
                             className="vault-loc-link"
@@ -383,17 +592,6 @@ export default function OverviewHealthModule({
 
           {sum && (
             <div className="accumulation-actions">
-              <Tooltip content={!canOpenVault ? openDisabledTitle : undefined} disabledTrigger={!canOpenVault}>
-                <button
-                  type="button"
-                  className="compact-btn"
-                  disabled={!canOpenVault || openVaultMutation.isPending}
-                  onClick={() => void handleOpenVault("folder")}
-                >
-                  {folderActionLabel}
-                </button>
-              </Tooltip>
-
               {obsidianState === "registered" && (
                 <Tooltip
                   content={openDisabledTitle ?? "在 Obsidian 中打开此知识库"}
@@ -405,7 +603,7 @@ export default function OverviewHealthModule({
                     disabled={!canOpenVault || openVaultMutation.isPending}
                     onClick={() => void handleOpenVault("obsidian")}
                   >
-                    Obsidian
+                    Obsidian 打开
                   </button>
                 </Tooltip>
               )}
@@ -417,9 +615,72 @@ export default function OverviewHealthModule({
                   aria-expanded={showObsidianGuide}
                   onClick={() => setShowObsidianGuide((v) => !v)}
                 >
-                  Obsidian
+                  Obsidian 打开
                 </button>
               )}
+
+              <div className="split-btn-wrap" ref={aiMenuRef}>
+                {primaryAi ? (
+                  <div className="split-btn" role="group" aria-label="在 AI 助手中打开">
+                    <Tooltip
+                      content={openDisabledTitle ?? `在 ${primaryAi.label} 中打开此知识库`}
+                      disabledTrigger={!canOpenVault || openVaultMutation.isPending}
+                    >
+                      <button
+                        type="button"
+                        className="split-btn-main"
+                        disabled={!canOpenVault || openVaultMutation.isPending}
+                        onClick={() => void handleOpenAi(primaryAi.id, primaryAi.label)}
+                      >
+                        {primaryAi.label} 打开
+                      </button>
+                    </Tooltip>
+                    <button
+                      ref={aiMenuTriggerRef}
+                      type="button"
+                      className="split-btn-caret"
+                      aria-label="更多 AI 助手操作"
+                      aria-haspopup="menu"
+                      aria-controls={aiMenuOpen ? aiMenuId : undefined}
+                      aria-expanded={aiMenuOpen}
+                      onClick={() => setAiMenuOpen((v) => !v)}
+                    >
+                      <span aria-hidden="true">▾</span>
+                    </button>
+                  </div>
+                ) : integrationsLoading ? (
+                  <Tooltip content="正在检测本机 AI 助手…" disabledTrigger>
+                    <button type="button" className="compact-btn" disabled>
+                      AI 助手打开
+                    </button>
+                  </Tooltip>
+                ) : !hasAnyAiAgent && !integrationsError ? (
+                  <Tooltip
+                    content="未检测到已安装的 AI 助手，请先安装 Codex、WorkBuddy 或其他受支持工具"
+                    disabledTrigger
+                  >
+                    <button type="button" className="compact-btn" disabled>
+                      AI 助手打开
+                    </button>
+                  </Tooltip>
+                ) : (
+                  <button
+                    ref={aiMenuTriggerRef}
+                    type="button"
+                    className="compact-btn"
+                    aria-haspopup="menu"
+                    aria-controls={aiMenuOpen ? aiMenuId : undefined}
+                    aria-expanded={aiMenuOpen}
+                    onClick={() => setAiMenuOpen((v) => !v)}
+                  >
+                    <span>AI 协作</span>
+                    <span className="btn-caret" aria-hidden="true">
+                      ▾
+                    </span>
+                  </button>
+                )}
+                {aiMenuAvailable && aiMenuOpen && renderAiActionMenu()}
+              </div>
             </div>
           )}
         </div>
@@ -428,6 +689,18 @@ export default function OverviewHealthModule({
           <div className="inline-alert">
             <span className="muted-copy">无法刷新知识库摘要：{summaryError}（当前显示上次读取结果）</span>
             <button type="button" className="mini-btn" onClick={() => void summary.refetch()}>
+              重试
+            </button>
+          </div>
+        )}
+
+        {integrationsError && sum && (
+          <div className="inline-alert">
+            <span className="muted-copy">
+              无法读取 AI 助手接入状态：{integrationsError}
+              {integrations.data ? "（当前显示上次读取结果）" : ""}
+            </span>
+            <button type="button" className="mini-btn" onClick={() => void integrations.refetch()}>
               重试
             </button>
           </div>

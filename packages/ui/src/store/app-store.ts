@@ -31,6 +31,7 @@ export type AppStoreState = {
   checkVisibleByVault: Record<string, boolean | undefined>;
   handoffByVault: Record<string, boolean | undefined>;
   skillGuideDismissed: boolean;
+  preferredAiLauncher: string | null;
   onboardingDialogOpen: boolean;
   drawerOpen: boolean;
   switcherOpen: boolean;
@@ -49,6 +50,7 @@ export type AppStoreState = {
   markVaultHandoffPending: (vaultKey: string) => void;
   dismissVaultHandoff: (vaultKey: string) => void;
   dismissSkillGuide: () => void;
+  setPreferredAiLauncher: (id: string | null) => void;
   setOnboardingDialogOpen: (open: boolean) => void;
   setDrawerOpen: (open: boolean) => void;
   setSwitcherOpen: (open: boolean) => void;
@@ -58,6 +60,25 @@ export type AppStoreState = {
 
 const SKILL_GUIDE_DISMISSED_KEY = "qbase:skill-guide-dismissed:v1";
 const HANDOFF_PENDING_PREFIX = "qbase:vault-handoff:v1:";
+const PREFERRED_AI_LAUNCHER_KEY = "qbase:preferred-ai-launcher:v1";
+
+function readPreferredAiLauncher(): string | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(PREFERRED_AI_LAUNCHER_KEY);
+    return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePreferredAiLauncher(id: string | null): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (id && id.trim()) localStorage.setItem(PREFERRED_AI_LAUNCHER_KEY, id.trim());
+    else localStorage.removeItem(PREFERRED_AI_LAUNCHER_KEY);
+  } catch {}
+}
 
 function readVaultHandoffPending(vaultKey: string): boolean {
   try {
@@ -113,6 +134,7 @@ const initialState = {
   checkVisibleByVault: {} as Record<string, boolean | undefined>,
   handoffByVault: {} as Record<string, boolean | undefined>,
   skillGuideDismissed: readSkillGuideDismissed(),
+  preferredAiLauncher: readPreferredAiLauncher(),
   onboardingDialogOpen: false,
   drawerOpen: false,
   switcherOpen: false,
@@ -174,12 +196,17 @@ export const useAppStore = create<AppStoreState>((set) => ({
     writeSkillGuideDismissed(true);
     set({ skillGuideDismissed: true });
   },
+  setPreferredAiLauncher: (id) => {
+    writePreferredAiLauncher(id);
+    set({ preferredAiLauncher: id });
+  },
   setOnboardingDialogOpen: (onboardingDialogOpen) => set({ onboardingDialogOpen }),
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   setSwitcherOpen: (switcherOpen) => set({ switcherOpen }),
   toggleSwitcher: () => set((state) => ({ switcherOpen: !state.switcherOpen })),
   resetForTest: () => {
     writeSkillGuideDismissed(false);
-    set({ ...initialState, skillGuideDismissed: false });
+    writePreferredAiLauncher(null);
+    set({ ...initialState, skillGuideDismissed: false, preferredAiLauncher: null });
   },
 }));

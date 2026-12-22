@@ -5,6 +5,7 @@ import type {
   IntegrationClientStatus,
   SkillClientTarget,
   Vault,
+  VaultOpenMode,
 } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { CopyCommandButton } from "../components/CopyCommandButton";
@@ -26,12 +27,21 @@ import {
 } from "./integrations-helpers";
 
 export {
+  AI_STARTER_PROMPT,
   aiAssistantPriority,
+  buildCodexTerminalCommand,
+  hasCopyLaunchCommandCapability,
+  hasDetectedAiAgent,
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
+  PREFERRED_AI_LAUNCHER_STORAGE_KEY,
+  readPreferredAiLauncher,
+  resolveOverviewAiLaunchers,
   sortAiAssistantItems,
   statusPillInfo,
+  writePreferredAiLauncher,
   type AiAssistantViewItem,
+  type OverviewAiLauncher,
 } from "./integrations-helpers";
 
 export type IntegrationsModuleProps = {
@@ -39,9 +49,6 @@ export type IntegrationsModuleProps = {
   vault: Vault;
   showHeader?: boolean;
 };
-
-const CODEX_STARTER_PROMPT =
-  "请先阅读当前知识库的 AGENTS.md 了解目录结构与协作约定，然后帮我看看有哪些待整理的内容或记录今天的笔记。";
 
 const LINKED_EXTERNAL_FALLBACK_COPY = "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。";
 
@@ -78,8 +85,12 @@ async function copyToClipboard(text: string): Promise<boolean> {
 export default function IntegrationsModule({ client, vault, showHeader = true }: IntegrationsModuleProps) {
   const queryClient = useQueryClient();
   const sessionExpired = useAppStore((s) => s.sessionExpired);
+  const connection = useAppStore((s) => (s.sessionExpired ? "已断开" : s.connection));
+  const setPreferredAiLauncher = useAppStore((s) => s.setPreferredAiLauncher);
   const active = !sessionExpired && client.isActive();
+  const isDisconnected = connection !== "已连接";
   const writable = client.scope === "read_write" && active;
+  const canOpenVault = writable && vault.writable && !isDisconnected;
 
   const status = useIntegrationsStatusQuery(client, active);
   const summary = useVaultSummaryQuery(client, vault.vaultKey, active);
@@ -152,18 +163,6 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
 
   const { detectedClients, otherClients } = useMemo(() => partitionAiAssistantItems(aiItems), [aiItems]);
 
-  const codexConnector = connectorById.get("codex");
-  const canOpenInCodex = hasConnectors
-    ? Boolean(codexConnector?.capabilities.includes("open_vault"))
-    : Boolean(status.data?.codexApp.installed);
-  const canCopyCodexCmd = hasConnectors
-    ? Boolean(codexConnector?.capabilities.includes("copy_launch_command"))
-    : true;
-  const canCopyCodexPrompt = hasConnectors
-    ? Boolean(codexConnector?.capabilities.includes("copy_starter_prompt"))
-    : true;
-  const showCodexQuickCard = !hasConnectors || Boolean(codexConnector);
-
   const obsidianConnector = connectorById.get("obsidian");
   const obsidianInstalled = hasConnectors
     ? Boolean(obsidianConnector?.detected)
@@ -172,15 +171,6 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
 
   const canonicalVaultPath = summary.data?.canonicalPath ?? "";
   const vaultDisplayPath = summary.data?.displayPath ?? "";
-  const codexTerminalCmd = useMemo(() => {
-    if (!canonicalVaultPath) return "";
-    if (summary.data?.platform === "win32") {
-      const escaped = canonicalVaultPath.replace(/'/g, "''");
-      return `Set-Location -LiteralPath '${escaped}'; codex`;
-    }
-    const escaped = canonicalVaultPath.replace(/'/g, "'\\''");
-    return `cd '${escaped}' && codex`;
-  }, [canonicalVaultPath, summary.data?.platform]);
 
   const handleInstallSkill = async (item: IntegrationClientStatus) => {
     setInstallingTarget(item.target);
@@ -198,11 +188,18 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     }
   };
 
-  const handleOpen = async (target: "obsidian" | "codex") => {
+  const handleOpen = async (
+    target: "obsidian" | "codex" | "workbuddy",
+    label: string,
+    mode?: VaultOpenMode,
+  ) => {
+    if (!canOpenVault || openVaultMutation.isPending) return;
     try {
-      await openVaultMutation.mutateAsync(target);
+      await openVaultMutation.mutateAsync(mode ? { target, mode } : target);
+      if (target === "codex" || target === "workbuddy") {
+        setPreferredAiLauncher(target);
+      }
     } catch (err) {
-      const label = target === "codex" ? "Codex" : "Obsidian";
       toast.error(`无法打开 ${label}`, {
         description: err instanceof Error ? err.message : String(err),
       });
@@ -215,9 +212,21 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     const pill = statusPillInfo(item);
     const isLinkedExternal = connector?.state === "linked_external" || Boolean(clientInfo?.linkedExternal);
     const isUnknown = connector?.state === "unknown";
-    const canInstallSkill = hasConnectors
-      ? Boolean(connector?.capabilities.includes("install_skill") && clientInfo)
-      : Boolean(!isLinkedExternal && clientInfo);
+    const isClientAvailable = item.detected || Boolean(clientInfo?.skillInstalled);
+    const canInstallSkill = Boolean(
+      isClientAvailable &&
+        (hasConnectors
+          ? connector?.capabilities.includes("install_skill") && clientInfo
+          : !isLinkedExternal && clientInfo),
+    );
+    const openTarget = item.id === "codex" || item.id === "workbuddy" ? item.id : null;
+    const canOpenItem = Boolean(
+      openTarget &&
+        (hasConnectors
+          ? connector?.capabilities.includes("open_vault")
+          : item.id === "codex" && status.data?.codexApp.installed),
+    );
+    const canNewChatItem = Boolean(openTarget && hasConnectors && connector?.supportsNewChat);
     const isInstalling = clientInfo ? installingTarget === clientInfo.target : false;
     const actionLabel = isInstalling
       ? "处理中…"
@@ -253,10 +262,30 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
                     }`
                   : item.detected
                     ? (connector?.guidance?.summary ?? "已检测到客户端，点击右侧一键安装 qbase-vault Skill")
-                    : (connector?.guidance?.summary ?? "未检测到本机配置目录，可按需安装或复制命令")}
+                    : (connector?.guidance?.summary ?? "未检测到本机安装，安装客户端后即可一键接入")}
           </span>
         </div>
         <div className="integration-row-actions">
+          {canOpenItem && openTarget && (
+            <button
+              type="button"
+              className="mini-btn"
+              disabled={!canOpenVault || openVaultMutation.isPending}
+              onClick={() => void handleOpen(openTarget, item.label)}
+            >
+              打开
+            </button>
+          )}
+          {canNewChatItem && openTarget && (
+            <button
+              type="button"
+              className="mini-btn"
+              disabled={!canOpenVault || openVaultMutation.isPending}
+              onClick={() => void handleOpen(openTarget, item.label, "new")}
+            >
+              新建对话
+            </button>
+          )}
           {(canInstallSkill || isLinkedExternal) && (
             <button
               type="button"
@@ -273,7 +302,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
               {actionLabel}
             </button>
           )}
-          {!isLinkedExternal && copyCommand && (
+          {isClientAvailable && !isLinkedExternal && copyCommand && (
             <button
               type="button"
               className="mini-btn"
@@ -332,7 +361,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
                 <div className="integration-list">{detectedClients.map(renderClientRow)}</div>
               </div>
             ) : (
-              <p className="muted-copy">暂未检测到已安装的 AI 助手配置目录，你也可以直接为常用客户端预装 Skill。</p>
+              <p className="muted-copy">暂未检测到本机已安装的 AI 助手，安装支持的客户端后刷新即可一键接入。</p>
             )}
 
             {otherClients.length > 0 && (
@@ -342,53 +371,6 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
               </div>
             )}
           </>
-        )}
-
-        {/* Lightweight Codex Quick-Launch Sub-card */}
-        {showCodexQuickCard && (canOpenInCodex || canCopyCodexCmd || canCopyCodexPrompt) && (
-          <div className="codex-quick-card">
-            <div className="codex-quick-head">
-              <div>
-                <strong>Codex 快速对话入口</strong>
-                <p className="muted-copy">
-                  直接在本知识库目录启动 Codex，或复制推荐开场提示词让助手先熟悉目录结构。
-                </p>
-              </div>
-              {canOpenInCodex && writable && (
-                <button
-                  type="button"
-                  className="btn-primary btn-sm"
-                  disabled={openVaultMutation.isPending}
-                  onClick={() => void handleOpen("codex")}
-                >
-                  在 Codex 中打开此知识库
-                </button>
-              )}
-            </div>
-            {(canCopyCodexCmd || canCopyCodexPrompt) && (
-              <div className="action-row">
-                {canCopyCodexCmd && (
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    disabled={!codexTerminalCmd}
-                    onClick={() => void flashCopied("codex-cli", codexTerminalCmd, "已复制终端启动命令")}
-                  >
-                    <StableCopyLabel copied={copiedId === "codex-cli"} idleLabel="复制终端启动命令" />
-                  </button>
-                )}
-                {canCopyCodexPrompt && (
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    onClick={() => void flashCopied("codex-prompt", CODEX_STARTER_PROMPT, "已复制首次对话引导提示词")}
-                  >
-                    <StableCopyLabel copied={copiedId === "codex-prompt"} idleLabel="复制首次对话提示词" />
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
         )}
       </section>
 
@@ -409,8 +391,8 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
             <button
               type="button"
               className="btn-primary btn-sm"
-              disabled={!writable || openVaultMutation.isPending}
-              onClick={() => void handleOpen("obsidian")}
+              disabled={!canOpenVault || openVaultMutation.isPending}
+              onClick={() => void handleOpen("obsidian", "Obsidian")}
             >
               用 Obsidian 打开当前知识库
             </button>

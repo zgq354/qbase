@@ -3,10 +3,12 @@ import { codexConnector } from "./codex.js";
 import { folderConnector } from "./folder.js";
 import { obsidianConnector } from "./obsidian.js";
 import { skillClientConnectors } from "./skill-clients.js";
+import { workbuddyConnector } from "./workbuddy.js";
 import type {
   AppConnector,
   ConnectorProbeContext,
   ConnectorProbeDetailedResult,
+  VaultOpenExecutionOptions,
   VerifiedVaultContext,
 } from "./types.js";
 
@@ -72,12 +74,17 @@ export class ConnectorRegistry {
     return (await this.probeAllDetailed(ctx)).map((r) => r.status);
   }
 
-  async openVault(id: string, vaultCtx: VerifiedVaultContext, ctx: ConnectorProbeContext): Promise<void> {
+  async openVault(
+    id: string,
+    vaultCtx: VerifiedVaultContext,
+    ctx: ConnectorProbeContext,
+    openOptions?: VaultOpenExecutionOptions,
+  ): Promise<void> {
     const connector = this.connectors.get(id);
     if (!connector || !connector.openVault) {
       throw new Error(`Unsupported open target: ${id}`);
     }
-    await connector.openVault(vaultCtx, ctx);
+    await connector.openVault(vaultCtx, ctx, openOptions);
   }
 
   async installSkill(id: string, ctx: ConnectorProbeContext): Promise<void> {
@@ -99,6 +106,7 @@ export function createDefaultConnectorRegistry(): ConnectorRegistry {
   for (const clientConnector of skillClientConnectors) {
     registry.register(clientConnector);
   }
+  registry.register(workbuddyConnector);
   return registry;
 }
 
@@ -112,7 +120,7 @@ export function getDefaultConnectorRegistry(): ReadonlyConnectorRegistry {
       list: () => reg.list(),
       probeAllDetailed: (ctx) => reg.probeAllDetailed(ctx),
       probeAll: (ctx) => reg.probeAll(ctx),
-      openVault: (id, vaultCtx, ctx) => reg.openVault(id, vaultCtx, ctx),
+      openVault: (id, vaultCtx, ctx, openOptions) => reg.openVault(id, vaultCtx, ctx, openOptions),
       installSkill: (id, ctx) => reg.installSkill(id, ctx),
     };
   }

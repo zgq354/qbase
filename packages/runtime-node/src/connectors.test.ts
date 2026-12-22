@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { promisify } from "node:util";
 import { decodeIntegrationsStatus } from "@qbase/core/daemon-protocol";
@@ -24,6 +25,7 @@ import {
   assertAbsoluteExecutablePath,
   inspectMacOsAppBundle,
   launchObsidianUri,
+  normalizeComparePath,
   readMacOsPlistKey,
   resolveValidatedSystemRoot,
   reverifyVaultDirectory,
@@ -36,14 +38,33 @@ import {
   getDefaultConnectorRegistry,
 } from "./connectors/registry.js";
 import { createSkillClientConnector, MAX_SKILL_FILE_BYTES, probeSkillClientDetailed } from "./connectors/skill-clients.js";
+import {
+  assertValidWorkBuddyUri,
+  buildWorkBuddyOpenUri,
+  detectWorkBuddyApp,
+  findLatestWorkBuddySessionForVault,
+  launchWorkBuddyUri,
+  WORKBUDDY_MACOS_BUNDLE_IDS,
+  WORKBUDDY_SESSION_ID_PATTERN,
+  WorkBuddyAppNotInstalledError,
+  workbuddyConnector,
+} from "./connectors/workbuddy.js";
 import type { AppConnector, ConnectorProbeContext, PlistReader } from "./connectors/types.js";
 import { getIntegrationsStatus, setIntegrationsHooksForTest } from "./integrations.js";
 import { resolveInstallIdentity } from "./install-identity.js";
 import { Loopback } from "./loopback-http.js";
 import { pinnedRoot } from "./pinned-root.js";
+import { registerVault } from "./runtime-registry.js";
 import { StaticUi } from "./static-ui.js";
 import { stageUi } from "./ui-fixture.js";
-import { detectObsidianVault as detectObsidianVaultFacade, setVaultOpenHooksForTest } from "./vault-summary.js";
+import {
+  detectObsidianVault as detectObsidianVaultFacade,
+  parseVaultOpenArgs,
+  runVaultOpen,
+  setVaultOpenHooksForTest,
+  type VaultOpenMode,
+  type VaultOpenTarget,
+} from "./vault-summary.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -138,6 +159,8 @@ const mockPlutilReader: PlistReader = async (plistPath, key) => {
 
 test("P1 security primitives: pinnedRoot TOCTOU, SystemRoot validation, and absolute executable assertions", async () => {
   const tmp = await mkRealTempDir("qbase-prim-");
+  const prevQbaseDataHome = process.env.QBASE_DATA_HOME;
+  process.env.QBASE_DATA_HOME = join(tmp, "qbase-data");
   try {
     const vaultDir = join(tmp, "vault");
     const otherDir = join(tmp, "other-vault");
@@ -179,6 +202,8 @@ test("P1 security primitives: pinnedRoot TOCTOU, SystemRoot validation, and abso
     assert.throws(() => assertAbsoluteExecutablePath("\\\\server\\bin.exe", "win32"), /local absolute Windows path/);
     await assert.rejects(() => spawnDetachedFixed("open", ["/tmp"], { platform: "darwin" }), /absolute POSIX path/);
   } finally {
+    if (prevQbaseDataHome === undefined) delete process.env.QBASE_DATA_HOME;
+    else process.env.QBASE_DATA_HOME = prevQbaseDataHome;
     await rm(tmp, { recursive: true, force: true });
   }
 });
@@ -374,8 +399,8 @@ test("codex connector detects ChatGPT.app (XML & binary plist), prioritizes Code
     assert.equal(linkedCliDetected.installed, true);
     assert.equal(linkedCliDetected.cliPath, undefined);
 
-    // 10. Windows probe never declares open_vault
-    const winCtx: ConnectorProbeContext = {
+    // 10. Windows probe never declares open_vault, and only declares install_skill when detected
+    const winMissingCtx: ConnectorProbeContext = {
       platform: "win32",
       homeDir: tmp,
       env: {},
@@ -383,11 +408,22 @@ test("codex connector detects ChatGPT.app (XML & binary plist), prioritizes Code
       expectedSkillVersion: null,
       expectedSkillSha256: null,
     };
-    const winStatus = await codexConnector.probe(winCtx);
-    assert.equal(winStatus.capabilities.includes("open_vault"), false);
-    assert.equal(winStatus.capabilities.includes("install_skill"), true);
-    assert.equal(winStatus.capabilities.includes("copy_launch_command"), true);
-    assert.equal(winStatus.capabilities.includes("copy_starter_prompt"), true);
+    const winMissingStatus = await codexConnector.probe(winMissingCtx);
+    assert.equal(winMissingStatus.detected, false);
+    assert.equal(winMissingStatus.capabilities.includes("open_vault"), false);
+    assert.equal(winMissingStatus.capabilities.includes("install_skill"), false);
+    assert.equal(winMissingStatus.capabilities.includes("copy_launch_command"), true);
+    assert.equal(winMissingStatus.capabilities.includes("copy_starter_prompt"), true);
+
+    const winDetectedHome = join(tmp, "detected-codex-home");
+    await mkdir(winDetectedHome, { recursive: true });
+    const winDetectedStatus = await codexConnector.probe({
+      ...winMissingCtx,
+      clientHomes: { codex: winDetectedHome },
+    });
+    assert.equal(winDetectedStatus.detected, true);
+    assert.equal(winDetectedStatus.capabilities.includes("open_vault"), false);
+    assert.equal(winDetectedStatus.capabilities.includes("install_skill"), true);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -696,6 +732,493 @@ test("ConnectorRegistry enforces per-connector timeout & fault isolation and /v1
     assert.equal(direct.connectors?.find((c) => c.id === "claude")?.state, "unknown");
   } finally {
     setIntegrationsHooksForTest(null);
+    loopback.drain();
+    await loopback.finish();
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session matching, deep-link fallback, and TOCTOU", async () => {
+  const tmp = await mkRealTempDir("qbase-workbuddy-test-");
+  const prevQbaseDataHome = process.env.QBASE_DATA_HOME;
+  process.env.QBASE_DATA_HOME = join(tmp, "qbase-data");
+  const fakePlistReader: PlistReader = async (plistPath, key) => {
+    const raw = await readFile(plistPath, "utf8");
+    const m = new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(raw);
+    return m?.[1] ?? null;
+  };
+
+  try {
+    // 1. macOS bundle detection: exact CFBundleIdentifier + reject wrong bundle + reject symlink
+    const goodBundle = join(tmp, "WorkBuddy.app");
+    await createBundle(goodBundle, {
+      bundleId: WORKBUDDY_MACOS_BUNDLE_IDS[0],
+      executableName: "WorkBuddy",
+    });
+    const wrongBundle = join(tmp, "Wrong.app");
+    await createBundle(wrongBundle, {
+      bundleId: "com.tencent.other",
+      executableName: "WorkBuddy",
+    });
+    const linkBundle = join(tmp, "LinkWorkBuddy.app");
+    const hasLink = await trySymlink(goodBundle, linkBundle);
+
+    const detectedMac = await detectWorkBuddyApp({
+      platform: "darwin",
+      appPaths: [wrongBundle, ...(hasLink ? [linkBundle] : []), goodBundle],
+      readPlistKey: fakePlistReader,
+    });
+    assert.equal(detectedMac.installed, true);
+    assert.equal(detectedMac.appPath, goodBundle);
+    assert.equal(detectedMac.bundleId, "com.tencent.workbuddy.mac");
+
+    const rejectedWrong = await detectWorkBuddyApp({
+      platform: "darwin",
+      appPaths: [wrongBundle],
+      readPlistKey: fakePlistReader,
+    });
+    assert.equal(rejectedWrong.installed, false);
+
+    // Linux always returns installed: false
+    const linuxRes = await detectWorkBuddyApp({
+      platform: "linux",
+      appPaths: [goodBundle],
+      readPlistKey: fakePlistReader,
+    });
+    assert.equal(linuxRes.installed, false);
+
+    // 2. Windows WorkBuddy.exe detection (rejects relative/UNC paths and symlinks; zero PATH)
+    if (process.platform === "win32") {
+      const winExe = join(tmp, "Programs", "WorkBuddy", "WorkBuddy.exe");
+      await mkdir(join(tmp, "Programs", "WorkBuddy"), { recursive: true });
+      await writeFile(winExe, "MZ", "utf8");
+      const detectedWin = await detectWorkBuddyApp({
+        platform: "win32",
+        appPaths: ["\\\\evil\\share\\WorkBuddy.exe", "WorkBuddy.exe", winExe],
+      });
+      assert.equal(detectedWin.installed, true);
+      assert.equal(detectedWin.appPath, winExe);
+    } else {
+      const rejectedWinPaths = await detectWorkBuddyApp({
+        platform: "win32",
+        appPaths: ["\\\\evil\\share\\WorkBuddy.exe", "relative\\WorkBuddy.exe", "/posix/WorkBuddy.exe"],
+      });
+      assert.equal(rejectedWinPaths.installed, false);
+    }
+
+    // 2b. P1-1: launchWorkBuddyUri binds directly to verified bundle on macOS and verified exe on Windows
+    const spawnCalls: Array<{ cmd: string; args: string[]; opts?: unknown }> = [];
+    await launchWorkBuddyUri("workbuddy://chat/sess-1", "/Applications/WorkBuddy.app", "darwin", process.env, async (cmd, args, opts) => {
+      spawnCalls.push({ cmd, args, opts });
+    });
+    assert.equal(spawnCalls[0]?.cmd, "/usr/bin/open");
+    assert.deepEqual(spawnCalls[0]?.args, ["-a", "/Applications/WorkBuddy.app", "workbuddy://chat/sess-1"]);
+
+    await launchWorkBuddyUri(
+      "workbuddy://chat/sess-1",
+      "C:\\Users\\demo\\AppData\\Local\\Programs\\WorkBuddy\\WorkBuddy.exe",
+      "win32",
+      process.env,
+      async (cmd, args, opts) => {
+        spawnCalls.push({ cmd, args, opts });
+      },
+    );
+    assert.equal(spawnCalls[1]?.cmd, "C:\\Users\\demo\\AppData\\Local\\Programs\\WorkBuddy\\WorkBuddy.exe");
+    assert.deepEqual(spawnCalls[1]?.args, ["workbuddy://chat/sess-1"]);
+    assert.deepEqual(spawnCalls[1]?.opts, { platform: "win32", ignoreExitCodeOnWin32: false });
+
+    // 2c. P3-1: session ID pattern rejects "." / "..", URI validator rejects quotes & unknown routes
+    assert.equal(WORKBUDDY_SESSION_ID_PATTERN.test("."), false);
+    assert.equal(WORKBUDDY_SESSION_ID_PATTERN.test(".."), false);
+    assert.equal(WORKBUDDY_SESSION_ID_PATTERN.test("sess-ok_1.2"), true);
+    assert.throws(() => assertValidWorkBuddyUri('workbuddy://task?action=start&cwd="bad"'));
+    assert.throws(() => assertValidWorkBuddyUri("workbuddy://chat/.."));
+    assert.throws(() => assertValidWorkBuddyUri("workbuddy://other/foo"));
+
+    // 2d. P1-4: normalizeComparePath preserves trailing backslash on POSIX
+    assert.equal(normalizeComparePath("/tmp/vault\\", "linux"), "/tmp/vault\\");
+    assert.equal(normalizeComparePath("/tmp/vault\\", "darwin"), "/tmp/vault\\");
+    assert.equal(normalizeComparePath("C:\\vault\\", "win32"), "c:\\vault");
+
+    // 3. Real node:sqlite read-only session matching
+    const vaultDir = join(tmp, "vault");
+    await mkdir(vaultDir, { recursive: true });
+    await runInit(vaultDir, { layout: "minimal", skipBackup: true });
+    const canonicalVault = await realpath(vaultDir);
+
+    const dbDir = join(tmp, ".workbuddy");
+    await mkdir(dbDir, { recursive: true });
+    const dbPath = join(dbDir, "workbuddy.db");
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(`
+        CREATE TABLE sessions (
+          id TEXT PRIMARY KEY,
+          cwd TEXT,
+          updated_at INTEGER,
+          deleted_at INTEGER
+        );
+      `);
+      const ins = db.prepare("INSERT INTO sessions (id, cwd, updated_at, deleted_at) VALUES (?, ?, ?, ?)");
+      ins.run("sess-old-001", canonicalVault, 1000, null);
+      ins.run("sess-deleted-999", canonicalVault, 5000, 1700000000);
+      ins.run("sess-bad/slash", canonicalVault, 4000, 0);
+      ins.run("..", canonicalVault, 4500, 0);
+      ins.run("sess-other-vault", join(tmp, "other"), 3000, null);
+      ins.run("sess-latest_002", canonicalVault, 2500, 0);
+    } finally {
+      db.close();
+    }
+
+    const matched = await findLatestWorkBuddySessionForVault(canonicalVault, {
+      platform: "darwin",
+      dbPath,
+    });
+    assert.equal(matched, "sess-latest_002");
+
+    // Newer equivalent-path session (trailing slash pointing to same dev/ino) must win over older exact-path session
+    const equivDbPath = join(dbDir, "equiv-newer.db");
+    const equivDb = new DatabaseSync(equivDbPath);
+    try {
+      equivDb.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, updated_at INTEGER, deleted_at INTEGER);");
+      const ins = equivDb.prepare("INSERT INTO sessions (id, cwd, updated_at, deleted_at) VALUES (?, ?, ?, ?)");
+      ins.run("sess-older-exact", canonicalVault, 1000, 0);
+      ins.run("sess-newer-slash", `${canonicalVault}/`, 2000, 0);
+    } finally {
+      equivDb.close();
+    }
+    assert.equal(
+      await findLatestWorkBuddySessionForVault(canonicalVault, { platform: "darwin", dbPath: equivDbPath }),
+      "sess-newer-slash",
+    );
+
+    // P1-4: Case-sensitive & trailing-backslash distinct directories must never cross-match
+    if (process.platform === "linux") {
+      const upperDir = join(tmp, "Project");
+      const lowerDir = join(tmp, "project");
+      const backslashDir = join(tmp, "Project\\");
+      await mkdir(upperDir, { recursive: true });
+      await mkdir(lowerDir, { recursive: true });
+      await mkdir(backslashDir, { recursive: true });
+      const caseDbPath = join(dbDir, "case-test.db");
+      const caseDb = new DatabaseSync(caseDbPath);
+      try {
+        caseDb.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, updated_at INTEGER, deleted_at INTEGER);");
+        const ins = caseDb.prepare("INSERT INTO sessions (id, cwd, updated_at, deleted_at) VALUES (?, ?, ?, ?)");
+        ins.run("sess-lower", lowerDir, 2000, 0);
+        ins.run("sess-bslash", backslashDir, 3000, 0);
+      } finally {
+        caseDb.close();
+      }
+      assert.equal(
+        await findLatestWorkBuddySessionForVault(upperDir, { platform: "darwin", dbPath: caseDbPath }),
+        null,
+      );
+    }
+
+    // P1-3: Symlinked -wal or -shm sidecar causes safe degradation to null
+    const walSidecarDb = join(dbDir, "wal-sidecar.db");
+    const walDb = new DatabaseSync(walSidecarDb);
+    try {
+      walDb.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, updated_at INTEGER, deleted_at INTEGER);");
+      walDb.prepare("INSERT INTO sessions (id, cwd, updated_at, deleted_at) VALUES (?, ?, ?, ?)").run(
+        "sess-wal",
+        canonicalVault,
+        1000,
+        0,
+      );
+    } finally {
+      walDb.close();
+    }
+    const walTarget = join(tmp, "external-wal");
+    await writeFile(walTarget, "", "utf8");
+    if (await trySymlink(walTarget, `${walSidecarDb}-wal`)) {
+      assert.equal(
+        await findLatestWorkBuddySessionForVault(canonicalVault, { platform: "darwin", dbPath: walSidecarDb }),
+        null,
+      );
+    }
+
+    // Corrupt DB and missing DB degrade cleanly to null
+    const corruptDbPath = join(dbDir, "corrupt.db");
+    await writeFile(corruptDbPath, "not-a-sqlite-file", "utf8");
+    assert.equal(
+      await findLatestWorkBuddySessionForVault(canonicalVault, { platform: "darwin", dbPath: corruptDbPath }),
+      null,
+    );
+    assert.equal(
+      await findLatestWorkBuddySessionForVault(canonicalVault, {
+        platform: "darwin",
+        dbPath: join(dbDir, "missing.db"),
+      }),
+      null,
+    );
+
+    // Symlink DB is rejected
+    const linkDbPath = join(dbDir, "link.db");
+    if (await trySymlink(dbPath, linkDbPath)) {
+      assert.equal(
+        await findLatestWorkBuddySessionForVault(canonicalVault, { platform: "darwin", dbPath: linkDbPath }),
+        null,
+      );
+    }
+
+    // 4. P1-5: Probe never leaks sessionId, keeps capabilities backward-compatible, and sets supportsNewChat: true
+    const wbClientHome = join(tmp, "wb-home");
+    const probeCtx: ConnectorProbeContext = {
+      platform: "darwin",
+      homeDir: tmp,
+      env: process.env,
+      clientHomes: { workbuddy: wbClientHome },
+      expectedSkillVersion: null,
+      expectedSkillSha256: null,
+      workbuddyApp: {
+        platform: "darwin",
+        homeDir: tmp,
+        appPaths: [goodBundle],
+        dbPath,
+        readPlistKey: fakePlistReader,
+        verifyCodesign: async () => true,
+      },
+    };
+    const probed = await workbuddyConnector.probeDetailed!(probeCtx);
+    assert.equal(probed.status.detected, true);
+    assert.equal(probed.status.state, "ready");
+    assert.ok(probed.status.capabilities.includes("open_vault"));
+    assert.ok(probed.status.capabilities.includes("copy_starter_prompt"));
+    assert.ok(probed.status.capabilities.includes("install_skill"));
+    assert.equal((probed.status.capabilities as string[]).includes("new_chat"), false);
+    assert.equal(probed.status.supportsNewChat, true);
+    assert.equal(JSON.stringify(probed).includes("sess-latest_002"), false);
+
+    // Undetected clients (neither app nor config dir / installed skill) must not advertise install_skill
+    const undetectedWb = await workbuddyConnector.probeDetailed!({
+      ...probeCtx,
+      clientHomes: { workbuddy: join(tmp, "missing-wb-home") },
+      workbuddyApp: {
+        platform: "darwin",
+        homeDir: tmp,
+        appPaths: [join(tmp, "MissingWorkBuddy.app")],
+        readPlistKey: fakePlistReader,
+      },
+    });
+    assert.equal(undetectedWb.status.detected, false);
+    assert.equal(undetectedWb.status.capabilities.includes("install_skill"), false);
+
+    const claudeConnector = createSkillClientConnector("claude");
+    const undetectedClaude = await claudeConnector.probeDetailed!({
+      ...probeCtx,
+      clientHomes: { claude: join(tmp, "missing-claude-home") },
+    });
+    assert.equal(undetectedClaude.status.detected, false);
+    assert.equal(undetectedClaude.status.capabilities.includes("install_skill"), false);
+
+    // 5. Open vault: default resumes chat URI; mode="new" and missing DB fall back to task URI
+    const launchedUris: string[] = [];
+    const vaultCtx = await verifyVaultDirectory(canonicalVault, "darwin");
+    await workbuddyConnector.openVault!(vaultCtx, {
+      ...probeCtx,
+      launchWorkBuddyUri: async (uri, appPath) => {
+        assert.equal(appPath, goodBundle);
+        launchedUris.push(uri);
+      },
+    });
+    assert.equal(launchedUris[0], "workbuddy://chat/sess-latest_002");
+
+    await workbuddyConnector.openVault!(
+      vaultCtx,
+      {
+        ...probeCtx,
+        launchWorkBuddyUri: async (uri) => {
+          launchedUris.push(uri);
+        },
+      },
+      { mode: "new" },
+    );
+    assert.ok(launchedUris[1]!.startsWith("workbuddy://task?action=start&cwd="));
+    assert.ok(launchedUris[1]!.includes("skills=qbase-vault"));
+    assert.ok(launchedUris[1]!.includes("promptAnimation=none"));
+
+    // No matching session falls back to task URI even in default mode
+    assert.ok(buildWorkBuddyOpenUri(canonicalVault, null, "default").startsWith("workbuddy://task?action=start&cwd="));
+
+    // Non-/Applications/ bundle with failed offline codesign is rejected
+    await assert.rejects(
+      () =>
+        workbuddyConnector.openVault!(vaultCtx, {
+          ...probeCtx,
+          workbuddyApp: {
+            ...probeCtx.workbuddyApp!,
+            verifyCodesign: async () => false,
+          },
+          launchWorkBuddyUri: async () => {},
+        }),
+      (err) => err instanceof WorkBuddyAppNotInstalledError,
+    );
+
+    // P1-2 TOCTOU: replacing vault directory DURING session lookup must abort before launcher runs
+    let toctouLaunchCount = 0;
+    const swappedDir = join(tmp, "vault-swapped");
+    await assert.rejects(
+      () =>
+        workbuddyConnector.openVault!(vaultCtx, {
+          ...probeCtx,
+          workbuddyApp: {
+            ...probeCtx.workbuddyApp!,
+            findSession: async () => {
+              await rename(vaultDir, swappedDir);
+              await mkdir(vaultDir, { recursive: true });
+              return "sess-latest_002";
+            },
+          },
+          launchWorkBuddyUri: async () => {
+            toctouLaunchCount++;
+          },
+        }),
+      /Vault directory identity changed before launch/,
+    );
+    assert.equal(toctouLaunchCount, 0);
+
+    // P3-3: shared parseVaultOpenArgs rejects extra keys and invalid target/mode
+    assert.deepEqual(parseVaultOpenArgs({}), { target: "folder" });
+    assert.deepEqual(parseVaultOpenArgs({ target: "workbuddy", mode: "new" }), { target: "workbuddy", mode: "new" });
+    assert.equal(parseVaultOpenArgs({ target: "workbuddy", extra: 1 }), null);
+    assert.equal(parseVaultOpenArgs({ target: "codex", mode: "new" }), null);
+  } finally {
+    if (prevQbaseDataHome === undefined) delete process.env.QBASE_DATA_HOME;
+    else process.env.QBASE_DATA_HOME = prevQbaseDataHome;
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("loopback HTTP POST /v1/vaults/:vk/open validates workbuddy target/mode whitelist and maps 409 CONFLICT", async () => {
+  const tmp = await mkRealTempDir("qbase-http-open-wb-");
+  const prevQbaseDataHome = process.env.QBASE_DATA_HOME;
+  const prevXdg = process.env.XDG_DATA_HOME;
+  const prevLocal = process.env.LOCALAPPDATA;
+  const dataRoot = join(tmp, "data");
+  process.env.QBASE_DATA_HOME = dataRoot;
+  process.env.XDG_DATA_HOME = dataRoot;
+  process.env.LOCALAPPDATA = dataRoot;
+
+  const vaultDir = join(tmp, "vault");
+  await mkdir(vaultDir, { recursive: true });
+  await runInit(vaultDir, { layout: "minimal", skipBackup: true });
+  const releaseDir = await stageUi(tmp);
+
+  let origin = "";
+  const recordedCalls: Array<{ target: VaultOpenTarget; mode?: VaultOpenMode }> = [];
+  const fakePlistReader: PlistReader = async (plistPath, key) => {
+    const raw = await readFile(plistPath, "utf8");
+    const m = new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(raw);
+    return m?.[1] ?? null;
+  };
+  const goodBundle = join(tmp, "WorkBuddy.app");
+  await createBundle(goodBundle, {
+    bundleId: WORKBUDDY_MACOS_BUNDLE_IDS[0],
+    executableName: "WorkBuddy",
+  });
+
+  const loopback = new Loopback(
+    {
+      health: () => ({ instance_id: "test-inst-wb-open", capabilities: ["vault.open"], draining: false }),
+      execute: async (req) => {
+        if (req.command === "vault.open") {
+          const target = (req.args.target as VaultOpenTarget | undefined) ?? "folder";
+          const mode = req.args.mode as VaultOpenMode | undefined;
+          recordedCalls.push({ target, ...(mode ? { mode } : {}) });
+          return { data: await runVaultOpen(req.cwd, target, mode ? { mode } : undefined), exitCode: 0 };
+        }
+        return { data: null, exitCode: 0 };
+      },
+      outcome: () => undefined,
+    },
+    (o) => {
+      origin = o;
+    },
+    new StaticUi(resolveInstallIdentity(releaseDir)),
+  );
+
+  try {
+    const reg = await registerVault(vaultDir);
+    assert.ok(reg.entry);
+    const vaultKey = reg.entry.vaultKey;
+    const grant = (await loopback.issue("http.issue_session", "read_write", true)) as unknown as {
+      session_token: string;
+    };
+
+    const postOpen = async (payload: Record<string, unknown>) => {
+      const res = await fetch(`${origin}/v1/vaults/${vaultKey}/open`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${grant.session_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+      return { status: res.status, body: (await res.json()) as { ok: boolean; code?: string; data?: unknown } };
+    };
+
+    // Invalid payloads rejected with 400 BAD_REQUEST
+    for (const badPayload of [
+      { target: "codex", mode: "new" },
+      { target: "folder", mode: "default" },
+      { mode: "new" },
+      { target: "workbuddy", mode: "invalid" },
+      { target: "workbuddy", extra: true },
+    ]) {
+      const badRes = await postOpen(badPayload);
+      assert.equal(badRes.status, 400, `expected 400 for ${JSON.stringify(badPayload)}`);
+      assert.equal(badRes.body.code, "BAD_REQUEST");
+    }
+
+    // WorkBuddy not installed -> 409 CONFLICT
+    setVaultOpenHooksForTest({
+      workbuddyApp: {
+        platform: "darwin",
+        appPaths: [join(tmp, "Missing.app")],
+        readPlistKey: fakePlistReader,
+      },
+      launchWorkBuddyUri: async () => {},
+    });
+    const conflictRes = await postOpen({ target: "workbuddy" });
+    assert.equal(conflictRes.status, 409);
+    assert.equal(conflictRes.body.code, "CONFLICT");
+
+    // WorkBuddy installed -> 200 OK for default and mode="new"
+    const launchedUris: string[] = [];
+    setVaultOpenHooksForTest({
+      workbuddyApp: {
+        platform: "darwin",
+        appPaths: [goodBundle],
+        dbPath: join(tmp, "missing.db"),
+        readPlistKey: fakePlistReader,
+        verifyCodesign: async () => true,
+      },
+      launchWorkBuddyUri: async (uri) => {
+        launchedUris.push(uri);
+      },
+    });
+
+    const okDefault = await postOpen({ target: "workbuddy" });
+    assert.equal(okDefault.status, 200);
+    const okNew = await postOpen({ target: "workbuddy", mode: "new" });
+    assert.equal(okNew.status, 200);
+    assert.equal(launchedUris.length, 2);
+    assert.ok(launchedUris[0]!.startsWith("workbuddy://task?action=start&cwd="));
+    assert.ok(launchedUris[1]!.startsWith("workbuddy://task?action=start&cwd="));
+    assert.deepEqual(recordedCalls.slice(-2), [
+      { target: "workbuddy" },
+      { target: "workbuddy", mode: "new" },
+    ]);
+  } finally {
+    setVaultOpenHooksForTest(null);
+    if (prevQbaseDataHome === undefined) delete process.env.QBASE_DATA_HOME;
+    else process.env.QBASE_DATA_HOME = prevQbaseDataHome;
+    if (prevXdg === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = prevXdg;
+    if (prevLocal === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = prevLocal;
     loopback.drain();
     await loopback.finish();
     await rm(tmp, { recursive: true, force: true });

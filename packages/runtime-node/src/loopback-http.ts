@@ -18,6 +18,7 @@ import {
   isSkillClientTarget,
   SkillTargetLinkedError,
 } from "./integrations.js";
+import { parseVaultOpenArgs } from "./vault-summary.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
@@ -420,16 +421,10 @@ export async function application(request: Request, context: DaemonRequestContex
     )
       return fail("BAD_REQUEST");
   } else if (command === "vault.open") {
-    const keys = Object.keys(input);
-    if (keys.length > 1 || (keys.length === 1 && keys[0] !== "target")) return fail("BAD_REQUEST");
-    const target = keys.length === 0 ? "folder" : input.target;
-    if (
-      typeof target !== "string" ||
-      target.includes("\0") ||
-      (target !== "folder" && target !== "obsidian" && target !== "codex")
-    )
-      return fail("BAD_REQUEST");
-    args.target = target;
+    const parsed = parseVaultOpenArgs(input);
+    if (!parsed) return fail("BAD_REQUEST");
+    args.target = parsed.target;
+    if (parsed.mode !== undefined) args.mode = parsed.mode;
   } else if (post && (typeof expectedVaultFingerprint !== "string" || !fingerprintPattern.test(expectedVaultFingerprint)))
     return fail("BAD_REQUEST");
   if (

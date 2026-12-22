@@ -11,7 +11,7 @@ import { chmod, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/pr
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { formatDisplayPath, runBackupAdd, runBackupList, runBackupOpen, runBackupRemove, runBackupSync } from "./backup.js";
-import { runVaultOpen, runVaultSummary, type VaultOpenTarget } from "./vault-summary.js";
+import { parseVaultOpenArgs, runVaultOpen, runVaultSummary } from "./vault-summary.js";
 import {
   runAssetAdd,
   runAssetIngest,
@@ -424,16 +424,11 @@ async function executeVaultCommandInDaemon(
         data = await runVaultSummary(cwd);
         break;
       case "vault.open": {
-        if (
-          args.target !== undefined &&
-          args.target !== "folder" &&
-          args.target !== "obsidian" &&
-          args.target !== "codex"
-        ) {
-          throw new Error(`Invalid vault.open target: ${String(args.target)}`);
+        const parsed = parseVaultOpenArgs(args);
+        if (!parsed) {
+          throw new Error("Invalid vault.open arguments");
         }
-        const target: VaultOpenTarget = args.target ?? "folder";
-        data = await runVaultOpen(cwd, target);
+        data = await runVaultOpen(cwd, parsed.target, parsed.mode ? { mode: parsed.mode } : undefined);
         break;
       }
       case "backup.remove":

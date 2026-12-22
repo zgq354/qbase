@@ -112,7 +112,7 @@
 | `GET /v1/vaults/:vk/{status,check,snapshots,backups}` | — | `read` / `read_write` | 否 | 否 | 否 | 只读查询；`check` 禁止修改；`backups` 附带 `displayPath` 与有界 `stats` |
 | `POST /v1/vaults/:vk/{snapshot,backup/sync}` | — | `read_write` | 是 | 是 | 是 | 须携带 `WriteIntent`（`requestId` + `expectedVaultFingerprint`）；锁内二次复验指纹，失配返 `VAULT_IDENTITY_MISMATCH` / `VAULT_IDENTITY_UNAVAILABLE`（旧客户端映射标准兼容码）；断连不中止持锁写入 |
 | `POST /v1/vaults/:vk/backup/open` | — | `read_write` | 否 | 否 | 否 | 仅接受 `{ targetName }`（不接受 `requestId`），服务端从本仓 `backup.yaml` 解析并校验非软链后打开 |
-| `POST /v1/vaults/:vk/open` | `vault.open` | `read_write` | 否 | 否 | 否 | 仅接受 `{}` 或 `{ target: "folder" \| "obsidian" \| "codex" }`（不接受 `requestId`），走 `AppConnector` |
+| `POST /v1/vaults/:vk/open` | `vault.open` | `read_write` | 否 | 否 | 否 | 仅接受 `{}` 或 `{ target: "folder" \| "obsidian" \| "codex" \| "workbuddy", mode?: "default" \| "new" }`（仅 `workbuddy` 允许 `mode`，不接受 `requestId`），走 `AppConnector` |
 | `GET /v1/onboarding/context` | `vault.onboarding` | `read` / `read_write` | 否 | 否 | 否 | 返回默认非云盘根目录、`sessionKind` 与只读 Obsidian 列表（无 `vaultId`） |
 | `POST /v1/vaults/probe` | `vault.onboarding` | `read` / `read_write` | 否 | 否 | 否 | 探测路径四态分类与云盘风险；浏览器会话受路径白名单约束 |
 | `POST /v1/vaults/{create,attach}` | `vault.onboarding` | `read_write` | 否 | 是 | 否 | 纳入排空追踪但不接受 `requestId`；桌面端受信；浏览器严禁任意路径初始化，越界前置于目录枚举返 `403` |
@@ -164,7 +164,7 @@
 
 ### 8.1 共享安全原语与 `POST /v1/vaults/:vk/open`
 
-- `POST /v1/vaults/:vk/open`（能力 `vault.open`，不计入仓写锁）仅接受 `{}` 或 `{ target: "folder" | "obsidian" | "codex" }`，拒绝任意未知键、路径、`vaultId` 参数与空字节（`400 BAD_REQUEST`）。
+- `POST /v1/vaults/:vk/open`（能力 `vault.open`，不计入仓写锁）仅接受 `{}` 或 `{ target: "folder" | "obsidian" | "codex" | "workbuddy", mode?: "default" | "new" }`（仅 `workbuddy` 允许携带 `mode`），拒绝任意未知键、路径、`vaultId` 参数与空字节（`400 BAD_REQUEST`）。
 - 底层由可插拔 `AppConnector` 注册表统一路由，并共享以下安全原语：
   - `resolveRegisteredVaultStrict`、固定仓根 `pinnedRoot`、`rejectLinks`、`lstat` 与 `realpath`；
   - 启动前执行 `reverifyVaultDirectory` 校验 `dev`/`ino` 一致性，防 TOCTOU 目录替换；
@@ -179,7 +179,11 @@
   - 对 `.app`、`Contents/Info.plist` 与 `Contents/MacOS` 全链执行 `rejectLinks` + `lstat`，经 `/usr/bin/plutil -extract <key> raw -- <plist>`（仅剥离末尾换行、不 trim，兼容 XML 与二进制 `bplist00`）核对精确 `CFBundleIdentifier === "com.openai.codex"`（拒绝 `com.openai.chat`）并验证 `Contents/MacOS/<CFBundleExecutable>` 为普通可执行文件；
   - 唤起前二次复验 bundle，非 `/Applications/` 路径追加离线 `/usr/bin/codesign -dv` 元数据校验；
   - 按序优先调用经 `rejectLinks` + `lstat` + `X_OK` + `realpath` 归属校验的内置 CLI `Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex` 或 `Contents/Resources/codex-cli/bin/codex`（参数 `["app", "--", vaultPath]`），缺失时回退 `/usr/bin/open -a <verifiedBundle> <vaultPath>`；未安装或非 macOS 平台返回 `409 CONFLICT`。
+- **`workbuddy`**（macOS 与 Windows 探测到应用时声明 `open_vault`、`copy_starter_prompt` 与可选 `supportsNewChat: true`，保持 `capabilities` 枚举向后兼容）：
+  - 零联网安装探测：macOS 扫描 `["/Applications/WorkBuddy.app", "~/Applications/WorkBuddy.app"]` 并经 `inspectMacOsAppBundle` 核对精确 `CFBundleIdentifier === "com.tencent.workbuddy.mac"`（非 `/Applications/` 路径唤起前追加离线 `/usr/bin/codesign -dv` 元数据校验）；Windows 扫描 `%LOCALAPPDATA%\Programs\WorkBuddy\WorkBuddy.exe` 与 `%LOCALAPPDATA%\WorkBuddy\WorkBuddy.exe`（经 `rejectLinks` + `lstat` 普通文件校验，零 `PATH`）；Linux 返回未安装。
+  - 只读续聊匹配：通过 Node 24 内置 `node:sqlite` 以 `{ readOnly: true }` 只读连接查询 `~/.workbuddy/workbuddy.db`（前置校验主库不超过 256 MiB 且 `.db` 及若存在的 `-wal` / `-shm` 均非软链普通文件，不执行应用层写入；不可写或锁定 WAL 环境下优雅降级为新开对话）；先按严格 `updated_at DESC` 有界扫描最近 200 条未删除会话（逐字符相等即时命中，其余在 50 次 `lstat` 预算内仅按 `dev`/`ino` 同身份判定防跨仓误命中），未命中时再以精确 `cwd = ?` 兜底；合法 `sessionId`（`/^(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}$/`，绝不暴露至前端 DTO）命中且 `mode !== "new"` 时唤起 `workbuddy://chat/<id>`，否则回退 `workbuddy://task?action=start&cwd=...&prompt=...&skills=qbase-vault&promptAnimation=none`（预填不自动发送）。
+  - 防劫持与 TOCTOU 收口：所有 `workbuddy://` URI 严格限定 `chat/<id>` 或 `task?action=start&...`、禁止控制字符与双引号、上限 4096 字符；在查库与构造 URI 完成后、紧邻启动器调用前复验 `reverifyVaultDirectory`；macOS 经 `/usr/bin/open -a <verifiedBundle> <uri>`、Windows 直接经 `<verifiedExe> <uri>`（`shell: false`）绑定已验证应用本体唤起；未安装或不支持平台返回 `409 CONFLICT`。
 - **`skill-clients` 与应用接入管理（`integrations.manage`）**：
-  - `GET /v1/integrations/status`（零网络只读）遵循先扩后收契约：保留既有 `clients`、`codexApp`、`obsidian` 字段 100% 向后兼容，增量提供可选 `connectors?: ExternalAppConnectorStatus[]`（含 `id`、`kind`、`label`、`detected`、`state`、`capabilities` 及可选 `guidance` / `detail`）；
+  - `GET /v1/integrations/status`（零网络只读）遵循先扩后收契约：保留既有 `clients`、`codexApp`、`obsidian` 字段 100% 向后兼容，增量提供可选 `connectors?: ExternalAppConnectorStatus[]`（含 `id`、`kind`、`label`、`detected`、`state`、`capabilities` 及可选 `supportsNewChat` / `guidance` / `detail`）；仅当客户端已检测到或已安装 Skill 且未命中外部软链时声明 `install_skill`；
   - 注册表 `probeAllDetailed()` 单次探测并对单个 connector 异常与超时（默认 **3000 ms**）独立隔离降级为 `state: "unknown"`，前端优先按 `capabilities` 驱动渲染并在连接旧版服务时平滑回退；
   - `POST /v1/integrations/skill/install`（`read_write`，纳入排空追踪）采用严格枚举白名单（仅允许 `codex | claude | agy | pi | dsh | workbuddy`），按三阶段守卫执行：安装前校验目标路径链无软链逃逸 → `distribution.ts` 写入前二次复验（`mkdir` 前与 `replaceFile` 前）→ 安装完成后重探最新状态返回。

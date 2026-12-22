@@ -12,8 +12,12 @@ import {
 } from "@qbase/core/daemon-protocol";
 import {
   aiAssistantPriority,
+  buildCodexTerminalCommand,
+  hasCopyLaunchCommandCapability,
+  hasDetectedAiAgent,
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
+  resolveOverviewAiLaunchers,
   sortAiAssistantItems,
   statusPillInfo,
 } from "../src/modules/integrations-helpers.ts";
@@ -102,13 +106,76 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
         guidance: { summary: "请更新源仓库", steps: ["步骤 1"], command: "qbase skill install --target codex" },
         detail: "com.openai.codex",
       },
+      {
+        id: "workbuddy",
+        kind: "ai_agent",
+        label: "WorkBuddy",
+        detected: true,
+        state: "ready",
+        capabilities: ["open_vault", "copy_starter_prompt", "install_skill"],
+        supportsNewChat: true,
+      },
     ],
   });
-  assert.equal(expandedIntegrations.connectors?.length, 1);
+  assert.equal(expandedIntegrations.connectors?.length, 2);
   assert.equal(expandedIntegrations.connectors?.[0]?.state, "linked_external");
+  assert.equal(expandedIntegrations.connectors?.[1]?.supportsNewChat, true);
   assert.equal(expandedIntegrations.clients[0].linkedExternal, true);
 
-  // Reject invalid connector payload
+  // P1-5 cross-version regression: frozen legacy `main` decoder (strictly 4 capabilities, ignores optional supportsNewChat)
+  // must accept new server responses carrying supportsNewChat: true.
+  const legacyCapabilities = ["open_vault", "install_skill", "copy_launch_command", "copy_starter_prompt"];
+  const legacyDecodeConnector = (c) =>
+    c !== null &&
+    typeof c === "object" &&
+    !Array.isArray(c) &&
+    typeof c.id === "string" &&
+    c.id.length > 0 &&
+    ["system", "editor", "ai_agent"].includes(c.kind) &&
+    typeof c.label === "string" &&
+    c.label.length > 0 &&
+    typeof c.detected === "boolean" &&
+    ["ready", "installed_unregistered", "not_installed", "skill_outdated", "linked_external", "unknown"].includes(c.state) &&
+    Array.isArray(c.capabilities) &&
+    c.capabilities.every((cap) => typeof cap === "string" && legacyCapabilities.includes(cap));
+  assert.equal(expandedIntegrations.connectors?.every(legacyDecodeConnector), true);
+
+  // Reject invalid connector payload (including unknown "new_chat" capability or non-boolean supportsNewChat)
+  assert.throws(() =>
+    decodeIntegrationsStatus({
+      clients: [],
+      codexApp: { installed: false },
+      obsidian: { installed: false, vaultCount: 0 },
+      connectors: [
+        {
+          id: "workbuddy",
+          kind: "ai_agent",
+          label: "WorkBuddy",
+          detected: true,
+          state: "ready",
+          capabilities: ["open_vault", "new_chat"],
+        },
+      ],
+    }),
+  );
+  assert.throws(() =>
+    decodeIntegrationsStatus({
+      clients: [],
+      codexApp: { installed: false },
+      obsidian: { installed: false, vaultCount: 0 },
+      connectors: [
+        {
+          id: "workbuddy",
+          kind: "ai_agent",
+          label: "WorkBuddy",
+          detected: true,
+          state: "ready",
+          capabilities: ["open_vault"],
+          supportsNewChat: "yes",
+        },
+      ],
+    }),
+  );
   assert.throws(() =>
     decodeIntegrationsStatus({
       clients: [],
@@ -191,18 +258,28 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
     }
   }
 
-  // Verify Codex terminal command uses canonicalPath with safe quoting (PowerShell on win32, POSIX sh elsewhere).
+  // Verify Codex terminal command helper uses canonicalPath with safe quoting (PowerShell on win32, POSIX sh elsewhere).
   const integrationsSrc = readFileSync(new URL("../src/modules/IntegrationsModule.tsx", import.meta.url), "utf8");
+  const integrationsHelpersSrc = readFileSync(new URL("../src/modules/integrations-helpers.ts", import.meta.url), "utf8");
   assert.match(integrationsSrc, /canonicalPath/);
   assert.doesNotMatch(integrationsSrc, /cd "\$\{codexDisplayPath\}"/);
-  assert.match(integrationsSrc, /Set-Location -LiteralPath/);
-  assert.doesNotMatch(integrationsSrc, /cd \/d/);
+  assert.match(integrationsHelpersSrc, /Set-Location -LiteralPath/);
+  assert.doesNotMatch(integrationsHelpersSrc, /cd \/d/);
+
+  // Verify IntegrationsModule provides generic inline open actions for open_vault/supportsNewChat AI connectors,
+  // removes the bottom terminal/starter-prompt sub-card, and hides install/copy buttons for undetected clients.
+  assert.doesNotMatch(integrationsSrc, /在 Codex 中打开此知识库/);
+  assert.doesNotMatch(integrationsSrc, /终端与开场提示词/);
+  assert.doesNotMatch(integrationsSrc, /codex-quick-card/);
+  assert.match(integrationsSrc, /connector\?\.supportsNewChat/);
+  assert.match(integrationsSrc, /const isClientAvailable = item\.detected \|\| Boolean\(clientInfo\?\.skillInstalled\)/);
+  assert.match(integrationsSrc, /未检测到本机安装，安装客户端后即可一键接入/);
+  assert.match(integrationsSrc, /暂未检测到本机已安装的 AI 助手，安装支持的客户端后刷新即可一键接入。/);
 
   // Verify IntegrationsModule removes duplicate open-folder buttons, uses plain Chinese copy for linked_external,
   // and strictly distinguishes connectors !== undefined from legacy daemon fallback.
   assert.doesNotMatch(integrationsSrc, /handleOpen\(\s*["']folder["']\s*\)/);
   assert.doesNotMatch(integrationsSrc, /外部软链|外部符号链接/);
-  const integrationsHelpersSrc = readFileSync(new URL("../src/modules/integrations-helpers.ts", import.meta.url), "utf8");
   assert.match(integrationsHelpersSrc, /由其他目录管理/);
   assert.match(integrationsSrc, /status\.data\?\.connectors !== undefined/);
   assert.match(integrationsSrc, /capabilities\.includes\(\s*["']open_vault["']\s*\)/);
@@ -437,6 +514,257 @@ test("AI assistant list sorts stably across three priority tiers and handles app
   assert.deepEqual(
     otherClients.map((i) => i.id),
     ["cursor", "windsurf"],
+  );
+});
+
+test("resolveOverviewAiLaunchers sorts by priority, honors preferredId, and falls back cleanly", () => {
+  const status = {
+    clients: [
+      {
+        target: "codex",
+        label: "Codex",
+        detected: true,
+        skillInstalled: false,
+        expectedVersion: "0.2.0",
+        outdated: false,
+        installCommand: "qbase skill install --target codex",
+      },
+      {
+        target: "workbuddy",
+        label: "WorkBuddy",
+        detected: true,
+        skillInstalled: true,
+        installedVersion: "0.2.0",
+        expectedVersion: "0.2.0",
+        outdated: false,
+        installCommand: "qbase skill install --target workbuddy",
+      },
+    ],
+    codexApp: { installed: true },
+    obsidian: { installed: true, vaultCount: 1 },
+    connectors: [
+      {
+        id: "folder",
+        kind: "system",
+        label: "访达",
+        detected: true,
+        state: "ready",
+        capabilities: ["open_vault"],
+      },
+      {
+        id: "codex",
+        kind: "ai_agent",
+        label: "Codex",
+        detected: true,
+        state: "ready",
+        capabilities: ["open_vault", "install_skill"],
+      },
+      {
+        id: "workbuddy",
+        kind: "ai_agent",
+        label: "WorkBuddy",
+        detected: true,
+        state: "ready",
+        capabilities: ["open_vault", "install_skill"],
+        supportsNewChat: true,
+      },
+      {
+        id: "claude",
+        kind: "ai_agent",
+        label: "Claude Code",
+        detected: true,
+        state: "ready",
+        capabilities: ["install_skill"],
+      },
+    ],
+  };
+
+  // WorkBuddy has Skill installed (tier 0) while Codex only has app detected (tier 1) -> WorkBuddy sorts first.
+  const defaultResolved = resolveOverviewAiLaunchers(status, null);
+  assert.deepEqual(defaultResolved.launchers, [
+    { id: "workbuddy", label: "WorkBuddy", supportsNewChat: true },
+    { id: "codex", label: "Codex", supportsNewChat: false },
+  ]);
+  assert.equal(defaultResolved.primary?.id, "workbuddy");
+
+  // Preferred launcher overrides default primary when still available.
+  const preferredCodex = resolveOverviewAiLaunchers(status, "codex");
+  assert.equal(preferredCodex.primary?.id, "codex");
+
+  // Unavailable preferred launcher falls back to first available launcher.
+  const stalePreferred = resolveOverviewAiLaunchers(status, "nonexistent");
+  assert.equal(stalePreferred.primary?.id, "workbuddy");
+
+  // Legacy daemon (connectors === undefined) falls back to codexApp.installed.
+  const legacyResolved = resolveOverviewAiLaunchers(
+    {
+      clients: status.clients,
+      codexApp: { installed: true },
+      obsidian: { installed: false, vaultCount: 0 },
+    },
+    null,
+  );
+  assert.deepEqual(legacyResolved.launchers, [{ id: "codex", label: "Codex", supportsNewChat: false }]);
+  assert.equal(legacyResolved.primary?.id, "codex");
+
+  // buildCodexTerminalCommand quotes safely for POSIX and Windows (including Unicode curly single quotes and ErrorAction Stop)
+  assert.equal(
+    buildCodexTerminalCommand("/Users/demo/my's vault", "darwin"),
+    "cd '/Users/demo/my'\\''s vault' && codex",
+  );
+  assert.equal(
+    buildCodexTerminalCommand("C:\\Users\\demo\\my's vault", "win32"),
+    "Set-Location -LiteralPath 'C:\\Users\\demo\\my''s vault' -ErrorAction Stop; if ($?) { codex }",
+  );
+  assert.equal(
+    buildCodexTerminalCommand("C:\\Users\\demo\\a\u2018b\u2019c", "win32"),
+    "Set-Location -LiteralPath ('C:\\Users\\demo\\a' + [char]0x2018 + 'b' + [char]0x2019 + 'c') -ErrorAction Stop; if ($?) { codex }",
+  );
+  assert.equal(hasCopyLaunchCommandCapability(status), false);
+  // Undetected Codex connector with copy_launch_command must NOT return true.
+  assert.equal(
+    hasCopyLaunchCommandCapability({
+      ...status,
+      connectors: [
+        {
+          id: "codex",
+          kind: "ai_agent",
+          label: "Codex",
+          detected: false,
+          state: "not_installed",
+          capabilities: ["copy_launch_command"],
+        },
+      ],
+    }),
+    false,
+  );
+  // Detected Codex connector with copy_launch_command returns true.
+  assert.equal(
+    hasCopyLaunchCommandCapability({
+      ...status,
+      connectors: [
+        ...status.connectors,
+        {
+          id: "codex",
+          kind: "ai_agent",
+          label: "Codex",
+          detected: true,
+          state: "ready",
+          capabilities: ["copy_launch_command"],
+        },
+      ],
+    }),
+    true,
+  );
+  // Legacy daemon (connectors === undefined): requires codexApp.installed or detected/installed codex client.
+  assert.equal(
+    hasCopyLaunchCommandCapability({
+      clients: [
+        {
+          target: "codex",
+          label: "Codex",
+          detected: false,
+          skillInstalled: false,
+          expectedVersion: "0.2.0",
+          outdated: false,
+          installCommand: "qbase skill install --target codex",
+        },
+      ],
+      codexApp: { installed: false },
+      obsidian: { installed: false, vaultCount: 0 },
+    }),
+    false,
+  );
+  assert.equal(
+    hasCopyLaunchCommandCapability({
+      clients: [
+        {
+          target: "codex",
+          label: "Codex",
+          detected: true,
+          skillInstalled: false,
+          expectedVersion: "0.2.0",
+          outdated: false,
+          installCommand: "qbase skill install --target codex",
+        },
+      ],
+      codexApp: { installed: false },
+      obsidian: { installed: false, vaultCount: 0 },
+    }),
+    true,
+  );
+
+  // hasDetectedAiAgent covers undefined, folder/obsidian-only, 0 AI agents, CLI-only agents, and legacy daemon.
+  assert.equal(hasDetectedAiAgent(undefined), false);
+  assert.equal(
+    hasDetectedAiAgent({
+      clients: [],
+      codexApp: { installed: false },
+      obsidian: { installed: true, vaultCount: 2 },
+      connectors: [
+        { id: "folder", kind: "system", label: "访达", detected: true, state: "ready", capabilities: ["open_vault"] },
+        { id: "obsidian", kind: "editor", label: "Obsidian", detected: true, state: "ready", capabilities: ["open_vault"] },
+      ],
+    }),
+    false,
+  );
+  assert.equal(
+    hasDetectedAiAgent({
+      clients: [
+        {
+          target: "codex",
+          label: "Codex",
+          detected: false,
+          skillInstalled: false,
+          expectedVersion: "0.2.0",
+          outdated: false,
+          installCommand: "qbase skill install --target codex",
+        },
+      ],
+      codexApp: { installed: false },
+      obsidian: { installed: false, vaultCount: 0 },
+      connectors: [
+        { id: "codex", kind: "ai_agent", label: "Codex", detected: false, state: "not_installed", capabilities: ["copy_launch_command"] },
+      ],
+    }),
+    false,
+  );
+  assert.equal(
+    hasDetectedAiAgent({
+      clients: [
+        {
+          target: "claude",
+          label: "Claude Code",
+          detected: true,
+          skillInstalled: false,
+          expectedVersion: "0.2.0",
+          outdated: false,
+          installCommand: "qbase skill install --target claude",
+        },
+      ],
+      codexApp: { installed: false },
+      obsidian: { installed: false, vaultCount: 0 },
+      connectors: [
+        { id: "claude", kind: "ai_agent", label: "Claude Code", detected: true, state: "installed_unregistered", capabilities: ["install_skill"] },
+      ],
+    }),
+    true,
+  );
+  assert.equal(
+    hasDetectedAiAgent({
+      clients: [],
+      codexApp: { installed: true },
+      obsidian: { installed: false, vaultCount: 0 },
+    }),
+    true,
+  );
+  assert.equal(
+    hasDetectedAiAgent({
+      clients: [],
+      codexApp: { installed: false },
+      obsidian: { installed: true, vaultCount: 1 },
+    }),
+    false,
   );
 });
 

@@ -35,7 +35,10 @@ export function normalizePlatform(platform: string = process.platform): Connecto
 }
 
 export function normalizeComparePath(p: string, platform: ConnectorPlatform): string {
-  const trimmed = p.replace(/[\\/]+$/, "") || p;
+  const trimmed =
+    platform === "win32"
+      ? p.replace(/[\\/]+$/, "") || p
+      : p.replace(/\/+$/, "") || p;
   return platform === "darwin" || platform === "win32" ? trimmed.toLowerCase() : trimmed;
 }
 

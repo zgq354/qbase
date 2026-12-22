@@ -391,15 +391,17 @@ function buildConnectorsFromIntegrations(
           ? "installed_unregistered"
           : "not_installed";
     if (c.target === "codex") {
+      const detected = c.detected || isMac;
+      const canInstallSkill = !c.linkedExternal && (detected || c.skillInstalled);
       return {
         id: "codex",
         kind: "ai_agent",
         label: c.label,
-        detected: c.detected || isMac,
+        detected,
         state: state === "not_installed" && isMac ? "ready" : state,
         capabilities: [
           ...(isMac ? (["open_vault"] as const) : []),
-          ...(c.linkedExternal ? [] : (["install_skill"] as const)),
+          ...(canInstallSkill ? (["install_skill"] as const) : []),
           "copy_launch_command",
           "copy_starter_prompt",
         ],
@@ -408,13 +410,34 @@ function buildConnectorsFromIntegrations(
           : {}),
       };
     }
+    if (c.target === "workbuddy") {
+      const canOpen = platform === "macos" || platform === "windows";
+      const detected = c.detected || canOpen;
+      const canInstallSkill = !c.linkedExternal && (detected || c.skillInstalled);
+      return {
+        id: "workbuddy",
+        kind: "ai_agent",
+        label: c.label,
+        detected,
+        state: state === "not_installed" && canOpen ? "ready" : state,
+        capabilities: [
+          ...(canOpen ? (["open_vault", "copy_starter_prompt"] as const) : []),
+          ...(canInstallSkill ? (["install_skill"] as const) : []),
+        ],
+        ...(canOpen ? { supportsNewChat: true } : {}),
+        ...(c.linkedExternal
+          ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
+          : {}),
+      };
+    }
+    const canInstallSkill = !c.linkedExternal && (c.detected || c.skillInstalled);
     return {
       id: c.target,
       kind: "ai_agent",
       label: c.label,
       detected: c.detected,
       state,
-      capabilities: c.linkedExternal ? [] : ["install_skill"],
+      capabilities: canInstallSkill ? ["install_skill"] : [],
       ...(c.linkedExternal
         ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
         : {}),
@@ -475,8 +498,9 @@ function buildInitialIntegrations(platform: PreviewPlatform): IntegrationsStatus
     {
       target: "workbuddy",
       label: "WorkBuddy",
-      detected: false,
-      skillInstalled: false,
+      detected: platform === "macos" || platform === "windows",
+      skillInstalled: platform === "macos" || platform === "windows",
+      ...(platform === "macos" || platform === "windows" ? { installedVersion: "0.2.0" } : {}),
       expectedVersion: "0.2.0",
       outdated: false,
       installCommand: "qbase skill install --target workbuddy",
@@ -1004,8 +1028,20 @@ export function createMockClient({
         message: `模拟动作：在 ${appName} 打开备份目录 ${targetPath}`,
       });
     },
-    async openVault(key: string, target: "folder" | "obsidian" | "codex" = "folder"): Promise<void> {
+    async openVault(
+      key: string,
+      target: "folder" | "obsidian" | "codex" | "workbuddy" = "folder",
+      options?: { mode?: "default" | "new" },
+    ): Promise<void> {
       requireWritable();
+      if (target !== "folder" && target !== "obsidian" && target !== "codex" && target !== "workbuddy") {
+        throw Object.assign(new Error("BAD_REQUEST"), { code: "BAD_REQUEST" });
+      }
+      if (options?.mode !== undefined) {
+        if (target !== "workbuddy" || (options.mode !== "default" && options.mode !== "new")) {
+          throw Object.assign(new Error("BAD_REQUEST"), { code: "BAD_REQUEST" });
+        }
+      }
       const state = vaultsMap.get(key);
       if (!state) throw new Error("NOT_FOUND");
       if (target === "obsidian" && state.summary.obsidian.state !== "registered") {
@@ -1021,6 +1057,11 @@ export function createMockClient({
         message = `模拟动作：在 ${appName} 打开 ${path}`;
       } else if (target === "obsidian") {
         message = `模拟动作：在 Obsidian 打开知识库「${state.vault.name}」（${path}）`;
+      } else if (target === "workbuddy") {
+        message =
+          options?.mode === "new"
+            ? `模拟动作：在 WorkBuddy 中新建对话并打开 ${state.summary.canonicalPath ?? path}`
+            : `模拟动作：在 WorkBuddy 中打开 ${state.summary.canonicalPath ?? path}`;
       } else {
         message =
           config.platform === "macos"
@@ -1029,7 +1070,7 @@ export function createMockClient({
       }
       onNativeAction?.({
         kind: "open-vault",
-        target,
+        target: options?.mode ? `${target}:${options.mode}` : target,
         platform: config.platform,
         vaultName: state.vault.name,
         path,

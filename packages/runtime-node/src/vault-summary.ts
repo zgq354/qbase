@@ -2,7 +2,12 @@ import { constants } from "node:fs";
 import { access, lstat, opendir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import type { VaultSummary, VaultSummaryPlatform } from "@qbase/core/daemon-protocol";
+import type {
+  VaultOpenMode,
+  VaultOpenTarget,
+  VaultSummary,
+  VaultSummaryPlatform,
+} from "@qbase/core/daemon-protocol";
 import { formatDisplayPath } from "./backup.js";
 import {
   CodexAppNotInstalledError,
@@ -20,11 +25,16 @@ import {
   verifyVaultDirectory,
 } from "./connectors/primitives.js";
 import { getDefaultConnectorRegistry } from "./connectors/registry.js";
+import {
+  detectWorkBuddyApp as detectWorkBuddyAppConnector,
+  WorkBuddyAppNotInstalledError,
+} from "./connectors/workbuddy.js";
 import type {
   CodexAppDetectionOptions,
   ConnectorProbeContext,
   ObsidianDetectionOptions,
   ObsidianDetectionResult,
+  WorkBuddyAppDetectionOptions,
 } from "./connectors/types.js";
 import { skillClientHomes } from "./distribution.js";
 import { git, hasGitHead } from "./git.js";
@@ -35,15 +45,17 @@ export {
   CodexAppNotInstalledError,
   OBSIDIAN_VAULT_ID_PATTERN,
   ObsidianVaultNotRegisteredError,
+  WorkBuddyAppNotInstalledError,
   type CodexAppDetectionOptions,
   type ObsidianDetectionOptions,
   type ObsidianDetectionResult,
+  type VaultOpenMode,
+  type VaultOpenTarget,
+  type WorkBuddyAppDetectionOptions,
 };
 
 const MAX_SUMMARY_ENTRIES = 50_000;
 const IGNORED_NOTE_DIRS = new Set([".git", ".qbase", ".obsidian", ".workbuddy", "node_modules"]);
-
-export type VaultOpenTarget = "folder" | "obsidian" | "codex";
 
 export interface SkillDetectionOptions {
   clientHomes?: Record<string, string>;
@@ -59,29 +71,36 @@ export interface VaultSummaryOptions {
 
 export interface VaultOpenOptions {
   platform?: VaultSummaryPlatform;
+  mode?: VaultOpenMode;
   obsidian?: ObsidianDetectionOptions;
   codexApp?: CodexAppDetectionOptions;
+  workbuddyApp?: WorkBuddyAppDetectionOptions;
   launchDirectory?: (dirPath: string) => Promise<void>;
   launchUri?: (uri: string) => Promise<void>;
   launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
+  launchWorkBuddyUri?: (uri: string, appPath?: string) => Promise<void>;
 }
 
 // Optional test-only runtime hooks for loopback integration tests.
 let openHooks: {
   obsidian?: ObsidianDetectionOptions;
   codexApp?: CodexAppDetectionOptions;
+  workbuddyApp?: WorkBuddyAppDetectionOptions;
   launchDirectory?: (dirPath: string) => Promise<void>;
   launchUri?: (uri: string) => Promise<void>;
   launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
+  launchWorkBuddyUri?: (uri: string, appPath?: string) => Promise<void>;
 } | null = null;
 
 export function setVaultOpenHooksForTest(
   hooks: {
     obsidian?: ObsidianDetectionOptions;
     codexApp?: CodexAppDetectionOptions;
+    workbuddyApp?: WorkBuddyAppDetectionOptions;
     launchDirectory?: (dirPath: string) => Promise<void>;
     launchUri?: (uri: string) => Promise<void>;
     launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
+    launchWorkBuddyUri?: (uri: string, appPath?: string) => Promise<void>;
   } | null,
 ): void {
   openHooks = hooks;
@@ -104,6 +123,12 @@ export async function detectCodexApp(
   options?: CodexAppDetectionOptions,
 ): Promise<{ installed: boolean; appPath?: string; cliPath?: string; bundleId?: string }> {
   return detectCodexAppConnector(options ?? openHooks?.codexApp);
+}
+
+export async function detectWorkBuddyApp(
+  options?: WorkBuddyAppDetectionOptions,
+): Promise<{ installed: boolean; appPath?: string; bundleId?: string }> {
+  return detectWorkBuddyAppConnector(options ?? openHooks?.workbuddyApp);
 }
 
 export async function detectInstalledSkills(
@@ -363,32 +388,75 @@ export async function launchExternalUri(
   return launchObsidianUri(uri, platform);
 }
 
+export function parseVaultOpenArgs(
+  input: unknown,
+): { target: VaultOpenTarget; mode?: VaultOpenMode } | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return null;
+  }
+  const obj = input as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (keys.some((k) => k !== "target" && k !== "mode")) {
+    return null;
+  }
+  const hasTarget = Object.hasOwn(obj, "target") && obj.target !== undefined;
+  const target = hasTarget ? obj.target : "folder";
+  if (
+    typeof target !== "string" ||
+    target.includes("\0") ||
+    (target !== "folder" && target !== "obsidian" && target !== "codex" && target !== "workbuddy")
+  ) {
+    return null;
+  }
+  if (Object.hasOwn(obj, "mode") && obj.mode !== undefined) {
+    if (target !== "workbuddy" || (obj.mode !== "default" && obj.mode !== "new")) {
+      return null;
+    }
+    return { target, mode: obj.mode };
+  }
+  return { target };
+}
+
 export async function runVaultOpen(
   cwd: string,
   target: VaultOpenTarget = "folder",
   options?: VaultOpenOptions,
 ): Promise<{ opened: true; target: VaultOpenTarget }> {
-  if (target !== "folder" && target !== "obsidian" && target !== "codex") {
+  if (target !== "folder" && target !== "obsidian" && target !== "codex" && target !== "workbuddy") {
     throw new Error("Unsupported open target");
+  }
+  if (options?.mode !== undefined) {
+    if (target !== "workbuddy" || (options.mode !== "default" && options.mode !== "new")) {
+      throw new Error("Unsupported open mode");
+    }
   }
   const platform = options?.platform ?? normalizePlatform();
   const vaultCtx = await verifyVaultDirectory(cwd, platform);
   const obsidian = options?.obsidian ?? openHooks?.obsidian;
   const codexApp = options?.codexApp ?? openHooks?.codexApp;
+  const workbuddyApp = options?.workbuddyApp ?? openHooks?.workbuddyApp;
   const launchDirectory = options?.launchDirectory ?? openHooks?.launchDirectory;
   const launchUri = options?.launchUri ?? openHooks?.launchUri;
   const launchCodex = options?.launchCodex ?? openHooks?.launchCodex;
+  const launchWorkBuddyUri = options?.launchWorkBuddyUri ?? openHooks?.launchWorkBuddyUri;
   const probeCtx: ConnectorProbeContext = {
     platform,
     homeDir: homedir(),
     env: process.env,
     ...(obsidian !== undefined ? { obsidian } : {}),
     ...(codexApp !== undefined ? { codexApp } : {}),
+    ...(workbuddyApp !== undefined ? { workbuddyApp } : {}),
     ...(launchDirectory !== undefined ? { launchDirectory } : {}),
     ...(launchUri !== undefined ? { launchUri } : {}),
     ...(launchCodex !== undefined ? { launchCodex } : {}),
+    ...(launchWorkBuddyUri !== undefined ? { launchWorkBuddyUri } : {}),
   };
 
-  await getDefaultConnectorRegistry().openVault(target, vaultCtx, probeCtx);
+  await getDefaultConnectorRegistry().openVault(
+    target,
+    vaultCtx,
+    probeCtx,
+    options?.mode !== undefined ? { mode: options.mode } : undefined,
+  );
   return { opened: true, target };
 }

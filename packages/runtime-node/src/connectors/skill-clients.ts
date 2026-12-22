@@ -256,7 +256,9 @@ export async function installSkillForTarget(
   await installer(["--target", target]);
 }
 
-export function createSkillClientConnector(target: Exclude<SkillClientTarget, "codex">): AppConnector {
+export function createSkillClientConnector(
+  target: Exclude<SkillClientTarget, "codex" | "workbuddy">,
+): AppConnector {
   const label = CLIENT_LABELS[target];
   async function probeDetailed(ctx: ConnectorProbeContext): Promise<ConnectorProbeDetailedResult> {
     const { client, probeError } = await probeSkillClientDetailed(target, ctx);
@@ -285,13 +287,14 @@ export function createSkillClientConnector(target: Exclude<SkillClientTarget, "c
           ? "installed_unregistered"
           : "not_installed";
 
+    const canInstallSkill = !client.linkedExternal && (client.detected || client.skillInstalled);
     const status: ExternalAppConnectorStatus = {
       id: target,
       kind: "ai_agent",
       label,
       detected: client.detected,
       state,
-      capabilities: client.linkedExternal ? [] : ["install_skill"],
+      capabilities: canInstallSkill ? ["install_skill"] : [],
       ...(client.linkedExternal
         ? {
             guidance: {
@@ -323,5 +326,4 @@ export const skillClientConnectors: readonly AppConnector[] = [
   createSkillClientConnector("agy"),
   createSkillClientConnector("pi"),
   createSkillClientConnector("dsh"),
-  createSkillClientConnector("workbuddy"),
 ];
