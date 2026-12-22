@@ -9,11 +9,12 @@ import {
   pickVaultDirectory,
   setAutostartEnabled,
 } from "../client";
-import type { HostBridge } from "./runtime";
+import { detectHostPlatform, type HostBridge } from "./runtime";
 
 export function createProductionHost(): HostBridge {
   return {
     desktop,
+    platform: detectHostPlatform(),
     initialSurface,
     guiUpdate,
     expiredMessage: expired,

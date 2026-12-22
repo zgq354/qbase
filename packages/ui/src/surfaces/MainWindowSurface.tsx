@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useQueryClient } from "@tanstack/react-query";
 import { decodeOnboardingContext, type GuiUpdate, type Outcome } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
+import { useHostBridge } from "../platform/runtime";
 import { CopyCommandButton } from "../components/CopyCommandButton";
 import { Dialog, DialogBody, DialogHeader } from "../components/Dialog";
 import { KeepAliveTabs, type KeepAliveTab } from "../components/KeepAliveTabs";
@@ -69,6 +70,8 @@ export function MainWindowSurface({
   onNavigate,
   onOpenSettings,
 }: MainWindowSurfaceProps) {
+  const host = useHostBridge();
+  const hideSidebarBrand = host.desktop && host.platform === "windows";
   const queryClient = useQueryClient();
   const sessionExpired = useAppStore((s) => s.sessionExpired);
   const connection = useAppStore((s) => s.connection);
@@ -342,16 +345,18 @@ export function MainWindowSurface({
       <aside className={drawerOpen ? "sidebar open" : "sidebar"}>
         <div className="sidebar-inner">
           <div className="sidebar-top">
-          <div className="brand-row">
-            <div className="brand">
-              <svg className="brand-mark" width="18" height="14" viewBox="3 5.5 18 14" fill="none" aria-hidden="true">
-                <rect x="3" y="5.5" width="11" height="3.3" rx="1.65" fill="currentColor" />
-                <rect x="16" y="5.5" width="5" height="3.3" rx="1.65" fill="currentColor" opacity="0.52" />
-                <rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor" />
-                <rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor" />
-              </svg>
-              <strong>qbase</strong>
-            </div>
+          <div className={hideSidebarBrand ? "brand-row brand-row-drawer-only" : "brand-row"}>
+            {!hideSidebarBrand && (
+              <div className="brand">
+                <svg className="brand-mark" width="18" height="14" viewBox="3 5.5 18 14" fill="none" aria-hidden="true">
+                  <rect x="3" y="5.5" width="11" height="3.3" rx="1.65" fill="currentColor" />
+                  <rect x="16" y="5.5" width="5" height="3.3" rx="1.65" fill="currentColor" opacity="0.52" />
+                  <rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor" />
+                  <rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor" />
+                </svg>
+                <strong>qbase</strong>
+              </div>
+            )}
             <button
               type="button"
               className="drawer-close icon-btn"

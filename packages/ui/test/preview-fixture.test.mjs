@@ -25,6 +25,7 @@ import {
   createPreviewHost,
   getMockDirectoryPresets,
 } from "../preview/mocks/mock-client.ts";
+import { detectHostPlatform } from "../src/platform/runtime.ts";
 
 const FIXED_NOW = () => new Date("2026-12-22T08:00:00.000Z");
 
@@ -254,6 +255,7 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
   });
 
   assert.equal(macDesktop.host.desktop, true);
+  assert.equal(macDesktop.host.platform, "macos");
   assert.deepEqual(macDesktop.host.guiUpdate, { state: "not_published_on_channel", channel: "preview" });
   assert.equal(macDesktop.host.autostart.supported, true);
   assert.equal((await macDesktop.host.autostart.getStatus()).pending_approval, true);
@@ -273,10 +275,21 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
     },
   });
   assert.equal(browserRo.host.desktop, false);
+  assert.equal(browserRo.host.platform, "windows");
   assert.equal(browserRo.host.autostart.supported, false);
   assert.equal(browserRo.host.directoryPicker.supported, false);
   assert.equal(await browserRo.host.directoryPicker.pick(), null);
   assert.deepEqual(await browserRo.host.autostart.getStatus(), { supported: false, enabled: false });
+
+  // Host platform detection and Windows desktop sidebar brand suppression
+  assert.equal(detectHostPlatform({ userAgentData: { platform: "Windows" } }), "windows");
+  assert.equal(detectHostPlatform({ platform: "MacIntel" }), "macos");
+  assert.equal(detectHostPlatform({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }), "linux");
+  assert.equal(detectHostPlatform({}), "unknown");
+
+  const mainSurfaceSrc = readFileSync(new URL("../src/surfaces/MainWindowSurface.tsx", import.meta.url), "utf8");
+  assert.match(mainSurfaceSrc, /const hideSidebarBrand = host\.desktop && host\.platform === "windows";/);
+  assert.match(mainSurfaceSrc, /brand-row-drawer-only/);
 });
 
 test("production dist contains zero preview/mock contamination and preview copy obeys public guardrails", () => {

@@ -4,6 +4,25 @@ import type { AutostartStatus, Client, Surface } from "../client";
 
 export type { AutostartStatus, Client, Surface };
 
+export type HostPlatform = "macos" | "windows" | "linux" | "unknown";
+
+export function detectHostPlatform(nav?: {
+  userAgentData?: { platform?: string };
+  platform?: string;
+  userAgent?: string;
+}): HostPlatform {
+  const source =
+    nav ??
+    (typeof navigator !== "undefined"
+      ? (navigator as { userAgentData?: { platform?: string }; platform?: string; userAgent?: string })
+      : undefined);
+  const raw = `${source?.userAgentData?.platform ?? ""} ${source?.platform ?? ""} ${source?.userAgent ?? ""}`.toLowerCase();
+  if (raw.includes("win")) return "windows";
+  if (raw.includes("mac") || raw.includes("darwin")) return "macos";
+  if (raw.includes("linux")) return "linux";
+  return "unknown";
+}
+
 export type HostAutostartBridge = {
   readonly supported: boolean;
   readonly getStatus: () => Promise<AutostartStatus>;
@@ -17,6 +36,7 @@ export type HostDirectoryPickerBridge = {
 
 export type HostBridge = {
   readonly desktop: boolean;
+  readonly platform: HostPlatform;
   readonly initialSurface: Surface;
   readonly guiUpdate: GuiUpdate;
   readonly expiredMessage: string;
