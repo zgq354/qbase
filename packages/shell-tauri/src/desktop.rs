@@ -1,5 +1,9 @@
 use crate::{
     daemon::{self, Session, State},
+    keepalive::{
+        decide_auto_reconnect, is_update_in_progress, AutoReconnectDecision, KeepaliveAction,
+        KeepalivePolicy, KeepaliveProbe, KEEPALIVE_POLL_INTERVAL,
+    },
     lifecycle::{
         aux_window_size, label_matches, script, should_commit_handoff, should_process_attempt,
         should_show_wait_window, Gate,
@@ -10,7 +14,7 @@ use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
-        Arc,
+        Arc, Mutex,
     },
     thread,
     time::{Duration, Instant},
@@ -21,6 +25,48 @@ use tauri::{
     webview::NewWindowResponse,
     AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
+
+#[derive(Clone, Default)]
+struct SettingsTrust(Arc<Mutex<Option<(String, String)>>>);
+
+#[tauri::command(rename_all = "snake_case")]
+fn get_autostart_status(
+    window: WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+    trust: tauri::State<'_, SettingsTrust>,
+) -> Result<serde_json::Value, String> {
+    if !matches!(request.body(), tauri::ipc::InvokeBody::Json(v) if v.as_object().is_some_and(|args| args.is_empty()))
+    {
+        return Err("unexpected autostart arguments".into());
+    }
+    let url = window.url().map_err(|_| "invalid window")?;
+    let active = trust.0.lock().unwrap().clone();
+    let active_ref = active.as_ref().map(|(l, o)| (l.as_str(), o.as_str()));
+    if !crate::autostart::trusted_settings_window(active_ref, window.label(), url.as_str()) {
+        return Err("untrusted window".into());
+    }
+    Ok(crate::autostart::status().to_json())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn set_autostart_enabled(
+    window: WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+    trust: tauri::State<'_, SettingsTrust>,
+    enabled: bool,
+) -> Result<serde_json::Value, String> {
+    if !matches!(request.body(), tauri::ipc::InvokeBody::Json(v) if v.as_object().is_some_and(|args| args.len() == 1 && args.get("enabled").is_some_and(|b| b.is_boolean())))
+    {
+        return Err("unexpected autostart arguments".into());
+    }
+    let url = window.url().map_err(|_| "invalid window")?;
+    let active = trust.0.lock().unwrap().clone();
+    let active_ref = active.as_ref().map(|(l, o)| (l.as_str(), o.as_str()));
+    if !crate::autostart::trusted_settings_window(active_ref, window.label(), url.as_str()) {
+        return Err("untrusted window".into());
+    }
+    crate::autostart::set_enabled(enabled).map(|s| s.to_json())
+}
 
 #[tauri::command(rename_all = "snake_case")]
 async fn bootstrap_managed_core(
@@ -143,9 +189,13 @@ struct Shell {
     status: MenuItem<tauri::Wry>,
     main: WindowSlot,
     settings: WindowSlot,
+    settings_trust: SettingsTrust,
     aux: Option<AuxWindow>,
     serial: u64,
     starting: Option<std::process::Child>,
+    keepalive: KeepalivePolicy,
+    keepalive_starting: Option<Instant>,
+    last_keepalive_check: Instant,
     #[cfg(target_os = "windows")]
     windows_light_tray: bool,
 }
@@ -200,6 +250,9 @@ impl Shell {
         }
     }
     fn destroy_surface(&mut self, surface: Surface) {
+        if surface == Surface::Settings {
+            *self.settings_trust.0.lock().unwrap() = None;
+        }
         self.slot_mut(surface).destroy();
         self.sync_activation_policy();
     }
@@ -209,6 +262,7 @@ impl Shell {
         }
     }
     fn destroy_all(&mut self) {
+        *self.settings_trust.0.lock().unwrap() = None;
         self.main.destroy();
         self.settings.destroy();
         if let Some(old) = self.aux.take() {
@@ -338,6 +392,9 @@ impl Shell {
         let s = self.slot(surface).session.as_ref().unwrap();
         let url = WebviewUrl::External(s.origin.parse().unwrap());
         let label = format!("{}-{}", surface.as_str(), self.serial);
+        if surface == Surface::Settings {
+            *self.settings_trust.0.lock().unwrap() = Some((label.clone(), s.origin.clone()));
+        }
         let target = format!("{}/", s.origin);
         let settings_trigger = format!("{}/#surface=settings", s.origin);
         let used = AtomicBool::new(false);
@@ -424,6 +481,28 @@ impl Shell {
             self.retire_aux(old_aux);
         }
     }
+    fn reap_starting(&mut self) {
+        if self
+            .starting
+            .as_mut()
+            .is_some_and(|child| matches!(child.try_wait(), Ok(Some(_))))
+        {
+            self.starting = None;
+        }
+    }
+    fn probe_to_keepalive(state: &State) -> KeepaliveProbe {
+        match state {
+            State::Running(_) => KeepaliveProbe::Running,
+            State::Absent => KeepaliveProbe::Absent,
+            State::ConfirmedDead => KeepaliveProbe::ConfirmedDead,
+            State::Unknown(daemon::Unknown::Draining) => KeepaliveProbe::Draining,
+            State::Unknown(daemon::Unknown::Foreign) => KeepaliveProbe::Foreign,
+            State::Unknown(daemon::Unknown::IncompatibleProtocol { .. }) => {
+                KeepaliveProbe::Incompatible
+            }
+            State::Unknown(daemon::Unknown::Unverified) => KeepaliveProbe::Unverified,
+        }
+    }
     fn connect(&mut self, id: u64, event: Event) {
         let boot = matches!(event, Event::Boot);
         let browser = matches!(event, Event::Browser);
@@ -433,13 +512,22 @@ impl Shell {
             _ => (None, false),
         };
 
+        // Only explicit user actions reset the keepalive circuit breaker / user-stopped suppression.
+        if target_surface.is_some() && !reconnect {
+            self.keepalive.reset_breaker();
+        }
+
         if let Some(surface) = target_surface {
-            if !reconnect && self.slot(surface).session.is_some() {
-                if let Some(w) = &self.slot(surface).window {
-                    let _ = w.unminimize();
-                    let _ = w.set_focus();
+            if !reconnect {
+                if let Some(s) = self.slot(surface).session.as_ref() {
+                    if matches!(daemon::probe(), State::Running(d) if d.current(s)) {
+                        if let Some(w) = &self.slot(surface).window {
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                        return;
+                    }
                 }
-                return;
             }
         }
 
@@ -450,24 +538,57 @@ impl Shell {
             }
             return;
         }
+        if (boot || reconnect) && is_update_in_progress(&paths::preview()) {
+            if boot {
+                self.keepalive.request_background_boot();
+                self.status("等待更新完成");
+            }
+            return;
+        }
+        if reconnect && self.keepalive.is_user_stopped() {
+            return;
+        }
         self.status("正在连接");
         let started_at = Instant::now();
         let deadline = started_at + Duration::from_secs(30);
         let mut started = false;
         let mut wait_shown = false;
         while self.active(id) && Instant::now() < deadline {
+            if (boot || reconnect) && is_update_in_progress(&paths::preview()) {
+                if boot {
+                    self.keepalive.request_background_boot();
+                    self.status("等待更新完成");
+                }
+                return;
+            }
             let state = daemon::probe();
             if !self.active(id) {
                 return;
             }
-            if self
-                .starting
-                .as_mut()
-                .is_some_and(|child| matches!(child.try_wait(), Ok(Some(_))))
-            {
-                self.starting = None;
+            self.reap_starting();
+            // Automatic reconnect must NEVER resurrect an explicitly stopped daemon.
+            if reconnect && matches!(state, State::Absent) {
+                let decision = decide_auto_reconnect(
+                    &mut self.keepalive,
+                    Instant::now(),
+                    KeepaliveProbe::Absent,
+                    false,
+                );
+                if decision == AutoReconnectDecision::YieldUserStopped {
+                    self.status("已停止（按需启动）");
+                }
+                return;
             }
-            if !started && self.starting.is_none() && state.startable() {
+            if !started && self.starting.is_none() && state.startable() && !reconnect {
+                if is_update_in_progress(&paths::preview()) {
+                    if boot {
+                        self.keepalive.request_background_boot();
+                        self.status("等待更新完成");
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(350));
+                    continue;
+                }
                 if let Ok(file) = paths::launcher() {
                     started = true;
                     self.starting = self
@@ -480,7 +601,23 @@ impl Shell {
             if matches!(state, State::Unknown(daemon::Unknown::Foreign)) {
                 break;
             }
+            if matches!(
+                state,
+                State::Unknown(daemon::Unknown::IncompatibleProtocol { .. })
+            ) {
+                self.status("协议版本不兼容，请更新核心或桌面壳");
+                return;
+            }
+            if matches!(state, State::Unknown(daemon::Unknown::Draining)) && (boot || reconnect) {
+                if boot {
+                    self.keepalive.request_background_boot();
+                    self.status("服务正在更新或排空");
+                }
+                return;
+            }
             if let State::Running(d) = state {
+                self.keepalive.observe_running(Instant::now());
+                self.keepalive_starting = None;
                 if crate::control::connected(d.instance()).is_err() {
                     self.status("无法更新桌面控制信息");
                     return;
@@ -537,7 +674,12 @@ impl Shell {
     fn worker(mut self, rx: Receiver<(u64, Event)>) {
         loop {
             let id = self.control.gate.generation();
-            match rx.recv_timeout(Duration::from_secs(2)) {
+            let timeout = self
+                .keepalive
+                .next_wakeup(Instant::now())
+                .map(|d| d.min(Duration::from_secs(2)))
+                .unwrap_or(Duration::from_secs(2));
+            match rx.recv_timeout(timeout) {
                 Ok((id, event))
                     if should_process_attempt(
                         self.control.gate.generation(),
@@ -601,19 +743,160 @@ impl Shell {
                             }
                         }
                     }
-                    for surface in [Surface::Main, Surface::Settings] {
-                        let stale = self
-                            .slot(surface)
-                            .session
-                            .as_ref()
-                            .is_some_and(|s| !matches!(daemon::probe(), State::Running(d) if d.current(s)));
-                        if stale && self.active(id) {
-                            self.connect(id, Event::Reconnect(surface))
+                    self.reap_starting();
+                    // Mandatory Yield #1: check update activity BEFORE any daemon::probe()
+                    // so we never contend on daemon.lock.sqlite during qbase update.
+                    if is_update_in_progress(&paths::preview()) {
+                        self.keepalive_starting = None;
+                        continue;
+                    }
+                    let has_sessions =
+                        self.main.session.is_some() || self.settings.session.is_some();
+                    if has_sessions {
+                        let now = Instant::now();
+                        let state = daemon::probe();
+                        let probe = Self::probe_to_keepalive(&state);
+                        if matches!(state, State::Unknown(daemon::Unknown::Draining)) {
+                            *self.settings_trust.0.lock().unwrap() = None;
+                        } else {
+                            let mut reconnected = false;
+                            for surface in [Surface::Main, Surface::Settings] {
+                                let stale = self.slot(surface).session.as_ref().is_some_and(
+                                    |s| !matches!(&state, State::Running(d) if d.current(s)),
+                                );
+                                if stale {
+                                    if surface == Surface::Settings {
+                                        *self.settings_trust.0.lock().unwrap() = None;
+                                    }
+                                    if self.active(id) {
+                                        match decide_auto_reconnect(
+                                            &mut self.keepalive,
+                                            now,
+                                            probe,
+                                            false,
+                                        ) {
+                                            AutoReconnectDecision::ReconnectNow => {
+                                                self.connect(id, Event::Reconnect(surface));
+                                                reconnected = true;
+                                            }
+                                            AutoReconnectDecision::YieldUserStopped => {
+                                                self.status("已停止（按需启动）");
+                                            }
+                                            AutoReconnectDecision::WaitForRecovery => {}
+                                        }
+                                    }
+                                }
+                            }
+                            if reconnected {
+                                continue;
+                            }
                         }
                     }
+                    self.poll_keepalive();
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 _ => {}
+            }
+        }
+    }
+    fn poll_keepalive(&mut self) {
+        let now = Instant::now();
+        self.reap_starting();
+        // Mandatory Yield #1: never call daemon::probe() or count failures while update is active.
+        if is_update_in_progress(&paths::preview()) {
+            self.keepalive_starting = None;
+            return;
+        }
+        if let Some(started_at) = self.keepalive_starting {
+            let state = daemon::probe();
+            if let State::Running(d) = state {
+                let _ = crate::control::connected(d.instance());
+                self.keepalive.observe_running(now);
+                self.keepalive_starting = None;
+                self.status("运行中");
+                return;
+            }
+            if matches!(state, State::Unknown(daemon::Unknown::Draining))
+                || is_update_in_progress(&paths::preview())
+            {
+                self.keepalive_starting = None;
+                return;
+            }
+            let exited = self.starting.is_none();
+            if exited || started_at.elapsed() >= Duration::from_secs(15) {
+                self.keepalive_starting = None;
+                if !is_update_in_progress(&paths::preview())
+                    && self.keepalive.record_start_failure(now)
+                {
+                    self.status("后台服务异常，请点击 Open qbase 重试");
+                }
+            }
+            return;
+        }
+        let due_for_retry = self
+            .keepalive
+            .next_wakeup(now)
+            .is_some_and(|d| d.is_zero());
+        if !due_for_retry
+            && !self.keepalive.has_pending_boot()
+            && self.last_keepalive_check.elapsed() < KEEPALIVE_POLL_INTERVAL
+        {
+            return;
+        }
+        self.last_keepalive_check = now;
+        if self.starting.is_some() {
+            return;
+        }
+        let probe = if paths::launcher().is_err() {
+            KeepaliveProbe::NoLauncher
+        } else {
+            match daemon::probe() {
+                State::Running(d) => {
+                    let _ = crate::control::connected(d.instance());
+                    KeepaliveProbe::Running
+                }
+                State::Absent => KeepaliveProbe::Absent,
+                State::ConfirmedDead => KeepaliveProbe::ConfirmedDead,
+                State::Unknown(daemon::Unknown::Draining) => KeepaliveProbe::Draining,
+                State::Unknown(daemon::Unknown::Foreign) => KeepaliveProbe::Foreign,
+                State::Unknown(daemon::Unknown::IncompatibleProtocol { .. }) => {
+                    self.status("协议版本不兼容，请更新核心或桌面壳");
+                    KeepaliveProbe::Incompatible
+                }
+                State::Unknown(daemon::Unknown::Unverified) => KeepaliveProbe::Unverified,
+            }
+        };
+        match self.keepalive.evaluate(now, probe, false) {
+            KeepaliveAction::Idle => {}
+            KeepaliveAction::Yield => {
+                if self.keepalive.is_user_stopped() {
+                    self.status("已停止（按需启动）");
+                }
+            }
+            KeepaliveAction::CircuitTripped => {
+                self.status("后台服务异常，请点击 Open qbase 重试");
+            }
+            KeepaliveAction::StartDaemon => {
+                // Recheck update activity immediately before spawning.
+                if is_update_in_progress(&paths::preview()) {
+                    return;
+                }
+                if let Ok(file) = paths::launcher() {
+                    match paths::start(file) {
+                        Ok(child) => {
+                            self.starting = Some(child);
+                            self.keepalive_starting = Some(now);
+                            self.status("正在恢复后台服务");
+                        }
+                        Err(_) => {
+                            if !is_update_in_progress(&paths::preview())
+                                && self.keepalive.record_start_failure(now)
+                            {
+                                self.status("后台服务异常，请点击 Open qbase 重试");
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -667,8 +950,15 @@ pub fn run() {
     let second = control.clone();
     #[cfg(target_os = "macos")]
     let reopen = control.clone();
+    let settings_trust = SettingsTrust::default();
+    let settings_trust_for_shell = settings_trust.clone();
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![bootstrap_managed_core])
+        .manage(settings_trust)
+        .invoke_handler(tauri::generate_handler![
+            bootstrap_managed_core,
+            get_autostart_status,
+            set_autostart_enabled
+        ])
         .plugin(tauri_plugin_single_instance::init(move |_, args, _| {
             if !args.iter().any(|arg| arg == "--background")
                 && crate::control::launch_allowed().unwrap_or(false)
@@ -758,9 +1048,13 @@ pub fn run() {
                 status,
                 main: WindowSlot::default(),
                 settings: WindowSlot::default(),
+                settings_trust: settings_trust_for_shell,
                 aux: None,
                 serial: 0,
                 starting: None,
+                keepalive: KeepalivePolicy::default(),
+                keepalive_starting: None,
+                last_keepalive_check: Instant::now(),
                 #[cfg(target_os = "windows")]
                 windows_light_tray,
             };

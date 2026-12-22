@@ -3,8 +3,14 @@ use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 use std::{fs, thread::sleep, time::Duration};
 
+pub const MIN_IPC_PROTOCOL_VERSION: u64 = 1;
+pub const MAX_IPC_PROTOCOL_VERSION: u64 = 1;
+
+#[derive(Debug, PartialEq, Eq)]
 pub enum Unknown {
     Foreign,
+    Draining,
+    IncompatibleProtocol { found: Option<u64>, min: u64, max: u64 },
     Unverified,
 }
 pub enum State {
@@ -12,6 +18,28 @@ pub enum State {
     ConfirmedDead,
     Running(Daemon),
     Unknown(Unknown),
+}
+
+pub fn negotiate_ipc_protocol(version: Option<u64>) -> std::result::Result<(), Unknown> {
+    match version {
+        Some(v) if (MIN_IPC_PROTOCOL_VERSION..=MAX_IPC_PROTOCOL_VERSION).contains(&v) => Ok(()),
+        found => Err(Unknown::IncompatibleProtocol {
+            found,
+            min: MIN_IPC_PROTOCOL_VERSION,
+            max: MAX_IPC_PROTOCOL_VERSION,
+        }),
+    }
+}
+
+pub fn parse_capabilities(v: &Value) -> Vec<String> {
+    v.get("capabilities")
+        .and_then(|c| c.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 impl State {
     pub fn startable(&self) -> bool {
@@ -96,7 +124,9 @@ fn discover() -> Result<State> {
     if owner.as_deref() != Some(id) {
         return Ok(State::Unknown(Unknown::Foreign));
     }
-    ensure!(info["ipc_protocol_version"] == 1);
+    if let Err(reason) = negotiate_ipc_protocol(info["ipc_protocol_version"].as_u64()) {
+        return Ok(State::Unknown(reason));
+    }
     for key in ["instance_id", "release_id", "daemon_version"] {
         ensure!(info[key].as_str().is_some_and(|s| !s.is_empty()));
     }
@@ -115,6 +145,12 @@ fn discover() -> Result<State> {
     active(&info)?;
     let mut daemon = Daemon(info);
     let health = daemon.call("health", json!({}))?;
+    if let Err(reason) = negotiate_ipc_protocol(health["ipc_protocol_version"].as_u64()) {
+        return Ok(State::Unknown(reason));
+    }
+    if health["draining"] == true {
+        return Ok(State::Unknown(Unknown::Draining));
+    }
     ensure!(matches_health(&daemon.0, &health));
     capability(&health)?;
     daemon.0["health"] = health;
@@ -179,6 +215,10 @@ impl Session {
 impl Daemon {
     pub fn instance(&self) -> Value {
         self.0["instance_id"].clone()
+    }
+    #[allow(dead_code)]
+    pub fn capabilities(&self) -> Vec<String> {
+        parse_capabilities(&self.0["health"])
     }
     fn call(&self, op: &str, payload: Value) -> Result<Value> {
         let mut input = serde_json::to_vec(
@@ -451,6 +491,39 @@ mod tests {
             )
             .unwrap(),
             (true, true)
+        );
+    }
+    #[test]
+    fn protocol_and_capability_negotiation() {
+        assert_eq!(negotiate_ipc_protocol(Some(1)), Ok(()));
+        assert_eq!(
+            negotiate_ipc_protocol(Some(0)),
+            Err(Unknown::IncompatibleProtocol {
+                found: Some(0),
+                min: 1,
+                max: 1
+            })
+        );
+        assert_eq!(
+            negotiate_ipc_protocol(Some(2)),
+            Err(Unknown::IncompatibleProtocol {
+                found: Some(2),
+                min: 1,
+                max: 1
+            })
+        );
+        assert_eq!(
+            negotiate_ipc_protocol(None),
+            Err(Unknown::IncompatibleProtocol {
+                found: None,
+                min: 1,
+                max: 1
+            })
+        );
+        assert!(parse_capabilities(&json!({})).is_empty());
+        assert_eq!(
+            parse_capabilities(&json!({"capabilities": ["snapshot.save", "vault.summary"]})),
+            vec!["snapshot.save".to_string(), "vault.summary".to_string()]
         );
     }
     #[test]

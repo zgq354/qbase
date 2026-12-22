@@ -9,7 +9,13 @@
   <h1>安装本地服务</h1>
   <p>首次使用需要下载运行环境和界面。已有知识库和备份会保留。</p>
   <form>
-    <label>更新频道 <select name="channel"><option>preview</option><option>stable</option><option>canary</option></select></label>
+    <label>更新频道
+      <select name="channel">
+        <option value="preview">preview（推荐 · 内测版本）</option>
+        <option value="canary">canary（前沿自测 · 桌面壳更新视平台而定）</option>
+        <option value="stable" disabled>stable（尚未开放）</option>
+      </select>
+    </label>
     <label><input type="checkbox" name="cli"> 同时启用 qbase 命令行</label>
     <button>下载并安装</button>
     <output role="status"></output>

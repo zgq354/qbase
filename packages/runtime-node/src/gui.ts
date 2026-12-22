@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, dirname, basename } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import type { GuiUpdate } from "@qbase/core/daemon-protocol";
 import { isProcessAlive, sendIpcRequest } from "./daemon.js";
 import { checkSocketDirectory, windowsAcl } from "./ipc-security.js";
 import type { InstallIdentity } from "./install-identity.js";
@@ -10,6 +11,117 @@ import { resolveRuntimePaths } from "./runtime-registry.js";
 import { component, origin, project, checksum, label } from "./manifest-v2.js";
 import { competitors, guard, guiTarget, inspect, mac, place, present, run, signer } from "./gui-native.js";
 import { unzip } from "./windows-archive.js";
+
+export class GuiNotPublishedOnChannelError extends Error {
+  readonly code = "GUI_NOT_PUBLISHED_ON_CHANNEL";
+  readonly channel: string;
+  readonly platform: string;
+
+  constructor(channel: string, platform: string) {
+    super(
+      `Desktop shell is not published on the "${channel}" channel for ${platform} (not_published_on_channel). Existing desktop shell installations continue running in compatibility mode.`,
+    );
+    this.name = "GuiNotPublishedOnChannelError";
+    this.channel = channel;
+    this.platform = platform;
+  }
+}
+
+interface ParsedSemver {
+  major: bigint;
+  minor: bigint;
+  patch: bigint;
+  prerelease: Array<bigint | string>;
+}
+
+const NUMERIC_IDENT = /^(?:0|[1-9]\d*)$/;
+const PRERELEASE_IDENT = /^[0-9A-Za-z-]+$/;
+
+export function parseStrictSemver(raw: string): ParsedSemver | null {
+  if (typeof raw !== "string" || !raw || raw !== raw.trim()) return null;
+  // Reject build metadata to match Rust bootstrap::compare_versions policy.
+  if (raw.includes("+")) return null;
+  const dashIdx = raw.indexOf("-");
+  const core = dashIdx === -1 ? raw : raw.slice(0, dashIdx);
+  const preRaw = dashIdx === -1 ? "" : raw.slice(dashIdx + 1);
+  const coreParts = core.split(".");
+  if (coreParts.length !== 3 || !coreParts.every((p) => NUMERIC_IDENT.test(p))) return null;
+  const prerelease: Array<bigint | string> = [];
+  if (dashIdx !== -1) {
+    if (!preRaw) return null;
+    for (const part of preRaw.split(".")) {
+      if (!part || !PRERELEASE_IDENT.test(part)) return null;
+      if (/^\d+$/.test(part)) {
+        if (!NUMERIC_IDENT.test(part)) return null; // Reject leading zeros on numeric prerelease idents
+        prerelease.push(BigInt(part));
+      } else {
+        prerelease.push(part);
+      }
+    }
+  }
+  return {
+    major: BigInt(coreParts[0]!),
+    minor: BigInt(coreParts[1]!),
+    patch: BigInt(coreParts[2]!),
+    prerelease,
+  };
+}
+
+export function compareStrictSemver(a: string, b: string): number | null {
+  const pa = parseStrictSemver(a);
+  const pb = parseStrictSemver(b);
+  if (!pa || !pb) return null;
+  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
+  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
+  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
+  const aLen = pa.prerelease.length;
+  const bLen = pb.prerelease.length;
+  if (aLen === 0 && bLen === 0) return 0;
+  if (aLen === 0) return 1;
+  if (bLen === 0) return -1;
+  const minLen = Math.min(aLen, bLen);
+  for (let i = 0; i < minLen; i++) {
+    const ai = pa.prerelease[i]!;
+    const bi = pb.prerelease[i]!;
+    if (ai === bi) continue;
+    const aNum = typeof ai === "bigint";
+    const bNum = typeof bi === "bigint";
+    if (aNum && bNum) return ai > bi ? 1 : -1;
+    if (aNum) return -1;
+    if (bNum) return 1;
+    return ai > bi ? 1 : -1;
+  }
+  if (aLen === bLen) return 0;
+  return aLen > bLen ? 1 : -1;
+}
+
+export function classifyGuiManifestAvailability(
+  manifest: unknown,
+  channel: string,
+  platform: string,
+  currentVersion?: string | null,
+): GuiUpdate {
+  let projected: ReturnType<typeof project>;
+  try {
+    projected = project(manifest, channel, platform);
+  } catch {
+    return { state: "unavailable" };
+  }
+  if (!projected.hasGui) {
+    return { state: "not_published_on_channel", channel };
+  }
+  const gui = (manifest as { components: { platforms: Record<string, { gui: { gui_version: string } }> } })
+    .components.platforms[platform]!.gui;
+  if (!parseStrictSemver(gui.gui_version)) {
+    return { state: "unavailable" };
+  }
+  if (!currentVersion) {
+    return { state: "available", channel };
+  }
+  const cmp = compareStrictSemver(gui.gui_version, currentVersion);
+  if (cmp === null) return { state: "unavailable" };
+  return { state: cmp > 0 ? "available" : "up_to_date", channel };
+}
 
 export interface GuiTransaction {
   schema_version: 1;
@@ -115,11 +227,97 @@ type Services = {
   ready: () => Promise<string>;
   download: (url: string, size: number, timeout?: number) => Promise<Buffer>;
 };
+export async function detectRunningShell(id: InstallIdentity) {
+  return shell(id);
+}
+
+export interface GuiStatusView {
+  running?: boolean;
+  installed?: boolean;
+  gui_version?: string;
+  pid?: number;
+  channel?: string;
+  inspect_error?: string;
+  gui_update?: { state?: string; channel?: string };
+}
+
+export function formatGuiStatusLines(status: GuiStatusView): string[] {
+  const lines: string[] = [];
+  const runningLabel = status.running
+    ? `running (pid=${status.pid ?? "?"}, version=${status.gui_version ?? "?"})`
+    : status.installed
+      ? `stopped (installed=${status.gui_version ?? "?"})`
+      : "not installed";
+  lines.push(`qbase gui: ${runningLabel}, channel=${status.channel ?? "unknown"}`);
+  if (status.inspect_error) {
+    lines.push(`Desktop shell inspection warning: ${status.inspect_error}`);
+  }
+  const updateState = status.gui_update?.state ?? "unavailable";
+  if (updateState === "not_published_on_channel") {
+    lines.push(
+      `Desktop shell update status: not_published_on_channel (the "${status.gui_update?.channel ?? status.channel ?? "current"}" channel does not publish a desktop shell build for this platform; existing desktop shell continues in compatibility mode).`,
+    );
+  } else if (updateState === "available") {
+    const cmd = status.installed || status.running ? "qbase gui update" : "qbase gui install";
+    lines.push(`Desktop shell update status: available (run \`${cmd}\`).`);
+  } else if (updateState === "up_to_date") {
+    lines.push("Desktop shell update status: up_to_date.");
+  } else {
+    lines.push("Desktop shell update status: unavailable (could not verify remote channel manifest).");
+  }
+  return lines;
+}
+
+export async function guiStatusReadOnly(
+  id: InstallIdentity,
+  download: (url: string, size: number, timeout?: number) => Promise<Buffer>,
+) {
+  const runningShell = await shell(id).catch(() => null);
+  const platform = process.platform + "-" + process.arch;
+  let installed = Boolean(runningShell);
+  let currentVersion: string | null =
+    typeof runningShell?.status.gui_version === "string" ? runningShell.status.gui_version : null;
+  let inspectError: string | undefined;
+  if (!runningShell) {
+    try {
+      const target = await guiTarget();
+      const info = await inspect(target);
+      if (info) {
+        installed = true;
+        currentVersion = info.version;
+      }
+    } catch (err) {
+      inspectError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  let gui_update: GuiUpdate = { state: "unavailable" };
+  try {
+    const manifest = JSON.parse(
+      (await download(origin + "/channels/v2/" + id.channel + ".json", 1048576, 10000)).toString(),
+    );
+    gui_update = classifyGuiManifestAvailability(manifest, id.channel, platform, currentVersion);
+  } catch {
+    gui_update = { state: "unavailable" };
+  }
+  return runningShell
+    ? { running: true, installed: true, ...runningShell.status, channel: id.channel, gui_update }
+    : {
+        running: false,
+        installed,
+        ...(currentVersion ? { gui_version: currentVersion } : {}),
+        ...(inspectError ? { inspect_error: inspectError } : {}),
+        channel: id.channel,
+        gui_update,
+      };
+}
+
 export async function guiOperation(id: InstallIdentity, services: Services, action?: "install" | "update" | "status") {
   const file = join(id.installRoot, "gui-update-state.json");
   const exists = await present(file);
   if (!action && !exists) return;
-  if (action === "status") return (await shell(id))?.status ?? { running: false };
+  if (action === "status") {
+    return guiStatusReadOnly(id, services.download);
+  }
   async function save(tx: GuiTransaction, state: GuiTransaction["state"]) {
     tx.state = state;
     if (["committed", "rolled_back"].includes(state)) tx.finished_at = new Date().toISOString();
@@ -247,6 +445,13 @@ export async function guiOperation(id: InstallIdentity, services: Services, acti
     }
   }
   if (!action) return;
+  const platform = process.platform + "-" + process.arch;
+  const manifest = JSON.parse(
+    (await services.download(origin + "/channels/v2/" + id.channel + ".json", 1048576)).toString(),
+  );
+  const projected = project(manifest, id.channel, platform);
+  if (!projected.hasGui) throw new GuiNotPublishedOnChannelError(id.channel, platform);
+  const gui = manifest.components.platforms[platform].gui;
   const target = await guiTarget();
   guard(signer, "No trusted GUI publisher configured");
   const old = await inspect(target);
@@ -261,13 +466,6 @@ export async function guiOperation(id: InstallIdentity, services: Services, acti
       "Quit the alternate or mounted application first",
     );
   else guard((await competitors()) === 0, "Quit the older shell manually and retry");
-  const platform = process.platform + "-" + process.arch;
-  const manifest = JSON.parse(
-    (await services.download(origin + "/channels/v2/" + id.channel + ".json", 1048576)).toString(),
-  );
-  project(manifest, id.channel, platform);
-  const gui = manifest.components.platforms[platform].gui;
-  guard(gui, "No signed GUI available for this platform");
   const ref = component("gui", gui, "zip");
   const bytes = await services.download(origin + "/" + ref.path, ref.size, 180000);
   guard(

@@ -50,7 +50,16 @@ export function project(manifest: any, channel: string, platform: string) {
     refs[part] = component(part, target[part], platform.startsWith("win32") ? "zip" : "tar.gz");
     preview[platform + "-" + part] = receipt[part] = refs[part].sha256;
   }
-  return { preview, receipt, refs, archive };
+  let hasGui = false;
+  if (target.gui !== undefined && target.gui !== null) {
+    if (typeof target.gui !== "object" || Array.isArray(target.gui)) {
+      throw Error("Invalid GUI component reference");
+    }
+    label(target.gui.gui_version);
+    component("gui", target.gui, "zip");
+    hasGui = true;
+  }
+  return { preview, receipt, refs, archive, hasGui };
 }
 export function validateReceipt(receipt: any, installed: any, platform: string) {
   if (

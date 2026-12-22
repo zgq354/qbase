@@ -76,7 +76,25 @@ export function encode(message: DaemonEvent | Reply): string {
 }
 
 export const fingerprintPattern = /^vfp1_[a-f0-9]{64}$/;
-export type GuiUpdate = { state: "unavailable" | "up_to_date" | "available" };
+export type GuiUpdate = {
+  state: "unavailable" | "up_to_date" | "available" | "not_published_on_channel";
+  channel?: string;
+};
+export type DaemonHealth = {
+  pid?: number;
+  instance_id?: string;
+  install_id?: string;
+  release_id?: string;
+  channel?: string;
+  daemon_version?: string;
+  ipc_protocol_version?: number;
+  capabilities?: string[];
+  ui_mode?: string;
+  ui_version?: string | null;
+  max_scope?: string;
+  draining?: boolean;
+  in_flight?: number;
+};
 export type Warning = { code: string; message: string };
 export type Vault = {
   vaultKey: string;

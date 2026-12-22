@@ -1,0 +1,7 @@
+{
+  "identifier": "install-bootstrap",
+  "description": "Allow only the local install window to invoke bootstrap_managed_core.",
+  "local": true,
+  "windows": ["install"],
+  "permissions": ["allow-bootstrap-managed-core"]
+}

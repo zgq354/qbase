@@ -1,6 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
-import type { Client } from "../client";
+import {
+  getAutostartStatus,
+  hostCapabilities,
+  setAutostartEnabled,
+  type AutostartStatus,
+  type Client,
+} from "../client";
 import { StableCopyLabel } from "../components/StableCopyLabel";
 import { toast } from "../components/Toaster";
 import { Tooltip } from "../components/Tooltip";
@@ -32,6 +38,38 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
   const updateCheck = useUpdateCheckQuery(client);
   const [releaseExpanded, setReleaseExpanded] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");
+  const [autostart, setAutostart] = useState<AutostartStatus | null>(null);
+  const [autostartBusy, setAutostartBusy] = useState(false);
+
+  useEffect(() => {
+    if (!desktop || !hostCapabilities.autostart) {
+      setAutostart(null);
+      return;
+    }
+    let cancelled = false;
+    void getAutostartStatus().then((status) => {
+      if (!cancelled) setAutostart(status);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [desktop]);
+
+  async function handleToggleAutostart() {
+    if (!active || !autostart?.supported || autostartBusy) return;
+    const next = !autostart.enabled;
+    setAutostartBusy(true);
+    try {
+      const updated = await setAutostartEnabled(next);
+      setAutostart(updated);
+      toast.success(updated.enabled ? "已开启开机自动启动" : "已关闭开机自动启动");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      toast.error(message || "切换开机自动启动失败");
+    } finally {
+      setAutostartBusy(false);
+    }
+  }
 
   function copyText(key: "release" | "core" | "gui", text: string) {
     if (!navigator.clipboard?.writeText) {
@@ -65,7 +103,16 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
   const isLongRelease = releaseId.length > 18;
   const updateReport = updateCheck.data;
   const hasCoreUpdate = !updateCheck.isError && Boolean(updateReport?.needsUpdate);
-  const hasGuiUpdate = guiUpdate.state === "available";
+  // Ignore cached shell GUI hint if its channel disagrees with authenticated daemon health.
+  const effectiveGuiUpdate: GuiUpdate =
+    guiUpdate.channel && info?.channel && guiUpdate.channel !== info.channel
+      ? { state: "unavailable" }
+      : guiUpdate;
+  const hasGuiUpdate = effectiveGuiUpdate.state === "available";
+  const guiNotPublishedOnChannel = desktop && effectiveGuiUpdate.state === "not_published_on_channel";
+  const guiCheckUnavailable = desktop && effectiveGuiUpdate.state === "unavailable";
+  const guiChannelName = effectiveGuiUpdate.channel ?? info?.channel ?? "当前";
+  const showAutostartRow = desktop && Boolean(autostart?.supported);
 
   return (
     <div className="module-stack">
@@ -75,6 +122,42 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
           <p className="muted-copy">{desktop ? "偏好设置、运行环境与版本更新" : "浏览器工作台 · 偏好设置与运行环境"}</p>
         </div>
       </div>
+
+      {showAutostartRow && autostart && (
+        <section className="card">
+          <div className="card-head">
+            <h2>通用</h2>
+          </div>
+          <div className="setting-row">
+            <div>
+              <div className="list-title">开机自动启动</div>
+              <p className="muted-copy">登录系统后自动静默驻留托盘并按需拉起后台服务。</p>
+              {autostart.reason && <p className="muted-copy">{autostart.reason}</p>}
+            </div>
+            <Tooltip
+              content={
+                autostart.reason && !autostart.enabled
+                  ? autostart.reason
+                  : autostart.enabled
+                    ? "点击关闭开机自动启动"
+                    : "点击开启开机自动启动"
+              }
+            >
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autostart.enabled}
+                aria-label="开机自动启动"
+                className={autostart.enabled ? "switch-btn checked" : "switch-btn"}
+                disabled={!active || autostartBusy || (Boolean(autostart.reason) && !autostart.enabled)}
+                onClick={() => void handleToggleAutostart()}
+              >
+                <span className="switch-thumb" aria-hidden="true" />
+              </button>
+            </Tooltip>
+          </div>
+        </section>
+      )}
 
       <section className="card">
         <div className="card-head">
@@ -184,12 +267,36 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
         {!updateCheck.isError && updateReport && !hasCoreUpdate && !hasGuiUpdate && (
           <div className="status-banner banner-ok">
             <div className="banner-body">
-              <strong className="banner-title">已是最新版本</strong>
+              <strong className="banner-title">
+                {guiNotPublishedOnChannel || guiCheckUnavailable ? "核心与界面已是最新版本" : "已是最新版本"}
+              </strong>
               <div className="banner-detail">
                 当前版本 {updateReport.version}（{updateReport.channel} 通道）
                 {updateReport.outdatedSkills.length > 0
                   ? ` · 检测到待同步 Skill：${updateReport.outdatedSkills.join(", ")}`
                   : ""}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {guiNotPublishedOnChannel && (
+          <div className="status-banner" role="status">
+            <div className="banner-body">
+              <strong className="banner-title">桌面壳以兼容模式运行</strong>
+              <div className="banner-detail">
+                当前位于 {guiChannelName} 通道，桌面壳暂未在该通道发布更新，现有桌面壳可继续正常使用。
+              </div>
+            </div>
+          </div>
+        )}
+
+        {guiCheckUnavailable && (
+          <div className="status-banner" role="status">
+            <div className="banner-body">
+              <strong className="banner-title">暂时无法检查桌面壳更新</strong>
+              <div className="banner-detail">
+                无法获取当前通道的桌面壳版本信息，请确认网络连接后稍后重试。
               </div>
             </div>
           </div>

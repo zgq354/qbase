@@ -151,11 +151,43 @@ async function main(): Promise<void> {
   }
   if (cmd === "--update-capabilities") return console.log(JSON.stringify(channels));
   if (cmd === "gui") {
-    const action=argv[1];
-    if ((action!=="install"&&action!=="update"&&action!=="status")||argv.slice(2).some(v=>v!=="--json"))
+    const action = argv[1];
+    const rest = argv.slice(2);
+    if ((action !== "install" && action !== "update" && action !== "status") || rest.some((v) => v !== "--json"))
       throw Error("Usage: qbase gui install | update | status [--json]");
-    const {gui}=await import("./distribution.js");
-    return console.log(JSON.stringify(await gui(action)));
+    const json = rest.includes("--json");
+    const { gui } = await import("./distribution.js");
+    const { formatGuiStatusLines, GuiNotPublishedOnChannelError } = await import("./gui.js");
+    let result: unknown;
+    try {
+      result = await gui(action);
+    } catch (err) {
+      if (json && err instanceof GuiNotPublishedOnChannelError) {
+        console.log(
+          JSON.stringify(
+            {
+              ok: false,
+              code: "not_published_on_channel",
+              channel: err.channel,
+              platform: err.platform,
+              message: err.message,
+            },
+            null,
+            2,
+          ),
+        );
+        process.exitCode = 1;
+        return;
+      }
+      throw err;
+    }
+    if (json || action !== "status") {
+      return console.log(JSON.stringify(result, null, 2));
+    }
+    for (const line of formatGuiStatusLines(result as Parameters<typeof formatGuiStatusLines>[0])) {
+      console.log(line);
+    }
+    return;
   }
   if (cmd === "update") {
     const check = argv[1] === "check";
@@ -188,6 +220,9 @@ async function main(): Promise<void> {
       console.log(
         `Updated qbase ${result.fromVersion} -> ${result.toVersion} (downloaded=${result.downloaded.join(",") || "none"}, cached=${result.cached.join(",") || "none"}${result.daemonRestarted ? ", daemon=restarted" : ""})`,
       );
+    }
+    if (result.guiCompatibilityNotice) {
+      console.log(`Note: ${result.guiCompatibilityNotice.message}`);
     }
     if (result.outdatedSkills.length > 0) {
       console.log(
