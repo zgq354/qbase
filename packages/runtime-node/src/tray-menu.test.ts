@@ -386,9 +386,11 @@ test("tray-menu: P1-1 pinnedRoot prevents parent vault drift and P2-5 rejects va
   }
 });
 
-test("tray-menu: P2-1 out-of-order concurrent build after invalidate never pollutes action table", async () => {
+test("tray-menu: P2-1 invalidated concurrent build retries and returns published snapshot without polluting action table", async () => {
   const slowRelease = Promise.withResolvers<TrayMenuVaultCandidate[]>();
   let callNum = 0;
+  const v1 = makeVault(1, "2026-12-22T10:00:00.000Z");
+  const v2 = makeVault(2, "2026-12-22T12:00:00.000Z");
 
   const controller = new TrayMenuController({
     instanceId: "d_race_test",
@@ -396,7 +398,7 @@ test("tray-menu: P2-1 out-of-order concurrent build after invalidate never pollu
     listVaults: async () => {
       callNum++;
       if (callNum === 1) return slowRelease.promise;
-      return [makeVault(2, "2026-12-22T12:00:00.000Z")];
+      return [v2];
     },
     getIntegrationsStatus: async () => makeIntegrations({ connectors: [] }),
     detectObsidianBatch: async (paths) => new Map(paths.map((p) => [p, false])),
@@ -410,14 +412,19 @@ test("tray-menu: P2-1 out-of-order concurrent build after invalidate never pollu
   const fastAction = fastSnap.items.find((n): n is Extract<TrayMenuNode, { kind: "action" }> => n.kind === "action")!;
   assert.ok(controller.resolveAction(fastAction.id));
 
-  // Now complete the stale gen-0 build with Vault 1
-  slowRelease.resolve([makeVault(1, "2026-12-22T10:00:00.000Z")]);
-  const staleSnap = await slowSnapPromise;
-  const staleAction = staleSnap.items.find((n): n is Extract<TrayMenuNode, { kind: "action" }> => n.kind === "action")!;
+  // Now complete the stale gen-0 build with Vault 1; caller must NOT receive unpublished Vault 1 snapshot
+  slowRelease.resolve([v1]);
+  const retriedSnap = await slowSnapPromise;
+  const retriedAction = retriedSnap.items.find(
+    (n): n is Extract<TrayMenuNode, { kind: "action" }> => n.kind === "action",
+  )!;
+  const staleV1ActionId = computeTrayActionId("d_race_test", v1.vaultKey, v1.vaultId, "folder");
 
-  // Stale build must NOT have overwritten currentActions or evicted fastAction
-  assert.equal(controller.resolveAction(staleAction.id), null);
-  assert.ok(controller.resolveAction(fastAction.id));
+  assert.equal((retriedSnap.items[0] as Extract<TrayMenuNode, { kind: "header" }>).label, "Vault 2");
+  assert.equal(retriedSnap.revision, fastSnap.revision);
+  assert.equal(retriedAction.id, fastAction.id);
+  assert.equal(controller.resolveAction(staleV1ActionId), null);
+  assert.ok(controller.resolveAction(retriedAction.id));
 });
 
 test("tray-menu: P2-8 detectObsidianVaultsBatch respects distinct dev/ino even on case-insensitive platform match", async () => {

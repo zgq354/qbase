@@ -65,6 +65,7 @@ export const INTEGRATIONS_CACHE_TTL_MS = 30_000;
 export const MENU_CACHE_TTL_MS = 5_000;
 const MAX_ACTION_ID_BYTES = 64;
 const VAULT_VALIDATION_BATCH_SIZE = 5;
+const MAX_SNAPSHOT_BUILD_RETRIES = 4;
 
 export interface TrayMenuVaultCandidate {
   vaultKey: string;
@@ -337,7 +338,10 @@ export class TrayMenuController {
 
   private menuCache: { snapshot: TrayMenuSnapshot; builtAt: number } | null = null;
   private menuGeneration = 0;
-  private menuInFlight: { gen: number; promise: Promise<TrayMenuSnapshot> } | null = null;
+  private menuInFlight: {
+    gen: number;
+    promise: Promise<{ snapshot: TrayMenuSnapshot; published: boolean }>;
+  } | null = null;
 
   constructor(options: TrayMenuControllerOptions) {
     this.instanceId = options.instanceId;
@@ -400,26 +404,40 @@ export class TrayMenuController {
   }
 
   async getSnapshot(): Promise<TrayMenuSnapshot> {
-    const now = this.now();
-    if (this.menuCache && now - this.menuCache.builtAt < this.menuCacheTtlMs) {
-      return this.menuCache.snapshot;
-    }
-    const gen = this.menuGeneration;
-    if (this.menuInFlight && this.menuInFlight.gen === gen) {
-      return this.menuInFlight.promise;
-    }
-
-    const activeVaultAtStart = this.lastActiveVaultKey;
-    const promise = this.buildSnapshot(gen, activeVaultAtStart).finally(() => {
-      if (this.menuInFlight?.promise === promise) {
-        this.menuInFlight = null;
+    let lastSnapshot: TrayMenuSnapshot | undefined;
+    for (let attempt = 0; attempt < MAX_SNAPSHOT_BUILD_RETRIES; attempt++) {
+      const now = this.now();
+      if (this.menuCache && now - this.menuCache.builtAt < this.menuCacheTtlMs) {
+        return this.menuCache.snapshot;
       }
-    });
-    this.menuInFlight = { gen, promise };
-    return promise;
+      const gen = this.menuGeneration;
+      let promise: Promise<{ snapshot: TrayMenuSnapshot; published: boolean }>;
+      if (this.menuInFlight && this.menuInFlight.gen === gen) {
+        promise = this.menuInFlight.promise;
+      } else {
+        const activeVaultAtStart = this.lastActiveVaultKey;
+        const created = this.buildSnapshot(gen, activeVaultAtStart).finally(() => {
+          if (this.menuInFlight?.promise === created) {
+            this.menuInFlight = null;
+          }
+        });
+        this.menuInFlight = { gen, promise: created };
+        promise = created;
+      }
+
+      const result = await promise;
+      lastSnapshot = result.snapshot;
+      if (result.published) {
+        return result.snapshot;
+      }
+    }
+    return this.menuCache?.snapshot ?? lastSnapshot!;
   }
 
-  private async buildSnapshot(gen: number, activeVaultAtStart: string | null): Promise<TrayMenuSnapshot> {
+  private async buildSnapshot(
+    gen: number,
+    activeVaultAtStart: string | null,
+  ): Promise<{ snapshot: TrayMenuSnapshot; published: boolean }> {
     const [rawVaults, integrations] = await Promise.all([
       (this.listVaultsFn
         ? this.listVaultsFn()
@@ -537,8 +555,9 @@ export class TrayMenuController {
       this.currentRevision = revision;
       this.currentActions = nextActions;
       this.menuCache = { snapshot, builtAt: this.now() };
+      return { snapshot, published: true };
     }
-    return snapshot;
+    return { snapshot, published: false };
   }
 
   resolveAction(actionId: string): TrayActionBinding | null {

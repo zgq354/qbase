@@ -226,6 +226,7 @@ struct Shell {
     status_text: Arc<Mutex<String>>,
     tray_actions: Arc<Mutex<tray_menu::ActionRegistry>>,
     installed_revision: Arc<Mutex<Option<String>>>,
+    tray_menu_last_dispatched: Option<String>,
     menu_apply_seq: Arc<AtomicU64>,
     last_tray_menu_refresh: Instant,
     dev_mode: bool,
@@ -258,10 +259,13 @@ impl Shell {
     }
     fn apply_tray_menu(&mut self, parsed: Option<tray_menu::ParsedTrayMenu>) {
         let next_revision = parsed.as_ref().map(|p| p.revision.clone());
-        if self.current_installed_revision() == next_revision {
+        if self.current_installed_revision() == next_revision
+            && self.tray_menu_last_dispatched == next_revision
+        {
             return;
         }
         let seq = self.menu_apply_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        self.tray_menu_last_dispatched = next_revision.clone();
         let dynamic_items = parsed.as_ref().map(|p| p.items.clone());
         let next_actions = parsed.map(|p| p.actions).unwrap_or_default();
         let app = self.app.clone();
@@ -1252,6 +1256,7 @@ pub fn run() {
                 status_text,
                 tray_actions,
                 installed_revision: Arc::new(Mutex::new(None)),
+                tray_menu_last_dispatched: None,
                 menu_apply_seq: Arc::new(AtomicU64::new(0)),
                 last_tray_menu_refresh: Instant::now(),
                 dev_mode,
