@@ -250,7 +250,20 @@ async function identity(signal?: AbortSignal) {
 
 function decodeHealth(value: unknown): DaemonHealth {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Invalid health payload");
+  const obj = value as Record<string, unknown>;
+  if (
+    obj.capabilities !== undefined &&
+    (!Array.isArray(obj.capabilities) || !obj.capabilities.every((item) => typeof item === "string"))
+  ) {
+    throw Error("Invalid health capabilities");
+  }
   return value as DaemonHealth;
+}
+
+export function hasCapability(health: DaemonHealth | undefined, capability: string): boolean {
+  // Legacy Daemons that omit `capabilities` fall back to assuming baseline v1 capabilities.
+  if (!health || health.capabilities === undefined) return true;
+  return health.capabilities.includes(capability);
 }
 
 export async function connect(stop: () => void) {

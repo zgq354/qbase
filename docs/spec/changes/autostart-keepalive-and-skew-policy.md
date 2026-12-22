@@ -6,19 +6,18 @@
 ## ADDED
 
 1. **窄 OS 宿主偏好命令与设置窗信任门禁（桌面壳开机自启）**：
-   - 保持零仓库业务 `tauri::command` 与零 Loopback HTTP 暴露边界，仅面向桌面壳当前活跃的独立设置窗（`settings-*`）开放极窄的 OS 宿主偏好命令：`get_autostart_status` 与 `set_autostart_enabled(enabled: bool)`，返回 `{ supported, enabled, reason? }`。
-   - 命令执行前强制校验调用窗口 `label` 与当前活跃设置窗精确一致、`window.url()` 去除 fragment 后精确等于活跃设置会话的 `<origin>/`，并严格校验请求体字段集合（零多余键）。
+   - 保持零仓库业务 `tauri::command` 与零 Loopback HTTP 暴露边界，通过 `build.rs` 显式应用命令清单与 `capabilities/`（`install.json` 仅授予本地 `install` 窗 `allow-bootstrap-managed-core`；`settings-autostart.json` 仅授予 `settings-*` 在 `http://127.0.0.1:*/*` 下 `allow-get-autostart-status` 与 `allow-set-autostart-enabled`），叠加 Rust 侧 `SettingsTrust` 窗口信任门禁（精确匹配活跃设置窗 `label`、活跃会话 `<origin>/` 与请求体键集合，会话过期或排空时立即撤销授权）。
    - 平台实现与路径资格守卫：
-     - **macOS**：写入用户级 `~/Library/LaunchAgents/me.zgq.qbase.tray.plist`（`Label = me.zgq.qbase.tray`、`ProgramArguments = [<canonical_exe>, "--background"]`、`RunAtLoad = true`、`KeepAlive = false`，0 `sudo`、0 `SMAppService` 弹窗，兼容 APFS 原地替换）。
-     - **Windows**：写入当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下 `qbase = "<canonical_exe>" --background`（0 UAC，兼容原地替换）。
+     - **macOS**：写入用户级 `~/Library/LaunchAgents/me.zgq.qbase.tray.plist`（校验 `Library` / `LaunchAgents` 非软链、显式 `0600` 权限、无跟随读取并拒绝冲突 `Program` 键与注释/嵌套字典，`Label = me.zgq.qbase.tray`、`ProgramArguments = [<canonical_exe>, "--background"]`、`RunAtLoad = true`、`KeepAlive = false`，0 `sudo`、0 `SMAppService` 弹窗，兼容 APFS 原地替换）。
+     - **Windows**：写入当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下 `qbase = "<canonical_exe>" --background`（校验完整命令行 ≤ 260 UTF-16 字符且参数间须有空白分隔符，0 UAC，兼容原地替换）。
      - **Linux**：返回 `{ supported: false, enabled: false }`。
-     - 关闭时彻底移除对应 plist 文件或注册表值；开启与状态核验时拒绝废纸篓（`/.Trash/`、`/Trash/`、`$Recycle.Bin`）、macOS AppTranslocation（`/AppTranslocation/`）与只读挂载卷（`/Volumes/`），且仅当已登记项指向当前规范可执行路径并携带 `--background` 时返回 `enabled: true`。
-   - 设置界面（`SettingsModule`）仅在 `desktop === true` 且壳侧声明 `host_capabilities.autostart === true` 并返回 `supported: true` 时渲染「开机自动启动」开关，浏览器模式与旧版桌面壳优雅省略。
+     - 关闭时彻底移除对应 plist 文件或注册表值；开启与状态核验时拒绝废纸篓（`/.Trash/`、`/Trash/`、`$Recycle.Bin`）、macOS AppTranslocation（`/AppTranslocation/`）、只读挂载卷（`/Volumes/`）与任何 Unicode 控制字符，且仅当已登记项指向当前规范可执行路径并携带 `--background` 时返回 `enabled: true`。
+   - 设置界面（`SettingsModule`）仅在 `desktop === true` 且壳侧声明 `host_capabilities.autostart === true` 并返回 `supported: true` 时渲染「开机自动启动」开关，并在会话非活跃（`!active`）时禁用，浏览器模式与旧版桌面壳优雅省略。
 2. **Daemon 0 端口冷启动与礼让保活策略**：
-   - 桌面壳经 `--background` 启动时，若受管核心已就绪，主动以 0 TCP 端口拉起 Daemon（`qbase daemon start`，不提前触发 `http.ensure`）；若受管核心未安装，仅静默驻留托盘不弹出安装窗。
-   - 后台保活采用低频巡检 + 指数退避（5s → 15s → 45s）+ 3 次连续失败熔断（熔断后停止自动重试并在托盘标示异常，用户点击 Open / Reconnect 时重置熔断器）。
-   - **强制礼让 #1（更新与排空礼让）**：检测到受管根 `update.lock.sqlite` 已被占用（非阻塞 `BEGIN IMMEDIATE; ROLLBACK;`）、`update-state.json` 或 `gui-update-state.json` 处于非终态（非 `committed` / `rolled_back`）或 Daemon 健康检查回报 `draining: true` 时静默退避，绝不累加失败计数或与 `qbase update` 抢锁。
-   - **强制礼让 #2（显式停服礼让）**：区分用户显式停服（`qbase daemon stop` 优雅退出并删除 `daemon.json` 导致的 `Running → Absent`）与进程崩溃（残留死 PID 的 `ConfirmedDead`），绝不复活用户主动停止的 Daemon；待 Daemon 再次被观测为 `Running` 时自动重新布防崩溃保活。
+   - 桌面壳经 `--background` 启动时，若受管核心已就绪，主动以 0 TCP 端口拉起 Daemon（`qbase daemon start`，不提前触发 `http.ensure`）；若受管核心未安装，仅静默驻留托盘不弹出安装窗；若启动时正遇更新，记录 `pending_boot` 待更新结束后自动补拉。
+   - 后台保活采用低频巡检 + 精确退避唤醒（3 次重试间隔 5s → 15s → 45s，全部失败后触发熔断；仅连续稳定运行满 30s 或用户点击 Open / Reconnect 时重置失败计数）+ 干净回收子进程（`reap_starting`）。
+   - **强制礼让 #1（更新与排空礼让）**：在任何自动 `daemon::probe()`、spawn 或计入失败前，先检查 `update.lock.sqlite`（非阻塞 `BEGIN IMMEDIATE; ROLLBACK;`）、`update-state.json` / `gui-update-state.json` 非终态及 Daemon `draining: true`，命中即静默退避，绝不与 `qbase update` 抢占 `daemon.lock.sqlite` 或消耗熔断次数。
+   - **强制礼让 #2（显式停服礼让）**：区分用户显式停服（`Running → Absent`）与进程崩溃（`ConfirmedDead`），无论是后台保活还是已开窗口的自动重连均绝不复活用户主动停止的 Daemon；待用户显式打开或 Daemon 再次被观测为 `Running` 时重新布防崩溃保活。
 3. **跨通道与跨版本偏斜兼容契约**：
    - **能力协商取代版本与通道猜测**：Daemon IPC 与 HTTP `/v1/health` 暴露 `ipc_protocol_version` 与可选 `capabilities: string[]`；桌面壳仅在 `ipc_protocol_version` 超出支持区间（`[1..=1]`）时 Fail-Closed 并给出明确升级指引，功能可用性依据 `capabilities` 与特性字段判定，不依赖通道名或 `semver` 猜测。
    - **先扩后收（Expand-and-Contract）**：`window.qbaseSession` 增加可选 `host_capabilities`（如 `{ autostart: true }`），新 UI 探测后再调用壳侧命令，兼容旧版桌面壳。

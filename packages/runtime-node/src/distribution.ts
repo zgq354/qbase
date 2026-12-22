@@ -1,5 +1,5 @@
-import { guiOperation } from "./gui.js";
-import { guiTarget, present as guiPathPresent } from "./gui-native.js";
+import { detectRunningShell, guiOperation, guiStatusReadOnly } from "./gui.js";
+import { guiTarget, inspect as inspectGui } from "./gui-native.js";
 import {unzip} from "./windows-archive.js";
 import { extractTar } from "./archive.js";
 import { checksum, fullUi, project, validateReceipt } from "./manifest-v2.js";
@@ -311,10 +311,18 @@ export interface SelfUpdateOptions {
   detectDesktopShell?: () => Promise<boolean>;
 }
 
-async function detectInstalledDesktopShell(): Promise<boolean> {
+async function detectInstalledDesktopShell(
+  id: ReturnType<typeof resolveInstallIdentity>,
+): Promise<boolean> {
+  // Prefer validated live shell control IPC (handles relocated macOS .app / standalone Windows .exe).
+  try {
+    if (await detectRunningShell(id)) return true;
+  } catch {
+    // Fall through to verified on-disk inspection.
+  }
   try {
     const target = await guiTarget();
-    return await guiPathPresent(target);
+    return Boolean(await inspectGui(target));
   } catch {
     return false;
   }
@@ -711,7 +719,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
     const { version: fromVersion, available: toVersion } = report;
     const desktopShellInstalled =
       v2 && !v2.hasGui
-        ? await (options?.detectDesktopShell ?? detectInstalledDesktopShell)().catch(() => false)
+        ? await (options?.detectDesktopShell ?? (() => detectInstalledDesktopShell(identity)))().catch(() => false)
         : false;
     const guiCompatibilityNotice: GuiCompatibilityNotice | undefined = desktopShellInstalled
       ? {
@@ -892,21 +900,49 @@ function guiServices(id:ReturnType<typeof resolveInstallIdentity>,transaction:Re
     return status.info.instance_id;
   }};
 }
-export async function gui(action:"install"|"update"|"status"){
-  const id=resolveInstallIdentity();
-  if(id.kind!=="managed")throw Error("GUI requires a managed installation");
-  const root=id.installRoot;
-  const unlock=await lockInstaller(root);
-  try{
-    const lock=await acquireUpdateLock(root);
-    let gate:DatabaseSync|undefined;
-    try{
-      gate=await acquireStartupGate();
-      const launcher=launcherPathFor(root);
-      assertLauncher(await readFile(launcher,"utf8"),id.installDir);
-      const tx=updateTransaction(root,launcher,undefined,{});
+export async function gui(action: "install" | "update" | "status") {
+  const id = resolveInstallIdentity();
+  if (id.kind !== "managed") throw Error("GUI requires a managed installation");
+  const root = id.installRoot;
+  if (action === "status") {
+    // Keep transaction recovery and consistent release snapshot inside locks,
+    // then release all locks BEFORE remote manifest fetch and read-only inspection.
+    const unlock = await lockInstaller(root);
+    try {
+      const lock = await acquireUpdateLock(root);
+      let gate: DatabaseSync | undefined;
+      try {
+        gate = await acquireStartupGate();
+        const launcher = launcherPathFor(root);
+        assertLauncher(await readFile(launcher, "utf8"), id.installDir);
+        const tx = updateTransaction(root, launcher, undefined, {});
+        await tx.recover(id.installDir);
+        await guiOperation(id, guiServices(id, tx));
+      } finally {
+        gate?.close();
+        lock.release();
+      }
+    } finally {
+      await unlock();
+    }
+    return guiStatusReadOnly(id, download);
+  }
+  const unlock = await lockInstaller(root);
+  try {
+    const lock = await acquireUpdateLock(root);
+    let gate: DatabaseSync | undefined;
+    try {
+      gate = await acquireStartupGate();
+      const launcher = launcherPathFor(root);
+      assertLauncher(await readFile(launcher, "utf8"), id.installDir);
+      const tx = updateTransaction(root, launcher, undefined, {});
       await tx.recover(id.installDir);
-      return await guiOperation(id,guiServices(id,tx),action);
-    }finally{gate?.close();lock.release();}
-  }finally{await unlock();}
+      return await guiOperation(id, guiServices(id, tx), action);
+    } finally {
+      gate?.close();
+      lock.release();
+    }
+  } finally {
+    await unlock();
+  }
 }

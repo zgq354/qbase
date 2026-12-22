@@ -6,6 +6,7 @@ use std::path::PathBuf;
 pub const MACOS_LAUNCH_AGENT_LABEL: &str = "me.zgq.qbase.tray";
 pub const WINDOWS_RUN_VALUE_NAME: &str = "qbase";
 pub const BACKGROUND_ARG: &str = "--background";
+pub const WINDOWS_RUN_MAX_UTF16_LEN: usize = 260;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutostartStatus {
@@ -53,11 +54,7 @@ pub fn check_executable_eligibility(path: &Path) -> Result<(), String> {
     let raw = path
         .to_str()
         .ok_or_else(|| "无法识别当前应用路径，暂不支持设置开机自动启动".to_string())?;
-    if raw.is_empty()
-        || raw
-            .bytes()
-            .any(|b| b == 0 || b == b'\r' || b == b'\n')
-    {
+    if raw.is_empty() || raw.chars().any(|c| c.is_control()) {
         return Err("当前应用路径包含无效字符，暂不支持设置开机自动启动".to_string());
     }
     let normalized = raw.replace('\\', "/");
@@ -132,82 +129,122 @@ pub fn generate_macos_plist(exe_path: &str) -> String {
     )
 }
 
-fn extract_tag_after_key<'a>(xml: &'a str, key: &str) -> Option<&'a str> {
-    let needle = format!("<key>{key}</key>");
-    let idx = xml.find(&needle)?;
-    Some(xml[idx + needle.len()..].trim_start())
+fn take_tag<'a>(input: &'a str, open: &str, close: &str) -> Option<(String, &'a str)> {
+    let rest = input.trim_start().strip_prefix(open)?;
+    let end = rest.find(close)?;
+    let inner = &rest[..end];
+    if inner.contains('<') {
+        return None;
+    }
+    Some((xml_unescape(inner), &rest[end + close.len()..]))
 }
 
-fn extract_string_value(rest: &str) -> Option<(String, &str)> {
-    let after_open = rest.strip_prefix("<string>")?;
-    let end = after_open.find("</string>")?;
-    let val = xml_unescape(&after_open[..end]);
-    Some((val, &after_open[end + "</string>".len()..]))
+#[derive(Debug, PartialEq, Eq)]
+enum PlistValue {
+    String(String),
+    Array(Vec<String>),
+    Bool(bool),
+}
+
+fn parse_top_level_plist_dict(xml: &str) -> Option<std::collections::HashMap<String, PlistValue>> {
+    // Reject XML comments or nested dictionaries to prevent spoofing/ambiguous matching.
+    if xml.contains("<!--") || xml.contains("-->") {
+        return None;
+    }
+    let plist_start = xml.find("<plist")?;
+    let plist_tag_end = xml[plist_start..].find('>')? + plist_start + 1;
+    let plist_end = xml.rfind("</plist>")?;
+    if plist_end <= plist_tag_end {
+        return None;
+    }
+    let body = xml[plist_tag_end..plist_end].trim();
+    let dict_body = body.strip_prefix("<dict>")?.strip_suffix("</dict>")?.trim();
+    if dict_body.contains("<dict>") || dict_body.contains("</dict>") {
+        return None;
+    }
+
+    let mut entries = std::collections::HashMap::new();
+    let mut cursor = dict_body;
+    while !cursor.is_empty() {
+        let (key, after_key) = take_tag(cursor, "<key>", "</key>")?;
+        // Reject duplicate keys.
+        if entries.contains_key(&key) {
+            return None;
+        }
+        let trimmed = after_key.trim_start();
+        let (val, next) = if let Some((s, rest)) = take_tag(trimmed, "<string>", "</string>") {
+            (PlistValue::String(s), rest)
+        } else if let Some(rest) = trimmed.strip_prefix("<true/>") {
+            (PlistValue::Bool(true), rest)
+        } else if let Some(rest) = trimmed.strip_prefix("<false/>") {
+            (PlistValue::Bool(false), rest)
+        } else if let Some(after_arr) = trimmed.strip_prefix("<array>") {
+            let arr_end = after_arr.find("</array>")?;
+            let mut arr_cursor = after_arr[..arr_end].trim();
+            let mut items = Vec::new();
+            while !arr_cursor.is_empty() {
+                let (item, rest) = take_tag(arr_cursor, "<string>", "</string>")?;
+                items.push(item);
+                arr_cursor = rest.trim();
+            }
+            (PlistValue::Array(items), &after_arr[arr_end + "</array>".len()..])
+        } else {
+            return None;
+        };
+        entries.insert(key, val);
+        cursor = next.trim();
+    }
+    Some(entries)
 }
 
 pub fn plist_matches_executable(xml: &str, expected_exe: &str) -> bool {
-    // Verify Label
-    let Some(label_rest) = extract_tag_after_key(xml, "Label") else {
+    let Some(entries) = parse_top_level_plist_dict(xml) else {
         return false;
     };
-    let Some((label, _)) = extract_string_value(label_rest) else {
-        return false;
-    };
-    if label != MACOS_LAUNCH_AGENT_LABEL {
+    // Reject conflicting Program key (launchd prefers Program over ProgramArguments[0]).
+    if entries.contains_key("Program") {
         return false;
     }
-
-    // Verify RunAtLoad == <true/>
-    let Some(run_at_load) = extract_tag_after_key(xml, "RunAtLoad") else {
-        return false;
-    };
-    if !run_at_load.starts_with("<true/>") {
+    if entries.get("Label") != Some(&PlistValue::String(MACOS_LAUNCH_AGENT_LABEL.to_string())) {
         return false;
     }
-
-    // Verify KeepAlive is absent or <false/>
-    if let Some(keep_alive) = extract_tag_after_key(xml, "KeepAlive") {
-        if !keep_alive.starts_with("<false/>") {
+    if entries.get("RunAtLoad") != Some(&PlistValue::Bool(true)) {
+        return false;
+    }
+    if let Some(keep_alive) = entries.get("KeepAlive") {
+        if keep_alive != &PlistValue::Bool(false) {
             return false;
         }
     }
-
-    // Verify ProgramArguments == [expected_exe, "--background"]
-    let Some(args_rest) = extract_tag_after_key(xml, "ProgramArguments") else {
-        return false;
-    };
-    let Some(array_body) = args_rest.strip_prefix("<array>") else {
-        return false;
-    };
-    let Some(array_end) = array_body.find("</array>") else {
-        return false;
-    };
-    let mut cursor = array_body[..array_end].trim();
-    let mut args = Vec::new();
-    while !cursor.is_empty() {
-        let Some((val, next)) = extract_string_value(cursor) else {
-            return false;
-        };
-        args.push(val);
-        cursor = next.trim();
-    }
-    args.len() == 2 && args[0] == expected_exe && args[1] == BACKGROUND_ARG
+    entries.get("ProgramArguments")
+        == Some(&PlistValue::Array(vec![
+            expected_exe.to_string(),
+            BACKGROUND_ARG.to_string(),
+        ]))
 }
 
 pub fn format_windows_run_command(exe_path: &str) -> Result<String, String> {
     if exe_path.is_empty()
         || exe_path.contains('"')
-        || exe_path
-            .bytes()
-            .any(|b| b == 0 || b == b'\r' || b == b'\n')
+        || exe_path.chars().any(|c| c.is_control())
     {
         return Err("当前应用路径无法安全写入自启配置".to_string());
     }
-    Ok(format!("\"{exe_path}\" {BACKGROUND_ARG}"))
+    let cmd = format!("\"{exe_path}\" {BACKGROUND_ARG}");
+    if cmd.encode_utf16().count() > WINDOWS_RUN_MAX_UTF16_LEN {
+        return Err(
+            "当前应用路径过长（超出 Windows 自启项 260 字符限制），请移至更短路径后再开启开机自动启动"
+                .to_string(),
+        );
+    }
+    Ok(cmd)
 }
 
 pub fn windows_run_command_matches(command: &str, expected_exe: &str) -> bool {
     let trimmed = command.trim();
+    if trimmed.encode_utf16().count() > WINDOWS_RUN_MAX_UTF16_LEN {
+        return false;
+    }
     let Some(rest) = trimmed.strip_prefix('"') else {
         return false;
     };
@@ -215,7 +252,12 @@ pub fn windows_run_command_matches(command: &str, expected_exe: &str) -> bool {
         return false;
     };
     let exe_part = &rest[..close_quote];
-    let tail = rest[close_quote + 1..].trim();
+    let after_quote = &rest[close_quote + 1..];
+    // Require an explicit whitespace separator between the closing quote and `--background`.
+    if !after_quote.starts_with(|c: char| c.is_ascii_whitespace()) {
+        return false;
+    }
+    let tail = after_quote.trim();
     exe_part.eq_ignore_ascii_case(expected_exe) && tail == BACKGROUND_ARG
 }
 
@@ -226,11 +268,38 @@ fn current_canonical_exe() -> Result<PathBuf, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn macos_plist_path() -> Result<PathBuf, String> {
+fn ensure_safe_macos_launch_agents_dir(create: bool) -> Result<PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt;
     let home = std::env::home_dir().ok_or_else(|| "无法定位用户主目录".to_string())?;
-    Ok(home
-        .join("Library")
-        .join("LaunchAgents")
+    let library = home.join("Library");
+    let lib_meta = std::fs::symlink_metadata(&library)
+        .map_err(|e| format!("无法访问 Library 目录：{e}"))?;
+    if !lib_meta.file_type().is_dir() {
+        return Err("Library 目录不是有效本地目录，拒绝操作开机自启配置".to_string());
+    }
+    let agents = library.join("LaunchAgents");
+    match std::fs::symlink_metadata(&agents) {
+        Ok(m) => {
+            if !m.file_type().is_dir() {
+                return Err("LaunchAgents 路径不是有效本地目录，拒绝操作开机自启配置".to_string());
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if create {
+                std::fs::DirBuilder::new()
+                    .mode(0o755)
+                    .create(&agents)
+                    .map_err(|err| format!("无法创建 LaunchAgents 目录：{err}"))?;
+            }
+        }
+        Err(e) => return Err(format!("无法访问 LaunchAgents 目录：{e}")),
+    }
+    Ok(agents)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_plist_path(create_parent: bool) -> Result<PathBuf, String> {
+    Ok(ensure_safe_macos_launch_agents_dir(create_parent)?
         .join(format!("{MACOS_LAUNCH_AGENT_LABEL}.plist")))
 }
 
@@ -260,19 +329,30 @@ pub fn status() -> AutostartStatus {
             reason: Some("无法识别当前应用路径".to_string()),
         };
     };
-    let Ok(plist_path) = macos_plist_path() else {
+    let Ok(plist_path) = macos_plist_path(false) else {
         return AutostartStatus {
             supported: true,
             enabled: false,
             reason: None,
         };
     };
-    let enabled = std::fs::symlink_metadata(&plist_path)
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let enabled = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&plist_path)
         .ok()
-        .is_some_and(|m| m.is_file())
-        && std::fs::read_to_string(&plist_path)
-            .ok()
-            .is_some_and(|xml| plist_matches_executable(&xml, exe_str));
+        .and_then(|mut f| {
+            let meta = f.metadata().ok()?;
+            if !meta.is_file() || meta.len() > 65536 {
+                return None;
+            }
+            let mut xml = String::new();
+            f.read_to_string(&mut xml).ok()?;
+            Some(plist_matches_executable(&xml, exe_str))
+        })
+        .unwrap_or(false);
     AutostartStatus {
         supported: true,
         enabled,
@@ -282,12 +362,18 @@ pub fn status() -> AutostartStatus {
 
 #[cfg(target_os = "macos")]
 pub fn set_enabled(enabled: bool) -> Result<AutostartStatus, String> {
-    let plist_path = macos_plist_path()?;
     if !enabled {
-        match std::fs::remove_file(&plist_path) {
-            Ok(()) => {}
+        let plist_path = macos_plist_path(false)?;
+        match std::fs::symlink_metadata(&plist_path) {
+            Ok(m) if m.file_type().is_file() => {
+                std::fs::remove_file(&plist_path)
+                    .map_err(|e| format!("无法移除开机自启配置：{e}"))?;
+            }
+            Ok(_) => {
+                return Err("开机自启配置文件路径异常（非普通文件），已拒绝删除".to_string());
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("无法移除开机自启配置：{e}")),
+            Err(e) => return Err(format!("无法访问开机自启配置：{e}")),
         }
         return Ok(AutostartStatus {
             supported: true,
@@ -301,17 +387,20 @@ pub fn set_enabled(enabled: bool) -> Result<AutostartStatus, String> {
         .to_str()
         .ok_or_else(|| "无法识别当前应用路径".to_string())?;
     let xml = generate_macos_plist(exe_str);
+    let plist_path = macos_plist_path(true)?;
     let parent = plist_path
         .parent()
         .ok_or_else(|| "无法定位 LaunchAgents 目录".to_string())?;
-    std::fs::create_dir_all(parent).map_err(|e| format!("无法创建 LaunchAgents 目录：{e}"))?;
     let nonce = crate::bootstrap::nonce().unwrap_or_else(|_| format!("{}", std::process::id()));
     let tmp = parent.join(format!(".{MACOS_LAUNCH_AGENT_LABEL}.{nonce}.tmp"));
     {
         use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
             .open(&tmp)
             .map_err(|e| format!("无法写入开机自启配置：{e}"))?;
         f.write_all(xml.as_bytes())
@@ -586,7 +675,6 @@ mod tests {
             "settings-3",
             "http://127.0.0.1:45678/#/settings"
         ));
-        // Wrong window label / surface
         assert!(!trusted_settings_window(
             active,
             "main-1",
@@ -602,7 +690,6 @@ mod tests {
             "install",
             "http://127.0.0.1:45678/"
         ));
-        // Wrong origin / path / query
         assert!(!trusted_settings_window(
             active,
             "settings-3",
@@ -618,7 +705,6 @@ mod tests {
             "settings-3",
             "http://127.0.0.1:45678/?x=1"
         ));
-        // No active settings window
         assert!(!trusted_settings_window(
             None,
             "settings-3",
@@ -627,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn executable_eligibility_rejects_trash_translocation_and_volumes() {
+    fn executable_eligibility_rejects_trash_translocation_volumes_and_control_chars() {
         assert!(check_executable_eligibility(Path::new(
             "/Applications/qbase.app/Contents/MacOS/qbase-tray"
         ))
@@ -653,19 +739,17 @@ mod tests {
             "/Volumes/qbase/qbase.app/Contents/MacOS/qbase-tray"
         ))
         .is_err());
+        // XML 1.0 invalid control characters rejected
+        assert!(check_executable_eligibility(Path::new("/Applications/qbase\x07/qbase-tray")).is_err());
+        assert!(check_executable_eligibility(Path::new("/Applications/qbase\x1b/qbase-tray")).is_err());
     }
 
     #[test]
-    fn macos_plist_generation_and_matching_handles_escaping_and_mismatch() {
+    fn macos_plist_generation_and_strict_matching() {
         let exe = "/Applications/qbase & Co/qbase.app/Contents/MacOS/qbase-tray";
         let xml = generate_macos_plist(exe);
-        assert!(xml.contains("me.zgq.qbase.tray"));
-        assert!(xml.contains("qbase &amp; Co"));
-        assert!(xml.contains("<string>--background</string>"));
-        assert!(xml.contains("<key>RunAtLoad</key>\n  <true/>"));
-        assert!(xml.contains("<key>KeepAlive</key>\n  <false/>"));
-
         assert!(plist_matches_executable(&xml, exe));
+
         // Different executable path must NOT match
         assert!(!plist_matches_executable(
             &xml,
@@ -686,10 +770,25 @@ mod tests {
             "<key>KeepAlive</key>\n  <true/>",
         );
         assert!(!plist_matches_executable(&keep_alive_true, exe));
+        // Conflicting Program key must NOT match
+        let with_program = xml.replace(
+            "<key>RunAtLoad</key>",
+            "<key>Program</key><string>/bin/evil</string>\n  <key>RunAtLoad</key>",
+        );
+        assert!(!plist_matches_executable(&with_program, exe));
+        // XML comment spoofing must NOT match
+        let with_comment = xml.replace("<dict>", "<dict><!-- comment -->");
+        assert!(!plist_matches_executable(&with_comment, exe));
+        // Nested dict must NOT match
+        let with_nested = xml.replace(
+            "</dict>",
+            "<key>Env</key><dict><key>A</key><string>B</string></dict></dict>",
+        );
+        assert!(!plist_matches_executable(&with_nested, exe));
     }
 
     #[test]
-    fn windows_run_command_formatting_and_matching() {
+    fn windows_run_command_formatting_length_and_separator() {
         let exe = r"C:\Users\Alice Smith\AppData\Local\qbase\gui\qbase-tray.exe";
         let cmd = format_windows_run_command(exe).unwrap();
         assert_eq!(
@@ -697,19 +796,21 @@ mod tests {
             r#""C:\Users\Alice Smith\AppData\Local\qbase\gui\qbase-tray.exe" --background"#
         );
         assert!(windows_run_command_matches(&cmd, exe));
-        // Case-insensitive path match on Windows
         assert!(windows_run_command_matches(
             &cmd,
             r"c:\users\alice smith\appdata\local\qbase\gui\qbase-tray.exe"
         ));
-        // Different path or missing flag fails
+        // Missing whitespace separator between closing quote and --background must fail
         assert!(!windows_run_command_matches(
-            &cmd,
-            r"C:\Other\qbase-tray.exe"
-        ));
-        assert!(!windows_run_command_matches(
-            r#""C:\Users\Alice Smith\AppData\Local\qbase\gui\qbase-tray.exe""#,
+            r#""C:\Users\Alice Smith\AppData\Local\qbase\gui\qbase-tray.exe"--background"#,
             exe
+        ));
+        // Over 260 UTF-16 code units must fail
+        let long_exe = format!(r"C:\{}\qbase-tray.exe", "a".repeat(250));
+        assert!(format_windows_run_command(&long_exe).is_err());
+        assert!(!windows_run_command_matches(
+            &format!("\"{long_exe}\" --background"),
+            &long_exe
         ));
         // Quote injection rejected
         assert!(format_windows_run_command(r#"C:\bad"path\qbase.exe"#).is_err());

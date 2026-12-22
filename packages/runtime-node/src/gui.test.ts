@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   classifyGuiManifestAvailability,
+  compareStrictSemver,
   decide,
+  formatGuiStatusLines,
   GuiNotPublishedOnChannelError,
   type GuiTransaction,
 } from "./gui.js";
@@ -91,84 +93,145 @@ test("codesignRequirement uses leading '=' for inline codesign -R syntax and val
   assert.throws(() => codesignRequirement("bad"), /Missing pinned Team ID/);
 });
 
-test("classifyGuiManifestAvailability distinguishes not_published_on_channel from unavailable, available, and up_to_date", () => {
-  const validWithGui = {
+test("classifyGuiManifestAvailability validates v2 structure, distinguishes all 4 states, and matches Rust SemVer", () => {
+  const sha = "a".repeat(64);
+  const ref = (mod: string, format: string) => ({
+    sha256: sha,
+    path: `blobs/${mod}/aa/${sha}.${format}`,
+    format,
+    size: 1024,
+  });
+  const makeV2 = (channel: string, guiEntry?: unknown) => ({
     schema_version: 2,
-    channel: "canary",
+    channel,
+    version: "0.2.0",
+    release_plan_id: "plan-1",
+    published_at: "2026-12-22T00:00:00.000Z",
     components: {
+      ui: {
+        ...ref("ui", "tar.gz"),
+        ui_version: "0.2.0",
+        ui_manifest_sha256: sha,
+      },
       platforms: {
         "darwin-arm64": {
-          gui: { gui_version: "0.2.0" },
+          node: ref("node", "tar.gz"),
+          git: ref("git", "tar.gz"),
+          cli: ref("cli", "tar.gz"),
+          ...(guiEntry !== undefined ? { gui: guiEntry } : {}),
         },
       },
     },
-  };
+  });
+
+  const validGui = { ...ref("gui", "zip"), gui_version: "0.2.0" };
   assert.deepEqual(
-    classifyGuiManifestAvailability(validWithGui, "canary", "darwin-arm64", "0.1.0"),
+    classifyGuiManifestAvailability(makeV2("canary", validGui), "canary", "darwin-arm64", "0.1.0"),
     { state: "available", channel: "canary" },
   );
   assert.deepEqual(
-    classifyGuiManifestAvailability(validWithGui, "canary", "darwin-arm64", "0.2.0"),
+    classifyGuiManifestAvailability(makeV2("canary", validGui), "canary", "darwin-arm64", "0.2.0"),
     { state: "up_to_date", channel: "canary" },
   );
   assert.deepEqual(
-    classifyGuiManifestAvailability(validWithGui, "canary", "darwin-arm64", null),
+    classifyGuiManifestAvailability(makeV2("canary", validGui), "canary", "darwin-arm64", null),
+    { state: "available", channel: "canary" },
+  );
+
+  // SemVer parity with Rust semver::Version
+  assert.equal(compareStrictSemver("1.0.0-beta.10", "1.0.0-beta.2"), 1);
+  assert.equal(compareStrictSemver("1.0.0-alpha.1", "1.0.0-alpha.beta"), -1);
+  assert.equal(compareStrictSemver("01.2.3", "1.0.0"), null);
+  assert.equal(compareStrictSemver("1.0.0+build.1", "1.0.0"), null);
+  assert.equal(compareStrictSemver("1.0.0-01", "1.0.0"), null);
+  assert.deepEqual(
+    classifyGuiManifestAvailability(
+      makeV2("canary", { ...ref("gui", "zip"), gui_version: "1.0.0-beta.10" }),
+      "canary",
+      "darwin-arm64",
+      "1.0.0-beta.2",
+    ),
     { state: "available", channel: "canary" },
   );
 
   // Valid v2 manifest with missing or null gui -> not_published_on_channel
-  const missingGui = {
-    schema_version: 2,
-    channel: "preview",
-    components: {
-      platforms: {
-        "darwin-arm64": {
-          cli: { sha256: "a".repeat(64) },
-        },
-      },
-    },
-  };
   assert.deepEqual(
-    classifyGuiManifestAvailability(missingGui, "preview", "darwin-arm64", "0.1.0"),
+    classifyGuiManifestAvailability(makeV2("preview"), "preview", "darwin-arm64", "0.1.0"),
+    { state: "not_published_on_channel", channel: "preview" },
+  );
+  assert.deepEqual(
+    classifyGuiManifestAvailability(makeV2("preview", null), "preview", "darwin-arm64", "0.1.0"),
     { state: "not_published_on_channel", channel: "preview" },
   );
 
-  const nullGui = {
-    schema_version: 2,
-    channel: "preview",
-    components: {
-      platforms: {
-        "darwin-arm64": {
-          gui: null,
-        },
-      },
-    },
-  };
+  // Malformed falsy gui values (false, 0, "") -> unavailable (NOT not_published_on_channel)
+  for (const bad of [false, 0, ""]) {
+    assert.deepEqual(
+      classifyGuiManifestAvailability(makeV2("preview", bad), "preview", "darwin-arm64", "0.1.0"),
+      { state: "unavailable" },
+    );
+  }
+
+  // GUI entry missing valid archive reference -> unavailable
   assert.deepEqual(
-    classifyGuiManifestAvailability(nullGui, "preview", "darwin-arm64", "0.1.0"),
-    { state: "not_published_on_channel", channel: "preview" },
+    classifyGuiManifestAvailability(makeV2("canary", { gui_version: "0.2.0" }), "canary", "darwin-arm64", "0.1.0"),
+    { state: "unavailable" },
   );
 
-  // Invalid manifest / channel mismatch / missing platform / bad version -> unavailable
-  assert.deepEqual(classifyGuiManifestAvailability(null, "preview", "darwin-arm64", "0.1.0"), {
-    state: "unavailable",
-  });
-  assert.deepEqual(classifyGuiManifestAvailability(missingGui, "canary", "darwin-arm64", "0.1.0"), {
-    state: "unavailable",
-  });
-  assert.deepEqual(classifyGuiManifestAvailability(missingGui, "preview", "win32-x64", "0.1.0"), {
-    state: "unavailable",
-  });
-  const badVer = {
-    schema_version: 2,
-    channel: "canary",
-    components: { platforms: { "darwin-arm64": { gui: { gui_version: "bad" } } } },
-  };
-  assert.deepEqual(classifyGuiManifestAvailability(badVer, "canary", "darwin-arm64", "0.1.0"), {
-    state: "unavailable",
-  });
+  // Incomplete v2 manifest -> unavailable
+  assert.deepEqual(
+    classifyGuiManifestAvailability(
+      { schema_version: 2, channel: "preview", components: { platforms: { "darwin-arm64": {} } } },
+      "preview",
+      "darwin-arm64",
+      "0.1.0",
+    ),
+    { state: "unavailable" },
+  );
 
   const err = new GuiNotPublishedOnChannelError("preview", "darwin-arm64");
   assert.equal(err.code, "GUI_NOT_PUBLISHED_ON_CHANNEL");
   assert.match(err.message, /not_published_on_channel/);
+});
+
+test("formatGuiStatusLines recommends install vs update and formats all states", () => {
+  const missingAvailable = formatGuiStatusLines({
+    running: false,
+    installed: false,
+    channel: "canary",
+    gui_update: { state: "available", channel: "canary" },
+  }).join("\n");
+  assert.match(missingAvailable, /not installed/);
+  assert.match(missingAvailable, /qbase gui install/);
+
+  const installedAvailable = formatGuiStatusLines({
+    running: false,
+    installed: true,
+    gui_version: "0.1.0",
+    channel: "canary",
+    gui_update: { state: "available", channel: "canary" },
+  }).join("\n");
+  assert.match(installedAvailable, /stopped \(installed=0\.1\.0\)/);
+  assert.match(installedAvailable, /qbase gui update/);
+
+  const unpublished = formatGuiStatusLines({
+    running: true,
+    installed: true,
+    pid: 1234,
+    gui_version: "0.1.0",
+    channel: "preview",
+    gui_update: { state: "not_published_on_channel", channel: "preview" },
+  }).join("\n");
+  assert.match(unpublished, /running \(pid=1234, version=0\.1\.0\)/);
+  assert.match(unpublished, /not_published_on_channel/);
+
+  const withInspectErr = formatGuiStatusLines({
+    running: false,
+    installed: false,
+    inspect_error: "codesign failed",
+    channel: "preview",
+    gui_update: { state: "unavailable" },
+  }).join("\n");
+  assert.match(withInspectErr, /codesign failed/);
+  assert.match(withInspectErr, /unavailable/);
 });

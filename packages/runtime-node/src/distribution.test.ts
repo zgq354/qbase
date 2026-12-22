@@ -1308,4 +1308,34 @@ exit 1
   assert.equal(res4.guiCompatibilityNotice?.state, "not_published_on_channel");
   assert.equal(res4.guiCompatibilityNotice?.channel, "preview");
   assert.match(res4.guiCompatibilityNotice?.message ?? "", /兼容模式/);
+
+  // 4. Actual channel switch (preview -> canary without gui) updates release and preserves desktop shell with notice.
+  const sentinelShellFile = join(root, "mock-desktop-shell.app");
+  await writeFile(sentinelShellFile, "sentinel-desktop-shell", "utf8");
+  const canaryV2 = {
+    ...makeV2Manifest("0.1.0-preview.v2b", "plan-v2c", nodeArc2, cliArc2),
+    channel: "canary",
+  };
+  context.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url === "https://dl-qbase.zgq.me/channels/v2/canary.json") {
+      return Response.json(canaryV2);
+    }
+    if (url === "https://qbase.zgq.me/manifest.json") {
+      return new Response(null, { status: 404 });
+    }
+    return new Response("not found", { status: 404 });
+  });
+  const res5 = await runSelfUpdate({
+    installDir: release2,
+    launcherPath,
+    channel: "canary",
+    getDaemonStatus: async () => ({ state: "absent", running: false }),
+    detectDesktopShell: async () => true,
+  });
+  assert.equal(res5.updated, true);
+  assert.equal(res5.currentChannel, "preview");
+  assert.equal(res5.targetChannel, "canary");
+  assert.equal(res5.guiCompatibilityNotice?.state, "not_published_on_channel");
+  assert.equal(res5.guiCompatibilityNotice?.channel, "canary");
+  assert.equal(await readFile(sentinelShellFile, "utf8"), "sentinel-desktop-shell");
 });

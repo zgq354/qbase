@@ -1,0 +1,10 @@
+{
+  "identifier": "settings-autostart",
+  "description": "Allow only settings windows served from local loopback HTTP to query and toggle OS autostart.",
+  "local": false,
+  "remote": {
+    "urls": ["http://127.0.0.1:*/*"]
+  },
+  "windows": ["settings-*"],
+  "permissions": ["allow-get-autostart-status", "allow-set-autostart-enabled"]
+}

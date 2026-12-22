@@ -79,13 +79,81 @@ fn manifest(channel: &str) -> Result<Value> {
     ensure!(v["schema_version"] == 2 && v["channel"] == channel);
     Ok(v)
 }
-static HINT: Mutex<Option<Value>> = Mutex::new(None);
-pub fn hint() -> Value {
-    HINT.lock()
-        .unwrap()
-        .clone()
-        .unwrap_or_else(|| json!({"state":"unavailable"}))
+#[derive(Clone, Debug)]
+struct CachedHint {
+    channel: String,
+    release_id: String,
+    value: Value,
 }
+
+static HINT: Mutex<Option<CachedHint>> = Mutex::new(None);
+
+pub fn hint() -> Value {
+    let Ok(file) = paths::launcher() else {
+        return json!({"state": "unavailable"});
+    };
+    let guard = HINT.lock().unwrap();
+    if let Some(cached) = guard.as_ref() {
+        if cached.channel == file.channel && cached.release_id == file.release_id {
+            return cached.value.clone();
+        }
+    }
+    drop(guard);
+    trigger_refresh_once();
+    json!({"state": "unavailable"})
+}
+
+fn is_valid_sha256(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+fn is_valid_component_ref(module: &str, r: &Value, format: &str) -> bool {
+    let Some(obj) = r.as_object() else {
+        return false;
+    };
+    let Some(hash) = obj.get("sha256").and_then(|v| v.as_str()) else {
+        return false;
+    };
+    if !is_valid_sha256(hash) {
+        return false;
+    }
+    let expected_path = format!("blobs/{module}/{}/{hash}.{format}", &hash[..2]);
+    let max_size: u64 = if module == "ui" { 34 } else { 96 } * 1024 * 1024;
+    let size = obj.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+    size > 0
+        && size <= max_size
+        && obj.get("path").and_then(|v| v.as_str()) == Some(expected_path.as_str())
+        && obj.get("format").and_then(|v| v.as_str()) == Some(format)
+}
+
+fn validate_v2_manifest_structure(manifest: &Value, channel: &str, platform: &str) -> bool {
+    if manifest["schema_version"] != 2 || manifest["channel"] != channel {
+        return false;
+    }
+    for key in ["version", "release_plan_id", "published_at"] {
+        if !manifest[key].as_str().is_some_and(|s| !s.trim().is_empty()) {
+            return false;
+        }
+    }
+    let ui = &manifest["components"]["ui"];
+    if !is_valid_component_ref("ui", ui, "tar.gz")
+        || !ui["ui_version"].as_str().is_some_and(|s| !s.trim().is_empty())
+        || !ui["ui_manifest_sha256"].as_str().is_some_and(is_valid_sha256)
+    {
+        return false;
+    }
+    let plat = &manifest["components"]["platforms"][platform];
+    if !plat.is_object() {
+        return false;
+    }
+    let fmt = if platform.starts_with("win32") { "zip" } else { "tar.gz" };
+    ["node", "git", "cli"]
+        .iter()
+        .all(|part| is_valid_component_ref(part, &plat[*part], fmt))
+}
+
 fn compare_versions(remote: &str, current: &str) -> &'static str {
     let (Ok(v), Ok(cur)) = (semver::Version::parse(remote), semver::Version::parse(current)) else {
         return "unavailable";
@@ -106,12 +174,10 @@ pub fn evaluate_gui_hint(
     platform: &str,
     current_version: &str,
 ) -> Value {
-    let Some(plat) = manifest
-        .get("components")
-        .and_then(|c| c.get("platforms"))
-        .and_then(|p| p.get(platform))
-        .and_then(|p| p.as_object())
-    else {
+    if !validate_v2_manifest_structure(manifest, channel, platform) {
+        return json!({"state": "unavailable"});
+    }
+    let Some(plat) = manifest["components"]["platforms"][platform].as_object() else {
         return json!({"state": "unavailable"});
     };
     match plat.get("gui") {
@@ -120,6 +186,9 @@ pub fn evaluate_gui_hint(
             "channel": channel,
         }),
         Some(gui) => {
+            if !is_valid_component_ref("gui", gui, "zip") {
+                return json!({"state": "unavailable"});
+            }
             let Some(remote) = gui.get("gui_version").and_then(|v| v.as_str()) else {
                 return json!({"state": "unavailable"});
             };
@@ -133,30 +202,56 @@ pub fn evaluate_gui_hint(
     }
 }
 
+fn refresh_once() -> bool {
+    match paths::launcher().and_then(|file| manifest(&file.channel).map(|v| (file, v))) {
+        Ok((file, v)) => {
+            let value = evaluate_gui_hint(
+                &v,
+                &file.channel,
+                platform(),
+                env!("CARGO_PKG_VERSION"),
+            );
+            *HINT.lock().unwrap() = Some(CachedHint {
+                channel: file.channel,
+                release_id: file.release_id,
+                value,
+            });
+            true
+        }
+        Err(_) => {
+            *HINT.lock().unwrap() = None;
+            false
+        }
+    }
+}
+
+static REFRESH_IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn trigger_refresh_once() {
+    use std::sync::atomic::Ordering;
+    if REFRESH_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    std::thread::spawn(|| {
+        let _ = refresh_once();
+        REFRESH_IN_FLIGHT.store(false, Ordering::SeqCst);
+    });
+}
+
 pub fn refresh() {
     std::thread::spawn(|| {
         let mut retry = 60;
         loop {
-            let result = paths::launcher()
-                .and_then(|file| manifest(&file.channel).map(|v| (file.channel, v)));
-            let delay = match result {
-                Ok((channel, v)) => {
-                    let hint = evaluate_gui_hint(
-                        &v,
-                        &channel,
-                        platform(),
-                        env!("CARGO_PKG_VERSION"),
-                    );
-                    *HINT.lock().unwrap() = Some(hint);
-                    retry = 60;
-                    21600
-                }
-                Err(_) => {
-                    *HINT.lock().unwrap() = None;
-                    let wait = retry;
-                    retry = (retry * 2).min(21600);
-                    wait
-                }
+            let delay = if refresh_once() {
+                retry = 60;
+                21600
+            } else {
+                let wait = retry;
+                retry = (retry * 2).min(21600);
+                wait
             };
             std::thread::sleep(Duration::from_secs(delay));
         }
@@ -408,18 +503,49 @@ mod tests {
     }
 
     #[test]
-    fn gui_hint_distinguishes_all_four_states() {
-        let available = json!({
-            "schema_version": 2,
-            "channel": "canary",
-            "components": {
-                "platforms": {
-                    "darwin-arm64": {
-                        "gui": { "gui_version": "0.2.0" }
+    fn gui_hint_distinguishes_all_four_states_and_rejects_malformed_manifests() {
+        let sha = "a".repeat(64);
+        let comp = |module: &str, format: &str| {
+            json!({
+                "sha256": sha,
+                "path": format!("blobs/{module}/aa/{sha}.{format}"),
+                "format": format,
+                "size": 1024
+            })
+        };
+        let make_manifest = |channel: &str, gui_entry: Option<Value>| {
+            let mut plat = serde_json::Map::new();
+            plat.insert("node".into(), comp("node", "tar.gz"));
+            plat.insert("git".into(), comp("git", "tar.gz"));
+            plat.insert("cli".into(), comp("cli", "tar.gz"));
+            if let Some(g) = gui_entry {
+                plat.insert("gui".into(), g);
+            }
+            json!({
+                "schema_version": 2,
+                "channel": channel,
+                "version": "0.2.0",
+                "release_plan_id": "plan-1",
+                "published_at": "2026-12-22T00:00:00Z",
+                "components": {
+                    "ui": {
+                        "sha256": sha,
+                        "path": format!("blobs/ui/aa/{sha}.tar.gz"),
+                        "format": "tar.gz",
+                        "size": 1024,
+                        "ui_version": "0.2.0",
+                        "ui_manifest_sha256": sha
+                    },
+                    "platforms": {
+                        "darwin-arm64": Value::Object(plat)
                     }
                 }
-            }
-        });
+            })
+        };
+
+        let mut gui_ok = comp("gui", "zip");
+        gui_ok["gui_version"] = json!("0.2.0");
+        let available = make_manifest("canary", Some(gui_ok));
         assert_eq!(
             evaluate_gui_hint(&available, "canary", "darwin-arm64", "0.1.0"),
             json!({"state": "available", "channel": "canary"})
@@ -429,76 +555,84 @@ mod tests {
             json!({"state": "up_to_date", "channel": "canary"})
         );
 
-        // Missing gui key on valid v2 manifest -> not_published_on_channel
-        let missing_gui = json!({
-            "schema_version": 2,
-            "channel": "preview",
-            "components": {
-                "platforms": {
-                    "darwin-arm64": {
-                        "cli": { "sha256": "a".repeat(64) }
-                    }
-                }
-            }
-        });
+        // SemVer prerelease numeric comparison parity
+        let mut gui_beta10 = comp("gui", "zip");
+        gui_beta10["gui_version"] = json!("1.0.0-beta.10");
         assert_eq!(
-            evaluate_gui_hint(&missing_gui, "preview", "darwin-arm64", "0.1.0"),
+            evaluate_gui_hint(
+                &make_manifest("canary", Some(gui_beta10)),
+                "canary",
+                "darwin-arm64",
+                "1.0.0-beta.2"
+            ),
+            json!({"state": "available", "channel": "canary"})
+        );
+
+        // Missing gui key or explicit null on valid v2 manifest -> not_published_on_channel
+        assert_eq!(
+            evaluate_gui_hint(
+                &make_manifest("preview", None),
+                "preview",
+                "darwin-arm64",
+                "0.1.0"
+            ),
+            json!({"state": "not_published_on_channel", "channel": "preview"})
+        );
+        assert_eq!(
+            evaluate_gui_hint(
+                &make_manifest("preview", Some(Value::Null)),
+                "preview",
+                "darwin-arm64",
+                "0.1.0"
+            ),
             json!({"state": "not_published_on_channel", "channel": "preview"})
         );
 
-        // Explicit gui: null -> not_published_on_channel
-        let null_gui = json!({
+        // Malformed falsy gui values (false, 0, "") -> unavailable (NOT not_published_on_channel)
+        for bad_gui in [json!(false), json!(0), json!("")] {
+            assert_eq!(
+                evaluate_gui_hint(
+                    &make_manifest("preview", Some(bad_gui)),
+                    "preview",
+                    "darwin-arm64",
+                    "0.1.0"
+                ),
+                json!({"state": "unavailable"})
+            );
+        }
+
+        // GUI entry missing archive reference -> unavailable
+        assert_eq!(
+            evaluate_gui_hint(
+                &make_manifest("canary", Some(json!({"gui_version": "0.2.0"}))),
+                "canary",
+                "darwin-arm64",
+                "0.1.0"
+            ),
+            json!({"state": "unavailable"})
+        );
+
+        // Incomplete v2 manifest missing required components -> unavailable
+        let incomplete = json!({
             "schema_version": 2,
             "channel": "preview",
-            "components": {
-                "platforms": {
-                    "darwin-arm64": {
-                        "gui": null
-                    }
-                }
-            }
+            "components": { "platforms": { "darwin-arm64": {} } }
         });
         assert_eq!(
-            evaluate_gui_hint(&null_gui, "preview", "darwin-arm64", "0.1.0"),
-            json!({"state": "not_published_on_channel", "channel": "preview"})
-        );
-
-        // Unparseable version or build metadata -> unavailable
-        let bad_version = json!({
-            "schema_version": 2,
-            "channel": "canary",
-            "components": {
-                "platforms": {
-                    "darwin-arm64": {
-                        "gui": { "gui_version": "not-a-semver" }
-                    }
-                }
-            }
-        });
-        assert_eq!(
-            evaluate_gui_hint(&bad_version, "canary", "darwin-arm64", "0.1.0"),
+            evaluate_gui_hint(&incomplete, "preview", "darwin-arm64", "0.1.0"),
             json!({"state": "unavailable"})
         );
 
-        let build_meta = json!({
-            "schema_version": 2,
-            "channel": "canary",
-            "components": {
-                "platforms": {
-                    "darwin-arm64": {
-                        "gui": { "gui_version": "0.2.0+build.1" }
-                    }
-                }
-            }
-        });
+        // Build metadata or invalid semver -> unavailable
+        let mut build_meta = comp("gui", "zip");
+        build_meta["gui_version"] = json!("0.2.0+build.1");
         assert_eq!(
-            evaluate_gui_hint(&build_meta, "canary", "darwin-arm64", "0.1.0"),
-            json!({"state": "unavailable"})
-        );
-
-        // Missing platform -> unavailable
-        assert_eq!(
-            evaluate_gui_hint(&missing_gui, "preview", "win32-x64", "0.1.0"),
+            evaluate_gui_hint(
+                &make_manifest("canary", Some(build_meta)),
+                "canary",
+                "darwin-arm64",
+                "0.1.0"
+            ),
             json!({"state": "unavailable"})
         );
     }

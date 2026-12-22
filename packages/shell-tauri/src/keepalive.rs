@@ -6,12 +6,14 @@ use std::{
 };
 
 pub const KEEPALIVE_POLL_INTERVAL: Duration = Duration::from_secs(10);
+/// Three retry backoff delays (5s -> 15s -> 45s) before the circuit breaker trips on the 4th failure.
 pub const KEEPALIVE_BACKOFF_STEPS: [Duration; 3] = [
     Duration::from_secs(5),
     Duration::from_secs(15),
     Duration::from_secs(45),
 ];
-pub const KEEPALIVE_MAX_FAILURES: u8 = 3;
+/// Consecutive healthy duration required before clearing previous failure history.
+pub const KEEPALIVE_STABLE_WINDOW: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeepaliveProbe {
@@ -36,19 +38,32 @@ pub enum KeepaliveAction {
 #[derive(Debug, Default)]
 pub struct KeepalivePolicy {
     armed: bool,
+    pending_boot: bool,
     user_stopped: bool,
     consecutive_failures: u8,
     tripped: bool,
     next_attempt_at: Option<Instant>,
+    running_since: Option<Instant>,
 }
 
 impl KeepalivePolicy {
-    pub fn observe_running(&mut self) {
+    /// Request a deferred background cold start (e.g. when `--background` yielded to an update).
+    pub fn request_background_boot(&mut self) {
+        if !self.user_stopped {
+            self.pending_boot = true;
+        }
+    }
+
+    pub fn observe_running(&mut self, now: Instant) {
         self.armed = true;
+        self.pending_boot = false;
         self.user_stopped = false;
-        self.consecutive_failures = 0;
-        self.tripped = false;
-        self.next_attempt_at = None;
+        let since = *self.running_since.get_or_insert(now);
+        if now.saturating_duration_since(since) >= KEEPALIVE_STABLE_WINDOW {
+            self.consecutive_failures = 0;
+            self.tripped = false;
+            self.next_attempt_at = None;
+        }
     }
 
     pub fn reset_breaker(&mut self) {
@@ -56,6 +71,7 @@ impl KeepalivePolicy {
         self.tripped = false;
         self.user_stopped = false;
         self.next_attempt_at = None;
+        self.running_since = None;
     }
 
     pub fn is_tripped(&self) -> bool {
@@ -66,8 +82,18 @@ impl KeepalivePolicy {
         self.user_stopped
     }
 
+    pub fn has_pending_boot(&self) -> bool {
+        self.pending_boot
+    }
+
     pub fn consecutive_failures(&self) -> u8 {
         self.consecutive_failures
+    }
+
+    /// Return how long the worker should wait before waking for the next retry deadline.
+    pub fn next_wakeup(&self, now: Instant) -> Option<Duration> {
+        let target = self.next_attempt_at?;
+        Some(target.saturating_duration_since(now))
     }
 
     /// Evaluate the current Daemon state and update/drain yield signals.
@@ -77,15 +103,17 @@ impl KeepalivePolicy {
         probe: KeepaliveProbe,
         update_busy: bool,
     ) -> KeepaliveAction {
-        if probe == KeepaliveProbe::Running {
-            self.observe_running();
-            return KeepaliveAction::Idle;
-        }
         // Mandatory Yield #1: update lock / non-terminal update state / draining daemon.
-        // Never increment failure count or race qbase update.
+        // Never increment failure count, never trip breaker, and preserve pending_boot.
         if update_busy || probe == KeepaliveProbe::Draining {
+            self.running_since = None;
             return KeepaliveAction::Yield;
         }
+        if probe == KeepaliveProbe::Running {
+            self.observe_running(now);
+            return KeepaliveAction::Idle;
+        }
+        self.running_since = None;
         match probe {
             KeepaliveProbe::NoLauncher
             | KeepaliveProbe::Foreign
@@ -96,8 +124,18 @@ impl KeepalivePolicy {
             KeepaliveProbe::Absent => {
                 if self.armed {
                     self.armed = false;
+                    self.pending_boot = false;
                     self.user_stopped = true;
                     return KeepaliveAction::Yield;
+                }
+                if self.pending_boot && !self.user_stopped {
+                    if self.tripped {
+                        return KeepaliveAction::CircuitTripped;
+                    }
+                    if self.next_attempt_at.is_some_and(|t| now < t) {
+                        return KeepaliveAction::Idle;
+                    }
+                    return KeepaliveAction::StartDaemon;
                 }
                 KeepaliveAction::Idle
             }
@@ -118,21 +156,53 @@ impl KeepalivePolicy {
         }
     }
 
-    /// Record a failed keepalive start attempt. Returns true if the 3-strike breaker tripped.
+    /// Record a failed keepalive start attempt.
+    /// Schedules 5s -> 15s -> 45s retries; trips the circuit breaker after all 3 retries fail (4th failure).
     pub fn record_start_failure(&mut self, now: Instant) -> bool {
+        self.running_since = None;
         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
-        if self.consecutive_failures >= KEEPALIVE_MAX_FAILURES {
+        let retry_idx = (self.consecutive_failures - 1) as usize;
+        if let Some(&delay) = KEEPALIVE_BACKOFF_STEPS.get(retry_idx) {
+            self.next_attempt_at = Some(now + delay);
+            false
+        } else {
             self.tripped = true;
+            self.pending_boot = false;
             self.next_attempt_at = None;
-            return true;
+            true
         }
-        let idx = (self.consecutive_failures - 1) as usize;
-        let delay = KEEPALIVE_BACKOFF_STEPS
-            .get(idx)
-            .copied()
-            .unwrap_or(KEEPALIVE_BACKOFF_STEPS[KEEPALIVE_BACKOFF_STEPS.len() - 1]);
-        self.next_attempt_at = Some(now + delay);
-        false
+    }
+}
+
+/// Decide whether the automatic window monitor should reconnect a stale window immediately,
+/// yield to an explicit user stop, or wait for crash recovery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoReconnectDecision {
+    ReconnectNow,
+    YieldUserStopped,
+    WaitForRecovery,
+}
+
+pub fn decide_auto_reconnect(
+    policy: &mut KeepalivePolicy,
+    now: Instant,
+    probe: KeepaliveProbe,
+    update_busy: bool,
+) -> AutoReconnectDecision {
+    if update_busy || probe == KeepaliveProbe::Draining {
+        return AutoReconnectDecision::WaitForRecovery;
+    }
+    match probe {
+        KeepaliveProbe::Running => AutoReconnectDecision::ReconnectNow,
+        KeepaliveProbe::Absent => {
+            let action = policy.evaluate(now, KeepaliveProbe::Absent, false);
+            if action == KeepaliveAction::Yield || policy.is_user_stopped() {
+                AutoReconnectDecision::YieldUserStopped
+            } else {
+                AutoReconnectDecision::WaitForRecovery
+            }
+        }
+        _ => AutoReconnectDecision::WaitForRecovery,
     }
 }
 
@@ -186,72 +256,130 @@ mod tests {
     use super::*;
 
     #[test]
-    fn crash_revive_uses_exponential_backoff_and_3_strike_breaker() {
+    fn crash_revive_exercises_5s_15s_45s_backoff_before_tripping_breaker() {
         let mut policy = KeepalivePolicy::default();
         let t0 = Instant::now();
-        policy.observe_running();
+        policy.observe_running(t0);
 
-        // First crash detected -> start immediately
+        // Initial crash attempt -> fails -> schedules 5s backoff
         assert_eq!(
             policy.evaluate(t0, KeepaliveProbe::ConfirmedDead, false),
             KeepaliveAction::StartDaemon
         );
         assert!(!policy.record_start_failure(t0));
-        assert_eq!(policy.consecutive_failures(), 1);
-        assert!(!policy.is_tripped());
-
-        // Within 5s backoff -> Idle
+        assert_eq!(policy.next_wakeup(t0), Some(Duration::from_secs(5)));
         assert_eq!(
-            policy.evaluate(
-                t0 + Duration::from_secs(4),
-                KeepaliveProbe::ConfirmedDead,
-                false
-            ),
+            policy.evaluate(t0 + Duration::from_secs(4), KeepaliveProbe::ConfirmedDead, false),
             KeepaliveAction::Idle
         );
-        // At 5s -> second attempt
+
+        // Retry #1 at +5s -> fails -> schedules 15s backoff
         let t1 = t0 + Duration::from_secs(5);
         assert_eq!(
             policy.evaluate(t1, KeepaliveProbe::ConfirmedDead, false),
             KeepaliveAction::StartDaemon
         );
         assert!(!policy.record_start_failure(t1));
-        assert_eq!(policy.consecutive_failures(), 2);
+        assert_eq!(policy.next_wakeup(t1), Some(Duration::from_secs(15)));
 
-        // Within 15s backoff -> Idle
-        assert_eq!(
-            policy.evaluate(
-                t1 + Duration::from_secs(14),
-                KeepaliveProbe::ConfirmedDead,
-                false
-            ),
-            KeepaliveAction::Idle
-        );
-        // At 15s -> third attempt
+        // Retry #2 at +15s -> fails -> schedules 45s backoff
         let t2 = t1 + Duration::from_secs(15);
         assert_eq!(
             policy.evaluate(t2, KeepaliveProbe::ConfirmedDead, false),
             KeepaliveAction::StartDaemon
         );
-        // 3rd failure trips circuit breaker
-        assert!(policy.record_start_failure(t2));
+        assert!(!policy.record_start_failure(t2));
+        assert_eq!(policy.next_wakeup(t2), Some(Duration::from_secs(45)));
+        assert_eq!(
+            policy.evaluate(t2 + Duration::from_secs(44), KeepaliveProbe::ConfirmedDead, false),
+            KeepaliveAction::Idle
+        );
+
+        // Retry #3 at +45s -> fails -> trips circuit breaker
+        let t3 = t2 + Duration::from_secs(45);
+        assert_eq!(
+            policy.evaluate(t3, KeepaliveProbe::ConfirmedDead, false),
+            KeepaliveAction::StartDaemon
+        );
+        assert!(policy.record_start_failure(t3));
         assert!(policy.is_tripped());
         assert_eq!(
-            policy.evaluate(
-                t2 + Duration::from_secs(120),
-                KeepaliveProbe::ConfirmedDead,
-                false
-            ),
+            policy.evaluate(t3 + Duration::from_secs(120), KeepaliveProbe::ConfirmedDead, false),
             KeepaliveAction::CircuitTripped
         );
 
-        // User clicking Open / Reconnect resets breaker
+        // Explicit user Open / Reconnect resets breaker
         policy.reset_breaker();
         assert!(!policy.is_tripped());
         assert_eq!(policy.consecutive_failures(), 0);
         assert_eq!(
+            policy.evaluate(t3 + Duration::from_secs(121), KeepaliveProbe::ConfirmedDead, false),
+            KeepaliveAction::StartDaemon
+        );
+    }
+
+    #[test]
+    fn short_lived_restart_does_not_reset_failure_count_until_stable_window() {
+        let mut policy = KeepalivePolicy::default();
+        let t0 = Instant::now();
+        policy.observe_running(t0);
+
+        // Fail once, then briefly appear running for 5s (< 30s stable window), then crash again
+        assert!(!policy.record_start_failure(t0));
+        assert_eq!(policy.consecutive_failures(), 1);
+
+        policy.observe_running(t0 + Duration::from_secs(5));
+        assert_eq!(policy.consecutive_failures(), 1);
+        policy.observe_running(t0 + Duration::from_secs(10));
+        assert_eq!(policy.consecutive_failures(), 1);
+
+        // Crash again: failure count still accumulated!
+        assert!(!policy.record_start_failure(t0 + Duration::from_secs(12)));
+        assert_eq!(policy.consecutive_failures(), 2);
+
+        // Now run stably for >= 30s -> resets failure count
+        let t_stable = t0 + Duration::from_secs(30);
+        policy.observe_running(t_stable);
+        assert_eq!(policy.consecutive_failures(), 2);
+        policy.observe_running(t_stable + KEEPALIVE_STABLE_WINDOW);
+        assert_eq!(policy.consecutive_failures(), 0);
+    }
+
+    #[test]
+    fn explicit_user_stop_with_windows_open_yields_and_never_resurrects() {
+        let mut policy = KeepalivePolicy::default();
+        let now = Instant::now();
+        policy.observe_running(now);
+
+        // Window monitor observes Running -> Absent (graceful `qbase daemon stop`)
+        assert_eq!(
+            decide_auto_reconnect(&mut policy, now, KeepaliveProbe::Absent, false),
+            AutoReconnectDecision::YieldUserStopped
+        );
+        assert!(policy.is_user_stopped());
+        assert_eq!(
+            policy.evaluate(now + Duration::from_secs(30), KeepaliveProbe::Absent, false),
+            KeepaliveAction::Idle
+        );
+
+        // Once daemon is independently observed Running again, window reconnects and keepalive re-arms
+        assert_eq!(
+            decide_auto_reconnect(
+                &mut policy,
+                now + Duration::from_secs(40),
+                KeepaliveProbe::Running,
+                false
+            ),
+            AutoReconnectDecision::ReconnectNow
+        );
+        assert_eq!(
+            policy.evaluate(now + Duration::from_secs(40), KeepaliveProbe::Running, false),
+            KeepaliveAction::Idle
+        );
+        assert!(!policy.is_user_stopped());
+        assert_eq!(
             policy.evaluate(
-                t2 + Duration::from_secs(121),
+                now + Duration::from_secs(50),
                 KeepaliveProbe::ConfirmedDead,
                 false
             ),
@@ -260,52 +388,38 @@ mod tests {
     }
 
     #[test]
-    fn explicit_user_stop_yields_and_never_resurrects_until_running_again() {
+    fn pending_background_boot_survives_update_yield_and_starts_after_update() {
         let mut policy = KeepalivePolicy::default();
         let now = Instant::now();
-        policy.observe_running();
+        policy.request_background_boot();
+        assert!(policy.has_pending_boot());
 
-        // Running -> Absent (graceful `qbase daemon stop`)
+        // While update is in progress -> Yield, pending_boot preserved
         assert_eq!(
-            policy.evaluate(now, KeepaliveProbe::Absent, false),
+            policy.evaluate(now, KeepaliveProbe::Absent, true),
             KeepaliveAction::Yield
         );
-        assert!(policy.is_user_stopped());
-        // Subsequent polls stay Idle and never resurrect
-        assert_eq!(
-            policy.evaluate(
-                now + Duration::from_secs(60),
-                KeepaliveProbe::Absent,
-                false
-            ),
-            KeepaliveAction::Idle
-        );
+        assert!(policy.has_pending_boot());
 
-        // Once user starts Daemon again, crash keepalive re-arms
+        // Once update finishes -> Absent triggers StartDaemon
         assert_eq!(
-            policy.evaluate(
-                now + Duration::from_secs(70),
-                KeepaliveProbe::Running,
-                false
-            ),
-            KeepaliveAction::Idle
-        );
-        assert!(!policy.is_user_stopped());
-        assert_eq!(
-            policy.evaluate(
-                now + Duration::from_secs(80),
-                KeepaliveProbe::ConfirmedDead,
-                false
-            ),
+            policy.evaluate(now + Duration::from_secs(10), KeepaliveProbe::Absent, false),
             KeepaliveAction::StartDaemon
         );
+
+        // Once Running -> pending_boot cleared
+        assert_eq!(
+            policy.evaluate(now + Duration::from_secs(12), KeepaliveProbe::Running, false),
+            KeepaliveAction::Idle
+        );
+        assert!(!policy.has_pending_boot());
     }
 
     #[test]
     fn update_and_drain_yield_without_tripping_breaker() {
         let mut policy = KeepalivePolicy::default();
         let now = Instant::now();
-        policy.observe_running();
+        policy.observe_running(now);
 
         for _ in 0..5 {
             assert_eq!(
@@ -332,7 +446,6 @@ mod tests {
 
         assert!(!is_update_in_progress(&dir));
 
-        // Terminal update-state.json -> not in progress
         fs::write(
             dir.join("update-state.json"),
             r#"{"schema_version":1,"state":"committed"}"#,
@@ -340,7 +453,6 @@ mod tests {
         .unwrap();
         assert!(!is_update_in_progress(&dir));
 
-        // Non-terminal update-state.json -> in progress
         fs::write(
             dir.join("update-state.json"),
             r#"{"schema_version":1,"state":"swapping"}"#,
@@ -349,7 +461,6 @@ mod tests {
         assert!(is_update_in_progress(&dir));
         fs::remove_file(dir.join("update-state.json")).unwrap();
 
-        // Non-terminal gui-update-state.json -> in progress
         fs::write(
             dir.join("gui-update-state.json"),
             r#"{"schema_version":1,"state":"verifying_new"}"#,
@@ -363,7 +474,6 @@ mod tests {
         .unwrap();
         assert!(!is_update_in_progress(&dir));
 
-        // Held SQLite update lock -> in progress
         let lock_path = dir.join("update.lock.sqlite");
         let holder = rusqlite::Connection::open(&lock_path).unwrap();
         holder.execute_batch("BEGIN IMMEDIATE;").unwrap();

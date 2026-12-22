@@ -1,4 +1,13 @@
 fn main() {
     #[cfg(feature = "desktop")]
-    tauri_build::build()
+    {
+        let attributes = tauri_build::Attributes::new().app_manifest(
+            tauri_build::AppManifest::new().commands(&[
+                "bootstrap_managed_core",
+                "get_autostart_status",
+                "set_autostart_enabled",
+            ]),
+        );
+        tauri_build::try_build(attributes).expect("failed to run tauri-build");
+    }
 }
