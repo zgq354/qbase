@@ -338,4 +338,14 @@ test("production dist contains zero preview/mock contamination and preview copy 
       `Module src/modules/${entry.name} must use HostBridge from src/platform/runtime instead of host globals`,
     );
   }
+
+  // Nested dialog guard: opening MockDirectoryPicker must not dismiss underlying onboarding Dialog
+  const pickerSrc = readFileSync(new URL("../preview/mocks/MockDirectoryPicker.tsx", import.meta.url), "utf8");
+  const dialogSrc = readFileSync(new URL("../src/components/Dialog.tsx", import.meta.url), "utf8");
+  assert.match(pickerSrc, /<Dialog\b[^\n]*\bnested\b/);
+  assert.match(dialogSrc, /data-nested-dialog=/);
+  assert.match(dialogSrc, /closest\(['"]\[role="dialog"\],\s*\[data-nested-dialog="true"\]['"]\)/);
+  assert.match(dialogSrc, /onPointerDownOutside=\{guardOutside\}/);
+  assert.match(dialogSrc, /onFocusOutside=\{guardOutside\}/);
+  assert.match(dialogSrc, /onInteractOutside=\{guardOutside\}/);
 });

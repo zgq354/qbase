@@ -20,7 +20,7 @@ export function MockDirectoryPicker({
   const osLabel = platform === "macos" ? "macOS 访达" : "Windows 资源管理器";
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && onCancel()} size="md">
+    <Dialog open={open} onOpenChange={(next) => !next && onCancel()} size="md" nested>
       <DialogHeader
         title={`模拟 ${osLabel} 目录选择器`}
         description="点击下方任一预设目录，测试不同接入分支与云盘风险提示。"
