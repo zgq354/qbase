@@ -18,19 +18,26 @@ import {
   useVaultSummaryQuery,
 } from "../data/queries";
 import { useAppStore } from "../store/app-store";
+import {
+  obsidianStatusPillInfo,
+  partitionAiAssistantItems,
+  statusPillInfo,
+  type AiAssistantViewItem,
+} from "./integrations-helpers";
+
+export {
+  aiAssistantPriority,
+  obsidianStatusPillInfo,
+  partitionAiAssistantItems,
+  sortAiAssistantItems,
+  statusPillInfo,
+  type AiAssistantViewItem,
+} from "./integrations-helpers";
 
 export type IntegrationsModuleProps = {
   client: Client;
   vault: Vault;
   showHeader?: boolean;
-};
-
-type AiAssistantViewItem = {
-  id: string;
-  label: string;
-  detected: boolean;
-  connector?: ExternalAppConnectorStatus;
-  client?: IntegrationClientStatus;
 };
 
 const CODEX_STARTER_PROMPT =
@@ -66,31 +73,6 @@ async function copyToClipboard(text: string): Promise<boolean> {
   } catch {
     return fallbackCopyText(text);
   }
-}
-
-function statusPillInfo(item: AiAssistantViewItem): { label: string; className: string } {
-  if (item.connector?.state === "linked_external" || item.client?.linkedExternal) {
-    return { label: "由其他目录管理", className: "status-pill status-pill-warn" };
-  }
-  if (item.connector?.state === "unknown") {
-    return { label: "状态未知", className: "status-pill status-pill-muted" };
-  }
-  if (item.connector) {
-    if (item.connector.state === "skill_outdated") {
-      return { label: "待更新", className: "status-pill status-pill-warn" };
-    }
-    if (item.client?.skillInstalled || item.connector.state === "ready") {
-      return { label: "已接入", className: "status-pill status-pill-ok" };
-    }
-    return { label: "未安装", className: "status-pill status-pill-muted" };
-  }
-  if (item.client?.skillInstalled && !item.client.outdated) {
-    return { label: "已接入", className: "status-pill status-pill-ok" };
-  }
-  if (item.client?.skillInstalled && item.client.outdated) {
-    return { label: "待更新", className: "status-pill status-pill-warn" };
-  }
-  return { label: "未安装", className: "status-pill status-pill-muted" };
 }
 
 export default function IntegrationsModule({ client, vault, showHeader = true }: IntegrationsModuleProps) {
@@ -168,8 +150,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     }));
   }, [hasConnectors, status.data?.connectors, status.data?.clients, clientByTarget]);
 
-  const detectedClients = useMemo(() => aiItems.filter((item) => item.detected), [aiItems]);
-  const otherClients = useMemo(() => aiItems.filter((item) => !item.detected), [aiItems]);
+  const { detectedClients, otherClients } = useMemo(() => partitionAiAssistantItems(aiItems), [aiItems]);
 
   const codexConnector = connectorById.get("codex");
   const canOpenInCodex = hasConnectors
@@ -307,6 +288,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   };
 
   const obsidianState = summary.data?.obsidian.state;
+  const obsidianPill = obsidianStatusPillInfo(obsidianState, obsidianInstalled);
 
   return (
     <div className="module-stack">
@@ -419,21 +401,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
               qbase 知识库本身就是标准的本地 Markdown 目录，在 Obsidian 中无需安装任何专属插件即可双向编辑。
             </p>
           </div>
-          <span
-            className={
-              obsidianState === "registered"
-                ? "status-pill status-pill-ok"
-                : obsidianInstalled
-                  ? "status-pill status-pill-warn"
-                  : "status-pill status-pill-muted"
-            }
-          >
-            {obsidianState === "registered"
-              ? "已关联当前库"
-              : obsidianInstalled
-                ? `已安装 Obsidian${status.data?.obsidian.vaultCount ? ` · ${status.data.obsidian.vaultCount} 个库` : ""}`
-                : "未检测到 Obsidian"}
-          </span>
+          <span className={obsidianPill.className}>{obsidianPill.label}</span>
         </div>
 
         {obsidianState === "registered" && canOpenObsidian ? (
