@@ -47,22 +47,31 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
       return;
     }
     let cancelled = false;
-    void getAutostartStatus().then((status) => {
-      if (!cancelled) setAutostart(status);
-    });
+    const refresh = () => {
+      void getAutostartStatus().then((status) => {
+        if (!cancelled) setAutostart(status);
+      });
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", refresh);
     };
   }, [desktop]);
 
   async function handleToggleAutostart() {
     if (!active || !autostart?.supported || autostartBusy) return;
-    const next = !autostart.enabled;
+    const next = !(autostart.enabled || autostart.pending_approval);
     setAutostartBusy(true);
     try {
       const updated = await setAutostartEnabled(next);
       setAutostart(updated);
-      toast.success(updated.enabled ? "已开启开机自动启动" : "已关闭开机自动启动");
+      if (updated.pending_approval) {
+        toast.info(updated.reason || "请在「系统设置 → 登录项与扩展」中允许 qbase 开机启动");
+      } else {
+        toast.success(updated.enabled ? "已开启开机自动启动" : "已关闭开机自动启动");
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       toast.error(message || "切换开机自动启动失败");
@@ -136,11 +145,13 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
             </div>
             <Tooltip
               content={
-                autostart.reason && !autostart.enabled
-                  ? autostart.reason
-                  : autostart.enabled
-                    ? "点击关闭开机自动启动"
-                    : "点击开启开机自动启动"
+                autostart.pending_approval
+                  ? "等待系统批准，点击可取消开机自动启动"
+                  : autostart.reason && !autostart.enabled
+                    ? autostart.reason
+                    : autostart.enabled
+                      ? "点击关闭开机自动启动"
+                      : "点击开启开机自动启动"
               }
             >
               <button
@@ -149,7 +160,11 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
                 aria-checked={autostart.enabled}
                 aria-label="开机自动启动"
                 className={autostart.enabled ? "switch-btn checked" : "switch-btn"}
-                disabled={!active || autostartBusy || (Boolean(autostart.reason) && !autostart.enabled)}
+                disabled={
+                  !active ||
+                  autostartBusy ||
+                  (Boolean(autostart.reason) && !autostart.enabled && !autostart.pending_approval)
+                }
                 onClick={() => void handleToggleAutostart()}
               >
                 <span className="switch-thumb" aria-hidden="true" />

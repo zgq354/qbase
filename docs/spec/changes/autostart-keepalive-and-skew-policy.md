@@ -8,7 +8,7 @@
 1. **窄 OS 宿主偏好命令与设置窗信任门禁（桌面壳开机自启）**：
    - 保持零仓库业务 `tauri::command` 与零 Loopback HTTP 暴露边界，通过 `build.rs` 显式应用命令清单与 `capabilities/`（`install.json` 仅授予本地 `install` 窗 `allow-bootstrap-managed-core`；`settings-autostart.json` 仅授予 `settings-*` 在 `http://127.0.0.1:*/*` 下 `allow-get-autostart-status` 与 `allow-set-autostart-enabled`），叠加 Rust 侧 `SettingsTrust` 窗口信任门禁（精确匹配活跃设置窗 `label`、活跃会话 `<origin>/` 与请求体键集合，会话过期或排空时立即撤销授权）。
    - 平台实现与路径资格守卫：
-     - **macOS**：通过 `ServiceManagement.framework` 的原生 `SMAppService.mainApp`（macOS 13+）登记、查询与注销登录项，实时映射系统设置中的 `enabled` / `requiresApproval`（提示在「系统设置 → 登录项与扩展」中允许）/ `notRegistered` / `notFound` 状态；登录项拉起时由桌面壳在 `.setup()` 主线程通过 `NSAppleEventManager.sharedAppleEventManager.currentAppleEvent` 检测 `kAEOpenApplication` (`'oapp'`) + `keyAEPropData` (`'prdt'`) == `keyAELaunchedAsLogInItem` (`'lgin'`)，进入与 `--background` 等价的 0 窗口静默托盘模式；开启与关闭时均会安全清理历史版本遗留的 `~/Library/LaunchAgents/me.zgq.qbase.tray.plist`（校验 `Library` / `LaunchAgents` 非软链且目标为普通文件，忽略 `NotFound`）。
+     - **macOS**：通过 `ServiceManagement.framework` 的原生 `SMAppService.mainApp`（macOS 13+）登记、查询与注销登录项，实时映射系统设置中的 `enabled` / `requiresApproval`（返回可选 `pending_approval: true` 并提示在「系统设置 → 登录项与扩展」中允许，UI 展示中性提示、允许取消并在窗口 `focus` 时刷新同步）/ `notRegistered` / `notFound` 状态；登录项拉起时由桌面壳在 `.setup()` 主线程通过 `NSAppleEventManager.sharedAppleEventManager.currentAppleEvent` 检测 `kAEOpenApplication` (`'oapp'`) + `keyAEPropData` (`'prdt'`) == `keyAELaunchedAsLogInItem` (`'lgit'`)，进入与 `--background` 等价的 0 窗口静默托盘模式；保留只读校验的旧版 `~/Library/LaunchAgents/me.zgq.qbase.tray.plist` 探测（`SMAppService` 未注册或 macOS < 13 时仍可见并可直接关闭），开启时先完成 `SMAppService.register()` 生效后再清理旧版 plist，关闭时同时注销 `SMAppService` 并清理旧版 plist；目录遍历与删除全程使用 `openat(O_DIRECTORY | O_NOFOLLOW)`、属主与权限校验、`fstatat(AT_SYMLINK_NOFOLLOW)` 与 `unlinkat` 防 TOCTOU 竞态。
      - **Windows**：写入当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下 `qbase = "<canonical_exe>" --background`（校验完整命令行 ≤ 260 UTF-16 字符且参数间须有空白分隔符，0 UAC，兼容原地替换）。
      - **Linux**：返回 `{ supported: false, enabled: false }`。
      - 关闭时在 macOS 注销 `SMAppService.mainApp` 并清理旧版 LaunchAgent plist、在 Windows 彻底移除注册表值；开启与状态核验时拒绝废纸篓（`/.Trash/`、`/Trash/`、`$Recycle.Bin`）、macOS AppTranslocation（`/AppTranslocation/`）、只读挂载卷（`/Volumes/`）与任何 Unicode 控制字符。
@@ -38,7 +38,7 @@
 ## Verification Scenarios
 
 1. **桌面壳自启、信任门禁与保活单测（`packages/shell-tauri` `cargo test`）**：
-   - `autostart`: 覆盖设置窗精确 label/origin 信任校验、废纸篓/AppTranslocation/`/Volumes/` 路径拒绝、macOS `SMAppServiceStatus` 状态映射、`keyAELaunchedAsLogInItem` Apple Event 判定、旧版 LaunchAgent plist 安全清理（含软链拒绝），以及 Windows `Run` 命令行引用生成与大小写无关匹配。
+   - `autostart`: 覆盖设置窗精确 label/origin 信任校验、废纸篓/AppTranslocation/`/Volumes/` 路径拒绝、macOS `SMAppServiceStatus` 与旧版 plist 回退状态映射（含 `pending_approval`）、`register()` 错误过滤、`keyAELaunchedAsLogInItem` (`'lgit'`) Apple Event 判定、旧版 LaunchAgent plist 严格校验与 `openat`/`fstatat`/`unlinkat` 防 TOCTOU 安全清理（含软链与宽松目录权限拒绝），以及 Windows `Run` 命令行引用生成与大小写无关匹配。
    - `keepalive`: 覆盖崩溃复活指数退避（5s → 15s → 45s）与 3 次熔断及重置、显式停服（`Running → Absent`）礼让与重布防、更新锁与非终态 `update-state.json` / `gui-update-state.json` / `draining` 静默礼让不触发熔断。
    - `daemon` / `bootstrap` / `lifecycle`: 覆盖 `ipc_protocol_version` 区间协商、`capabilities` 可选解析、`evaluate_gui_hint` 四态（`available` / `up_to_date` / `not_published_on_channel` / `unavailable`）与 `host_capabilities` 注入。
 2. **核心与分发单测（`packages/runtime-node`）**：
