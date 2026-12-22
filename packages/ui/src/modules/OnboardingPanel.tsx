@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { VaultCreateLayout, VaultProbeResult } from "@qbase/core/daemon-protocol";
 import { desktop, hostCapabilities, pickVaultDirectory, type Client } from "../client";
 import { CopyCommandButton } from "../components/CopyCommandButton";
@@ -49,9 +49,13 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
 
   // Attach form state
   const [selectedAttachPath, setSelectedAttachPath] = useState("");
-  const [attachProbe, setAttachProbe] = useState<VaultProbeResult | null>(null);
+  const [attachProbeState, setAttachProbeState] = useState<{ path: string; result: VaultProbeResult } | null>(null);
   const [confirmCodeRepo, setConfirmCodeRepo] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
+  const probeSeqRef = useRef(0);
+
+  const attachProbe =
+    attachProbeState && attachProbeState.path === selectedAttachPath ? attachProbeState.result : null;
 
   const defaultRoot = context.data?.defaultRoot ?? "~/qbase";
   const effectiveParentDir = customParentDir ?? defaultRoot;
@@ -97,14 +101,17 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
   };
 
   const runAttachProbe = async (targetPath: string) => {
+    const seq = ++probeSeqRef.current;
     setSelectedAttachPath(targetPath);
     setConfirmCodeRepo(false);
     setAttachError(null);
-    setAttachProbe(null);
+    setAttachProbeState(null);
     try {
       const res = await probeMutation.mutateAsync(targetPath);
-      setAttachProbe(res);
+      if (probeSeqRef.current !== seq) return;
+      setAttachProbeState({ path: targetPath, result: res });
     } catch (err) {
+      if (probeSeqRef.current !== seq) return;
       setAttachError(err instanceof Error ? err.message : "无法探测所选目录");
     }
   };
@@ -162,6 +169,7 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
     } catch (err) {
       const code = (err as { code?: string })?.code;
       if (code === "CODE_REPO_CONFIRM_REQUIRED") {
+        await runAttachProbe(selectedAttachPath);
         setAttachError("检测到代码仓库特征文件，请先勾选下方二次确认框后再继续。");
       } else {
         setAttachError(err instanceof Error ? err.message : "接入知识库失败");
@@ -198,11 +206,10 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
         </div>
       )}
 
-      <div className="onboarding-mode-grid" role="tablist" aria-label="选择知识库方式">
+      <div className="onboarding-mode-grid" role="group" aria-label="选择知识库方式">
         <button
           type="button"
-          role="tab"
-          aria-selected={tab === "create"}
+          aria-pressed={tab === "create"}
           className={tab === "create" ? "onboarding-mode-card active" : "onboarding-mode-card"}
           onClick={() => setTab("create")}
         >
@@ -211,8 +218,7 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
         </button>
         <button
           type="button"
-          role="tab"
-          aria-selected={tab === "attach"}
+          aria-pressed={tab === "attach"}
           className={tab === "attach" ? "onboarding-mode-card active" : "onboarding-mode-card"}
           onClick={() => setTab("attach")}
         >
@@ -446,7 +452,8 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
                 <>
                   <strong>{attachProbe.hasObsidian ? "已识别 Obsidian 仓库 · 无损接入" : "普通文件夹 · 无损接入"}</strong>
                   <p className="muted-copy">
-                    仅写入极简内核（<code>.qbase/</code>、<code>AGENTS.md</code> 与 <code>assets/blobs/</code>），不会删改现有笔记，也不会额外新建多余文件夹。
+                    将写入极简内核文件（<code>.qbase/</code>、<code>AGENTS.md</code>、<code>CLAUDE.md</code>、<code>.gitignore</code> 与{" "}
+                    <code>assets/blobs/</code>），初始化本地版本管理（仅提交新增元数据，不强行提交既有笔记与附件）并绑定本机默认备份；不会删改现有笔记，也不会额外新建多余文件夹。
                   </p>
                 </>
               )}
@@ -479,7 +486,8 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
                 isBusy ||
                 !selectedAttachPath ||
                 probeMutation.isPending ||
-                (attachProbe?.kind === "code_repo_warning" && !confirmCodeRepo)
+                !attachProbe ||
+                (attachProbe.kind === "code_repo_warning" && !confirmCodeRepo)
               }
               onClick={() => void handleAttachSubmit()}
             >

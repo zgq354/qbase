@@ -263,7 +263,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
         <div className="card-head">
           <div>
             <h2>关于与更新</h2>
-            <p className="muted-copy">检查受管核心、桌面端与已安装 Skill 的版本状态</p>
+            <p className="muted-copy">检查本地服务、桌面端与已安装 Skill 的版本状态</p>
           </div>
           <button type="button" disabled={!active || updateCheck.isFetching} onClick={handleCheckUpdates}>
             {updateCheck.isFetching ? "检查中…" : "检查更新"}

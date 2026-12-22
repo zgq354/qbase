@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode, type RefObject } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 
 export type DialogSize = "sm" | "md" | "lg";
@@ -9,6 +9,7 @@ export type DialogProps = {
   size?: DialogSize;
   closeOnBackdrop?: boolean;
   closeOnEscape?: boolean;
+  returnFocusTo?: RefObject<HTMLElement | null>;
   className?: string;
   children: ReactNode;
 };
@@ -19,18 +20,43 @@ export function Dialog({
   size = "md",
   closeOnBackdrop = true,
   closeOnEscape = true,
+  returnFocusTo,
   className,
   children,
 }: DialogProps) {
+  // Static CSS body scroll lock (`body.ds-dialog-open { overflow: hidden; }`) avoids
+  // runtime stylesheet injection from `react-remove-scroll` under strict `style-src 'self'` CSP.
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    document.body.classList.add("ds-dialog-open");
+    return () => {
+      document.body.classList.remove("ds-dialog-open");
+    };
+  }, [open]);
+
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange} modal={false}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="ds-dialog-overlay" />
+        {open && (
+          <div
+            className="ds-dialog-overlay"
+            data-state="open"
+            aria-hidden="true"
+            onClick={closeOnBackdrop ? () => onOpenChange(false) : undefined}
+          />
+        )}
         <DialogPrimitive.Content
+          aria-modal="true"
           className={`ds-dialog-content ds-dialog-${size}${className ? ` ${className}` : ""}`}
           onPointerDownOutside={closeOnBackdrop ? undefined : (e) => e.preventDefault()}
           onInteractOutside={closeOnBackdrop ? undefined : (e) => e.preventDefault()}
           onEscapeKeyDown={closeOnEscape ? undefined : (e) => e.preventDefault()}
+          onCloseAutoFocus={(e) => {
+            if (returnFocusTo?.current) {
+              e.preventDefault();
+              returnFocusTo.current.focus();
+            }
+          }}
         >
           {children}
         </DialogPrimitive.Content>

@@ -105,8 +105,17 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     [status.data?.clients],
   );
 
-  const codexDisplayPath = summary.data?.displayPath ?? ".";
-  const codexTerminalCmd = `cd "${codexDisplayPath}" && codex`;
+  const canonicalVaultPath = summary.data?.canonicalPath ?? "";
+  const vaultDisplayPath = summary.data?.displayPath ?? "";
+  const codexTerminalCmd = useMemo(() => {
+    if (!canonicalVaultPath) return "";
+    if (summary.data?.platform === "win32") {
+      const escaped = canonicalVaultPath.replace(/"/g, '\\"');
+      return `cd /d "${escaped}" && codex`;
+    }
+    const escaped = canonicalVaultPath.replace(/'/g, "'\\''");
+    return `cd '${escaped}' && codex`;
+  }, [canonicalVaultPath, summary.data?.platform]);
 
   const handleInstallSkill = async (item: IntegrationClientStatus) => {
     setInstallingTarget(item.target);
@@ -155,7 +164,9 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
           </div>
           <span className="muted-copy integration-row-meta">
             {item.skillInstalled
-              ? `当前版本 ${item.installedVersion ?? "未知"}${item.outdated ? ` · 可更新至 ${item.expectedVersion}` : ""}`
+              ? `当前版本 ${item.installedVersion ?? "未知"}${
+                  item.outdated ? (item.expectedVersion ? ` · 可更新至 ${item.expectedVersion}` : " · 有可用更新") : ""
+                }`
               : item.detected
                 ? "已检测到客户端，点击右侧一键安装 qbase-vault Skill"
                 : "未检测到本机配置目录，可按需安装或复制命令"}
@@ -268,6 +279,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
             <button
               type="button"
               className="mini-btn"
+              disabled={!codexTerminalCmd}
               onClick={() => void flashCopied("codex-cli", codexTerminalCmd, "已复制终端启动命令")}
             >
               <StableCopyLabel copied={copiedId === "codex-cli"} idleLabel="复制终端启动命令" />
@@ -332,13 +344,14 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
           <div className="obsidian-guide-inline">
             <p className="muted-copy">
               两步将当前知识库添加到 Obsidian：① 打开 Obsidian 选择「打开本地仓库（Open folder as vault）」；② 选中目录{" "}
-              <code>{codexDisplayPath}</code>。
+              <code>{vaultDisplayPath || "正在读取…"}</code>。
             </p>
             <div className="action-row">
               <button
                 type="button"
                 className="mini-btn"
-                onClick={() => void flashCopied("vault-path", codexDisplayPath, "已复制知识库路径")}
+                disabled={!canonicalVaultPath}
+                onClick={() => void flashCopied("vault-path", canonicalVaultPath, "已复制知识库绝对路径")}
               >
                 <StableCopyLabel copied={copiedId === "vault-path"} idleLabel="复制目录路径" />
               </button>

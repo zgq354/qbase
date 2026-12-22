@@ -161,7 +161,7 @@ export type IntegrationClientStatus = {
   detected: boolean;
   skillInstalled: boolean;
   installedVersion?: string;
-  expectedVersion: string;
+  expectedVersion: string | null;
   outdated: boolean;
   installCommand: string;
 };
@@ -173,6 +173,7 @@ export type IntegrationsStatus = {
 export type VaultSummary = {
   folderName: string;
   displayPath: string;
+  canonicalPath?: string;
   firstSnapshotAt: string | null;
   snapshotCount: number;
   noteCount: number | null;
@@ -291,6 +292,7 @@ export function decodeVaultSummary(x: any) {
       !Array.isArray(x) &&
       string(x.folderName) &&
       string(x.displayPath) &&
+      (x.canonicalPath === undefined || string(x.canonicalPath)) &&
       (x.firstSnapshotAt === null || string(x.firstSnapshotAt)) &&
       count(x.snapshotCount) &&
       (x.noteCount === null || count(x.noteCount)) &&
@@ -442,7 +444,7 @@ export function decodeIntegrationsStatus(x: any) {
           bool(c.detected) &&
           bool(c.skillInstalled) &&
           (c.installedVersion === undefined || string(c.installedVersion)) &&
-          string(c.expectedVersion) &&
+          (c.expectedVersion === null || string(c.expectedVersion)) &&
           bool(c.outdated) &&
           string(c.installCommand),
       ) &&

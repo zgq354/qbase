@@ -30,7 +30,7 @@ use tauri::{
 struct SettingsTrust(Arc<Mutex<Option<(String, String)>>>);
 
 #[derive(Clone, Default)]
-struct MainTrust(Arc<Mutex<Option<(String, String)>>>);
+struct MainTrust(Arc<Mutex<crate::picker::MainTrustState>>);
 
 #[tauri::command(rename_all = "snake_case")]
 async fn pick_vault_directory(
@@ -43,12 +43,23 @@ async fn pick_vault_directory(
         return Err("unexpected directory picker arguments".into());
     }
     let url = window.url().map_err(|_| "invalid window")?;
-    let active = trust.0.lock().unwrap().clone();
-    let active_ref = active.as_ref().map(|(l, o)| (l.as_str(), o.as_str()));
-    if !crate::picker::trusted_main_window(active_ref, window.label(), url.as_str()) {
+    let expected_gen = trust
+        .0
+        .lock()
+        .unwrap()
+        .check(window.label(), url.as_str())
+        .ok_or_else(|| "untrusted window".to_string())?;
+    let picked = crate::picker::pick_vault_directory().await?;
+    let after_url = window.url().map_err(|_| "invalid window")?;
+    if !trust
+        .0
+        .lock()
+        .unwrap()
+        .check_generation(expected_gen, window.label(), after_url.as_str())
+    {
         return Err("untrusted window".into());
     }
-    crate::picker::pick_vault_directory().await
+    Ok(picked)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -274,7 +285,7 @@ impl Shell {
     }
     fn destroy_surface(&mut self, surface: Surface) {
         match surface {
-            Surface::Main => *self.main_trust.0.lock().unwrap() = None,
+            Surface::Main => self.main_trust.0.lock().unwrap().revoke(),
             Surface::Settings => *self.settings_trust.0.lock().unwrap() = None,
         }
         self.slot_mut(surface).destroy();
@@ -286,7 +297,7 @@ impl Shell {
         }
     }
     fn destroy_all(&mut self) {
-        *self.main_trust.0.lock().unwrap() = None;
+        self.main_trust.0.lock().unwrap().revoke();
         *self.settings_trust.0.lock().unwrap() = None;
         self.main.destroy();
         self.settings.destroy();
@@ -418,7 +429,13 @@ impl Shell {
         let url = WebviewUrl::External(s.origin.parse().unwrap());
         let label = format!("{}-{}", surface.as_str(), self.serial);
         match surface {
-            Surface::Main => *self.main_trust.0.lock().unwrap() = Some((label.clone(), s.origin.clone())),
+            Surface::Main => {
+                self.main_trust
+                    .0
+                    .lock()
+                    .unwrap()
+                    .authorize(label.clone(), s.origin.clone());
+            }
             Surface::Settings => *self.settings_trust.0.lock().unwrap() = Some((label.clone(), s.origin.clone())),
         }
         let target = format!("{}/", s.origin);
@@ -558,7 +575,7 @@ impl Shell {
         }
 
         if paths::launcher().is_err() && !reconnect {
-            self.status("请安装受管 CLI");
+            self.status("请安装本地服务");
             if !browser && !boot {
                 self.show_aux(id, "install.html")
             }
@@ -773,6 +790,8 @@ impl Shell {
                     // Mandatory Yield #1: check update activity BEFORE any daemon::probe()
                     // so we never contend on daemon.lock.sqlite during qbase update.
                     if is_update_in_progress(&paths::preview()) {
+                        self.main_trust.0.lock().unwrap().revoke();
+                        *self.settings_trust.0.lock().unwrap() = None;
                         self.keepalive_starting = None;
                         continue;
                     }
@@ -783,7 +802,7 @@ impl Shell {
                         let state = daemon::probe();
                         let probe = Self::probe_to_keepalive(&state);
                         if matches!(state, State::Unknown(daemon::Unknown::Draining)) {
-                            *self.main_trust.0.lock().unwrap() = None;
+                            self.main_trust.0.lock().unwrap().revoke();
                             *self.settings_trust.0.lock().unwrap() = None;
                         } else {
                             let mut reconnected = false;
@@ -793,7 +812,7 @@ impl Shell {
                                 );
                                 if stale {
                                     match surface {
-                                        Surface::Main => *self.main_trust.0.lock().unwrap() = None,
+                                        Surface::Main => self.main_trust.0.lock().unwrap().revoke(),
                                         Surface::Settings => *self.settings_trust.0.lock().unwrap() = None,
                                     }
                                     if self.active(id) {

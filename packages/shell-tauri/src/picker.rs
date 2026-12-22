@@ -17,6 +17,39 @@ pub fn trusted_main_window(active: Option<(&str, &str)>, label: &str, url: &str)
     without_fragment == format!("{active_origin}/")
 }
 
+/// Generation-tracked trust state for `main-*` windows so in-flight async picker dialogs
+/// cannot return results to a window whose session was revoked or replaced while awaiting.
+#[derive(Clone, Default)]
+pub struct MainTrustState {
+    generation: u64,
+    active: Option<(String, String)>,
+}
+
+impl MainTrustState {
+    pub fn authorize(&mut self, label: String, origin: String) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.active = Some((label, origin));
+        self.generation
+    }
+
+    pub fn revoke(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.active = None;
+    }
+
+    pub fn check(&self, label: &str, url: &str) -> Option<u64> {
+        let active_ref = self
+            .active
+            .as_ref()
+            .map(|(l, o)| (l.as_str(), o.as_str()));
+        trusted_main_window(active_ref, label, url).then_some(self.generation)
+    }
+
+    pub fn check_generation(&self, expected_gen: u64, label: &str, url: &str) -> bool {
+        self.generation == expected_gen && self.check(label, url) == Some(expected_gen)
+    }
+}
+
 /// Canonicalize a user-selected directory path and verify it is an accessible directory.
 pub fn canonicalize_selected_dir(path: &Path) -> Result<String, String> {
     let canonical = dunce::canonicalize(path).map_err(|_| "无法访问所选目录，请确认目录存在并有权限".to_string())?;
@@ -100,6 +133,23 @@ mod tests {
             "main-1",
             "http://127.0.0.1:43210/"
         ));
+    }
+
+    #[test]
+    fn main_trust_state_revokes_and_rejects_stale_generation_after_await() {
+        let mut state = MainTrustState::default();
+        let gen1 = state.authorize("main-1".into(), "http://127.0.0.1:43210".into());
+        assert_eq!(state.check("main-1", "http://127.0.0.1:43210/"), Some(gen1));
+        assert!(state.check_generation(gen1, "main-1", "http://127.0.0.1:43210/"));
+
+        // Revoking invalidates gen1 even if later reauthorized with the same label & origin.
+        state.revoke();
+        assert!(!state.check_generation(gen1, "main-1", "http://127.0.0.1:43210/"));
+
+        let gen2 = state.authorize("main-1".into(), "http://127.0.0.1:43210".into());
+        assert_ne!(gen1, gen2);
+        assert!(!state.check_generation(gen1, "main-1", "http://127.0.0.1:43210/"));
+        assert!(state.check_generation(gen2, "main-1", "http://127.0.0.1:43210/"));
     }
 
     #[test]

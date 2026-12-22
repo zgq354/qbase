@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { GuiUpdate, Outcome } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
@@ -80,6 +80,8 @@ export function MainWindowSurface({
 
   const busy = useRef(false);
   const switcherRef = useRef<HTMLDivElement>(null);
+  const switcherTriggerRef = useRef<HTMLButtonElement>(null);
+  const [pendingNavigateVaultKey, setPendingNavigateVaultKey] = useState<string | null>(null);
 
   const activeSession = !sessionExpired && client.isActive();
   const list = useVaultsQuery(client, activeSession);
@@ -89,10 +91,17 @@ export function MainWindowSurface({
   const key = vault?.status === "ready" ? vault.vaultKey : "";
 
   useEffect(() => {
+    if (pendingNavigateVaultKey && list.data?.some((v) => v.vaultKey === pendingNavigateVaultKey)) {
+      setPendingNavigateVaultKey(null);
+    }
+  }, [pendingNavigateVaultKey, list.data]);
+
+  useEffect(() => {
+    if (pendingNavigateVaultKey) return;
     if (vault && routeVaultKey !== vault.vaultKey) {
       onNavigate(vault.vaultKey, routeNav, true);
     }
-  }, [vault, routeVaultKey, routeNav, onNavigate]);
+  }, [vault, routeVaultKey, routeNav, onNavigate, pendingNavigateVaultKey]);
 
   const refresh = useCallback(() => {
     if (!useAppStore.getState().sessionExpired && client.isActive()) {
@@ -206,10 +215,15 @@ export function MainWindowSurface({
   );
 
   const handleOnboardingCompleted = useCallback(
-    (result: { vaultKey: string; name: string; path: string }) => {
+    async (result: { vaultKey: string; name: string; path: string }) => {
+      setPendingNavigateVaultKey(result.vaultKey);
       useAppStore.getState().setOnboardingDialogOpen(false);
       useAppStore.getState().markVaultHandoffPending(result.vaultKey);
-      void queryClient.invalidateQueries({ queryKey: qbaseKeys.vaults });
+      try {
+        await queryClient.refetchQueries({ queryKey: qbaseKeys.vaults });
+      } catch {
+        // Fallback: SSE or next query will reconcile.
+      }
       void queryClient.invalidateQueries({ queryKey: qbaseKeys.onboardingContext });
       onNavigate(result.vaultKey, "overview");
     },
@@ -281,6 +295,11 @@ export function MainWindowSurface({
             <button type="button" className="mini-btn" onClick={onOpenSettings}>
               设置
             </button>
+            {!desktop && !sessionExpired && (
+              <button type="button" className="mini-btn" onClick={() => void client.disconnect()}>
+                断开会话
+              </button>
+            )}
           </div>
         </header>
         {sessionExpired && (
@@ -332,6 +351,7 @@ export function MainWindowSurface({
 
           <div className="vault-switcher" ref={switcherRef}>
             <button
+              ref={switcherTriggerRef}
               type="button"
               className="switcher-trigger"
               aria-expanded={switcherOpen}
@@ -348,31 +368,33 @@ export function MainWindowSurface({
             </button>
 
             {switcherOpen && (
-              <div className="switcher-menu" role="listbox" aria-label="切换知识库">
-                {list.data?.length ? (
-                  list.data.map((item) => (
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={item.vaultKey === vault?.vaultKey}
-                      className={item.vaultKey === vault?.vaultKey ? "switcher-item active" : "switcher-item"}
-                      key={item.vaultKey}
-                      onClick={() => {
-                        onNavigate(item.vaultKey, routeNav);
-                        useAppStore.getState().setSwitcherOpen(false);
-                        useAppStore.getState().setDrawerOpen(false);
-                      }}
-                    >
-                      <span className="switcher-item-title">{item.name}</span>
-                      <span className="switcher-item-meta">
-                        {statusLabels[item.status]} · {item.writable ? "可写" : "只读"}
-                        {item.warnings.length > 0 ? ` · ${item.warnings.map((w) => w.code).join(", ")}` : ""}
-                      </span>
-                    </button>
-                  ))
-                ) : (
-                  <div className="switcher-empty">{list.error ? String(list.error) : "暂无已登记知识库"}</div>
-                )}
+              <div className="switcher-menu">
+                <div role="listbox" aria-label="切换知识库">
+                  {list.data?.length ? (
+                    list.data.map((item) => (
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={item.vaultKey === vault?.vaultKey}
+                        className={item.vaultKey === vault?.vaultKey ? "switcher-item active" : "switcher-item"}
+                        key={item.vaultKey}
+                        onClick={() => {
+                          onNavigate(item.vaultKey, routeNav);
+                          useAppStore.getState().setSwitcherOpen(false);
+                          useAppStore.getState().setDrawerOpen(false);
+                        }}
+                      >
+                        <span className="switcher-item-title">{item.name}</span>
+                        <span className="switcher-item-meta">
+                          {statusLabels[item.status]} · {item.writable ? "可写" : "只读"}
+                          {item.warnings.length > 0 ? ` · ${item.warnings.map((w) => w.code).join(", ")}` : ""}
+                        </span>
+                      </button>
+                    ))
+                  ) : (
+                    <div className="switcher-empty">{list.error ? String(list.error) : "暂无已登记知识库"}</div>
+                  )}
+                </div>
                 <div className="switcher-divider" role="separator" />
                 <button
                   type="button"
@@ -551,6 +573,7 @@ export function MainWindowSurface({
         open={onboardingDialogOpen}
         onOpenChange={(open) => useAppStore.getState().setOnboardingDialogOpen(open)}
         size="lg"
+        returnFocusTo={switcherTriggerRef}
       >
         <DialogHeader
           title="新建或接入知识库"

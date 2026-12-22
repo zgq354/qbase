@@ -1,4 +1,4 @@
-import { checkDerived, pinnedRoot } from "./pinned-root.js";
+import { checkDerived, pinnedRoot, rejectLinks } from "./pinned-root.js";
 import { git, hasGitHead } from "./git.js";
 import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
@@ -165,11 +165,11 @@ updated: ${today}
 
 async function writeIfMissing(filePath: string, content: string): Promise<boolean> {
   try {
-    await stat(filePath);
-    return false;
-  } catch {
-    await writeFile(filePath, content, "utf8");
+    await writeFile(filePath, content, { encoding: "utf8", flag: "wx" });
     return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "EEXIST") return false;
+    throw err;
   }
 }
 
@@ -200,11 +200,22 @@ function createWelcomeReadme(name: string): string {
 
 export async function runInit(
   targetDir: string,
-  options?: { name?: string; skipGit?: boolean; skipBackup?: boolean; layout?: "full" | "standard" | "minimal" },
+  options?: {
+    name?: string;
+    skipGit?: boolean;
+    skipBackup?: boolean;
+    layout?: "full" | "standard" | "minimal";
+    stageOnlySeeded?: boolean;
+  },
 ): Promise<InitResult> {
   const absRoot = resolve(targetDir);
+  await rejectLinks(absRoot);
+  await checkDerived(absRoot, ".qbase/local");
+  await checkDerived(absRoot, ".qbase/local/write.lock.sqlite");
+  await checkDerived(absRoot, ".qbase/local/write.lock.info.json");
   await mkdir(join(absRoot, ".qbase/local"), { recursive: true });
   return withVaultWriteLock(absRoot, { command: "init", cwd: absRoot }, async () => {
+  await rejectLinks(absRoot);
   const name = options?.name ?? basename(absRoot);
   const layout = options?.layout ?? "full";
   const config = createDefaultConfig(name, generateVaultId());
@@ -228,6 +239,7 @@ export async function runInit(
   ];
 
   for (const dir of dirs) {
+    await checkDerived(absRoot, dir);
     await mkdir(join(absRoot, dir), { recursive: true });
   }
 
@@ -258,6 +270,7 @@ export async function runInit(
   }
 
   for (const [relPath, content] of filesToSeed) {
+    await checkDerived(absRoot, relPath);
     const wrote = await writeIfMissing(join(absRoot, relPath), content);
     if (wrote) createdFiles.push(relPath);
   }
@@ -265,6 +278,7 @@ export async function runInit(
   let gitInitialized = false;
   let initialCommit: string | undefined;
   if (!options?.skipGit) {
+    await checkDerived(absRoot, ".git");
     try {
       await stat(join(absRoot, ".git"));
     } catch {
@@ -273,7 +287,14 @@ export async function runInit(
     }
 
     if (!(await hasGitHead(absRoot))) {
-      await git(absRoot, ["add", "-A"]);
+      if (options?.stageOnlySeeded) {
+        const toStage = filesToSeed.map(([rel]) => rel);
+        if (toStage.length > 0) {
+          await git(absRoot, ["add", "--", ...toStage]);
+        }
+      } else {
+        await git(absRoot, ["add", "-A"]);
+      }
       await git(absRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"]);
       await git(absRoot, ["commit", "-m", "qbase: initial vault snapshot"]);
       const { stdout } = await git(absRoot, ["rev-parse", "--short", "HEAD"]);

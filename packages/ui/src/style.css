@@ -1693,6 +1693,10 @@ code {
   }
 }
 
+body.ds-dialog-open {
+  overflow: hidden;
+}
+
 .ds-dialog-overlay {
   position: fixed;
   inset: 0;

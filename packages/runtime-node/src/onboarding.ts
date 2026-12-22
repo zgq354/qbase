@@ -1,6 +1,6 @@
-import { access, lstat, mkdir, readdir, realpath } from "node:fs/promises";
+import { access, lstat, mkdir, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, parse, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
 import type {
   CloudSyncWarning,
   ObsidianDiscoveredVault,
@@ -13,7 +13,7 @@ import type {
   VaultSummaryPlatform,
 } from "@qbase/core/daemon-protocol";
 import { runInit } from "./commands.js";
-import { rejectLinks } from "./pinned-root.js";
+import { LinkedPathError, rejectLinks } from "./pinned-root.js";
 import { loadConfig } from "./repo-fs.js";
 import { listRegisteredVaults, registerVault } from "./runtime-registry.js";
 import { listLocalObsidianVaults, type ObsidianDetectionOptions } from "./vault-summary.js";
@@ -62,9 +62,20 @@ function normalizePlatform(platform: string = process.platform): VaultSummaryPla
   return "linux";
 }
 
-function normalizeCompare(p: string, platform: VaultSummaryPlatform): string {
+function normalizeLexical(p: string, platform: VaultSummaryPlatform): string {
   const trimmed = p.replace(/[\\/]+$/, "") || p;
-  return platform === "darwin" || platform === "win32" ? trimmed.toLowerCase() : trimmed;
+  return platform === "win32" ? trimmed.toLowerCase() : trimmed;
+}
+
+async function samePathOrInode(a: string, b: string, platform: VaultSummaryPlatform): Promise<boolean> {
+  const [sa, sb] = await Promise.all([
+    stat(a, { bigint: true }).catch(() => null),
+    stat(b, { bigint: true }).catch(() => null),
+  ]);
+  if (sa && sb && sa.ino !== 0n && sb.ino !== 0n) {
+    return sa.dev === sb.dev && sa.ino === sb.ino;
+  }
+  return normalizeLexical(resolve(a), platform) === normalizeLexical(resolve(b), platform);
 }
 
 export function defaultVaultRoot(options?: OnboardingOptions): string {
@@ -103,13 +114,20 @@ export function validateVaultName(rawName: unknown): string {
   return trimmed;
 }
 
-export function validateOnboardingPath(rawPath: unknown): string {
+export function validateOnboardingPath(rawPath: unknown, platform: VaultSummaryPlatform = normalizePlatform()): string {
   if (typeof rawPath !== "string") {
     throw new OnboardingBadRequestError("目录路径无效");
   }
   const trimmed = rawPath.trim();
   if (!trimmed || trimmed.includes("\0") || hasControlChars(trimmed)) {
     throw new OnboardingBadRequestError("目录路径包含无效字符");
+  }
+  // Reject Windows UNC paths, device namespace paths (\\?\, \\.\), and network share paths BEFORE any fs access.
+  if (/^\\\\/.test(trimmed) || /^\/\/[^/]/.test(trimmed) || /^\\[?.]\\/.test(trimmed)) {
+    throw new OnboardingBadRequestError("不支持网络共享路径或设备命名空间路径");
+  }
+  if (platform === "win32" && !/^[A-Za-z]:[\\/]/.test(trimmed)) {
+    throw new OnboardingBadRequestError("目录路径必须包含本地盘符");
   }
   if (!isAbsolute(trimmed)) {
     throw new OnboardingBadRequestError("目录路径必须是绝对路径");
@@ -166,15 +184,15 @@ export function detectCloudSyncWarning(
   }
 
   if (platform === "darwin" || platform === "win32") {
-    const homeNorm = normalizeCompare(home.replace(/\\/g, "/"), platform);
-    const pathNorm = normalizeCompare(norm, platform);
-    const desktopPrefix = `${homeNorm}/desktop`;
-    const documentsPrefix = `${homeNorm}/documents`;
+    const homeLower = home.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    const pathLower = lower.replace(/\/+$/, "");
+    const desktopPrefix = `${homeLower}/desktop`;
+    const documentsPrefix = `${homeLower}/documents`;
     if (
-      pathNorm === desktopPrefix ||
-      pathNorm.startsWith(`${desktopPrefix}/`) ||
-      pathNorm === documentsPrefix ||
-      pathNorm.startsWith(`${documentsPrefix}/`)
+      pathLower === desktopPrefix ||
+      pathLower.startsWith(`${desktopPrefix}/`) ||
+      pathLower === documentsPrefix ||
+      pathLower.startsWith(`${documentsPrefix}/`)
     ) {
       return {
         provider: "desktop_documents",
@@ -206,21 +224,39 @@ const STRONG_CODE_MARKERS = [
 ] as const;
 
 async function checkNotSymlinkChain(targetPath: string): Promise<void> {
-  // Check if targetPath itself exists as a symlink or if any existing ancestor escapes via symlink
   try {
-    const info = await lstat(targetPath);
-    if (info.isSymbolicLink()) {
-      throw new OnboardingBadRequestError("不支持直接选择符号链接目录");
-    }
     await rejectLinks(targetPath);
   } catch (err) {
-    if (err instanceof OnboardingBadRequestError) throw err;
-    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return;
-    if (err instanceof Error && /symlink/i.test(err.message)) {
+    if (err instanceof LinkedPathError) {
       throw new OnboardingBadRequestError("目录路径包含符号链接，不支持接入");
     }
     throw err;
   }
+}
+
+async function isAuthorizedForBrowserProbe(
+  absPath: string,
+  platform: VaultSummaryPlatform,
+  effective?: OnboardingOptions,
+): Promise<boolean> {
+  const defaultRoot = resolve(defaultVaultRoot(effective));
+  if (await samePathOrInode(absPath, defaultRoot, platform)) return true;
+
+  // Direct safe child of defaultRoot (e.g. ~/qbase/<name>)
+  if (await samePathOrInode(dirname(absPath), defaultRoot, platform)) return true;
+
+  const [registered, obsidian] = await Promise.all([
+    listRegisteredVaults(),
+    listLocalObsidianVaults(effective?.obsidian),
+  ]);
+
+  for (const v of registered) {
+    if (await samePathOrInode(absPath, v.path, platform)) return true;
+  }
+  for (const v of obsidian.vaults) {
+    if (await samePathOrInode(absPath, v.path, platform)) return true;
+  }
+  return false;
 }
 
 export async function getOnboardingContext(
@@ -236,15 +272,20 @@ export async function getOnboardingContext(
     listRegisteredVaults(),
   ]);
 
-  const registeredSet = new Set(registered.map((v) => normalizeCompare(v.path, platform)));
-
   const obsidianVaults: ObsidianDiscoveredVault[] = await Promise.all(
     obsidian.vaults.map(async (v) => {
       const isQbase = await existsReadable(join(v.path, ".qbase", "config.yaml"));
+      let isRegistered = false;
+      for (const r of registered) {
+        if (await samePathOrInode(v.path, r.path, platform)) {
+          isRegistered = true;
+          break;
+        }
+      }
       return {
         name: v.name,
         path: v.path,
-        registered: registeredSet.has(normalizeCompare(v.path, platform)),
+        registered: isRegistered,
         isQbase,
       };
     }),
@@ -260,17 +301,34 @@ export async function getOnboardingContext(
 
 export async function probeVaultPath(
   rawPath: unknown,
+  sessionKind: SessionKind = "desktop",
   options?: OnboardingOptions,
 ): Promise<VaultProbeResult> {
   const effective = options ?? onboardingHooks ?? undefined;
   const platform = effective?.platform ?? normalizePlatform();
-  const absPath = validateOnboardingPath(rawPath);
+  const absPath = validateOnboardingPath(rawPath, platform);
+
+  // Enforce browser path-probing isolation BEFORE any filesystem inspection or directory enumeration.
+  if (sessionKind === "browser") {
+    const allowed = await isAuthorizedForBrowserProbe(absPath, platform, effective);
+    if (!allowed) {
+      throw new OnboardingForbiddenError(
+        "浏览器模式仅支持探测默认目录、已登记知识库或本机已识别的 Obsidian 仓库。",
+      );
+    }
+  }
 
   await checkNotSymlinkChain(absPath);
 
   const cloudSyncWarning = detectCloudSyncWarning(absPath, effective);
   const registered = await listRegisteredVaults();
-  const registeredSet = new Set(registered.map((v) => normalizeCompare(v.path, platform)));
+  let alreadyRegistered = false;
+  for (const r of registered) {
+    if (await samePathOrInode(absPath, r.path, platform)) {
+      alreadyRegistered = true;
+      break;
+    }
+  }
 
   let info;
   try {
@@ -280,7 +338,7 @@ export async function probeVaultPath(
       return {
         kind: "empty_new",
         exists: false,
-        alreadyRegistered: registeredSet.has(normalizeCompare(absPath, platform)),
+        alreadyRegistered,
         hasObsidian: false,
         ...(cloudSyncWarning ? { cloudSyncWarning } : {}),
       };
@@ -293,7 +351,6 @@ export async function probeVaultPath(
   }
 
   const canonical = await realpath(absPath);
-  const alreadyRegistered = registeredSet.has(normalizeCompare(canonical, platform));
   const hasQbase = await existsReadable(join(canonical, ".qbase", "config.yaml"));
   const hasObsidian = await existsReadable(join(canonical, ".obsidian"));
 
@@ -372,9 +429,9 @@ export async function createVaultFromOnboarding(
   if (params.parentDir === undefined || params.parentDir === null || params.parentDir === "") {
     parentDir = defaultRoot;
   } else {
-    const validatedParent = validateOnboardingPath(params.parentDir);
+    const validatedParent = validateOnboardingPath(params.parentDir, platform);
     if (params.sessionKind === "browser") {
-      if (normalizeCompare(validatedParent, platform) !== normalizeCompare(defaultRoot, platform)) {
+      if (!(await samePathOrInode(validatedParent, defaultRoot, platform))) {
         throw new OnboardingForbiddenError(
           "浏览器模式仅支持在默认目录中新建知识库；如需自定义目录，请使用桌面端或终端运行 qbase init。",
         );
@@ -386,7 +443,8 @@ export async function createVaultFromOnboarding(
   }
 
   // Ensure parentDir exists (create defaultRoot automatically; for custom desktop parentDir require existing non-symlink dir)
-  if (normalizeCompare(parentDir, platform) === normalizeCompare(defaultRoot, platform)) {
+  if (await samePathOrInode(parentDir, defaultRoot, platform)) {
+    await checkNotSymlinkChain(parentDir);
     await mkdir(parentDir, { recursive: true });
     await checkNotSymlinkChain(parentDir);
   } else {
@@ -404,6 +462,7 @@ export async function createVaultFromOnboarding(
 
   const canonicalParent = await realpath(parentDir);
   const targetPath = join(canonicalParent, name);
+  await checkNotSymlinkChain(targetPath);
 
   // Refuse to overwrite an existing non-empty directory or existing qbase vault
   try {
@@ -422,7 +481,14 @@ export async function createVaultFromOnboarding(
     }
   }
 
-  await runInit(targetPath, { name, layout, skipGit: false });
+  try {
+    await runInit(targetPath, { name, layout, skipGit: false });
+  } catch (err) {
+    if (err instanceof LinkedPathError) {
+      throw new OnboardingBadRequestError("目标目录包含符号链接，不支持初始化");
+    }
+    throw err;
+  }
   const canonicalTarget = await realpath(targetPath);
   const reg = await registerVault(canonicalTarget, { explicit: true });
   if (!reg.entry) {
@@ -446,8 +512,29 @@ export async function attachVaultFromOnboarding(
 ): Promise<VaultAttachResult> {
   const effective = options ?? onboardingHooks ?? undefined;
   const platform = effective?.platform ?? normalizePlatform();
-  const absPath = validateOnboardingPath(params.path);
+  const absPath = validateOnboardingPath(params.path, platform);
   const confirmCodeRepo = params.confirmCodeRepo === true;
+
+  // Browser authorization runs BEFORE any directory enumeration.
+  if (params.sessionKind === "browser") {
+    const obsidian = await listLocalObsidianVaults(effective?.obsidian);
+    let isKnownObsidian = false;
+    for (const v of obsidian.vaults) {
+      if (await samePathOrInode(absPath, v.path, platform)) {
+        isKnownObsidian = true;
+        break;
+      }
+    }
+    if (!isKnownObsidian) {
+      await checkNotSymlinkChain(absPath);
+      const hasExistingQbase = await existsReadable(join(absPath, ".qbase", "config.yaml"));
+      if (!hasExistingQbase) {
+        throw new OnboardingForbiddenError(
+          "浏览器模式仅支持接入已有的 qbase 知识库或本机已验证的 Obsidian 仓库；如需接入任意文件夹，请使用桌面端或终端运行 qbase init。",
+        );
+      }
+    }
+  }
 
   await checkNotSymlinkChain(absPath);
 
@@ -462,19 +549,7 @@ export async function attachVaultFromOnboarding(
   }
 
   const canonical = await realpath(absPath);
-  const probe = await probeVaultPath(canonical, effective);
-
-  if (params.sessionKind === "browser") {
-    const obsidian = await listLocalObsidianVaults(effective?.obsidian);
-    const isKnownObsidian = obsidian.vaults.some(
-      (v) => normalizeCompare(v.path, platform) === normalizeCompare(canonical, platform),
-    );
-    if (probe.kind !== "existing_qbase" && !isKnownObsidian) {
-      throw new OnboardingForbiddenError(
-        "浏览器模式仅支持接入已有的 qbase 知识库或本机已识别的 Obsidian 仓库；如需接入任意文件夹，请使用桌面端或终端运行 qbase init。",
-      );
-    }
-  }
+  const probe = await probeVaultPath(canonical, "desktop", effective);
 
   if (probe.kind === "existing_qbase") {
     const config = await loadConfig(canonical);
@@ -495,12 +570,21 @@ export async function attachVaultFromOnboarding(
     );
   }
 
-  // Non-destructive minimal kernel initialization (never adds extra starter folders)
-  await runInit(canonical, {
-    name: basename(canonical) || "vault",
-    layout: "minimal",
-    skipGit: false,
-  });
+  // Non-destructive minimal kernel initialization (never adds extra starter folders,
+  // and only stages seeded metadata files so existing binary attachments respect Binary Guard).
+  try {
+    await runInit(canonical, {
+      name: basename(canonical) || "vault",
+      layout: "minimal",
+      skipGit: false,
+      stageOnlySeeded: true,
+    });
+  } catch (err) {
+    if (err instanceof LinkedPathError) {
+      throw new OnboardingBadRequestError("目标目录包含符号链接，不支持初始化接入");
+    }
+    throw err;
+  }
   const reg = await registerVault(canonical, { explicit: true });
   if (!reg.entry) throw new Error("Failed to register attached vault");
 

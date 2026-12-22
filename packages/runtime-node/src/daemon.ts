@@ -622,8 +622,18 @@ export async function startDaemonServer(options?: {
       const { token, ipc_path, ...publicInfo } = info;
       return { ...publicInfo, ...ui.capability, draining, in_flight: inFlight };
     };
+    async function trackWrite<T>(fn: () => Promise<T>): Promise<T> {
+      if (draining) throw new DaemonUnavailableError("Daemon draining");
+      inFlight++;
+      try {
+        return await fn();
+      } finally {
+        if (--inFlight === 0 && draining) drained.resolve();
+      }
+    }
+
     const http = new Loopback(
-      { health, execute: executeTrackedCommand, outcome: (key) => recentResults.get(key) },
+      { health, execute: executeTrackedCommand, outcome: (key) => recentResults.get(key), trackWrite },
       (origin) => {
         try {
           writeFileSync(tmpPath, JSON.stringify({ ...info, http_origin: origin }), { mode: 0o600, flag: "wx" });

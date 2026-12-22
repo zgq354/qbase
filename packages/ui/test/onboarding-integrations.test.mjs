@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   decodeIntegrationsStatus,
   decodeOnboardingContext,
@@ -53,7 +55,7 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
         detected: true,
         skillInstalled: true,
         installedVersion: "0.1.0",
-        expectedVersion: "0.1.0",
+        expectedVersion: null,
         outdated: false,
         installCommand: "qbase skill install --target codex",
       },
@@ -62,6 +64,7 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
     obsidian: { installed: true, vaultCount: 2 },
   });
   assert.equal(integrations.clients[0].target, "codex");
+  assert.equal(integrations.clients[0].expectedVersion, null);
   assert.throws(() =>
     decodeIntegrationsStatus({
       clients: [
@@ -81,15 +84,43 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
   );
 });
 
-test("UI dialog CSS, CSP discipline, and public copy guardrails hold", () => {
+test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and public copy guardrails hold", () => {
   const css = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
   assert.match(css, /--dialog-width-lg:\s*576px/);
+  assert.match(css, /body\.ds-dialog-open\s*\{[^}]*overflow:\s*hidden/);
   assert.match(css, /\.ds-dialog-overlay/);
   assert.match(css, /\.ds-dialog-content/);
 
   const dialogSrc = readFileSync(new URL("../src/components/Dialog.tsx", import.meta.url), "utf8");
   assert.match(dialogSrc, /@radix-ui\/react-dialog/);
+  assert.match(dialogSrc, /modal=\{false\}/);
+  assert.match(dialogSrc, /ds-dialog-open/);
   assert.doesNotMatch(dialogSrc, /<style/);
+
+  // Verify emitted dist JS assets contain zero runtime document.createElement("style") injection
+  // (excluding React 19's internal `<style precedence>` host renderer which is never invoked by qbase UI).
+  const assetsDir = fileURLToPath(new URL("../dist/assets", import.meta.url));
+  for (const name of readdirSync(assetsDir)) {
+    if (!name.endsWith(".js")) continue;
+    const js = readFileSync(join(assetsDir, name), "utf8");
+    const matches = [...js.matchAll(/.{0,60}createElement\s*\(\s*["']style["']\s*\).{0,60}/g)];
+    for (const m of matches) {
+      assert.match(
+        m[0],
+        /precedence/,
+        `Unexpected runtime <style> injection detected in built asset ${name}: ${m[0]}`,
+      );
+    }
+  }
+
+  // Verify Codex terminal command uses canonicalPath with safe quoting (no double-quoted tilde expansion).
+  const integrationsSrc = readFileSync(new URL("../src/modules/IntegrationsModule.tsx", import.meta.url), "utf8");
+  assert.match(integrationsSrc, /canonicalPath/);
+  assert.doesNotMatch(integrationsSrc, /cd "\$\{codexDisplayPath\}"/);
+
+  // Verify user-facing copy alignment ("本地服务" instead of "受管核心" / "受管 CLI") and zero internal jargon.
+  const settingsSrc = readFileSync(new URL("../src/modules/SettingsModule.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(settingsSrc, /受管核心|受管 CLI/);
 
   const userFacingFiles = [
     "../src/modules/OnboardingPanel.tsx",
