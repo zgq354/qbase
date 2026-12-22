@@ -18,7 +18,7 @@
    - **能力声明**：探测到桌面应用时声明 `"open_vault"`、`"copy_starter_prompt"` 与 `supportsNewChat: true`，未命中外部软链时含 `"install_skill"`。
    - **只读历史会话匹配（`findLatestWorkBuddySessionForVault`）**：
      - 校验主库不超过 256 MiB，且 `workbuddy.db` 及若存在的 `-wal` / `-shm` 辅助文件均经 `rejectLinks` + `lstat` 核验为非软链普通文件；使用 Node 24 内置 `node:sqlite` 以 `{ readOnly: true }` 只读连接查询（不执行应用层写入，不可写/锁定 WAL 环境下优雅降级为新开对话）；
-     - SQL 层加类型与长度约束（`typeof(id)='text' AND length(id)<=128 AND typeof(cwd)='text' AND length(cwd)<=4096`），先精确匹配 `cwd = ? LIMIT 1`，未命中再有界扫描最近 200 条未删除会话（文件 `lstat` 上限 50 次）；仅在逐字符相等或双方有效 inode `dev`/`ino` 一致时命中，绝不因大小写或末尾反斜杠误命中跨仓会话；
+     - SQL 层加类型与长度约束（`typeof(id)='text' AND length(id)<=128 AND typeof(cwd)='text' AND length(cwd)<=4096`），先按严格 `updated_at DESC` 有界扫描最近 200 条未删除会话（逐字符相等即时命中，其余在 50 次 `lstat` 预算内仅按有效 inode `dev`/`ino` 一致命中，确保更新的等价路径会话胜出较旧的精确路径会话且绝不跨仓误命中），未命中再以 `cwd = ? LIMIT 1` 精确查询兜底；
      - 校验 `sessionId` 符合 `/^(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}$/`，且绝不向前端 DTO 暴露 `sessionId`；缺失、损坏、缺表或锁库异常静默降级为 `null`。
    - **Deep Link 防劫持唤起与 TOCTOU 收口**：
      - 在查库与构造 URI 完成后、紧邻启动器调用前执行 `reverifyVaultDirectory`（`dev`/`ino` 防 TOCTOU）；

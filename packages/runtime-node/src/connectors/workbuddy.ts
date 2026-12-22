@@ -176,23 +176,11 @@ export async function findLatestWorkBuddySessionForVault(
 
   let db: DatabaseSync | null = null;
   let rows: Array<{ id?: unknown; cwd?: unknown }> = [];
+  let exactFallbackId: string | null = null;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
-    // Fast path: exact cwd match in SQLite before scanning up to 200 recent sessions.
-    const exactStmt = db.prepare(
-      `SELECT id FROM sessions
-       WHERE (deleted_at IS NULL OR deleted_at <= 0)
-         AND typeof(id) = 'text' AND length(id) <= 128
-         AND typeof(cwd) = 'text' AND length(cwd) <= 4096
-         AND cwd = ?
-       ORDER BY updated_at DESC
-       LIMIT 1`,
-    );
-    const exactRow = exactStmt.get(canonicalVaultRoot) as { id?: unknown } | undefined;
-    if (typeof exactRow?.id === "string" && WORKBUDDY_SESSION_ID_PATTERN.test(exactRow.id)) {
-      return exactRow.id;
-    }
-
+    // Fetch the most recent 200 non-deleted sessions in strict updated_at DESC order first
+    // so a newer equivalent-path session (e.g. trailing slash) always wins over an older exact-path row.
     const stmt = db.prepare(
       `SELECT id, cwd FROM sessions
        WHERE (deleted_at IS NULL OR deleted_at <= 0)
@@ -202,6 +190,24 @@ export async function findLatestWorkBuddySessionForVault(
        LIMIT ${WORKBUDDY_SESSION_SCAN_LIMIT}`,
     );
     rows = stmt.all() as Array<{ id?: unknown; cwd?: unknown }>;
+
+    // Only run exact-cwd fallback when the table has at least 200 recent rows,
+    // covering older exact-path sessions beyond the recent-200 window.
+    if (rows.length >= WORKBUDDY_SESSION_SCAN_LIMIT) {
+      const exactStmt = db.prepare(
+        `SELECT id FROM sessions
+         WHERE (deleted_at IS NULL OR deleted_at <= 0)
+           AND typeof(id) = 'text' AND length(id) <= 128
+           AND typeof(cwd) = 'text' AND length(cwd) <= 4096
+           AND cwd = ?
+         ORDER BY updated_at DESC
+         LIMIT 1`,
+      );
+      const exactRow = exactStmt.get(canonicalVaultRoot) as { id?: unknown } | undefined;
+      if (typeof exactRow?.id === "string" && WORKBUDDY_SESSION_ID_PATTERN.test(exactRow.id)) {
+        exactFallbackId = exactRow.id;
+      }
+    }
   } catch {
     return null;
   } finally {
@@ -220,12 +226,12 @@ export async function findLatestWorkBuddySessionForVault(
     if (typeof cwd !== "string" || !cwd || cwd.includes("\0")) continue;
     if (isUnsafeRemoteOrRelativePath(cwd, platform)) continue;
 
-    // Exact byte-for-byte match fast path.
+    // Exact byte-for-byte match fast path (zero lstat, preserves strict updated_at DESC order).
     if (cwd === canonicalVaultRoot) {
       return id;
     }
 
-    if (statAttempts >= MAX_WORKBUDDY_CWD_STATS) break;
+    if (statAttempts >= MAX_WORKBUDDY_CWD_STATS) continue;
     statAttempts++;
 
     try {
@@ -249,7 +255,7 @@ export async function findLatestWorkBuddySessionForVault(
     }
   }
 
-  return null;
+  return exactFallbackId;
 }
 
 export function buildWorkBuddyOpenUri(

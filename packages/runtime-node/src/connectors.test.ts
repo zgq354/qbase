@@ -865,6 +865,22 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
     });
     assert.equal(matched, "sess-latest_002");
 
+    // Newer equivalent-path session (trailing slash pointing to same dev/ino) must win over older exact-path session
+    const equivDbPath = join(dbDir, "equiv-newer.db");
+    const equivDb = new DatabaseSync(equivDbPath);
+    try {
+      equivDb.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, updated_at INTEGER, deleted_at INTEGER);");
+      const ins = equivDb.prepare("INSERT INTO sessions (id, cwd, updated_at, deleted_at) VALUES (?, ?, ?, ?)");
+      ins.run("sess-older-exact", canonicalVault, 1000, 0);
+      ins.run("sess-newer-slash", `${canonicalVault}/`, 2000, 0);
+    } finally {
+      equivDb.close();
+    }
+    assert.equal(
+      await findLatestWorkBuddySessionForVault(canonicalVault, { platform: "darwin", dbPath: equivDbPath }),
+      "sess-newer-slash",
+    );
+
     // P1-4: Case-sensitive & trailing-backslash distinct directories must never cross-match
     if (process.platform === "linux") {
       const upperDir = join(tmp, "Project");
