@@ -184,14 +184,19 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
     }
   }
 
-  // Verify Codex terminal command uses canonicalPath with safe quoting (no double-quoted tilde expansion).
+  // Verify Codex terminal command uses canonicalPath with safe quoting (PowerShell on win32, POSIX sh elsewhere).
   const integrationsSrc = readFileSync(new URL("../src/modules/IntegrationsModule.tsx", import.meta.url), "utf8");
   assert.match(integrationsSrc, /canonicalPath/);
   assert.doesNotMatch(integrationsSrc, /cd "\$\{codexDisplayPath\}"/);
+  assert.match(integrationsSrc, /Set-Location -LiteralPath/);
+  assert.doesNotMatch(integrationsSrc, /cd \/d/);
 
-  // Verify IntegrationsModule removes duplicate open-folder buttons and uses capability-driven rendering with legacy fallback.
+  // Verify IntegrationsModule removes duplicate open-folder buttons, uses plain Chinese copy for linked_external,
+  // and strictly distinguishes connectors !== undefined from legacy daemon fallback.
   assert.doesNotMatch(integrationsSrc, /handleOpen\(\s*["']folder["']\s*\)/);
-  assert.match(integrationsSrc, /status\.data\?\.connectors/);
+  assert.doesNotMatch(integrationsSrc, /外部软链|外部符号链接/);
+  assert.match(integrationsSrc, /由其他目录管理/);
+  assert.match(integrationsSrc, /status\.data\?\.connectors !== undefined/);
   assert.match(integrationsSrc, /capabilities\.includes\(\s*["']open_vault["']\s*\)/);
   assert.match(integrationsSrc, /status\.data\?\.codexApp\.installed/);
 

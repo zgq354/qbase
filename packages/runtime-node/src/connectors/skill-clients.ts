@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, readFile, stat } from "node:fs/promises";
+import { access, lstat, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -10,9 +10,10 @@ import type {
 } from "@qbase/core/daemon-protocol";
 import { installSkill, skillClientHomes } from "../distribution.js";
 import { LinkedPathError, rejectLinks } from "../pinned-root.js";
-import type { AppConnector, ConnectorProbeContext } from "./types.js";
+import type { AppConnector, ConnectorProbeContext, ConnectorProbeDetailedResult } from "./types.js";
 
 export const SKILL_CLIENT_TARGETS = ["codex", "claude", "agy", "pi", "dsh", "workbuddy"] as const;
+export const MAX_SKILL_FILE_BYTES = 256 * 1024; // 256 KiB
 
 export const CLIENT_LABELS: Record<SkillClientTarget, string> = {
   codex: "Codex",
@@ -23,9 +24,11 @@ export const CLIENT_LABELS: Record<SkillClientTarget, string> = {
   workbuddy: "WorkBuddy",
 };
 
+export const LINKED_EXTERNAL_GUIDANCE_SUMMARY = "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。";
+
 export class SkillTargetLinkedError extends Error {
   readonly code = "BAD_REQUEST" as const;
-  constructor(message = "目标 Skill 目录包含符号链接，请直接更新其源仓库后再试") {
+  constructor(message = LINKED_EXTERNAL_GUIDANCE_SUMMARY) {
     super(message);
     this.name = "SkillTargetLinkedError";
   }
@@ -95,7 +98,9 @@ async function dirExists(p: string): Promise<boolean> {
   }
 }
 
-async function isSkillPathLinked(clientHome: string): Promise<boolean> {
+type LinkInspectionResult = "ok" | "linked" | "error";
+
+async function inspectSkillPathLinks(clientHome: string): Promise<LinkInspectionResult> {
   const pathsToCheck = [
     clientHome,
     join(clientHome, "skills"),
@@ -106,42 +111,93 @@ async function isSkillPathLinked(clientHome: string): Promise<boolean> {
     try {
       await rejectLinks(p);
     } catch (err) {
-      if (err instanceof LinkedPathError) return true;
-      // Non-link errors (e.g. ENOENT) mean path doesn't exist yet -> not linked
+      if (err instanceof LinkedPathError) return "linked";
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      return "error";
     }
   }
-  return false;
+  return "ok";
 }
 
-export async function probeSkillClient(
+export interface SkillClientProbeOutcome {
+  client: IntegrationClientStatus;
+  probeError?: boolean;
+}
+
+export async function probeSkillClientDetailed(
   target: SkillClientTarget,
   ctx: ConnectorProbeContext,
   reference?: BundledSkillReference,
-): Promise<IntegrationClientStatus> {
+): Promise<SkillClientProbeOutcome> {
   const homes = ctx.clientHomes ?? skillClientHomes();
   const ref = reference ?? (await resolveBundledSkillReference(ctx.expectedSkillVersion, ctx.expectedSkillSha256));
   const dir = homes[target] ?? "";
-  const detected = dir ? await dirExists(dir) : false;
-  const linkedExternal = dir ? await isSkillPathLinked(dir) : false;
-  const skillFile = dir ? join(dir, "skills", "qbase-vault", "SKILL.md") : "";
+  const installCommand = `qbase skill install --target ${target}`;
+
+  if (!dir) {
+    return {
+      client: {
+        target,
+        label: CLIENT_LABELS[target],
+        detected: false,
+        skillInstalled: false,
+        expectedVersion: ref.version,
+        outdated: false,
+        installCommand,
+      },
+    };
+  }
+
+  const linkState = await inspectSkillPathLinks(dir);
+  if (linkState === "linked") {
+    // Short-circuit immediately: never follow symlinks to read external files.
+    return {
+      client: {
+        target,
+        label: CLIENT_LABELS[target],
+        detected: true,
+        skillInstalled: false,
+        expectedVersion: ref.version,
+        outdated: false,
+        linkedExternal: true,
+        installCommand,
+      },
+    };
+  }
+  if (linkState === "error") {
+    return {
+      client: {
+        target,
+        label: CLIENT_LABELS[target],
+        detected: false,
+        skillInstalled: false,
+        expectedVersion: ref.version,
+        outdated: false,
+        installCommand,
+      },
+      probeError: true,
+    };
+  }
+
+  const detected = await dirExists(dir);
+  const skillFile = join(dir, "skills", "qbase-vault", "SKILL.md");
 
   let skillInstalled = false;
   let installedVersion: string | undefined;
   let installedSha256: string | undefined;
 
-  if (skillFile) {
-    try {
-      const info = await stat(skillFile);
-      if (info.isFile()) {
-        await access(skillFile, constants.R_OK);
-        skillInstalled = true;
-        const bytes = await readFile(skillFile);
-        installedSha256 = sha256Hex(bytes);
-        installedVersion = parseSkillVersionFromMarkdown(bytes.toString("utf8"));
-      }
-    } catch {
-      // Not installed or unreadable
+  try {
+    const info = await lstat(skillFile);
+    if (!info.isSymbolicLink() && info.isFile() && info.size <= MAX_SKILL_FILE_BYTES) {
+      await access(skillFile, constants.R_OK);
+      skillInstalled = true;
+      const bytes = await readFile(skillFile);
+      installedSha256 = sha256Hex(bytes);
+      installedVersion = parseSkillVersionFromMarkdown(bytes.toString("utf8"));
     }
+  } catch {
+    // Not installed or unreadable
   }
 
   const outdated =
@@ -151,16 +207,25 @@ export async function probeSkillClient(
       : ref.version !== null && Boolean(installedVersion && installedVersion !== ref.version));
 
   return {
-    target,
-    label: CLIENT_LABELS[target],
-    detected,
-    skillInstalled,
-    ...(installedVersion ? { installedVersion } : {}),
-    expectedVersion: ref.version,
-    outdated,
-    ...(linkedExternal ? { linkedExternal: true } : {}),
-    installCommand: `qbase skill install --target ${target}`,
+    client: {
+      target,
+      label: CLIENT_LABELS[target],
+      detected,
+      skillInstalled,
+      ...(installedVersion ? { installedVersion } : {}),
+      expectedVersion: ref.version,
+      outdated,
+      installCommand,
+    },
   };
+}
+
+export async function probeSkillClient(
+  target: SkillClientTarget,
+  ctx: ConnectorProbeContext,
+  reference?: BundledSkillReference,
+): Promise<IntegrationClientStatus> {
+  return (await probeSkillClientDetailed(target, ctx, reference)).client;
 }
 
 export async function installSkillForTarget(
@@ -181,7 +246,7 @@ export async function installSkillForTarget(
   } catch (err) {
     if (err instanceof LinkedPathError) {
       throw new SkillTargetLinkedError(
-        `检测到 ${CLIENT_LABELS[target]} 的 Skill 目录包含符号链接，不支持通过网页直接覆盖，请直接更新源目录。`,
+        `${CLIENT_LABELS[target]} 的 Skill 目录链接到了其他位置，不支持直接覆盖，请前往原目录更新。`,
       );
     }
     throw err;
@@ -193,42 +258,60 @@ export async function installSkillForTarget(
 
 export function createSkillClientConnector(target: Exclude<SkillClientTarget, "codex">): AppConnector {
   const label = CLIENT_LABELS[target];
+  async function probeDetailed(ctx: ConnectorProbeContext): Promise<ConnectorProbeDetailedResult> {
+    const { client, probeError } = await probeSkillClientDetailed(target, ctx);
+    if (probeError) {
+      return {
+        status: {
+          id: target,
+          kind: "ai_agent",
+          label,
+          detected: false,
+          state: "unknown",
+          capabilities: [],
+          detail: "无法访问客户端配置目录",
+        },
+        details: { client },
+      };
+    }
+
+    const state = client.linkedExternal
+      ? "linked_external"
+      : client.skillInstalled
+        ? client.outdated
+          ? "skill_outdated"
+          : "ready"
+        : client.detected
+          ? "installed_unregistered"
+          : "not_installed";
+
+    const status: ExternalAppConnectorStatus = {
+      id: target,
+      kind: "ai_agent",
+      label,
+      detected: client.detected,
+      state,
+      capabilities: client.linkedExternal ? [] : ["install_skill"],
+      ...(client.linkedExternal
+        ? {
+            guidance: {
+              summary: LINKED_EXTERNAL_GUIDANCE_SUMMARY,
+            },
+          }
+        : {}),
+    };
+    return { status, details: { client } };
+  }
+
   return {
     id: target,
     kind: "ai_agent",
     label,
     supportedPlatforms: ["darwin", "win32", "linux"],
-
     async probe(ctx: ConnectorProbeContext): Promise<ExternalAppConnectorStatus> {
-      const status = await probeSkillClient(target, ctx);
-      const state = status.linkedExternal
-        ? "linked_external"
-        : status.skillInstalled
-          ? status.outdated
-            ? "skill_outdated"
-            : "ready"
-          : status.detected
-            ? "installed_unregistered"
-            : "not_installed";
-
-      return {
-        id: target,
-        kind: "ai_agent",
-        label,
-        detected: status.detected,
-        state,
-        capabilities: status.linkedExternal ? [] : ["install_skill"],
-        ...(status.linkedExternal
-          ? {
-              guidance: {
-                summary: `检测到 ${label} 的 Skill 目录为外部符号链接，请直接更新源仓库目录。`,
-                command: status.installCommand,
-              },
-            }
-          : {}),
-      };
+      return (await probeDetailed(ctx)).status;
     },
-
+    probeDetailed,
     async installSkill(ctx: ConnectorProbeContext): Promise<void> {
       await installSkillForTarget(target, ctx);
     },

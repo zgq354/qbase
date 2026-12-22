@@ -1,6 +1,7 @@
 import type {
   ExternalAppConnectorKind,
   ExternalAppConnectorStatus,
+  IntegrationClientStatus,
   ObsidianVaultState,
   VaultSummaryPlatform,
 } from "@qbase/core/daemon-protocol";
@@ -8,6 +9,8 @@ import type {
 export type ConnectorPlatform = VaultSummaryPlatform;
 
 export type PlistReader = (plistPath: string, key: string) => Promise<string | null>;
+
+export type CodesignMetadataVerifier = (bundlePath: string, expectedIdentifier: string) => Promise<boolean>;
 
 export interface SpawnDetachedOptions {
   platform?: ConnectorPlatform;
@@ -21,6 +24,8 @@ export type SpawnDetachedFn = (cmd: string, args: string[], options?: SpawnDetac
 export interface VerifiedVaultContext {
   vaultRoot: string;
   platform: ConnectorPlatform;
+  dev?: bigint;
+  ino?: bigint;
 }
 
 export interface CodexAppDetectionOptions {
@@ -28,6 +33,7 @@ export interface CodexAppDetectionOptions {
   homeDir?: string;
   appPaths?: string[];
   readPlistKey?: PlistReader;
+  verifyCodesign?: CodesignMetadataVerifier;
 }
 
 export interface CodexAppDetectionResult {
@@ -54,6 +60,7 @@ export interface ConnectorProbeContext {
   platform: ConnectorPlatform;
   homeDir: string;
   env: NodeJS.ProcessEnv;
+  probeTimeoutMs?: number;
   clientHomes?: Record<string, string>;
   expectedSkillVersion?: string | null;
   expectedSkillSha256?: string | null;
@@ -66,12 +73,24 @@ export interface ConnectorProbeContext {
   spawnDetached?: SpawnDetachedFn;
 }
 
+export interface ConnectorProbeDetails {
+  client?: IntegrationClientStatus;
+  codexAppInstalled?: boolean;
+  obsidian?: { installed: boolean; vaultCount: number };
+}
+
+export interface ConnectorProbeDetailedResult {
+  status: ExternalAppConnectorStatus;
+  details?: ConnectorProbeDetails;
+}
+
 export interface AppConnector {
   readonly id: string;
   readonly kind: ExternalAppConnectorKind;
   readonly label: string;
   readonly supportedPlatforms: readonly ConnectorPlatform[];
   probe(ctx: ConnectorProbeContext): Promise<ExternalAppConnectorStatus>;
+  probeDetailed?(ctx: ConnectorProbeContext): Promise<ConnectorProbeDetailedResult>;
   openVault?(vaultCtx: VerifiedVaultContext, ctx: ConnectorProbeContext): Promise<void>;
   installSkill?(ctx: ConnectorProbeContext): Promise<void>;
 }

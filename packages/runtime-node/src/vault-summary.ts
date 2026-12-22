@@ -91,7 +91,7 @@ export async function detectObsidianVault(
   canonicalVaultRoot: string,
   options?: ObsidianDetectionOptions,
 ): Promise<ObsidianDetectionResult> {
-  return detectObsidianVaultConnector(canonicalVaultRoot, options ?? openHooks?.obsidian);
+  return detectObsidianVaultConnector(canonicalVaultRoot, options);
 }
 
 export async function listLocalObsidianVaults(

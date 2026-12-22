@@ -1,5 +1,5 @@
 import type { ExternalAppConnectorStatus } from "@qbase/core/daemon-protocol";
-import { launchSystemDirectory } from "./primitives.js";
+import { launchSystemDirectory, reverifyVaultDirectory } from "./primitives.js";
 import type { AppConnector, ConnectorPlatform, ConnectorProbeContext, VerifiedVaultContext } from "./types.js";
 
 function folderLabelForPlatform(platform: ConnectorPlatform): string {
@@ -26,6 +26,7 @@ export const folderConnector: AppConnector = {
   },
 
   async openVault(vaultCtx: VerifiedVaultContext, ctx: ConnectorProbeContext): Promise<void> {
+    await reverifyVaultDirectory(vaultCtx);
     if (ctx.launchDirectory) {
       await ctx.launchDirectory(vaultCtx.vaultRoot);
       return;

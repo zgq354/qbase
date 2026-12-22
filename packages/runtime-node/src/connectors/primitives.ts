@@ -6,6 +6,7 @@ import { checkLocalPath } from "../git.js";
 import { pinnedRoot, rejectLinks } from "../pinned-root.js";
 import { findQbaseRoot } from "../repo-fs.js";
 import type {
+  CodesignMetadataVerifier,
   ConnectorPlatform,
   PlistReader,
   SpawnDetachedFn,
@@ -58,25 +59,94 @@ export function isUnsafeRemoteOrRelativePath(
   return !isAbsolute(raw);
 }
 
+export function resolveValidatedSystemRoot(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env.SystemRoot?.trim();
+  if (!raw) return "C:\\Windows";
+  if (
+    raw.includes("\0") ||
+    /^\\\\/.test(raw) ||
+    /^\/\/[^/]/.test(raw) ||
+    /^\\[?.]\\/.test(raw) ||
+    !/^[A-Za-z]:[\\/]/.test(raw) ||
+    raw.split(/[\\/]+/).some((seg) => seg === "..")
+  ) {
+    throw new Error("Invalid SystemRoot environment variable");
+  }
+  return raw;
+}
+
+export function assertAbsoluteExecutablePath(cmd: string, platform: ConnectorPlatform): void {
+  if (!cmd || cmd.includes("\0")) {
+    throw new Error("Executable path must be non-empty");
+  }
+  if (cmd.split(/[\\/]+/).some((seg) => seg === "..")) {
+    throw new Error(`Executable path must not contain relative segments: ${cmd}`);
+  }
+  if (platform === "win32") {
+    if (
+      /^\\\\/.test(cmd) ||
+      /^\/\/[^/]/.test(cmd) ||
+      /^\\[?.]\\/.test(cmd) ||
+      !/^[A-Za-z]:[\\/]/.test(cmd)
+    ) {
+      throw new Error(`Executable path must be a local absolute Windows path: ${cmd}`);
+    }
+    return;
+  }
+  if (!cmd.startsWith("/") || cmd.startsWith("//")) {
+    throw new Error(`Executable path must be an absolute POSIX path: ${cmd}`);
+  }
+}
+
 export async function verifyVaultDirectory(
   cwd: string,
   platform: ConnectorPlatform = normalizePlatform(),
 ): Promise<VerifiedVaultContext> {
   const repoRoot = await findQbaseRoot(cwd);
   checkLocalPath(repoRoot);
-  if (pinnedRoot.getStore()) {
+  const pinned = pinnedRoot.getStore();
+  if (pinned) {
     if (resolve(repoRoot) !== repoRoot) throw new Error("Unsafe vault root");
     await rejectLinks(repoRoot);
   }
-  const info = await lstat(repoRoot);
+  const info = await lstat(repoRoot, { bigint: true });
   if (info.isSymbolicLink() || !info.isDirectory()) {
     throw new Error("Vault directory is unavailable or invalid");
   }
   const canonical = await realpath(repoRoot);
-  return { vaultRoot: canonical, platform };
+  if (pinned && canonical !== pinned) {
+    throw new Error("Vault root does not match pinned root");
+  }
+  return {
+    vaultRoot: canonical,
+    platform,
+    ...(info.ino !== 0n ? { dev: info.dev, ino: info.ino } : {}),
+  };
 }
 
-export type FixedExecutableKind = "open" | "plutil" | "explorer" | "rundll32" | "xdg-open";
+export async function reverifyVaultDirectory(vaultCtx: VerifiedVaultContext): Promise<void> {
+  checkLocalPath(vaultCtx.vaultRoot);
+  await rejectLinks(vaultCtx.vaultRoot);
+  const pinned = pinnedRoot.getStore();
+  if (pinned && vaultCtx.vaultRoot !== pinned) {
+    throw new Error("Vault root does not match pinned root");
+  }
+  const info = await lstat(vaultCtx.vaultRoot, { bigint: true });
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw new Error("Vault directory is unavailable or invalid");
+  }
+  const canonical = await realpath(vaultCtx.vaultRoot);
+  if (canonical !== vaultCtx.vaultRoot) {
+    throw new Error("Vault directory changed before launch");
+  }
+  if (vaultCtx.dev !== undefined && vaultCtx.ino !== undefined && info.ino !== 0n) {
+    if (info.dev !== vaultCtx.dev || info.ino !== vaultCtx.ino) {
+      throw new Error("Vault directory identity changed before launch");
+    }
+  }
+}
+
+export type FixedExecutableKind = "open" | "plutil" | "codesign" | "explorer" | "rundll32" | "xdg-open";
 
 export function resolveSystemExecutable(
   kind: FixedExecutableKind,
@@ -84,8 +154,9 @@ export function resolveSystemExecutable(
 ): string {
   if (kind === "open") return "/usr/bin/open";
   if (kind === "plutil") return "/usr/bin/plutil";
+  if (kind === "codesign") return "/usr/bin/codesign";
   if (kind === "xdg-open") return "/usr/bin/xdg-open";
-  const systemRoot = env.SystemRoot?.trim() || "C:\\Windows";
+  const systemRoot = resolveValidatedSystemRoot(env);
   if (kind === "explorer") return join(systemRoot, "explorer.exe");
   return join(systemRoot, "System32", "rundll32.exe");
 }
@@ -96,6 +167,7 @@ export const spawnDetachedFixed: SpawnDetachedFn = async (
   options?: SpawnDetachedOptions,
 ): Promise<void> => {
   const platform = options?.platform ?? normalizePlatform();
+  assertAbsoluteExecutablePath(cmd, platform);
   const timeoutMs = options?.timeoutMs ?? 1500;
   const ignoreWinExit = options?.ignoreExitCodeOnWin32 ?? true;
 
@@ -136,7 +208,7 @@ export async function launchSystemDirectory(
   env: NodeJS.ProcessEnv = process.env,
   spawnFn: SpawnDetachedFn = spawnDetachedFixed,
 ): Promise<void> {
-  const systemRoot = env.SystemRoot?.trim() || "C:\\Windows";
+  const systemRoot = platform === "win32" ? resolveValidatedSystemRoot(env) : undefined;
   const cmd =
     platform === "darwin"
       ? resolveSystemExecutable("open", env)
@@ -145,7 +217,7 @@ export async function launchSystemDirectory(
         : resolveSystemExecutable("xdg-open", env);
   await spawnFn(cmd, [dirPath], {
     platform,
-    ...(platform === "win32" ? { cwd: systemRoot } : {}),
+    ...(systemRoot ? { cwd: systemRoot } : {}),
   });
 }
 
@@ -163,7 +235,7 @@ export async function launchObsidianUri(
     throw new Error("Invalid Obsidian vault identifier");
   }
 
-  const systemRoot = env.SystemRoot?.trim() || "C:\\Windows";
+  const systemRoot = platform === "win32" ? resolveValidatedSystemRoot(env) : undefined;
   const cmd =
     platform === "darwin"
       ? resolveSystemExecutable("open", env)
@@ -174,7 +246,7 @@ export async function launchObsidianUri(
 
   await spawnFn(cmd, args, {
     platform,
-    ...(platform === "win32" ? { cwd: systemRoot } : {}),
+    ...(systemRoot ? { cwd: systemRoot } : {}),
   });
 }
 
@@ -211,13 +283,77 @@ export const readMacOsPlistKey: PlistReader = async (plistPath: string, key: str
     child.once("error", () => done(null));
     child.once("close", (code) => {
       if (code !== 0) return done(null);
-      const text = Buffer.concat(chunks).toString("utf8").trim();
+      // Only strip trailing newline from plutil output; never trim leading/trailing spaces
+      // so spoofed identifiers with whitespace cannot pass exact allowlist checks.
+      const text = Buffer.concat(chunks).toString("utf8").replace(/\r?\n$/, "");
       done(text || null);
     });
 
     const timer = setTimeout(() => {
       child.kill();
       done(null);
+    }, 3000);
+    timer.unref?.();
+  });
+};
+
+export const verifyMacOsCodesignMetadata: CodesignMetadataVerifier = async (
+  bundlePath: string,
+  expectedIdentifier: string,
+): Promise<boolean> => {
+  return new Promise<boolean>((resolveOp) => {
+    let settled = false;
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    const MAX_BYTES = 16384;
+
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolveOp(ok);
+    };
+
+    // Offline metadata inspection only (-dv); never invoke slow/OCSP --verify.
+    const child = spawn(resolveSystemExecutable("codesign"), ["-dv", "--", bundlePath], {
+      stdio: ["ignore", "ignore", "pipe"],
+      shell: false,
+    });
+
+    child.stderr?.on("data", (chunk: Buffer) => {
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_BYTES) {
+        child.kill();
+        done(false);
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    child.once("error", () => done(false));
+    child.once("close", (code) => {
+      if (code !== 0) return done(false);
+      const output = Buffer.concat(chunks).toString("utf8");
+      let identifier: string | null = null;
+      let teamId: string | null = null;
+      for (const line of output.split(/\r?\n/)) {
+        if (line.startsWith("Identifier=")) {
+          identifier = line.slice("Identifier=".length);
+        } else if (line.startsWith("TeamIdentifier=")) {
+          teamId = line.slice("TeamIdentifier=".length);
+        }
+      }
+      done(
+        identifier === expectedIdentifier &&
+          teamId !== null &&
+          teamId.length > 0 &&
+          teamId !== "not set",
+      );
+    });
+
+    const timer = setTimeout(() => {
+      child.kill();
+      done(false);
     }, 3000);
     timer.unref?.();
   });

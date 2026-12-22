@@ -25,8 +25,18 @@ export type IntegrationsModuleProps = {
   showHeader?: boolean;
 };
 
+type AiAssistantViewItem = {
+  id: string;
+  label: string;
+  detected: boolean;
+  connector?: ExternalAppConnectorStatus;
+  client?: IntegrationClientStatus;
+};
+
 const CODEX_STARTER_PROMPT =
   "请先阅读当前知识库的 AGENTS.md 了解目录结构与协作约定，然后帮我看看有哪些待整理的内容或记录今天的笔记。";
+
+const LINKED_EXTERNAL_FALLBACK_COPY = "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。";
 
 function fallbackCopyText(text: string): boolean {
   try {
@@ -58,20 +68,26 @@ async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
-function statusPillInfo(
-  item: IntegrationClientStatus,
-  connector?: ExternalAppConnectorStatus,
-): { label: string; className: string } {
-  if (connector?.state === "linked_external" || item.linkedExternal) {
-    return { label: "外部软链", className: "status-pill status-pill-warn" };
+function statusPillInfo(item: AiAssistantViewItem): { label: string; className: string } {
+  if (item.connector?.state === "linked_external" || item.client?.linkedExternal) {
+    return { label: "由其他目录管理", className: "status-pill status-pill-warn" };
   }
-  if (connector?.state === "unknown") {
+  if (item.connector?.state === "unknown") {
     return { label: "状态未知", className: "status-pill status-pill-muted" };
   }
-  if (item.skillInstalled && !item.outdated) {
+  if (item.connector) {
+    if (item.connector.state === "skill_outdated") {
+      return { label: "待更新", className: "status-pill status-pill-warn" };
+    }
+    if (item.client?.skillInstalled || item.connector.state === "ready") {
+      return { label: "已接入", className: "status-pill status-pill-ok" };
+    }
+    return { label: "未安装", className: "status-pill status-pill-muted" };
+  }
+  if (item.client?.skillInstalled && !item.client.outdated) {
     return { label: "已接入", className: "status-pill status-pill-ok" };
   }
-  if (item.skillInstalled && item.outdated) {
+  if (item.client?.skillInstalled && item.client.outdated) {
     return { label: "待更新", className: "status-pill status-pill-warn" };
   }
   return { label: "未安装", className: "status-pill status-pill-muted" };
@@ -110,6 +126,9 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     toast.success(toastTitle);
   };
 
+  // Strictly distinguish new daemon (`connectors !== undefined`, even if `[]`) from legacy daemon (`connectors === undefined`).
+  const hasConnectors = status.data?.connectors !== undefined;
+
   const connectorById = useMemo(() => {
     const map = new Map<string, ExternalAppConnectorStatus>();
     for (const c of status.data?.connectors ?? []) {
@@ -118,35 +137,65 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     return map;
   }, [status.data?.connectors]);
 
-  const detectedClients = useMemo(
-    () => (status.data?.clients ?? []).filter((c) => c.detected || connectorById.get(c.target)?.detected),
-    [status.data?.clients, connectorById],
-  );
-  const otherClients = useMemo(
-    () => (status.data?.clients ?? []).filter((c) => !(c.detected || connectorById.get(c.target)?.detected)),
-    [status.data?.clients, connectorById],
-  );
+  const clientByTarget = useMemo(() => {
+    const map = new Map<string, IntegrationClientStatus>();
+    for (const c of status.data?.clients ?? []) {
+      map.set(c.target, c);
+    }
+    return map;
+  }, [status.data?.clients]);
+
+  const aiItems = useMemo<AiAssistantViewItem[]>(() => {
+    if (hasConnectors) {
+      return (status.data?.connectors ?? [])
+        .filter((c) => c.kind === "ai_agent")
+        .map((c) => {
+          const clientInfo = clientByTarget.get(c.id);
+          return {
+            id: c.id,
+            label: c.label,
+            detected: c.detected,
+            connector: c,
+            ...(clientInfo ? { client: clientInfo } : {}),
+          };
+        });
+    }
+    return (status.data?.clients ?? []).map((c) => ({
+      id: c.target,
+      label: c.label,
+      detected: c.detected,
+      client: c,
+    }));
+  }, [hasConnectors, status.data?.connectors, status.data?.clients, clientByTarget]);
+
+  const detectedClients = useMemo(() => aiItems.filter((item) => item.detected), [aiItems]);
+  const otherClients = useMemo(() => aiItems.filter((item) => !item.detected), [aiItems]);
 
   const codexConnector = connectorById.get("codex");
-  const canOpenInCodex = codexConnector
-    ? codexConnector.capabilities.includes("open_vault")
+  const canOpenInCodex = hasConnectors
+    ? Boolean(codexConnector?.capabilities.includes("open_vault"))
     : Boolean(status.data?.codexApp.installed);
-  const canCopyCodexCmd = codexConnector ? codexConnector.capabilities.includes("copy_launch_command") : true;
-  const canCopyCodexPrompt = codexConnector ? codexConnector.capabilities.includes("copy_starter_prompt") : true;
+  const canCopyCodexCmd = hasConnectors
+    ? Boolean(codexConnector?.capabilities.includes("copy_launch_command"))
+    : true;
+  const canCopyCodexPrompt = hasConnectors
+    ? Boolean(codexConnector?.capabilities.includes("copy_starter_prompt"))
+    : true;
+  const showCodexQuickCard = !hasConnectors || Boolean(codexConnector);
 
   const obsidianConnector = connectorById.get("obsidian");
-  const obsidianInstalled = obsidianConnector
-    ? obsidianConnector.detected
+  const obsidianInstalled = hasConnectors
+    ? Boolean(obsidianConnector?.detected)
     : Boolean(status.data?.obsidian.installed);
-  const canOpenObsidian = obsidianConnector ? obsidianConnector.capabilities.includes("open_vault") : true;
+  const canOpenObsidian = hasConnectors ? Boolean(obsidianConnector?.capabilities.includes("open_vault")) : true;
 
   const canonicalVaultPath = summary.data?.canonicalPath ?? "";
   const vaultDisplayPath = summary.data?.displayPath ?? "";
   const codexTerminalCmd = useMemo(() => {
     if (!canonicalVaultPath) return "";
     if (summary.data?.platform === "win32") {
-      const escaped = canonicalVaultPath.replace(/"/g, '\\"');
-      return `cd /d "${escaped}" && codex`;
+      const escaped = canonicalVaultPath.replace(/'/g, "''");
+      return `Set-Location -LiteralPath '${escaped}'; codex`;
     }
     const escaped = canonicalVaultPath.replace(/'/g, "'\\''");
     return `cd '${escaped}' && codex`;
@@ -179,24 +228,30 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     }
   };
 
-  const renderClientRow = (item: IntegrationClientStatus) => {
-    const connector = connectorById.get(item.target);
-    const pill = statusPillInfo(item, connector);
-    const isLinkedExternal = connector?.state === "linked_external" || Boolean(item.linkedExternal);
-    const canInstallSkill = connector ? connector.capabilities.includes("install_skill") : !isLinkedExternal;
-    const isInstalling = installingTarget === item.target;
+  const renderClientRow = (item: AiAssistantViewItem) => {
+    const clientInfo = item.client;
+    const connector = item.connector;
+    const pill = statusPillInfo(item);
+    const isLinkedExternal = connector?.state === "linked_external" || Boolean(clientInfo?.linkedExternal);
+    const isUnknown = connector?.state === "unknown";
+    const canInstallSkill = hasConnectors
+      ? Boolean(connector?.capabilities.includes("install_skill") && clientInfo)
+      : Boolean(!isLinkedExternal && clientInfo);
+    const isInstalling = clientInfo ? installingTarget === clientInfo.target : false;
     const actionLabel = isInstalling
       ? "处理中…"
       : isLinkedExternal
-        ? "源目录管理"
-        : item.skillInstalled
-          ? item.outdated
+        ? "其他目录管理"
+        : clientInfo?.skillInstalled
+          ? clientInfo.outdated
             ? "同步更新"
             : "重新校验"
           : "安装 Skill";
 
+    const copyCommand = clientInfo?.installCommand ?? connector?.guidance?.command;
+
     return (
-      <div className="integration-row" key={item.target}>
+      <div className="integration-row" key={item.id}>
         <div className="integration-row-main">
           <div className="integration-row-title">
             <strong>{item.label}</strong>
@@ -204,32 +259,48 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
           </div>
           <span className="muted-copy integration-row-meta">
             {isLinkedExternal
-              ? (connector?.guidance?.summary ?? "检测到外部符号链接目录，请直接更新其源仓库")
-              : item.skillInstalled
-                ? `当前版本 ${item.installedVersion ?? "未知"}${
-                    item.outdated ? (item.expectedVersion ? ` · 可更新至 ${item.expectedVersion}` : " · 有可用更新") : ""
-                  }`
-                : item.detected || connector?.detected
-                  ? "已检测到客户端，点击右侧一键安装 qbase-vault Skill"
-                  : "未检测到本机配置目录，可按需安装或复制命令"}
+              ? (connector?.guidance?.summary ?? LINKED_EXTERNAL_FALLBACK_COPY)
+              : isUnknown
+                ? (connector?.detail ?? "暂时无法读取此工具状态，请稍后重试")
+                : clientInfo?.skillInstalled
+                  ? `当前版本 ${clientInfo.installedVersion ?? "未知"}${
+                      clientInfo.outdated
+                        ? clientInfo.expectedVersion
+                          ? ` · 可更新至 ${clientInfo.expectedVersion}`
+                          : " · 有可用更新"
+                        : ""
+                    }`
+                  : item.detected
+                    ? (connector?.guidance?.summary ?? "已检测到客户端，点击右侧一键安装 qbase-vault Skill")
+                    : (connector?.guidance?.summary ?? "未检测到本机配置目录，可按需安装或复制命令")}
           </span>
         </div>
         <div className="integration-row-actions">
-          <button
-            type="button"
-            className={item.skillInstalled && !item.outdated ? "mini-btn" : "btn-primary btn-sm"}
-            disabled={!writable || !canInstallSkill || isInstalling || installMutation.isPending}
-            onClick={() => void handleInstallSkill(item)}
-          >
-            {actionLabel}
-          </button>
-          <button
-            type="button"
-            className="mini-btn"
-            onClick={() => void flashCopied(`cmd:${item.target}`, item.installCommand, `已复制 ${item.label} 安装命令`)}
-          >
-            <StableCopyLabel copied={copiedId === `cmd:${item.target}`} idleLabel="复制命令" />
-          </button>
+          {(canInstallSkill || isLinkedExternal) && (
+            <button
+              type="button"
+              className={
+                isLinkedExternal || (clientInfo?.skillInstalled && !clientInfo.outdated)
+                  ? "mini-btn"
+                  : "btn-primary btn-sm"
+              }
+              disabled={!writable || !canInstallSkill || !clientInfo || isInstalling || installMutation.isPending}
+              onClick={() => {
+                if (clientInfo) void handleInstallSkill(clientInfo);
+              }}
+            >
+              {actionLabel}
+            </button>
+          )}
+          {!isLinkedExternal && copyCommand && (
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={() => void flashCopied(`cmd:${item.id}`, copyCommand, `已复制 ${item.label} 安装命令`)}
+            >
+              <StableCopyLabel copied={copiedId === `cmd:${item.id}`} idleLabel="复制命令" />
+            </button>
+          )}
         </div>
       </div>
     );
@@ -292,47 +363,51 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
         )}
 
         {/* Lightweight Codex Quick-Launch Sub-card */}
-        <div className="codex-quick-card">
-          <div className="codex-quick-head">
-            <div>
-              <strong>Codex 快速对话入口</strong>
-              <p className="muted-copy">
-                直接在本知识库目录启动 Codex，或复制推荐开场提示词让助手先熟悉目录结构。
-              </p>
+        {showCodexQuickCard && (canOpenInCodex || canCopyCodexCmd || canCopyCodexPrompt) && (
+          <div className="codex-quick-card">
+            <div className="codex-quick-head">
+              <div>
+                <strong>Codex 快速对话入口</strong>
+                <p className="muted-copy">
+                  直接在本知识库目录启动 Codex，或复制推荐开场提示词让助手先熟悉目录结构。
+                </p>
+              </div>
+              {canOpenInCodex && writable && (
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  disabled={openVaultMutation.isPending}
+                  onClick={() => void handleOpen("codex")}
+                >
+                  在 Codex 中打开此知识库
+                </button>
+              )}
             </div>
-            {canOpenInCodex && writable && (
-              <button
-                type="button"
-                className="btn-primary btn-sm"
-                disabled={openVaultMutation.isPending}
-                onClick={() => void handleOpen("codex")}
-              >
-                在 Codex 中打开此知识库
-              </button>
+            {(canCopyCodexCmd || canCopyCodexPrompt) && (
+              <div className="action-row">
+                {canCopyCodexCmd && (
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    disabled={!codexTerminalCmd}
+                    onClick={() => void flashCopied("codex-cli", codexTerminalCmd, "已复制终端启动命令")}
+                  >
+                    <StableCopyLabel copied={copiedId === "codex-cli"} idleLabel="复制终端启动命令" />
+                  </button>
+                )}
+                {canCopyCodexPrompt && (
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    onClick={() => void flashCopied("codex-prompt", CODEX_STARTER_PROMPT, "已复制首次对话引导提示词")}
+                  >
+                    <StableCopyLabel copied={copiedId === "codex-prompt"} idleLabel="复制首次对话提示词" />
+                  </button>
+                )}
+              </div>
             )}
           </div>
-          <div className="action-row">
-            {canCopyCodexCmd && (
-              <button
-                type="button"
-                className="mini-btn"
-                disabled={!codexTerminalCmd}
-                onClick={() => void flashCopied("codex-cli", codexTerminalCmd, "已复制终端启动命令")}
-              >
-                <StableCopyLabel copied={copiedId === "codex-cli"} idleLabel="复制终端启动命令" />
-              </button>
-            )}
-            {canCopyCodexPrompt && (
-              <button
-                type="button"
-                className="mini-btn"
-                onClick={() => void flashCopied("codex-prompt", CODEX_STARTER_PROMPT, "已复制首次对话引导提示词")}
-              >
-                <StableCopyLabel copied={copiedId === "codex-prompt"} idleLabel="复制首次对话提示词" />
-              </button>
-            )}
-          </div>
-        </div>
+        )}
       </section>
 
       {/* Section 2: Obsidian Collaboration */}

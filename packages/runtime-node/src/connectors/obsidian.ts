@@ -10,15 +10,20 @@ import {
   normalizePlatform,
   OBSIDIAN_VAULT_ID_PATTERN,
   pathAccessible,
+  reverifyVaultDirectory,
 } from "./primitives.js";
 import type {
   AppConnector,
   ConnectorPlatform,
   ConnectorProbeContext,
+  ConnectorProbeDetailedResult,
   ObsidianDetectionOptions,
   ObsidianDetectionResult,
   VerifiedVaultContext,
 } from "./types.js";
+
+export const MAX_OBSIDIAN_CONFIG_BYTES = 2 * 1024 * 1024; // 2 MiB
+export const MAX_OBSIDIAN_VAULT_ENTRIES = 512;
 
 export class ObsidianVaultNotRegisteredError extends Error {
   constructor(message = "Current vault is not registered in Obsidian") {
@@ -80,11 +85,18 @@ async function readVerifiedObsidianConfig(configPath: string): Promise<ObsidianC
     if (!cfgInfo.isFile() || cfgInfo.isSymbolicLink()) {
       throw Object.assign(new Error("Invalid obsidian.json"), { code: "EINVAL" });
     }
+    if (cfgInfo.size > MAX_OBSIDIAN_CONFIG_BYTES) {
+      configExists = true;
+      return { configExists, entries };
+    }
     const raw = await readFile(configPath, "utf8");
     configExists = true;
     const parsed = JSON.parse(raw) as { vaults?: Record<string, { path?: unknown }> } | null;
     if (parsed && typeof parsed === "object" && parsed.vaults && typeof parsed.vaults === "object") {
+      let scanned = 0;
       for (const [id, entry] of Object.entries(parsed.vaults)) {
+        if (scanned >= MAX_OBSIDIAN_VAULT_ENTRIES) break;
+        scanned++;
         if (!OBSIDIAN_VAULT_ID_PATTERN.test(id)) continue;
         if (!entry || typeof entry !== "object" || typeof entry.path !== "string") continue;
         if (!entry.path || entry.path.includes("\0")) continue;
@@ -99,6 +111,28 @@ async function readVerifiedObsidianConfig(configPath: string): Promise<ObsidianC
   }
 
   return { configExists, entries };
+}
+
+async function validateObsidianCandidateVault(
+  vaultPath: string,
+  platform: ConnectorPlatform,
+  requireMarker: boolean,
+): Promise<string | null> {
+  if (isUnsafeRemoteOrRelativePath(vaultPath, platform)) return null;
+  try {
+    await rejectLinks(vaultPath);
+    const info = await lstat(vaultPath);
+    if (info.isSymbolicLink() || !info.isDirectory()) return null;
+    const canonical = await realpath(vaultPath);
+    if (canonical !== resolve(vaultPath)) return null;
+    if (requireMarker) {
+      const markerInfo = await lstat(join(canonical, ".obsidian"));
+      if (markerInfo.isSymbolicLink() || !markerInfo.isDirectory()) return null;
+    }
+    return canonical;
+  } catch {
+    return null;
+  }
 }
 
 export async function detectObsidianVault(
@@ -117,18 +151,15 @@ export async function detectObsidianVault(
   const { configExists, entries } = await readVerifiedObsidianConfig(configPath);
 
   for (const { id, path: vaultPath } of entries) {
-    try {
-      const entryCanonical = await realpath(vaultPath);
-      const entryStat = await stat(entryCanonical, { bigint: true }).catch(() => null);
-      const sameIdentity =
-        targetStat && entryStat && targetStat.ino !== 0n && entryStat.ino !== 0n
-          ? entryStat.dev === targetStat.dev && entryStat.ino === targetStat.ino
-          : normalizeComparePath(entryCanonical, platform) === targetNorm;
-      if (sameIdentity) {
-        return { state: "registered", vaultId: id };
-      }
-    } catch {
-      // Entry path missing or inaccessible; ignore and continue checking other vaults.
+    const entryCanonical = await validateObsidianCandidateVault(vaultPath, platform, false);
+    if (!entryCanonical) continue;
+    const entryStat = await stat(entryCanonical, { bigint: true }).catch(() => null);
+    const sameIdentity =
+      targetStat && entryStat && targetStat.ino !== 0n && entryStat.ino !== 0n
+        ? entryStat.dev === targetStat.dev && entryStat.ino === targetStat.ino
+        : normalizeComparePath(entryCanonical, platform) === targetNorm;
+    if (sameIdentity) {
+      return { state: "registered", vaultId: id };
     }
   }
 
@@ -160,24 +191,14 @@ export async function listLocalObsidianVaults(
   const seen = new Set<string>();
 
   for (const { path: vaultPath } of entries) {
-    if (isUnsafeRemoteOrRelativePath(vaultPath, platform)) continue;
-    try {
-      await rejectLinks(vaultPath);
-      const info = await lstat(vaultPath);
-      if (info.isSymbolicLink() || !info.isDirectory()) continue;
-      const canonical = await realpath(vaultPath);
-      if (canonical !== resolve(vaultPath)) continue;
-      const markerInfo = await lstat(join(canonical, ".obsidian"));
-      if (markerInfo.isSymbolicLink() || !markerInfo.isDirectory()) continue;
-      const fsStat = await stat(canonical, { bigint: true }).catch(() => null);
-      const identityKey =
-        fsStat && fsStat.ino !== 0n ? `${fsStat.dev}:${fsStat.ino}` : normalizeComparePath(canonical, platform);
-      if (seen.has(identityKey)) continue;
-      seen.add(identityKey);
-      vaults.push({ name: basename(canonical) || canonical, path: canonical });
-    } catch {
-      // Skip missing, linked, non-Obsidian, or inaccessible entries.
-    }
+    const canonical = await validateObsidianCandidateVault(vaultPath, platform, true);
+    if (!canonical) continue;
+    const fsStat = await stat(canonical, { bigint: true }).catch(() => null);
+    const identityKey =
+      fsStat && fsStat.ino !== 0n ? `${fsStat.dev}:${fsStat.ino}` : normalizeComparePath(canonical, platform);
+    if (seen.has(identityKey)) continue;
+    seen.add(identityKey);
+    vaults.push({ name: basename(canonical) || canonical, path: canonical });
   }
 
   let installed = configExists;
@@ -194,21 +215,24 @@ export async function listLocalObsidianVaults(
   return { installed, vaults };
 }
 
-export const obsidianConnector: AppConnector = {
-  id: "obsidian",
-  kind: "editor",
-  label: "Obsidian",
-  supportedPlatforms: ["darwin", "win32", "linux"],
-
-  async probe(ctx: ConnectorProbeContext): Promise<ExternalAppConnectorStatus> {
-    const obsidianOpts: ObsidianDetectionOptions = ctx.obsidian ?? {
-      platform: ctx.platform,
-      homeDir: ctx.homeDir,
-      env: ctx.env,
-    };
-    const info = await listLocalObsidianVaults(obsidianOpts);
-    if (!info.installed) {
-      return {
+async function probeObsidianDetailed(ctx: ConnectorProbeContext): Promise<ConnectorProbeDetailedResult> {
+  const obsidianOpts: ObsidianDetectionOptions = ctx.obsidian ?? {
+    platform: ctx.platform,
+    homeDir: ctx.homeDir,
+    env: ctx.env,
+  };
+  const info = await listLocalObsidianVaults(obsidianOpts);
+  const status: ExternalAppConnectorStatus = info.installed
+    ? {
+        id: "obsidian",
+        kind: "editor",
+        label: "Obsidian",
+        detected: true,
+        state: "ready",
+        capabilities: ["open_vault"],
+        ...(info.vaults.length > 0 ? { detail: `${info.vaults.length} 个本地库` } : {}),
+      }
+    : {
         id: "obsidian",
         kind: "editor",
         label: "Obsidian",
@@ -216,17 +240,25 @@ export const obsidianConnector: AppConnector = {
         state: "not_installed",
         capabilities: [],
       };
-    }
-    return {
-      id: "obsidian",
-      kind: "editor",
-      label: "Obsidian",
-      detected: true,
-      state: "ready",
-      capabilities: ["open_vault"],
-      ...(info.vaults.length > 0 ? { detail: `${info.vaults.length} 个本地库` } : {}),
-    };
+  return {
+    status,
+    details: {
+      obsidian: { installed: info.installed, vaultCount: info.vaults.length },
+    },
+  };
+}
+
+export const obsidianConnector: AppConnector = {
+  id: "obsidian",
+  kind: "editor",
+  label: "Obsidian",
+  supportedPlatforms: ["darwin", "win32", "linux"],
+
+  async probe(ctx: ConnectorProbeContext): Promise<ExternalAppConnectorStatus> {
+    return (await probeObsidianDetailed(ctx)).status;
   },
+
+  probeDetailed: probeObsidianDetailed,
 
   async openVault(vaultCtx: VerifiedVaultContext, ctx: ConnectorProbeContext): Promise<void> {
     const obsidianOpts: ObsidianDetectionOptions = ctx.obsidian ?? {
@@ -238,6 +270,7 @@ export const obsidianConnector: AppConnector = {
     if (detected.state !== "registered" || !detected.vaultId || !OBSIDIAN_VAULT_ID_PATTERN.test(detected.vaultId)) {
       throw new ObsidianVaultNotRegisteredError();
     }
+    await reverifyVaultDirectory(vaultCtx);
     const uri = `obsidian://open?vault=${detected.vaultId}`;
     if (ctx.launchUri) {
       await ctx.launchUri(uri);

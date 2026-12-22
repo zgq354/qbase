@@ -1,12 +1,10 @@
 import { homedir } from "node:os";
-import type { IntegrationsStatus } from "@qbase/core/daemon-protocol";
-import { detectCodexApp } from "./connectors/codex.js";
-import { listLocalObsidianVaults } from "./connectors/obsidian.js";
+import type { IntegrationClientStatus, IntegrationsStatus } from "@qbase/core/daemon-protocol";
 import { normalizePlatform } from "./connectors/primitives.js";
-import { getDefaultConnectorRegistry } from "./connectors/registry.js";
+import { getDefaultConnectorRegistry, type ReadonlyConnectorRegistry } from "./connectors/registry.js";
 import {
+  CLIENT_LABELS,
   isSkillClientTarget,
-  probeSkillClient,
   resolveBundledSkillReference,
   SKILL_CLIENT_TARGETS,
   SkillTargetLinkedError,
@@ -24,12 +22,14 @@ export interface IntegrationsOptions {
   platform?: ConnectorPlatform;
   homeDir?: string;
   env?: NodeJS.ProcessEnv;
+  probeTimeoutMs?: number;
   clientHomes?: Record<string, string>;
   expectedVersion?: string | null;
   expectedSha256?: string | null;
   codexApp?: CodexAppDetectionOptions;
   obsidian?: ObsidianDetectionOptions;
   installSkillFn?: (args: string[]) => Promise<string>;
+  registry?: ReadonlyConnectorRegistry;
 }
 
 // Optional test-only runtime hooks for loopback integration tests.
@@ -39,15 +39,23 @@ export function setIntegrationsHooksForTest(hooks: IntegrationsOptions | null): 
   integrationsHooks = hooks;
 }
 
-function buildProbeContext(effective?: IntegrationsOptions): ConnectorProbeContext {
+function buildProbeContext(
+  effective: IntegrationsOptions | undefined,
+  reference?: { version: string | null; sha256: string | null },
+): ConnectorProbeContext {
   const platform = effective?.platform ?? effective?.codexApp?.platform ?? normalizePlatform();
   return {
     platform,
     homeDir: effective?.homeDir ?? homedir(),
     env: effective?.env ?? process.env,
+    ...(effective?.probeTimeoutMs !== undefined ? { probeTimeoutMs: effective.probeTimeoutMs } : {}),
     ...(effective?.clientHomes !== undefined ? { clientHomes: effective.clientHomes } : {}),
-    ...(effective?.expectedVersion !== undefined ? { expectedSkillVersion: effective.expectedVersion } : {}),
-    ...(effective?.expectedSha256 !== undefined ? { expectedSkillSha256: effective.expectedSha256 } : {}),
+    ...(reference !== undefined
+      ? { expectedSkillVersion: reference.version, expectedSkillSha256: reference.sha256 }
+      : {
+          ...(effective?.expectedVersion !== undefined ? { expectedSkillVersion: effective.expectedVersion } : {}),
+          ...(effective?.expectedSha256 !== undefined ? { expectedSkillSha256: effective.expectedSha256 } : {}),
+        }),
     ...(effective?.codexApp !== undefined ? { codexApp: effective.codexApp } : {}),
     ...(effective?.obsidian !== undefined ? { obsidian: effective.obsidian } : {}),
     ...(effective?.installSkillFn !== undefined ? { installSkillFn: effective.installSkillFn } : {}),
@@ -56,24 +64,39 @@ function buildProbeContext(effective?: IntegrationsOptions): ConnectorProbeConte
 
 export async function getIntegrationsStatus(options?: IntegrationsOptions): Promise<IntegrationsStatus> {
   const effective = options ?? integrationsHooks ?? undefined;
-  const ctx = buildProbeContext(effective);
+  const registry = effective?.registry ?? getDefaultConnectorRegistry();
+  const reference = await resolveBundledSkillReference(effective?.expectedVersion, effective?.expectedSha256);
+  const ctx = buildProbeContext(effective, reference);
 
-  const [reference, codexApp, obsidian, connectors] = await Promise.all([
-    resolveBundledSkillReference(effective?.expectedVersion, effective?.expectedSha256),
-    detectCodexApp(effective?.codexApp ?? { platform: ctx.platform, homeDir: ctx.homeDir }),
-    listLocalObsidianVaults(effective?.obsidian ?? { platform: ctx.platform, homeDir: ctx.homeDir, env: ctx.env }),
-    getDefaultConnectorRegistry().probeAll(ctx),
-  ]);
+  // Single-pass fault-isolated probe across all registered connectors.
+  const detailedResults = await registry.probeAllDetailed(ctx);
+  const resultById = new Map(detailedResults.map((r) => [r.status.id, r]));
 
-  const clients = await Promise.all(
-    SKILL_CLIENT_TARGETS.map((target) => probeSkillClient(target, ctx, reference)),
-  );
+  const clients: IntegrationClientStatus[] = SKILL_CLIENT_TARGETS.map((target) => {
+    const probedClient = resultById.get(target)?.details?.client;
+    if (probedClient) return probedClient;
+    return {
+      target,
+      label: CLIENT_LABELS[target],
+      detected: false,
+      skillInstalled: false,
+      expectedVersion: reference.version,
+      outdated: false,
+      installCommand: `qbase skill install --target ${target}`,
+    };
+  });
+
+  const codexInstalled = Boolean(resultById.get("codex")?.details?.codexAppInstalled);
+  const obsidianSummary = resultById.get("obsidian")?.details?.obsidian ?? {
+    installed: false,
+    vaultCount: 0,
+  };
 
   return {
     clients,
-    codexApp: { installed: codexApp.installed },
-    obsidian: { installed: obsidian.installed, vaultCount: obsidian.vaults.length },
-    connectors,
+    codexApp: { installed: codexInstalled },
+    obsidian: obsidianSummary,
+    connectors: detailedResults.map((r) => r.status),
   };
 }
 
@@ -85,7 +108,8 @@ export async function installIntegrationSkill(
     throw new Error("Invalid skill client target");
   }
   const effective = options ?? integrationsHooks ?? undefined;
+  const registry = effective?.registry ?? getDefaultConnectorRegistry();
   const ctx = buildProbeContext(effective);
-  await getDefaultConnectorRegistry().installSkill(target, ctx);
+  await registry.installSkill(target, ctx);
   return getIntegrationsStatus(effective);
 }

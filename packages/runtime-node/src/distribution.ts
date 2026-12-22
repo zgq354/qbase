@@ -4,6 +4,7 @@ import {unzip} from "./windows-archive.js";
 import { extractTar } from "./archive.js";
 import { checksum, fullUi, project, validateReceipt } from "./manifest-v2.js";
 import { lockInstaller } from "./install-lock.js";
+import { LinkedPathError, rejectLinks } from "./pinned-root.js";
 import { ownedFile } from "./managed-launcher.js";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -177,8 +178,23 @@ async function replaceFile(path: string, content: Buffer | string) {
   }
 }
 
+async function assertSkillTargetSafe(skillsDir: string, directory: string, file: string): Promise<void> {
+  try {
+    await rejectLinks(dirname(skillsDir));
+    await rejectLinks(skillsDir);
+    await rejectLinks(directory);
+    await rejectLinks(file);
+  } catch (err) {
+    if (err instanceof LinkedPathError) {
+      throw new Error(`Skill target path contains a symbolic link: ${file}`);
+    }
+    throw err;
+  }
+}
+
 export async function installSkill(args: string[]) {
-  const directory = join(await selectDirectory(args), "qbase-vault");
+  const skillsDir = await selectDirectory(args);
+  const directory = join(skillsDir, "qbase-vault");
   const file = join(directory, "SKILL.md");
   const state = join(resolveLocalDataHome(), "skills");
   const receipt = join(state, digest(file));
@@ -196,10 +212,12 @@ export async function installSkill(args: string[]) {
   }
   const bytes = await download(skillUrl);
   if (digest(bytes) !== expected) throw new Error("Skill SHA-256 mismatch");
+  await assertSkillTargetSafe(skillsDir, directory, file);
   await mkdir(directory, { recursive: true });
   await mkdir(state, { recursive: true });
   const latest = await readOptional(file);
   if (latest ? !current?.equals(latest) : current) throw new Error("Skill changed during installation");
+  await assertSkillTargetSafe(skillsDir, directory, file);
   await replaceFile(file, bytes);
   await replaceFile(receipt, expected);
   return `Installed: ${file}`;

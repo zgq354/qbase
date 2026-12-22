@@ -397,9 +397,15 @@ function buildConnectorsFromIntegrations(
         label: c.label,
         detected: c.detected || isMac,
         state: state === "not_installed" && isMac ? "ready" : state,
-        capabilities: isMac
-          ? ["open_vault", "install_skill", "copy_launch_command", "copy_starter_prompt"]
-          : ["install_skill", "copy_launch_command", "copy_starter_prompt"],
+        capabilities: [
+          ...(isMac ? (["open_vault"] as const) : []),
+          ...(c.linkedExternal ? [] : (["install_skill"] as const)),
+          "copy_launch_command",
+          "copy_starter_prompt",
+        ],
+        ...(c.linkedExternal
+          ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
+          : {}),
       };
     }
     return {
@@ -409,6 +415,9 @@ function buildConnectorsFromIntegrations(
       detected: c.detected,
       state,
       capabilities: c.linkedExternal ? [] : ["install_skill"],
+      ...(c.linkedExternal
+        ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
+        : {}),
     };
   });
   return [folderConnector, obsidianConnector, ...aiConnectors];
@@ -1002,6 +1011,9 @@ export function createMockClient({
       if (target === "obsidian" && state.summary.obsidian.state !== "registered") {
         throw Object.assign(new Error("CONFLICT"), { code: "CONFLICT" });
       }
+      if (target === "codex" && config.platform !== "macos") {
+        throw Object.assign(new Error("CONFLICT"), { code: "CONFLICT" });
+      }
       const path = state.summary.displayPath;
       let message = "";
       if (target === "folder") {
@@ -1089,6 +1101,7 @@ export function createMockClient({
       requireWritable();
       const item = integrations.clients.find((c) => c.target === target);
       if (!item) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
+      item.detected = true;
       item.skillInstalled = true;
       item.installedVersion = item.expectedVersion ?? "0.2.0";
       item.outdated = false;
