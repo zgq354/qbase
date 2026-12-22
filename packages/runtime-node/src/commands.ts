@@ -301,7 +301,7 @@ export async function runInit(
 
     if (!(await hasGitHead(absRoot))) {
       if (options?.stageOnlySeeded) {
-        const toStage = filesToSeed.map(([rel]) => rel);
+        const toStage = [...createdFiles];
         if (toStage.length > 0) {
           // Use an isolated temporary GIT_INDEX_FILE so pre-staged user files in an
           // unborn Git repository are never swept into the initial metadata commit.
