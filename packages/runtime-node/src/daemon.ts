@@ -2,7 +2,7 @@ import {verifiedEntry, businessCode, targets} from "./http-business.js";
 import {StaticUi} from "./static-ui.js";
 import { checkSocketDirectory,windowsAcl } from "./ipc-security.js";
 import { renameSync, writeFileSync, rmSync } from "node:fs";
-import { Loopback, type HttpOp } from "./loopback-http.js";
+import { Loopback, type HttpOp, type LoopbackOptions } from "./loopback-http.js";
 import type { Scope } from "@qbase/core/daemon-protocol";
 import { guardManagedStart } from "./managed-launcher.js";
 import { spawn } from "node:child_process";
@@ -501,6 +501,7 @@ async function authorizeChild(releaseId: string) {
 export async function startDaemonServer(options?: {
   uiReleaseDir?: string;
   onBeforeExec?: (req: DaemonExecRequest) => Promise<void>;
+  loopbackOptions?: LoopbackOptions;
 }): Promise<RunningDaemonHandle> {
   await mkdir((await resolveRuntimePaths()).runtimeDir, { recursive: true, mode: 0o700 });
   // realpath can resolve a symlinked parent only after the data home exists.
@@ -626,6 +627,7 @@ export async function startDaemonServer(options?: {
         }
       },
       ui,
+      options?.loopbackOptions,
     );
 
     const beginDrain = (): Promise<void> => {
@@ -1012,7 +1014,10 @@ export async function startDaemonBackground(
   }
 
   const env={...(opts.env??process.env)};
-  if(resolveInstallIdentity().kind==="managed"||opts.updateReleaseId)delete env.QBASE_UI_DIR;
+  if(resolveInstallIdentity().kind==="managed"||opts.updateReleaseId){
+    delete env.QBASE_UI_DIR;
+    delete env.QBASE_UI_ALLOW_WRITE;
+  }
   const child = spawn(nodePath, [entry, "daemon", "start", "--foreground"], {
     detached: true,
     windowsHide: true,

@@ -2,6 +2,7 @@ import { lazy, useCallback, useEffect, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { GuiUpdate, Outcome } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
+import { CopyCommandButton } from "../components/CopyCommandButton";
 import { KeepAliveTabs, type KeepAliveTab } from "../components/KeepAliveTabs";
 import { toast } from "../components/Toaster";
 import {
@@ -68,6 +69,7 @@ export function MainWindowSurface({
   const sessionExpired = useAppStore((s) => s.sessionExpired);
   const connection = useAppStore((s) => s.connection);
   const degraded = useAppStore((s) => s.degraded);
+  const sseLimited = useAppStore((s) => s.sseLimited);
   const subscription = useAppStore((s) => s.subscriptionNonce);
   const drawerOpen = useAppStore((s) => s.drawerOpen);
   const switcherOpen = useAppStore((s) => s.switcherOpen);
@@ -161,6 +163,7 @@ export function MainWindowSurface({
         if (!e.vaultKey || e.vaultKey === key) queue(e);
       },
       () => useAppStore.getState().setConnection("重新连接中"),
+      () => useAppStore.getState().setSseLimited(true),
     );
     return () => {
       c.abort();
@@ -199,7 +202,7 @@ export function MainWindowSurface({
   );
 
   const activeTitle = navItems.find((n) => n.key === routeNav)?.label ?? "概览";
-  const effectiveConnection = sessionExpired ? "已断开" : connection;
+  const effectiveConnection = sessionExpired ? "已断开" : sseLimited ? "手动刷新" : connection;
 
   const tabs = useMemo<ReadonlyArray<KeepAliveTab<NavKey>>>(() => {
     if (!vault || !key) return [];
@@ -346,6 +349,18 @@ export function MainWindowSurface({
           >
             <span>设置</span>
           </button>
+          {!desktop && !sessionExpired && (
+            <button
+              type="button"
+              className="nav-item nav-item-subtle"
+              onClick={() => {
+                useAppStore.getState().setDrawerOpen(false);
+                void client.disconnect();
+              }}
+            >
+              <span>断开会话</span>
+            </button>
+          )}
         </div>
         </div>
       </aside>
@@ -399,10 +414,31 @@ export function MainWindowSurface({
           <div className="session-notice" role="status">
             <span>{expiredMessage}（当前页面内容保持只读可见）</span>
             {!desktop && (
-              <button type="button" className="mini-btn" onClick={() => window.location.reload()}>
-                重新加载
-              </button>
+              <div className="action-row">
+                <CopyCommandButton command="qbase ui" idleLabel="复制 qbase ui" />
+                <button type="button" className="mini-btn" onClick={() => window.location.reload()}>
+                  重新加载
+                </button>
+              </div>
             )}
+          </div>
+        )}
+
+        {sseLimited && !sessionExpired && (
+          <div className="session-notice" role="status">
+            <span>实时刷新已达标签页上限（最多 4 个），可手动刷新</span>
+            <div className="action-row">
+              <button
+                type="button"
+                className="mini-btn"
+                onClick={() => useAppStore.getState().requestResubscribe()}
+              >
+                重试连接
+              </button>
+              <button type="button" className="mini-btn" onClick={refresh}>
+                手动刷新
+              </button>
+            </div>
           </div>
         )}
 

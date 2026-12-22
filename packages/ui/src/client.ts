@@ -29,6 +29,7 @@ export type DaemonHealth = {
 type Grant = {
   token: string;
   scope: Scope;
+  expiresAt?: number;
   gui_update?: GuiUpdate;
   surface?: Surface;
 };
@@ -48,6 +49,84 @@ function parseSurfaceFromHash(hash: string): Surface {
   return params.get("surface") === "settings" ? "settings" : "main";
 }
 
+export const BROWSER_SESSION_STORAGE_KEY = "qbase:browser-session:v1";
+
+export type StoredBrowserSession = {
+  instanceId: string;
+  token: string;
+  scope: Scope;
+  expiresAt: number;
+};
+
+function isValidToken(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
+function isValidScope(value: unknown): value is Scope {
+  return value === "read" || value === "read_write";
+}
+
+function parseStoredBrowserSession(raw: string | null): StoredBrowserSession | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<StoredBrowserSession>;
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      typeof parsed.instanceId === "string" &&
+      parsed.instanceId.length > 0 &&
+      isValidToken(parsed.token) &&
+      isValidScope(parsed.scope) &&
+      typeof parsed.expiresAt === "number" &&
+      Number.isFinite(parsed.expiresAt)
+    ) {
+      return {
+        instanceId: parsed.instanceId,
+        token: parsed.token,
+        scope: parsed.scope,
+        expiresAt: parsed.expiresAt,
+      };
+    }
+  } catch {}
+  return null;
+}
+
+function readBrowserSession(): StoredBrowserSession | null {
+  if (desktop) return null;
+  try {
+    if (typeof localStorage === "undefined") return null;
+    return parseStoredBrowserSession(localStorage.getItem(BROWSER_SESSION_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function writeBrowserSession(session: StoredBrowserSession): void {
+  if (desktop) return;
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(BROWSER_SESSION_STORAGE_KEY, JSON.stringify(session));
+  } catch {}
+}
+
+function clearBrowserSession(expectedInstance?: string, expectedToken?: string): void {
+  if (desktop) return;
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (expectedInstance !== undefined || expectedToken !== undefined) {
+      const current = parseStoredBrowserSession(localStorage.getItem(BROWSER_SESSION_STORAGE_KEY));
+      if (
+        current &&
+        ((expectedInstance !== undefined && current.instanceId !== expectedInstance) ||
+          (expectedToken !== undefined && current.token !== expectedToken))
+      ) {
+        return;
+      }
+    }
+    localStorage.removeItem(BROWSER_SESSION_STORAGE_KEY);
+  } catch {}
+}
+
 let injected = window.qbaseSession;
 delete window.qbaseSession;
 
@@ -58,7 +137,7 @@ export const guiUpdate: GuiUpdate =
     : { state: "unavailable" };
 
 const rawHash = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
-const ticket = new URLSearchParams(rawHash).get("ticket");
+let ticket = new URLSearchParams(rawHash).get("ticket");
 
 export const initialSurface: Surface =
   typeof injected === "object" && injected?.surface === "settings"
@@ -111,25 +190,79 @@ export async function connect(stop: () => void) {
   const instance = await identity(AbortSignal.timeout(5000));
   let grant: Grant | undefined = typeof injected === "string" ? { token: injected, scope: "read" } : injected;
   injected = undefined;
-  if (!desktop && ticket) {
-    const r = await fetch("/v1/auth/exchange", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ticket }),
-      redirect: "error",
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!r.ok) throw Error();
-    grant = { token: (await r.json()).data.session_token, scope: "read" };
+  const currentTicket = ticket;
+  ticket = null;
+  if (!desktop) {
+    if (currentTicket) {
+      const r = await fetch("/v1/auth/exchange", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticket: currentTicket }),
+        redirect: "error",
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!r.ok) {
+        throw Error();
+      }
+      const data = (await r.json()).data as {
+        session_token?: unknown;
+        scope?: unknown;
+        expires_at?: unknown;
+      };
+      if (
+        !isValidToken(data?.session_token) ||
+        typeof data.expires_at !== "number" ||
+        !Number.isFinite(data.expires_at) ||
+        data.expires_at <= Date.now()
+      ) {
+        throw Error();
+      }
+      const scope: Scope = isValidScope(data.scope) ? data.scope : "read";
+      const expiresAt = data.expires_at;
+      writeBrowserSession({ instanceId: instance, token: data.session_token, scope, expiresAt });
+      grant = { token: data.session_token, scope, expiresAt };
+    } else {
+      const stored = readBrowserSession();
+      if (!stored || stored.instanceId !== instance || stored.expiresAt <= Date.now() || !isValidToken(stored.token)) {
+        clearBrowserSession();
+        throw Error();
+      }
+      grant = { token: stored.token, scope: stored.scope, expiresAt: stored.expiresAt };
+    }
   }
-  if (!grant || !/^([a-f0-9]{64})$/.test(grant.token)) throw Error();
+  if (!grant || !isValidToken(grant.token)) throw Error();
   let token = grant.token;
-  const end = () => {
+  const expiresAt = !desktop ? grant.expiresAt : undefined;
+  let unsubscribeStorage: (() => void) | undefined;
+  const end = (opts?: { clearStorage?: boolean }) => {
+    const activeToken = token;
+    if (!activeToken) return;
     token = "";
+    if (!desktop && opts?.clearStorage !== false) {
+      clearBrowserSession(instance, activeToken);
+    }
+    unsubscribeStorage?.();
+    unsubscribeStorage = undefined;
     stop();
   };
+  if (!desktop && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== BROWSER_SESSION_STORAGE_KEY) return;
+      if (!token) return;
+      const next = parseStoredBrowserSession(event.newValue);
+      if (!next || next.instanceId !== instance || next.expiresAt <= Date.now() || next.token !== token) {
+        end({ clearStorage: false });
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    unsubscribeStorage = () => window.removeEventListener("storage", onStorage);
+  }
   async function request(path: string, signal: AbortSignal, body?: unknown) {
     if (!token) throw Error(expired);
+    if (expiresAt !== undefined && Date.now() >= expiresAt) {
+      end();
+      throw Error(expired);
+    }
     if ((await identity(signal)) !== instance) {
       end();
       throw Error(expired);
@@ -150,6 +283,24 @@ export async function connect(stop: () => void) {
   return {
     scope: grant.scope,
     isActive: () => Boolean(token),
+    async disconnect(): Promise<void> {
+      const currentToken = token;
+      end({ clearStorage: true });
+      if (!currentToken || desktop) return;
+      try {
+        if ((await identity(AbortSignal.timeout(5000))) !== instance) return;
+        await fetch("/v1/auth/logout", {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            Authorization: "Bearer " + currentToken,
+            "Content-Type": "application/json",
+          },
+          body: "{}",
+          signal: AbortSignal.timeout(5000),
+        });
+      } catch {}
+    },
     async read<T>(path: string, decode: (value: unknown) => T, signal: AbortSignal) {
       const reply = decodeReply(
         await (await request(path, AbortSignal.any([signal, AbortSignal.timeout(15000)]))).text(),
@@ -207,10 +358,20 @@ export async function connect(stop: () => void) {
         return { outcome: "unknown" };
       }
     },
-    async events(key: string, signal: AbortSignal, onEvent: (e: DaemonEvent) => void, reconnect: () => void) {
+    async events(
+      key: string,
+      signal: AbortSignal,
+      onEvent: (e: DaemonEvent) => void,
+      reconnect: () => void,
+      onLimit?: () => void,
+    ) {
       while (token && !signal.aborted) {
         try {
           const res = await request("events" + (key ? "?vaultKey=" + key : ""), signal);
+          if (res.status === 429) {
+            onLimit?.();
+            return;
+          }
           if (!res.ok || !res.body) throw Error();
           const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
           let buffer = "";

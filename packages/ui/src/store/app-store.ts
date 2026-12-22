@@ -20,6 +20,7 @@ export type AppStoreState = {
   // SSE & multi-vault watch state
   connection: ConnectionState;
   degraded: boolean;
+  sseLimited: boolean;
   watchedVaultKey: string;
   subscriptionNonce: number;
   lastEventByVault: Record<string, VaultEventSummary | undefined>;
@@ -35,6 +36,7 @@ export type AppStoreState = {
   markSessionExpired: () => void;
   setConnection: (connection: ConnectionState) => void;
   setDegraded: (degraded: boolean) => void;
+  setSseLimited: (sseLimited: boolean) => void;
   setWatchedVault: (vaultKey: string) => void;
   recordDaemonEvent: (event: DaemonEvent, activeVaultKey: string) => void;
   requestResubscribe: () => void;
@@ -71,6 +73,7 @@ const initialState = {
   sessionExpired: false,
   connection: "连接中" as ConnectionState,
   degraded: false,
+  sseLimited: false,
   watchedVaultKey: "",
   subscriptionNonce: 0,
   lastEventByVault: {} as Record<string, VaultEventSummary | undefined>,
@@ -87,7 +90,8 @@ export const useAppStore = create<AppStoreState>((set) => ({
   markSessionExpired: () => set({ sessionExpired: true }),
   setConnection: (connection) => set({ connection }),
   setDegraded: (degraded) => set({ degraded }),
-  setWatchedVault: (watchedVaultKey) => set({ watchedVaultKey }),
+  setSseLimited: (sseLimited) => set({ sseLimited }),
+  setWatchedVault: (watchedVaultKey) => set({ watchedVaultKey, sseLimited: false }),
   recordDaemonEvent: (event, activeVaultKey) =>
     set((state) => {
       const targetKey = event.vaultKey || activeVaultKey;
@@ -95,6 +99,7 @@ export const useAppStore = create<AppStoreState>((set) => ({
       if (event.type === "ready") {
         next.connection = "已连接";
         next.degraded = ["disabled", "os_limit", "preempted"].includes(String(event.payload.watch));
+        next.sseLimited = false;
       } else if (event.type === "watch.degraded") {
         next.degraded = true;
       }
@@ -106,7 +111,7 @@ export const useAppStore = create<AppStoreState>((set) => ({
       }
       return next;
     }),
-  requestResubscribe: () => set((state) => ({ subscriptionNonce: state.subscriptionNonce + 1 })),
+  requestResubscribe: () => set((state) => ({ subscriptionNonce: state.subscriptionNonce + 1, sseLimited: false })),
   setPendingVault: (pendingVaultKey) => set({ pendingVaultKey }),
   setVaultFeedback: (vaultKey, feedback) =>
     set((state) => ({

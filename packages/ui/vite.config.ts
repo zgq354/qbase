@@ -94,7 +94,9 @@ export default {
             id.includes("node_modules/@floating-ui/") ||
             id.includes("node_modules/sonner/") ||
             id.includes("/src/components/Tooltip.tsx") ||
-            id.includes("/src/components/Toaster.tsx")
+            id.includes("/src/components/Toaster.tsx") ||
+            id.includes("/src/components/StableCopyLabel.tsx") ||
+            id.includes("/src/components/CopyCommandButton.tsx")
           ) {
             return "vendor-ui";
           }
