@@ -2533,30 +2533,6 @@ body.ds-dialog-open {
   color: var(--muted);
 }
 
-.codex-quick-card {
-  margin-top: 16px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--bg);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.codex-quick-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.codex-quick-head p {
-  margin: 2px 0 0;
-  font-size: 12px;
-}
-
 .obsidian-guide-inline {
   display: flex;
   flex-direction: column;

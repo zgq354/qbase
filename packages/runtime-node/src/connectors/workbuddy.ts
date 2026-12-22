@@ -352,9 +352,11 @@ async function probeWorkBuddyDetailed(ctx: ConnectorProbeContext): Promise<Conne
     };
   }
 
+  const detected = skill.detected || app.installed;
+  const canInstallSkill = !skill.linkedExternal && (detected || skill.skillInstalled);
   const capabilities: ExternalAppConnectorCapability[] = [
     ...(canOpenVault ? (["open_vault", "copy_starter_prompt"] as const) : []),
-    ...(skill.linkedExternal ? [] : (["install_skill"] as const)),
+    ...(canInstallSkill ? (["install_skill"] as const) : []),
   ];
 
   const state = skill.linkedExternal
@@ -373,7 +375,7 @@ async function probeWorkBuddyDetailed(ctx: ConnectorProbeContext): Promise<Conne
     id: "workbuddy",
     kind: "ai_agent",
     label: "WorkBuddy",
-    detected: skill.detected || app.installed,
+    detected,
     state,
     capabilities,
     ...(canOpenVault ? { supportsNewChat: true } : {}),

@@ -399,8 +399,8 @@ test("codex connector detects ChatGPT.app (XML & binary plist), prioritizes Code
     assert.equal(linkedCliDetected.installed, true);
     assert.equal(linkedCliDetected.cliPath, undefined);
 
-    // 10. Windows probe never declares open_vault
-    const winCtx: ConnectorProbeContext = {
+    // 10. Windows probe never declares open_vault, and only declares install_skill when detected
+    const winMissingCtx: ConnectorProbeContext = {
       platform: "win32",
       homeDir: tmp,
       env: {},
@@ -408,11 +408,22 @@ test("codex connector detects ChatGPT.app (XML & binary plist), prioritizes Code
       expectedSkillVersion: null,
       expectedSkillSha256: null,
     };
-    const winStatus = await codexConnector.probe(winCtx);
-    assert.equal(winStatus.capabilities.includes("open_vault"), false);
-    assert.equal(winStatus.capabilities.includes("install_skill"), true);
-    assert.equal(winStatus.capabilities.includes("copy_launch_command"), true);
-    assert.equal(winStatus.capabilities.includes("copy_starter_prompt"), true);
+    const winMissingStatus = await codexConnector.probe(winMissingCtx);
+    assert.equal(winMissingStatus.detected, false);
+    assert.equal(winMissingStatus.capabilities.includes("open_vault"), false);
+    assert.equal(winMissingStatus.capabilities.includes("install_skill"), false);
+    assert.equal(winMissingStatus.capabilities.includes("copy_launch_command"), true);
+    assert.equal(winMissingStatus.capabilities.includes("copy_starter_prompt"), true);
+
+    const winDetectedHome = join(tmp, "detected-codex-home");
+    await mkdir(winDetectedHome, { recursive: true });
+    const winDetectedStatus = await codexConnector.probe({
+      ...winMissingCtx,
+      clientHomes: { codex: winDetectedHome },
+    });
+    assert.equal(winDetectedStatus.detected, true);
+    assert.equal(winDetectedStatus.capabilities.includes("open_vault"), false);
+    assert.equal(winDetectedStatus.capabilities.includes("install_skill"), true);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -979,6 +990,28 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
     assert.equal((probed.status.capabilities as string[]).includes("new_chat"), false);
     assert.equal(probed.status.supportsNewChat, true);
     assert.equal(JSON.stringify(probed).includes("sess-latest_002"), false);
+
+    // Undetected clients (neither app nor config dir / installed skill) must not advertise install_skill
+    const undetectedWb = await workbuddyConnector.probeDetailed!({
+      ...probeCtx,
+      clientHomes: { workbuddy: join(tmp, "missing-wb-home") },
+      workbuddyApp: {
+        platform: "darwin",
+        homeDir: tmp,
+        appPaths: [join(tmp, "MissingWorkBuddy.app")],
+        readPlistKey: fakePlistReader,
+      },
+    });
+    assert.equal(undetectedWb.status.detected, false);
+    assert.equal(undetectedWb.status.capabilities.includes("install_skill"), false);
+
+    const claudeConnector = createSkillClientConnector("claude");
+    const undetectedClaude = await claudeConnector.probeDetailed!({
+      ...probeCtx,
+      clientHomes: { claude: join(tmp, "missing-claude-home") },
+    });
+    assert.equal(undetectedClaude.status.detected, false);
+    assert.equal(undetectedClaude.status.capabilities.includes("install_skill"), false);
 
     // 5. Open vault: default resumes chat URI; mode="new" and missing DB fall back to task URI
     const launchedUris: string[] = [];

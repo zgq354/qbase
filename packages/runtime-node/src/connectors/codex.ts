@@ -157,9 +157,11 @@ async function probeCodexDetailed(ctx: ConnectorProbeContext): Promise<Connector
     };
   }
 
+  const detected = skill.detected || app.installed;
+  const canInstallSkill = !skill.linkedExternal && (detected || skill.skillInstalled);
   const capabilities: ExternalAppConnectorCapability[] = [
     ...(canOpenVault ? (["open_vault"] as const) : []),
-    ...(skill.linkedExternal ? [] : (["install_skill"] as const)),
+    ...(canInstallSkill ? (["install_skill"] as const) : []),
     "copy_launch_command",
     "copy_starter_prompt",
   ];
@@ -180,7 +182,7 @@ async function probeCodexDetailed(ctx: ConnectorProbeContext): Promise<Connector
     id: "codex",
     kind: "ai_agent",
     label: "Codex",
-    detected: skill.detected || app.installed,
+    detected,
     state,
     capabilities,
     ...(skill.linkedExternal

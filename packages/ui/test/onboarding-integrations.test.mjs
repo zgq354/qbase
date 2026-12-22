@@ -265,12 +265,15 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   assert.match(integrationsHelpersSrc, /Set-Location -LiteralPath/);
   assert.doesNotMatch(integrationsHelpersSrc, /cd \/d/);
 
-  // Verify IntegrationsModule provides generic inline open actions for open_vault/supportsNewChat AI connectors
-  // and converges bottom helper card to generic terminal + starter prompt copy.
+  // Verify IntegrationsModule provides generic inline open actions for open_vault/supportsNewChat AI connectors,
+  // removes the bottom terminal/starter-prompt sub-card, and hides install/copy buttons for undetected clients.
   assert.doesNotMatch(integrationsSrc, /在 Codex 中打开此知识库/);
-  assert.match(integrationsSrc, /终端与开场提示词/);
-  assert.match(integrationsSrc, /复制 Codex 终端命令/);
+  assert.doesNotMatch(integrationsSrc, /终端与开场提示词/);
+  assert.doesNotMatch(integrationsSrc, /codex-quick-card/);
   assert.match(integrationsSrc, /connector\?\.supportsNewChat/);
+  assert.match(integrationsSrc, /const isClientAvailable = item\.detected \|\| Boolean\(clientInfo\?\.skillInstalled\)/);
+  assert.match(integrationsSrc, /未检测到本机安装，安装客户端后即可一键接入/);
+  assert.match(integrationsSrc, /暂未检测到本机已安装的 AI 助手，安装支持的客户端后刷新即可一键接入。/);
 
   // Verify IntegrationsModule removes duplicate open-folder buttons, uses plain Chinese copy for linked_external,
   // and strictly distinguishes connectors !== undefined from legacy daemon fallback.

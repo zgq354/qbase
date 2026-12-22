@@ -20,9 +20,6 @@ import {
 } from "../data/queries";
 import { useAppStore } from "../store/app-store";
 import {
-  AI_STARTER_PROMPT,
-  buildCodexTerminalCommand,
-  hasCopyLaunchCommandCapability,
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
   statusPillInfo,
@@ -173,14 +170,6 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
 
   const canonicalVaultPath = summary.data?.canonicalPath ?? "";
   const vaultDisplayPath = summary.data?.displayPath ?? "";
-  const canCopyLaunchCommand = useMemo(
-    () => hasCopyLaunchCommandCapability(status.data),
-    [status.data],
-  );
-  const codexTerminalCmd = useMemo(
-    () => buildCodexTerminalCommand(canonicalVaultPath, summary.data?.platform),
-    [canonicalVaultPath, summary.data?.platform],
-  );
 
   const handleInstallSkill = async (item: IntegrationClientStatus) => {
     setInstallingTarget(item.target);
@@ -222,9 +211,13 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     const pill = statusPillInfo(item);
     const isLinkedExternal = connector?.state === "linked_external" || Boolean(clientInfo?.linkedExternal);
     const isUnknown = connector?.state === "unknown";
-    const canInstallSkill = hasConnectors
-      ? Boolean(connector?.capabilities.includes("install_skill") && clientInfo)
-      : Boolean(!isLinkedExternal && clientInfo);
+    const isClientAvailable = item.detected || Boolean(clientInfo?.skillInstalled);
+    const canInstallSkill = Boolean(
+      isClientAvailable &&
+        (hasConnectors
+          ? connector?.capabilities.includes("install_skill") && clientInfo
+          : !isLinkedExternal && clientInfo),
+    );
     const openTarget = item.id === "codex" || item.id === "workbuddy" ? item.id : null;
     const canOpenItem = Boolean(
       openTarget &&
@@ -268,7 +261,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
                     }`
                   : item.detected
                     ? (connector?.guidance?.summary ?? "已检测到客户端，点击右侧一键安装 qbase-vault Skill")
-                    : (connector?.guidance?.summary ?? "未检测到本机配置目录，可按需安装或复制命令")}
+                    : (connector?.guidance?.summary ?? "未检测到本机安装，安装客户端后即可一键接入")}
           </span>
         </div>
         <div className="integration-row-actions">
@@ -308,7 +301,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
               {actionLabel}
             </button>
           )}
-          {!isLinkedExternal && copyCommand && (
+          {isClientAvailable && !isLinkedExternal && copyCommand && (
             <button
               type="button"
               className="mini-btn"
@@ -367,7 +360,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
                 <div className="integration-list">{detectedClients.map(renderClientRow)}</div>
               </div>
             ) : (
-              <p className="muted-copy">暂未检测到已安装的 AI 助手配置目录，你也可以直接为常用客户端预装 Skill。</p>
+              <p className="muted-copy">暂未检测到本机已安装的 AI 助手，安装支持的客户端后刷新即可一键接入。</p>
             )}
 
             {otherClients.length > 0 && (
@@ -378,37 +371,6 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
             )}
           </>
         )}
-
-        {/* Generic Terminal & Starter Prompt Helper Sub-card */}
-        <div className="codex-quick-card">
-          <div className="codex-quick-head">
-            <div>
-              <strong>终端与开场提示词</strong>
-              <p className="muted-copy">
-                复制终端启动命令进入当前知识库目录，或复制推荐开场提示词让 AI 助手先了解目录约定。
-              </p>
-            </div>
-          </div>
-          <div className="action-row">
-            {canCopyLaunchCommand && (
-              <button
-                type="button"
-                className="mini-btn"
-                disabled={!codexTerminalCmd}
-                onClick={() => void flashCopied("codex-cli", codexTerminalCmd, "已复制 Codex 终端命令")}
-              >
-                <StableCopyLabel copied={copiedId === "codex-cli"} idleLabel="复制 Codex 终端命令" />
-              </button>
-            )}
-            <button
-              type="button"
-              className="mini-btn"
-              onClick={() => void flashCopied("codex-prompt", AI_STARTER_PROMPT, "已复制首次对话引导提示词")}
-            >
-              <StableCopyLabel copied={copiedId === "codex-prompt"} idleLabel="复制首次对话提示词" />
-            </button>
-          </div>
-        </div>
       </section>
 
       {/* Section 2: Obsidian Collaboration */}

@@ -15,7 +15,7 @@
      - macOS：扫描 `["/Applications/WorkBuddy.app", "~/Applications/WorkBuddy.app"]`，复用 `inspectMacOsAppBundle` 校验精确 `CFBundleIdentifier === "com.tencent.workbuddy.mac"`，唤起前对非 `/Applications/` 路径追加离线 `/usr/bin/codesign -dv` 元数据核验；
      - Windows：扫描 `%LOCALAPPDATA%\Programs\WorkBuddy\WorkBuddy.exe` 与 `%LOCALAPPDATA%\WorkBuddy\WorkBuddy.exe`（经 `isUnsafeRemoteOrRelativePath` + `rejectLinks` + `lstat` 普通文件校验，零联网零 `PATH`）；
      - Linux：返回 `installed: false`。
-   - **能力声明**：探测到桌面应用时声明 `"open_vault"`、`"copy_starter_prompt"` 与 `supportsNewChat: true`，未命中外部软链时含 `"install_skill"`。
+   - **能力声明**：探测到桌面应用时声明 `"open_vault"`、`"copy_starter_prompt"` 与 `supportsNewChat: true`；仅当客户端已检测到或已安装 Skill 且未命中外部软链时声明 `"install_skill"`。
    - **只读历史会话匹配（`findLatestWorkBuddySessionForVault`）**：
      - 校验主库不超过 256 MiB，且 `workbuddy.db` 及若存在的 `-wal` / `-shm` 辅助文件均经 `rejectLinks` + `lstat` 核验为非软链普通文件；使用 Node 24 内置 `node:sqlite` 以 `{ readOnly: true }` 只读连接查询（不执行应用层写入，不可写/锁定 WAL 环境下优雅降级为新开对话）；
      - SQL 层加类型与长度约束（`typeof(id)='text' AND length(id)<=128 AND typeof(cwd)='text' AND length(cwd)<=4096`），先按严格 `updated_at DESC` 有界扫描最近 200 条未删除会话（逐字符相等即时命中，其余在 50 次 `lstat` 预算内仅按有效 inode `dev`/`ino` 一致命中，确保更新的等价路径会话胜出较旧的精确路径会话且绝不跨仓误命中），未命中再以 `cwd = ? LIMIT 1` 精确查询兜底；
@@ -29,7 +29,7 @@
    - `integrations-helpers.ts` 收拢 `PREFERRED_AI_LAUNCHER_STORAGE_KEY`、`resolveOverviewAiLaunchers`、`hasCopyLaunchCommandCapability`、`AI_STARTER_PROMPT` 与 `buildCodexTerminalCommand`（Windows PowerShell 安全转义 ASCII/Unicode 弯单引号并附 `-ErrorAction Stop; if ($?) { codex }`）。
    - `app-store.ts` 共享 `preferredAiLauncher` 状态并在 `openVault` 成功后才持久化；`invalidateAllOperational` 纳入 `integrationsStatus`。
    - 概览顶部 `.accumulation-actions` 移除重复的「访达打开 / 打开文件夹」按钮（目录链接升级 Tooltip），保留 `Obsidian` 快捷按钮，并新增复用 `useIntegrationsStatusQuery` 缓存的 AI 助手 Split Button（含完整 WAI-ARIA 键盘导航、`aria-controls` / `id`、错误可见重试提示与零运行时 `<style>` 注入）。
-   - 应用接入页将 `open_vault` / `supportsNewChat` 升级为 AI 助手列表通用行内动作，底部收敛为通用的「终端与开场提示词」辅助卡。
+   - 应用接入页将 `open_vault` / `supportsNewChat` 升级为 AI 助手列表通用行内动作；未检测到本机安装的客户端不声明 `install_skill` 且不展示安装/复制命令按钮；移除底部的终端与开场提示词子卡片（收敛至概览下拉菜单）。
 
 ## MODIFIED
 

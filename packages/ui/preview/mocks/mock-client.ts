@@ -391,15 +391,17 @@ function buildConnectorsFromIntegrations(
           ? "installed_unregistered"
           : "not_installed";
     if (c.target === "codex") {
+      const detected = c.detected || isMac;
+      const canInstallSkill = !c.linkedExternal && (detected || c.skillInstalled);
       return {
         id: "codex",
         kind: "ai_agent",
         label: c.label,
-        detected: c.detected || isMac,
+        detected,
         state: state === "not_installed" && isMac ? "ready" : state,
         capabilities: [
           ...(isMac ? (["open_vault"] as const) : []),
-          ...(c.linkedExternal ? [] : (["install_skill"] as const)),
+          ...(canInstallSkill ? (["install_skill"] as const) : []),
           "copy_launch_command",
           "copy_starter_prompt",
         ],
@@ -410,15 +412,17 @@ function buildConnectorsFromIntegrations(
     }
     if (c.target === "workbuddy") {
       const canOpen = platform === "macos" || platform === "windows";
+      const detected = c.detected || canOpen;
+      const canInstallSkill = !c.linkedExternal && (detected || c.skillInstalled);
       return {
         id: "workbuddy",
         kind: "ai_agent",
         label: c.label,
-        detected: c.detected || canOpen,
+        detected,
         state: state === "not_installed" && canOpen ? "ready" : state,
         capabilities: [
           ...(canOpen ? (["open_vault", "copy_starter_prompt"] as const) : []),
-          ...(c.linkedExternal ? [] : (["install_skill"] as const)),
+          ...(canInstallSkill ? (["install_skill"] as const) : []),
         ],
         ...(canOpen ? { supportsNewChat: true } : {}),
         ...(c.linkedExternal
@@ -426,13 +430,14 @@ function buildConnectorsFromIntegrations(
           : {}),
       };
     }
+    const canInstallSkill = !c.linkedExternal && (c.detected || c.skillInstalled);
     return {
       id: c.target,
       kind: "ai_agent",
       label: c.label,
       detected: c.detected,
       state,
-      capabilities: c.linkedExternal ? [] : ["install_skill"],
+      capabilities: canInstallSkill ? ["install_skill"] : [],
       ...(c.linkedExternal
         ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
         : {}),

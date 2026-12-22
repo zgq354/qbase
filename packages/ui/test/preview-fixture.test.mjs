@@ -108,6 +108,14 @@ test("macOS active-workspace MockClient supports snapshot, backup, skill install
   assert.equal(macWorkbuddy?.capabilities.includes("open_vault"), true);
   assert.equal(macWorkbuddy?.supportsNewChat, true);
   assert.equal(macWorkbuddy?.capabilities.includes("new_chat"), false);
+  assert.equal(macWorkbuddy?.capabilities.includes("install_skill"), true);
+  // Undetected clients in preview mock must not advertise install_skill.
+  const macPi = integrationsBefore.connectors?.find((c) => c.id === "pi");
+  const macDsh = integrationsBefore.connectors?.find((c) => c.id === "dsh");
+  assert.equal(macPi?.detected, false);
+  assert.equal(macPi?.capabilities.includes("install_skill"), false);
+  assert.equal(macDsh?.detected, false);
+  assert.equal(macDsh?.capabilities.includes("install_skill"), false);
   const agyBefore = integrationsBefore.clients.find((c) => c.target === "agy");
   assert.equal(agyBefore.skillInstalled, false);
 

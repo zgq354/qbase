@@ -287,13 +287,14 @@ export function createSkillClientConnector(
           ? "installed_unregistered"
           : "not_installed";
 
+    const canInstallSkill = !client.linkedExternal && (client.detected || client.skillInstalled);
     const status: ExternalAppConnectorStatus = {
       id: target,
       kind: "ai_agent",
       label,
       detected: client.detected,
       state,
-      capabilities: client.linkedExternal ? [] : ["install_skill"],
+      capabilities: canInstallSkill ? ["install_skill"] : [],
       ...(client.linkedExternal
         ? {
             guidance: {
