@@ -17,6 +17,7 @@ import {
   reverifyVaultDirectory,
   spawnDetachedFixed,
   verifyMacOsCodesignMetadata,
+  verifyOptionalSqliteSidecar,
 } from "./primitives.js";
 import {
   installSkillForTarget,
@@ -41,6 +42,13 @@ export const MAX_WORKBUDDY_URI_LENGTH = 4096;
 export const MAX_WORKBUDDY_DB_BYTES = 256 * 1024 * 1024; // 256 MiB
 export const WORKBUDDY_STARTER_PROMPT =
   "请先阅读当前知识库的 AGENTS.md 了解目录结构与协作约定，然后帮我看看有哪些待整理的内容或记录今天的笔记。";
+
+// WorkBuddy Desktop 5.13.2 requires a prompt payload on `workbuddy://task?action=start` to bind
+// `cwd` and `skills=qbase-vault` into a new conversation; passing an empty text content block
+// (`[{"type":"text","text":""}]`) opens a blank composer without injecting starter copy.
+// See docs/spec/runtime-and-ipc.md §8.3 for the vendor-private contract and degradation rules.
+export const WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED =
+  "%5B%7B%22type%22%3A%22text%22%2C%22text%22%3A%22%22%7D%5D";
 
 const WORKBUDDY_SESSION_SCAN_LIMIT = 200;
 const MAX_WORKBUDDY_CWD_STATS = 50;
@@ -128,17 +136,6 @@ export interface FindWorkBuddySessionOptions {
   platform?: ConnectorPlatform;
   homeDir?: string;
   dbPath?: string;
-}
-
-async function verifyOptionalSqliteSidecar(sidecarPath: string): Promise<boolean> {
-  try {
-    await rejectLinks(sidecarPath);
-    const info = await lstat(sidecarPath);
-    return !info.isSymbolicLink() && info.isFile();
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException | null)?.code;
-    return code === "ENOENT";
-  }
 }
 
 export async function findLatestWorkBuddySessionForVault(
@@ -258,17 +255,28 @@ export async function findLatestWorkBuddySessionForVault(
   return exactFallbackId;
 }
 
+function buildWorkBuddyBlankTaskUri(vaultRoot: string): string {
+  return `workbuddy://task?action=start&cwd=${encodeURIComponent(vaultRoot)}&promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}&skills=qbase-vault&promptAnimation=none`;
+}
+
 export function buildWorkBuddyOpenUri(
   vaultRoot: string,
   sessionId: string | null,
   mode: VaultOpenMode = "default",
 ): string {
-  if (mode !== "new" && sessionId && WORKBUDDY_SESSION_ID_PATTERN.test(sessionId)) {
+  if (mode === "new") {
+    return buildWorkBuddyBlankTaskUri(vaultRoot);
+  }
+  if (sessionId && WORKBUDDY_SESSION_ID_PATTERN.test(sessionId)) {
     return `workbuddy://chat/${encodeURIComponent(sessionId)}`;
   }
-  return `workbuddy://task?action=start&cwd=${encodeURIComponent(vaultRoot)}&prompt=${encodeURIComponent(
+  const withStarter = `workbuddy://task?action=start&cwd=${encodeURIComponent(vaultRoot)}&prompt=${encodeURIComponent(
     WORKBUDDY_STARTER_PROMPT,
   )}&skills=qbase-vault&promptAnimation=none`;
+  if (withStarter.length > MAX_WORKBUDDY_URI_LENGTH) {
+    return buildWorkBuddyBlankTaskUri(vaultRoot);
+  }
+  return withStarter;
 }
 
 export function assertValidWorkBuddyUri(uri: string): void {

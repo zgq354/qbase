@@ -405,6 +405,7 @@ function buildConnectorsFromIntegrations(
           "copy_launch_command",
           "copy_starter_prompt",
         ],
+        ...(isMac ? { supportsNewChat: true } : {}),
         ...(c.linkedExternal
           ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
           : {}),
@@ -1038,7 +1039,10 @@ export function createMockClient({
         throw Object.assign(new Error("BAD_REQUEST"), { code: "BAD_REQUEST" });
       }
       if (options?.mode !== undefined) {
-        if (target !== "workbuddy" || (options.mode !== "default" && options.mode !== "new")) {
+        if (
+          (target !== "workbuddy" && target !== "codex") ||
+          (options.mode !== "default" && options.mode !== "new")
+        ) {
           throw Object.assign(new Error("BAD_REQUEST"), { code: "BAD_REQUEST" });
         }
       }
@@ -1065,7 +1069,9 @@ export function createMockClient({
       } else {
         message =
           config.platform === "macos"
-            ? `模拟动作：在 Codex Desktop App 打开 ${state.summary.canonicalPath ?? path}`
+            ? options?.mode === "new"
+              ? `模拟动作：在 Codex Desktop App 中新建对话并打开 ${state.summary.canonicalPath ?? path}`
+              : `模拟动作：在 Codex Desktop App 打开 ${state.summary.canonicalPath ?? path}`
             : `模拟动作：在终端启动 Codex（${state.summary.canonicalPath ?? path}）`;
       }
       onNativeAction?.({

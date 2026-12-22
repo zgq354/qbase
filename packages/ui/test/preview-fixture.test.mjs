@@ -100,10 +100,10 @@ test("macOS active-workspace MockClient supports snapshot, backup, skill install
 
   const integrationsBefore = await client.read("integrations/status", decodeIntegrationsStatus, signal);
   assert.equal(integrationsBefore.codexApp.installed, true);
-  assert.equal(
-    integrationsBefore.connectors?.find((c) => c.id === "codex")?.capabilities.includes("open_vault"),
-    true,
-  );
+  const macCodex = integrationsBefore.connectors?.find((c) => c.id === "codex");
+  assert.equal(macCodex?.capabilities.includes("open_vault"), true);
+  assert.equal(macCodex?.supportsNewChat, true);
+  assert.equal(macCodex?.capabilities.includes("new_chat"), false);
   const macWorkbuddy = integrationsBefore.connectors?.find((c) => c.id === "workbuddy");
   assert.equal(macWorkbuddy?.capabilities.includes("open_vault"), true);
   assert.equal(macWorkbuddy?.supportsNewChat, true);
@@ -133,13 +133,15 @@ test("macOS active-workspace MockClient supports snapshot, backup, skill install
   await client.openVault(mainVault.vaultKey, "folder");
   await client.openVault(mainVault.vaultKey, "obsidian");
   await client.openVault(mainVault.vaultKey, "codex");
+  await client.openVault(mainVault.vaultKey, "codex", { mode: "new" });
   await client.openVault(mainVault.vaultKey, "workbuddy");
   await client.openVault(mainVault.vaultKey, "workbuddy", { mode: "new" });
-  assert.equal(nativeEvents.length, 5);
+  assert.equal(nativeEvents.length, 6);
   assert.match(nativeEvents[0].message, /访达/);
   assert.match(nativeEvents[2].message, /Codex Desktop App/);
-  assert.match(nativeEvents[3].message, /WorkBuddy/);
-  assert.match(nativeEvents[4].message, /WorkBuddy 中新建对话/);
+  assert.match(nativeEvents[3].message, /Codex Desktop App 中新建对话/);
+  assert.match(nativeEvents[4].message, /WorkBuddy/);
+  assert.match(nativeEvents[5].message, /WorkBuddy 中新建对话/);
 });
 
 test("Windows MockClient uses win32 paths, Explorer copy, no Codex Desktop App, and HKCU autostart without pending_approval", async () => {
@@ -176,10 +178,18 @@ test("Windows MockClient uses win32 paths, Explorer copy, no Codex Desktop App, 
   assert.match(nativeEvents[0].message, /文件资源管理器/);
   await client.openVault(vaults[0].vaultKey, "workbuddy", { mode: "new" });
   assert.match(nativeEvents[1].message, /WorkBuddy 中新建对话/);
-  // Invalid mode on non-workbuddy target must return BAD_REQUEST before CONFLICT.
+  // Invalid mode on folder/obsidian must return BAD_REQUEST before CONFLICT; codex mode="new" hits CONFLICT on Windows.
+  await assert.rejects(
+    () => client.openVault(vaults[0].vaultKey, "folder", { mode: "new" }),
+    (err) => err?.code === "BAD_REQUEST",
+  );
+  await assert.rejects(
+    () => client.openVault(vaults[0].vaultKey, "obsidian", { mode: "new" }),
+    (err) => err?.code === "BAD_REQUEST",
+  );
   await assert.rejects(
     () => client.openVault(vaults[0].vaultKey, "codex", { mode: "new" }),
-    (err) => err?.code === "BAD_REQUEST",
+    (err) => err?.code === "CONFLICT",
   );
   await assert.rejects(
     () => client.openVault(vaults[0].vaultKey, "codex"),

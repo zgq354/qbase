@@ -32,9 +32,12 @@ export interface VerifiedVaultContext {
 export interface CodexAppDetectionOptions {
   platform?: ConnectorPlatform;
   homeDir?: string;
+  codexHomeDir?: string;
+  dbPath?: string;
   appPaths?: string[];
   readPlistKey?: PlistReader;
   verifyCodesign?: CodesignMetadataVerifier;
+  findThread?: (vaultRoot: string) => Promise<string | null>;
 }
 
 export interface CodexAppDetectionResult {
@@ -93,6 +96,7 @@ export interface ConnectorProbeContext {
   launchDirectory?: (dirPath: string) => Promise<void>;
   launchUri?: (uri: string) => Promise<void>;
   launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
+  launchCodexUri?: (uri: string, appPath?: string) => Promise<void>;
   launchWorkBuddyUri?: (uri: string, appPath?: string) => Promise<void>;
   spawnDetached?: SpawnDetachedFn;
 }
