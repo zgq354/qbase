@@ -106,6 +106,8 @@ test("OverviewHealthModule respects copy redlines, deduplicated top actions, AI 
   assert.match(src, /useIntegrationsStatusQuery/);
   assert.match(src, /className="split-btn"/);
   assert.match(src, /className="action-menu"/);
+  assert.match(src, /Obsidian 打开/);
+  assert.match(src, /\{primaryAi\.label\} 打开/);
   assert.match(src, /AI 协作/);
   assert.match(src, /复制 Codex 终端命令/);
   assert.match(src, /aria-controls=/);

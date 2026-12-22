@@ -593,7 +593,7 @@ export default function OverviewHealthModule({
                     disabled={!canOpenVault || openVaultMutation.isPending}
                     onClick={() => void handleOpenVault("obsidian")}
                   >
-                    Obsidian
+                    Obsidian 打开
                   </button>
                 </Tooltip>
               )}
@@ -605,7 +605,7 @@ export default function OverviewHealthModule({
                   aria-expanded={showObsidianGuide}
                   onClick={() => setShowObsidianGuide((v) => !v)}
                 >
-                  Obsidian
+                  Obsidian 打开
                 </button>
               )}
 
@@ -622,7 +622,7 @@ export default function OverviewHealthModule({
                         disabled={!canOpenVault || openVaultMutation.isPending}
                         onClick={() => void handleOpenAi(primaryAi.id, primaryAi.label)}
                       >
-                        {primaryAi.label}
+                        {primaryAi.label} 打开
                       </button>
                     </Tooltip>
                     <button
