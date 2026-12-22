@@ -58,6 +58,7 @@ import {
   WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED,
   WORKBUDDY_MACOS_BUNDLE_IDS,
   WORKBUDDY_SESSION_ID_PATTERN,
+  WORKBUDDY_SKILL_CHIP_CONTENT_BLOCKS_ENCODED,
   WORKBUDDY_STARTER_PROMPT,
   WorkBuddyAppNotInstalledError,
   workbuddyConnector,
@@ -1043,6 +1044,7 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
     });
     assert.equal(launchedUris[0], "workbuddy://chat/sess-latest_002");
 
+    // Uninstalled qbase-vault skill: mode="new" falls back to blank text block without &skills=
     await workbuddyConnector.openVault!(
       vaultCtx,
       {
@@ -1055,22 +1057,71 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
     );
     assert.equal(
       launchedUris[1],
-      `workbuddy://task?action=start&cwd=${encodeURIComponent(canonicalVault)}&promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}&skills=qbase-vault&promptAnimation=none`,
+      `workbuddy://task?action=start&cwd=${encodeURIComponent(canonicalVault)}&promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}&promptAnimation=none`,
     );
     assert.equal(launchedUris[1]!.includes("&prompt="), false);
+    assert.equal(launchedUris[1]!.includes("&skills="), false);
 
-    // No matching session keeps starter prompt in default mode
+    // Installed qbase-vault skill: mode="new" emits resource_link skill chip block without &skills=
+    const wbSkillDir = join(wbClientHome, "skills", "qbase-vault");
+    await mkdir(wbSkillDir, { recursive: true });
+    await writeFile(join(wbSkillDir, "SKILL.md"), "---\nname: qbase-vault\n---\n", "utf8");
+    await workbuddyConnector.openVault!(
+      vaultCtx,
+      {
+        ...probeCtx,
+        launchWorkBuddyUri: async (uri) => {
+          launchedUris.push(uri);
+        },
+      },
+      { mode: "new" },
+    );
+    assert.equal(
+      launchedUris[2],
+      `workbuddy://task?action=start&cwd=${encodeURIComponent(canonicalVault)}&promptContentBlocks=${WORKBUDDY_SKILL_CHIP_CONTENT_BLOCKS_ENCODED}&promptAnimation=none`,
+    );
+    assert.equal(launchedUris[2]!.includes("&prompt="), false);
+    assert.equal(launchedUris[2]!.includes("&skills="), false);
+    assertValidWorkBuddyUri(launchedUris[2]!);
+
+    // No matching session keeps starter prompt in default mode (with or without skill)
     const firstDefaultUri = buildWorkBuddyOpenUri(canonicalVault, null, "default");
     assert.ok(firstDefaultUri.startsWith("workbuddy://task?action=start&cwd="));
     assert.ok(firstDefaultUri.includes(`&prompt=${encodeURIComponent(WORKBUDDY_STARTER_PROMPT)}`));
+    assert.ok(firstDefaultUri.includes("&skills=qbase-vault"));
 
-    // Overlong default URI with starter prompt auto-degrades to blank promptContentBlocks URI
+    const firstDefaultNoSkillUri = buildWorkBuddyOpenUri(canonicalVault, null, "default", { attachSkillChip: false });
+    assert.ok(firstDefaultNoSkillUri.includes(`&prompt=${encodeURIComponent(WORKBUDDY_STARTER_PROMPT)}`));
+    assert.equal(firstDefaultNoSkillUri.includes("&skills="), false);
+
+    // mode="new" direct URI builder: default attaches skill chip without &skills=; overlong degrades to empty text block
+    const newWithSkillUri = buildWorkBuddyOpenUri(canonicalVault, null, "new");
+    assert.equal(
+      newWithSkillUri,
+      `workbuddy://task?action=start&cwd=${encodeURIComponent(canonicalVault)}&promptContentBlocks=${WORKBUDDY_SKILL_CHIP_CONTENT_BLOCKS_ENCODED}&promptAnimation=none`,
+    );
+    assert.equal(newWithSkillUri.includes("&skills="), false);
+    const newWithoutSkillUri = buildWorkBuddyOpenUri(canonicalVault, null, "new", { attachSkillChip: false });
+    assert.equal(
+      newWithoutSkillUri,
+      `workbuddy://task?action=start&cwd=${encodeURIComponent(canonicalVault)}&promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}&promptAnimation=none`,
+    );
+    assert.equal(newWithoutSkillUri.includes("&skills="), false);
+
+    // Overlong default URI & overlong skill-chip URI auto-degrade cleanly within 4096 chars
     const longVaultPath = "/" + "a".repeat(3800);
     const degradedWbUri = buildWorkBuddyOpenUri(longVaultPath, null, "default");
     assert.ok(degradedWbUri.length <= MAX_WORKBUDDY_URI_LENGTH);
     assert.equal(degradedWbUri.includes("&prompt="), false);
+    assert.equal(degradedWbUri.includes("&skills="), false);
     assert.ok(degradedWbUri.includes(`promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}`));
     assertValidWorkBuddyUri(degradedWbUri);
+
+    const degradedNewSkillUri = buildWorkBuddyOpenUri(longVaultPath, null, "new", { attachSkillChip: true });
+    assert.ok(degradedNewSkillUri.length <= MAX_WORKBUDDY_URI_LENGTH);
+    assert.equal(degradedNewSkillUri.includes("&skills="), false);
+    assert.ok(degradedNewSkillUri.includes(`promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}`));
+    assertValidWorkBuddyUri(degradedNewSkillUri);
 
     // Non-/Applications/ bundle with failed offline codesign is rejected
     await assert.rejects(
@@ -1293,8 +1344,12 @@ test("loopback HTTP POST /v1/vaults/:vk/open validates workbuddy target/mode whi
     assert.equal(okNew.status, 200);
     assert.equal(launchedUris.length, 2);
     assert.ok(launchedUris[0]!.includes(`&prompt=${encodeURIComponent(WORKBUDDY_STARTER_PROMPT)}`));
-    assert.ok(launchedUris[1]!.includes(`promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}`));
+    assert.ok(
+      launchedUris[1]!.includes(`promptContentBlocks=${WORKBUDDY_SKILL_CHIP_CONTENT_BLOCKS_ENCODED}`) ||
+        launchedUris[1]!.includes(`promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}`),
+    );
     assert.equal(launchedUris[1]!.includes("&prompt="), false);
+    assert.equal(launchedUris[1]!.includes("&skills="), false);
 
     // Codex installed -> 200 OK for default and mode="new"
     const okCodexDefault = await postOpen({ target: "codex" });

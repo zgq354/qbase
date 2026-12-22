@@ -349,6 +349,8 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
   const mainSurfaceSrc = readFileSync(new URL("../src/surfaces/MainWindowSurface.tsx", import.meta.url), "utf8");
   assert.match(mainSurfaceSrc, /const hideSidebarBrand = host\.desktop && host\.platform === "windows";/);
   assert.match(mainSurfaceSrc, /brand-row-drawer-only/);
+  assert.match(mainSurfaceSrc, /sidebar-inner-compact-top/);
+  assert.match(mainSurfaceSrc, /sidebar-switcher-slot/);
 });
 
 test("production dist contains zero preview/mock contamination and preview copy obeys public guardrails", () => {

@@ -21,9 +21,9 @@
 
 ## MODIFIED
 
-1. **WorkBuddy 新建对话去默认文案与查库后本体复验（`packages/runtime-node/src/connectors/workbuddy.ts`）**：
-   - `mode === "new"` 改用空文本块 `promptContentBlocks=%5B%7B%22type%22%3A%22text%22%2C%22text%22%3A%22%22%7D%5D`（`[{"type":"text","text":""}]`）满足 WorkBuddy `5.13.2` `parseDeeplink` 的必填载荷校验，打开绑定 `cwd` 与 `skills=qbase-vault` 的空白新对话，不注入 `WORKBUDDY_STARTER_PROMPT`；
-   - `mode === "default"` 命中历史会话继续走 `workbuddy://chat/<sessionId>`，首次打开无历史会话保留 `WORKBUDDY_STARTER_PROMPT`，超过 4096 字符自动降级为空白 `promptContentBlocks` URI；
+1. **WorkBuddy 新建对话消除技能芯片前导空格与查库后本体复验（`packages/runtime-node/src/connectors/workbuddy.ts`）**：
+   - 根因与修复：传空文本块 `[{"type":"text","text":""}]` + `skills=qbase-vault` 时，WorkBuddy `5.13.2` 会先 `prepare-input` 写入空文本块再异步 `insert-blocks` 插入技能芯片，在两块之间补出一个前导空格；现改为在 `mode === "new"` 且只读探测本地 `qbase-vault` Skill 已安装或外部软链时，直接在 `promptContentBlocks` 传入 `resource_link` 技能块（`[{"type":"resource_link","uri":"skill://qbase-vault","name":"qbase-vault","_meta":{"displayAsPhrase":true,"displayText":"qbase-vault","type":"skill","mentionType":"skill","icon":"skill"}}]`）且不再重复传 `skills=qbase-vault`，消除前导空格（超 4096 字符时降级为空文本块）；未安装或探测异常时传入空文本块 `[{"type":"text","text":""}]` 且不附 `skills=qbase-vault`；
+   - `mode === "default"` 命中历史会话继续走 `workbuddy://chat/<sessionId>`，首次打开无历史会话保留 `WORKBUDDY_STARTER_PROMPT`（仅已装 Skill 时附加 `&skills=qbase-vault`），超过 4096 字符按上述新建逻辑降级；
    - 遵循 `WORKBUDDY_HOME` 环境变量、满 200 条精确 `cwd` 兜底改为 `LIMIT 10` 跳过脏 ID、收紧 `assertValidWorkBuddyUri`（`new URL` 禁 `#`/重复键/未知键/空必填项），并在查库后紧邻拉起前对称复验应用本体（macOS bundle + 非 `/Applications/` 签名，Windows 可执行文件）。
 2. **`POST /v1/vaults/:vk/open` 与 `parseVaultOpenArgs`（`packages/runtime-node/src/vault-summary.ts` / `loopback-http.ts`）**：
    - 放开 `codex` 与 `workbuddy` 均可携带 `mode?: "default" | "new"`；`folder` 与 `obsidian` 仍严格拒绝 `mode` 返回 `400 BAD_REQUEST`。
@@ -38,8 +38,8 @@
 
 ## Verification Scenarios
 
-1. **WorkBuddy 空白新建与超长降级（`packages/runtime-node/src/connectors.test.ts`）**：
-   - 验证 `mode: "new"` 生成带空白 `promptContentBlocks`、不含 `WORKBUDDY_STARTER_PROMPT` 的 URI；首次无历史会话超 4096 字符时自动降级为空白 `promptContentBlocks` URI；`mode: "default"` 命中历史仍走 `workbuddy://chat/<id>`。
+1. **WorkBuddy 空白新建、技能芯片与超长降级（`packages/runtime-node/src/connectors.test.ts`）**：
+   - 验证已装 Skill 时 `mode: "new"` 生成 `resource_link` 技能块 `promptContentBlocks` 且不含 `&skills=` 与 `&prompt=`；未装 Skill 时回退空文本块且不含 `&skills=`；超 4096 字符时技能块与首次默认 URI 均自动降级；`mode: "default"` 命中历史仍走 `workbuddy://chat/<id>`。
 2. **Codex 只读 SQLite、防劫持与 TOCTOU 收口（`packages/runtime-node/src/connectors.test.ts`）**：
    - 多版本 `state_<N>.sqlite` 取最大 `N`（含 `state_10.sqlite > state_2.sqlite` 数值比较）、拒绝软链主库与软链 `-wal`/`-shm` 边车、`archived = 1` 过滤、严格 `updated_at DESC` 优先、`dev`/`ino` 同身份匹配、超长降级省略 `prompt` 与超 4096 回退 `launchCodexApp`、查库期间替换目录触发 `reverifyVaultDirectory` TOCTOU 拒绝且启动器调用为 0。
 3. **HTTP 路由白名单与向后兼容（`packages/runtime-node/src/connectors.test.ts`、`packages/ui/test/`）**：

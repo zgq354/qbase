@@ -49,6 +49,20 @@ const navItems: Array<{ key: NavKey; label: string }> = [
   { key: "integrations", label: "应用接入" },
 ];
 
+export type ConnectionDisplayState = "连接中" | "已连接" | "重新连接中" | "已断开" | "手动刷新";
+
+const connectionDisplayLabels: Record<ConnectionDisplayState, string> = {
+  已连接: "服务已连接",
+  连接中: "服务连接中",
+  重新连接中: "服务重连中",
+  已断开: "服务已断开",
+  手动刷新: "手动刷新",
+};
+
+export function formatConnectionPillLabel(state: ConnectionDisplayState): string {
+  return connectionDisplayLabels[state];
+}
+
 export type MainWindowSurfaceProps = {
   client: Client;
   guiUpdate: GuiUpdate;
@@ -247,7 +261,8 @@ export function MainWindowSurface({
   );
 
   const activeTitle = navItems.find((n) => n.key === routeNav)?.label ?? "概览";
-  const effectiveConnection = sessionExpired ? "已断开" : sseLimited ? "手动刷新" : connection;
+  const effectiveConnection: ConnectionDisplayState = sessionExpired ? "已断开" : sseLimited ? "手动刷新" : connection;
+  const connectionLabel = formatConnectionPillLabel(effectiveConnection);
   const isZeroVaultWelcome = Boolean(list.data && list.data.length === 0 && !list.error);
 
   const tabs = useMemo<ReadonlyArray<KeepAliveTab<NavKey>>>(() => {
@@ -304,7 +319,7 @@ export function MainWindowSurface({
             <span className="conn-pill">
               <span className={effectiveConnection === "已连接" ? "dot dot-ok" : "dot dot-warn"} />
               <span>
-                {effectiveConnection}
+                {connectionLabel}
                 {client.scope === "read" ? " · 只读" : ""}
               </span>
             </span>
@@ -343,7 +358,7 @@ export function MainWindowSurface({
         />
       )}
       <aside className={drawerOpen ? "sidebar open" : "sidebar"}>
-        <div className="sidebar-inner">
+        <div className={hideSidebarBrand ? "sidebar-inner sidebar-inner-compact-top" : "sidebar-inner"}>
           <div className="sidebar-top">
           <div className={hideSidebarBrand ? "brand-row brand-row-drawer-only" : "brand-row"}>
             {!hideSidebarBrand && (
@@ -367,7 +382,8 @@ export function MainWindowSurface({
             </button>
           </div>
 
-          <div className="vault-switcher" ref={switcherRef}>
+          <div className="sidebar-switcher-slot">
+            <div className="vault-switcher" ref={switcherRef}>
             <button
               ref={switcherTriggerRef}
               type="button"
@@ -429,6 +445,7 @@ export function MainWindowSurface({
                 </button>
               </div>
             )}
+          </div>
           </div>
         </div>
 
@@ -499,7 +516,7 @@ export function MainWindowSurface({
             <span className="conn-pill">
               <span className={effectiveConnection === "已连接" ? "dot dot-ok" : "dot dot-warn"} />
               <span>
-                {effectiveConnection}
+                {connectionLabel}
                 {client.scope === "read" ? " · 只读" : ""}
               </span>
             </span>
