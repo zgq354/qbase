@@ -137,3 +137,46 @@ test("base button hover is zero-specificity (:where) and primary buttons / switc
     /\.switch-btn\.checked:hover:enabled,\s*\.switch-btn\[aria-checked="true"\]:hover:enabled\s*\{[^}]*background:\s*var\(--primary-hover\);/s,
   );
 });
+
+test("Windows compact-top sidebar aligns vault switcher with 52px topbar and resets in narrow drawer", () => {
+  const mainTsx = readFileSync(resolve(uiRoot, "src/surfaces/MainWindowSurface.tsx"), "utf8");
+  const css = readFileSync(resolve(uiRoot, "src/style.css"), "utf8");
+
+  assert.match(mainTsx, /const hideSidebarBrand = host\.desktop && host\.platform === "windows";/);
+  assert.match(
+    mainTsx,
+    /className=\{hideSidebarBrand \? "sidebar-inner sidebar-inner-compact-top" : "sidebar-inner"\}/,
+  );
+  assert.match(
+    mainTsx,
+    /<div className="sidebar-switcher-slot">\s*<div className="vault-switcher" ref=\{switcherRef\}>/,
+  );
+
+  // Desktop wide layout: 52px + 1px transparent border-bottom matches .topbar (52px + 1px border-bottom)
+  assert.match(
+    css,
+    /\.sidebar-inner-compact-top\s*\{\s*padding-top:\s*0;\s*gap:\s*12px;\s*\}/,
+  );
+  assert.match(
+    css,
+    /\.sidebar-inner-compact-top\s+\.sidebar-switcher-slot\s*\{\s*height:\s*52px;\s*display:\s*flex;\s*align-items:\s*center;\s*border-bottom:\s*1px solid transparent;\s*\}/,
+  );
+  assert.match(
+    css,
+    /\.sidebar-switcher-slot\s+\.vault-switcher\s*\{\s*width:\s*100%;\s*\}/,
+  );
+
+  // Narrow drawer breakpoint: reset compact-top overrides alongside .brand-row-drawer-only
+  const mediaMatch = css.match(/@media\s*\(max-width:\s*720px\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(mediaMatch, "Expected @media (max-width: 720px) rule block");
+  const narrowBlock = mediaMatch[1];
+  assert.match(narrowBlock, /\.brand-row-drawer-only\s*\{[^}]*display:\s*flex;/s);
+  assert.match(
+    narrowBlock,
+    /\.sidebar-inner-compact-top\s*\{\s*padding-top:\s*16px;\s*gap:\s*16px;\s*\}/,
+  );
+  assert.match(
+    narrowBlock,
+    /\.sidebar-inner-compact-top\s+\.sidebar-switcher-slot\s*\{\s*height:\s*auto;\s*display:\s*block;\s*border-bottom:\s*0;\s*\}/,
+  );
+});

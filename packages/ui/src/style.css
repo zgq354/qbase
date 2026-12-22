@@ -131,6 +131,22 @@ body,
   padding: 16px 12px;
 }
 
+.sidebar-inner-compact-top {
+  padding-top: 0;
+  gap: 12px;
+}
+
+.sidebar-inner-compact-top .sidebar-switcher-slot {
+  height: 52px;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid transparent;
+}
+
+.sidebar-switcher-slot .vault-switcher {
+  width: 100%;
+}
+
 .sidebar-top {
   display: flex;
   flex-direction: column;
@@ -1714,6 +1730,15 @@ code {
 @media (max-width: 720px) {
   .desk {
     grid-template-columns: 1fr;
+  }
+  .sidebar-inner-compact-top {
+    padding-top: 16px;
+    gap: 16px;
+  }
+  .sidebar-inner-compact-top .sidebar-switcher-slot {
+    height: auto;
+    display: block;
+    border-bottom: 0;
   }
   .brand-row-drawer-only {
     display: flex;

@@ -343,7 +343,7 @@ export function MainWindowSurface({
         />
       )}
       <aside className={drawerOpen ? "sidebar open" : "sidebar"}>
-        <div className="sidebar-inner">
+        <div className={hideSidebarBrand ? "sidebar-inner sidebar-inner-compact-top" : "sidebar-inner"}>
           <div className="sidebar-top">
           <div className={hideSidebarBrand ? "brand-row brand-row-drawer-only" : "brand-row"}>
             {!hideSidebarBrand && (
@@ -367,7 +367,8 @@ export function MainWindowSurface({
             </button>
           </div>
 
-          <div className="vault-switcher" ref={switcherRef}>
+          <div className="sidebar-switcher-slot">
+            <div className="vault-switcher" ref={switcherRef}>
             <button
               ref={switcherTriggerRef}
               type="button"
@@ -429,6 +430,7 @@ export function MainWindowSurface({
                 </button>
               </div>
             )}
+          </div>
           </div>
         </div>
 
