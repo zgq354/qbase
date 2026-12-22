@@ -8,6 +8,15 @@ pub const WINDOWS_RUN_VALUE_NAME: &str = "qbase";
 pub const BACKGROUND_ARG: &str = "--background";
 pub const WINDOWS_RUN_MAX_UTF16_LEN: usize = 260;
 
+pub const SM_APP_SERVICE_STATUS_NOT_REGISTERED: isize = 0;
+pub const SM_APP_SERVICE_STATUS_ENABLED: isize = 1;
+pub const SM_APP_SERVICE_STATUS_REQUIRES_APPROVAL: isize = 2;
+pub const SM_APP_SERVICE_STATUS_NOT_FOUND: isize = 3;
+
+pub const K_AE_OPEN_APPLICATION: u32 = u32::from_be_bytes(*b"oapp");
+pub const KEY_AE_PROP_DATA: u32 = u32::from_be_bytes(*b"prdt");
+pub const KEY_AE_LAUNCHED_AS_LOGIN_ITEM: u32 = u32::from_be_bytes(*b"lgin");
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutostartStatus {
     pub supported: bool,
@@ -81,146 +90,75 @@ pub fn check_executable_eligibility(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn xml_escape(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
-        }
+/// Map Apple `SMAppServiceStatus` raw `NSInteger` values into `AutostartStatus`.
+pub fn map_macos_sm_app_service_status(raw_status: isize) -> AutostartStatus {
+    match raw_status {
+        SM_APP_SERVICE_STATUS_ENABLED => AutostartStatus {
+            supported: true,
+            enabled: true,
+            reason: None,
+        },
+        SM_APP_SERVICE_STATUS_REQUIRES_APPROVAL => AutostartStatus {
+            supported: true,
+            enabled: false,
+            reason: Some(
+                "请在「系统设置 → 登录项与扩展」中允许 qbase 开机启动".to_string(),
+            ),
+        },
+        SM_APP_SERVICE_STATUS_NOT_REGISTERED | SM_APP_SERVICE_STATUS_NOT_FOUND => AutostartStatus {
+            supported: true,
+            enabled: false,
+            reason: None,
+        },
+        _ => AutostartStatus {
+            supported: true,
+            enabled: false,
+            reason: None,
+        },
     }
-    out
 }
 
-fn xml_unescape(input: &str) -> String {
-    input
-        .replace("&apos;", "'")
-        .replace("&quot;", "\"")
-        .replace("&gt;", ">")
-        .replace("&lt;", "<")
-        .replace("&amp;", "&")
+/// Match macOS `kAEOpenApplication` + `keyAEPropData == keyAELaunchedAsLogInItem`.
+pub fn is_login_item_apple_event(event_id: u32, prop_enum_code: Option<u32>) -> bool {
+    event_id == K_AE_OPEN_APPLICATION && prop_enum_code == Some(KEY_AE_LAUNCHED_AS_LOGIN_ITEM)
 }
 
-pub fn generate_macos_plist(exe_path: &str) -> String {
-    let escaped = xml_escape(exe_path);
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>{MACOS_LAUNCH_AGENT_LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>{escaped}</string>
-    <string>{BACKGROUND_ARG}</string>
-  </array>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <false/>
-</dict>
-</plist>
-"#
-    )
-}
-
-fn take_tag<'a>(input: &'a str, open: &str, close: &str) -> Option<(String, &'a str)> {
-    let rest = input.trim_start().strip_prefix(open)?;
-    let end = rest.find(close)?;
-    let inner = &rest[..end];
-    if inner.contains('<') {
-        return None;
-    }
-    Some((xml_unescape(inner), &rest[end + close.len()..]))
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum PlistValue {
-    String(String),
-    Array(Vec<String>),
-    Bool(bool),
-}
-
-fn parse_top_level_plist_dict(xml: &str) -> Option<std::collections::HashMap<String, PlistValue>> {
-    // Reject XML comments or nested dictionaries to prevent spoofing/ambiguous matching.
-    if xml.contains("<!--") || xml.contains("-->") {
-        return None;
-    }
-    let plist_start = xml.find("<plist")?;
-    let plist_tag_end = xml[plist_start..].find('>')? + plist_start + 1;
-    let plist_end = xml.rfind("</plist>")?;
-    if plist_end <= plist_tag_end {
-        return None;
-    }
-    let body = xml[plist_tag_end..plist_end].trim();
-    let dict_body = body.strip_prefix("<dict>")?.strip_suffix("</dict>")?.trim();
-    if dict_body.contains("<dict>") || dict_body.contains("</dict>") {
-        return None;
-    }
-
-    let mut entries = std::collections::HashMap::new();
-    let mut cursor = dict_body;
-    while !cursor.is_empty() {
-        let (key, after_key) = take_tag(cursor, "<key>", "</key>")?;
-        // Reject duplicate keys.
-        if entries.contains_key(&key) {
-            return None;
-        }
-        let trimmed = after_key.trim_start();
-        let (val, next) = if let Some((s, rest)) = take_tag(trimmed, "<string>", "</string>") {
-            (PlistValue::String(s), rest)
-        } else if let Some(rest) = trimmed.strip_prefix("<true/>") {
-            (PlistValue::Bool(true), rest)
-        } else if let Some(rest) = trimmed.strip_prefix("<false/>") {
-            (PlistValue::Bool(false), rest)
-        } else if let Some(after_arr) = trimmed.strip_prefix("<array>") {
-            let arr_end = after_arr.find("</array>")?;
-            let mut arr_cursor = after_arr[..arr_end].trim();
-            let mut items = Vec::new();
-            while !arr_cursor.is_empty() {
-                let (item, rest) = take_tag(arr_cursor, "<string>", "</string>")?;
-                items.push(item);
-                arr_cursor = rest.trim();
+/// Safely remove any legacy `~/Library/LaunchAgents/me.zgq.qbase.tray.plist` left by older builds.
+/// Verifies `Library` and `LaunchAgents` are real non-symlink directories and the target is a regular file.
+pub fn cleanup_legacy_macos_plist_in(home: &Path) -> Result<(), String> {
+    let library = home.join("Library");
+    match std::fs::symlink_metadata(&library) {
+        Ok(meta) => {
+            if !meta.file_type().is_dir() {
+                return Err("Library 目录不是有效本地目录，拒绝清理旧版开机自启配置".to_string());
             }
-            (PlistValue::Array(items), &after_arr[arr_end + "</array>".len()..])
-        } else {
-            return None;
-        };
-        entries.insert(key, val);
-        cursor = next.trim();
-    }
-    Some(entries)
-}
-
-pub fn plist_matches_executable(xml: &str, expected_exe: &str) -> bool {
-    let Some(entries) = parse_top_level_plist_dict(xml) else {
-        return false;
-    };
-    // Reject conflicting Program key (launchd prefers Program over ProgramArguments[0]).
-    if entries.contains_key("Program") {
-        return false;
-    }
-    if entries.get("Label") != Some(&PlistValue::String(MACOS_LAUNCH_AGENT_LABEL.to_string())) {
-        return false;
-    }
-    if entries.get("RunAtLoad") != Some(&PlistValue::Bool(true)) {
-        return false;
-    }
-    if let Some(keep_alive) = entries.get("KeepAlive") {
-        if keep_alive != &PlistValue::Bool(false) {
-            return false;
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("无法访问 Library 目录：{e}")),
     }
-    entries.get("ProgramArguments")
-        == Some(&PlistValue::Array(vec![
-            expected_exe.to_string(),
-            BACKGROUND_ARG.to_string(),
-        ]))
+    let agents = library.join("LaunchAgents");
+    match std::fs::symlink_metadata(&agents) {
+        Ok(meta) => {
+            if !meta.file_type().is_dir() {
+                return Err(
+                    "LaunchAgents 路径不是有效本地目录，拒绝清理旧版开机自启配置".to_string(),
+                );
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("无法访问 LaunchAgents 目录：{e}")),
+    }
+    let plist_path = agents.join(format!("{MACOS_LAUNCH_AGENT_LABEL}.plist"));
+    match std::fs::symlink_metadata(&plist_path) {
+        Ok(meta) if meta.file_type().is_file() => {
+            std::fs::remove_file(&plist_path)
+                .map_err(|e| format!("无法移除旧版开机自启配置：{e}"))?;
+            Ok(())
+        }
+        Ok(_) => Err("旧版开机自启配置文件路径异常（非普通文件），已拒绝删除".to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("无法访问旧版开机自启配置：{e}")),
+    }
 }
 
 pub fn format_windows_run_command(exe_path: &str) -> Result<String, String> {
@@ -268,39 +206,121 @@ fn current_canonical_exe() -> Result<PathBuf, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn ensure_safe_macos_launch_agents_dir(create: bool) -> Result<PathBuf, String> {
-    use std::os::unix::fs::DirBuilderExt;
-    let home = std::env::home_dir().ok_or_else(|| "无法定位用户主目录".to_string())?;
-    let library = home.join("Library");
-    let lib_meta = std::fs::symlink_metadata(&library)
-        .map_err(|e| format!("无法访问 Library 目录：{e}"))?;
-    if !lib_meta.file_type().is_dir() {
-        return Err("Library 目录不是有效本地目录，拒绝操作开机自启配置".to_string());
+mod macos_sm {
+    use super::{
+        is_login_item_apple_event, KEY_AE_PROP_DATA, SM_APP_SERVICE_STATUS_ENABLED,
+        SM_APP_SERVICE_STATUS_NOT_FOUND, SM_APP_SERVICE_STATUS_NOT_REGISTERED,
+        SM_APP_SERVICE_STATUS_REQUIRES_APPROVAL,
+    };
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager, NSError};
+    use std::sync::Once;
+
+    #[link(name = "ServiceManagement", kind = "framework")]
+    extern "C" {}
+
+    fn ensure_service_management_loaded() {
+        static LOAD: Once = Once::new();
+        LOAD.call_once(|| {
+            let path =
+                c"/System/Library/Frameworks/ServiceManagement.framework/ServiceManagement";
+            unsafe {
+                let _ = libc::dlopen(path.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+            }
+        });
     }
-    let agents = library.join("LaunchAgents");
-    match std::fs::symlink_metadata(&agents) {
-        Ok(m) => {
-            if !m.file_type().is_dir() {
-                return Err("LaunchAgents 路径不是有效本地目录，拒绝操作开机自启配置".to_string());
+
+    fn main_app_service() -> Option<Retained<AnyObject>> {
+        ensure_service_management_loaded();
+        let cls = AnyClass::get(c"SMAppService")?;
+        unsafe { msg_send![cls, mainAppService] }
+    }
+
+    pub fn query_status() -> Option<isize> {
+        let service = main_app_service()?;
+        let status: isize = unsafe { msg_send![&*service, status] };
+        Some(status)
+    }
+
+    pub fn register() -> Result<isize, String> {
+        let service = main_app_service().ok_or_else(|| {
+            "当前 macOS 版本不支持原生开机自动启动（需要 macOS 13 及以上）".to_string()
+        })?;
+        let res: Result<(), Retained<NSError>> =
+            unsafe { msg_send![&*service, registerAndReturnError: _] };
+        let current: isize = unsafe { msg_send![&*service, status] };
+        match res {
+            Ok(()) => Ok(current),
+            Err(err) => {
+                if current == SM_APP_SERVICE_STATUS_ENABLED
+                    || current == SM_APP_SERVICE_STATUS_REQUIRES_APPROVAL
+                {
+                    Ok(current)
+                } else {
+                    Err(format!("无法开启开机自动启动：{}", err.localizedDescription()))
+                }
             }
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            if create {
-                std::fs::DirBuilder::new()
-                    .mode(0o755)
-                    .create(&agents)
-                    .map_err(|err| format!("无法创建 LaunchAgents 目录：{err}"))?;
+    }
+
+    pub fn unregister() -> Result<(), String> {
+        let Some(service) = main_app_service() else {
+            return Ok(());
+        };
+        let before: isize = unsafe { msg_send![&*service, status] };
+        if before == SM_APP_SERVICE_STATUS_NOT_REGISTERED
+            || before == SM_APP_SERVICE_STATUS_NOT_FOUND
+        {
+            return Ok(());
+        }
+        let res: Result<(), Retained<NSError>> =
+            unsafe { msg_send![&*service, unregisterAndReturnError: _] };
+        match res {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                let after: isize = unsafe { msg_send![&*service, status] };
+                if after == SM_APP_SERVICE_STATUS_NOT_REGISTERED
+                    || after == SM_APP_SERVICE_STATUS_NOT_FOUND
+                {
+                    Ok(())
+                } else {
+                    Err(format!("无法关闭开机自动启动：{}", err.localizedDescription()))
+                }
             }
         }
-        Err(e) => return Err(format!("无法访问 LaunchAgents 目录：{e}")),
     }
-    Ok(agents)
+
+    pub fn launched_as_login_item() -> bool {
+        let manager = NSAppleEventManager::sharedAppleEventManager();
+        let Some(event) = manager.currentAppleEvent() else {
+            return false;
+        };
+        let event_id: u32 = unsafe { msg_send![&*event, eventID] };
+        let prop: Option<Retained<NSAppleEventDescriptor>> =
+            unsafe { msg_send![&*event, paramDescriptorForKeyword: KEY_AE_PROP_DATA] };
+        let prop_enum = prop.map(|p| p.enumCodeValue());
+        is_login_item_apple_event(event_id, prop_enum)
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn macos_plist_path(create_parent: bool) -> Result<PathBuf, String> {
-    Ok(ensure_safe_macos_launch_agents_dir(create_parent)?
-        .join(format!("{MACOS_LAUNCH_AGENT_LABEL}.plist")))
+fn cleanup_legacy_macos_plist() -> Result<(), String> {
+    let Some(home) = std::env::home_dir() else {
+        return Ok(());
+    };
+    cleanup_legacy_macos_plist_in(&home)
+}
+
+#[cfg(target_os = "macos")]
+pub fn launched_as_login_item() -> bool {
+    macos_sm::launched_as_login_item()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn launched_as_login_item() -> bool {
+    false
 }
 
 #[cfg(target_os = "macos")]
@@ -322,59 +342,21 @@ pub fn status() -> AutostartStatus {
             reason: Some(reason),
         };
     }
-    let Some(exe_str) = exe.to_str() else {
-        return AutostartStatus {
-            supported: true,
-            enabled: false,
-            reason: Some("无法识别当前应用路径".to_string()),
-        };
-    };
-    let Ok(plist_path) = macos_plist_path(false) else {
-        return AutostartStatus {
-            supported: true,
+    match macos_sm::query_status() {
+        Some(raw) => map_macos_sm_app_service_status(raw),
+        None => AutostartStatus {
+            supported: false,
             enabled: false,
             reason: None,
-        };
-    };
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    let enabled = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&plist_path)
-        .ok()
-        .and_then(|mut f| {
-            let meta = f.metadata().ok()?;
-            if !meta.is_file() || meta.len() > 65536 {
-                return None;
-            }
-            let mut xml = String::new();
-            f.read_to_string(&mut xml).ok()?;
-            Some(plist_matches_executable(&xml, exe_str))
-        })
-        .unwrap_or(false);
-    AutostartStatus {
-        supported: true,
-        enabled,
-        reason: None,
+        },
     }
 }
 
 #[cfg(target_os = "macos")]
 pub fn set_enabled(enabled: bool) -> Result<AutostartStatus, String> {
     if !enabled {
-        let plist_path = macos_plist_path(false)?;
-        match std::fs::symlink_metadata(&plist_path) {
-            Ok(m) if m.file_type().is_file() => {
-                std::fs::remove_file(&plist_path)
-                    .map_err(|e| format!("无法移除开机自启配置：{e}"))?;
-            }
-            Ok(_) => {
-                return Err("开机自启配置文件路径异常（非普通文件），已拒绝删除".to_string());
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("无法访问开机自启配置：{e}")),
-        }
+        macos_sm::unregister()?;
+        cleanup_legacy_macos_plist()?;
         return Ok(AutostartStatus {
             supported: true,
             enabled: false,
@@ -383,42 +365,9 @@ pub fn set_enabled(enabled: bool) -> Result<AutostartStatus, String> {
     }
     let exe = current_canonical_exe()?;
     check_executable_eligibility(&exe)?;
-    let exe_str = exe
-        .to_str()
-        .ok_or_else(|| "无法识别当前应用路径".to_string())?;
-    let xml = generate_macos_plist(exe_str);
-    let plist_path = macos_plist_path(true)?;
-    let parent = plist_path
-        .parent()
-        .ok_or_else(|| "无法定位 LaunchAgents 目录".to_string())?;
-    let nonce = crate::bootstrap::nonce().unwrap_or_else(|_| format!("{}", std::process::id()));
-    let tmp = parent.join(format!(".{MACOS_LAUNCH_AGENT_LABEL}.{nonce}.tmp"));
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&tmp)
-            .map_err(|e| format!("无法写入开机自启配置：{e}"))?;
-        f.write_all(xml.as_bytes())
-            .and_then(|()| f.sync_all())
-            .map_err(|e| {
-                let _ = std::fs::remove_file(&tmp);
-                format!("无法保存开机自启配置：{e}")
-            })?;
-    }
-    std::fs::rename(&tmp, &plist_path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("无法生效开机自启配置：{e}")
-    })?;
-    Ok(AutostartStatus {
-        supported: true,
-        enabled: true,
-        reason: None,
-    })
+    cleanup_legacy_macos_plist()?;
+    let _ = macos_sm::register()?;
+    Ok(status())
 }
 
 #[cfg(target_os = "windows")]
@@ -745,46 +694,126 @@ mod tests {
     }
 
     #[test]
-    fn macos_plist_generation_and_strict_matching() {
-        let exe = "/Applications/qbase & Co/qbase.app/Contents/MacOS/qbase-tray";
-        let xml = generate_macos_plist(exe);
-        assert!(plist_matches_executable(&xml, exe));
+    fn sm_app_service_status_mapping_covers_all_variants() {
+        assert_eq!(
+            map_macos_sm_app_service_status(SM_APP_SERVICE_STATUS_NOT_REGISTERED),
+            AutostartStatus {
+                supported: true,
+                enabled: false,
+                reason: None,
+            }
+        );
+        assert_eq!(
+            map_macos_sm_app_service_status(SM_APP_SERVICE_STATUS_ENABLED),
+            AutostartStatus {
+                supported: true,
+                enabled: true,
+                reason: None,
+            }
+        );
+        assert_eq!(
+            map_macos_sm_app_service_status(SM_APP_SERVICE_STATUS_REQUIRES_APPROVAL),
+            AutostartStatus {
+                supported: true,
+                enabled: false,
+                reason: Some(
+                    "请在「系统设置 → 登录项与扩展」中允许 qbase 开机启动".to_string()
+                ),
+            }
+        );
+        assert_eq!(
+            map_macos_sm_app_service_status(SM_APP_SERVICE_STATUS_NOT_FOUND),
+            AutostartStatus {
+                supported: true,
+                enabled: false,
+                reason: None,
+            }
+        );
+        assert_eq!(
+            map_macos_sm_app_service_status(99),
+            AutostartStatus {
+                supported: true,
+                enabled: false,
+                reason: None,
+            }
+        );
+    }
 
-        // Different executable path must NOT match
-        assert!(!plist_matches_executable(
-            &xml,
-            "/Users/alice/Applications/qbase.app/Contents/MacOS/qbase-tray"
+    #[test]
+    fn apple_event_login_item_detection_matches_only_oapp_with_lgin() {
+        assert_eq!(K_AE_OPEN_APPLICATION, 0x6f61_7070);
+        assert_eq!(KEY_AE_PROP_DATA, 0x7072_6474);
+        assert_eq!(KEY_AE_LAUNCHED_AS_LOGIN_ITEM, 0x6c67_696e);
+
+        assert!(is_login_item_apple_event(
+            K_AE_OPEN_APPLICATION,
+            Some(KEY_AE_LAUNCHED_AS_LOGIN_ITEM)
         ));
-        // Missing --background must NOT match
-        let no_bg = xml.replace("<string>--background</string>", "");
-        assert!(!plist_matches_executable(&no_bg, exe));
-        // RunAtLoad false must NOT match
-        let no_run = xml.replace(
-            "<key>RunAtLoad</key>\n  <true/>",
-            "<key>RunAtLoad</key>\n  <false/>",
-        );
-        assert!(!plist_matches_executable(&no_run, exe));
-        // KeepAlive true must NOT match
-        let keep_alive_true = xml.replace(
-            "<key>KeepAlive</key>\n  <false/>",
-            "<key>KeepAlive</key>\n  <true/>",
-        );
-        assert!(!plist_matches_executable(&keep_alive_true, exe));
-        // Conflicting Program key must NOT match
-        let with_program = xml.replace(
-            "<key>RunAtLoad</key>",
-            "<key>Program</key><string>/bin/evil</string>\n  <key>RunAtLoad</key>",
-        );
-        assert!(!plist_matches_executable(&with_program, exe));
-        // XML comment spoofing must NOT match
-        let with_comment = xml.replace("<dict>", "<dict><!-- comment -->");
-        assert!(!plist_matches_executable(&with_comment, exe));
-        // Nested dict must NOT match
-        let with_nested = xml.replace(
-            "</dict>",
-            "<key>Env</key><dict><key>A</key><string>B</string></dict></dict>",
-        );
-        assert!(!plist_matches_executable(&with_nested, exe));
+        assert!(!is_login_item_apple_event(K_AE_OPEN_APPLICATION, None));
+        assert!(!is_login_item_apple_event(
+            K_AE_OPEN_APPLICATION,
+            Some(0x7365_7276) // 'serv'
+        ));
+        assert!(!is_login_item_apple_event(
+            0x6f64_6f63, // 'odoc'
+            Some(KEY_AE_LAUNCHED_AS_LOGIN_ITEM)
+        ));
+    }
+
+    #[test]
+    fn legacy_macos_plist_cleanup_removes_regular_file_and_rejects_symlinks() {
+        let base = std::env::temp_dir().join(format!(
+            "qbase-autostart-test-{}-{}",
+            std::process::id(),
+            crate::bootstrap::nonce().unwrap_or_else(|_| "0".to_string())
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+
+        // Missing Library / LaunchAgents is a clean no-op.
+        std::fs::create_dir_all(&base).unwrap();
+        assert!(cleanup_legacy_macos_plist_in(&base).is_ok());
+
+        // Regular legacy plist is removed cleanly.
+        let agents = base.join("Library").join("LaunchAgents");
+        std::fs::create_dir_all(&agents).unwrap();
+        let plist = agents.join(format!("{MACOS_LAUNCH_AGENT_LABEL}.plist"));
+        std::fs::write(&plist, "<plist/>").unwrap();
+        assert!(plist.exists());
+        assert!(cleanup_legacy_macos_plist_in(&base).is_ok());
+        assert!(!plist.exists());
+        // Calling again when NotFound is still Ok.
+        assert!(cleanup_legacy_macos_plist_in(&base).is_ok());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            // Symlink plist must be rejected and target preserved.
+            let target = base.join("victim.plist");
+            std::fs::write(&target, "keep").unwrap();
+            symlink(&target, &plist).unwrap();
+            assert!(cleanup_legacy_macos_plist_in(&base).is_err());
+            assert!(target.exists());
+            let _ = std::fs::remove_file(&plist);
+
+            // Symlink LaunchAgents dir must be rejected and target preserved.
+            let real_dir = base.join("real-agents");
+            std::fs::create_dir_all(&real_dir).unwrap();
+            let real_plist = real_dir.join(format!("{MACOS_LAUNCH_AGENT_LABEL}.plist"));
+            std::fs::write(&real_plist, "keep").unwrap();
+            std::fs::remove_dir_all(&agents).unwrap();
+            symlink(&real_dir, &agents).unwrap();
+            assert!(cleanup_legacy_macos_plist_in(&base).is_err());
+            assert!(real_plist.exists());
+
+            // Symlink Library dir must be rejected.
+            let lib_link_home = base.join("home-lib-link");
+            std::fs::create_dir_all(&lib_link_home).unwrap();
+            symlink(base.join("Library"), lib_link_home.join("Library")).unwrap();
+            assert!(cleanup_legacy_macos_plist_in(&lib_link_home).is_err());
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
