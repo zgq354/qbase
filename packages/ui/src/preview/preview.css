@@ -1,0 +1,227 @@
+/* Outer Preview Workbench Shell */
+.preview-workbench {
+  --pw-bg: #eef2f7;
+  --pw-bar-bg: #ffffff;
+  --pw-border: #d5dde8;
+  --pw-text: #141c26;
+  --pw-muted: #5a677a;
+  --pw-accent: #1f6e82;
+  --pw-accent-soft: #e2f1f5;
+  --pw-control-bg: #f6f8fb;
+  --pw-shadow: 0 18px 48px rgba(15, 23, 42, 0.14);
+
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  background: var(--pw-bg);
+  color: var(--pw-text);
+  font: 13px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.preview-workbench[data-shell-theme="dark"] {
+  --pw-bg: #0c1015;
+  --pw-bar-bg: #151b23;
+  --pw-border: #273140;
+  --pw-text: #e6edf5;
+  --pw-muted: #8d9cb0;
+  --pw-accent: #64b6ca;
+  --pw-accent-soft: #17303a;
+  --pw-control-bg: #1c2430;
+  --pw-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+}
+
+.preview-toolbar {
+  flex-shrink: 0;
+  background: var(--pw-bar-bg);
+  border-bottom: 1px solid var(--pw-border);
+  padding: 8px 14px;
+  z-index: 10;
+}
+
+.preview-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.preview-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--pw-accent);
+  font-size: 13px;
+  letter-spacing: -0.01em;
+  padding-right: 4px;
+}
+
+.preview-brand strong {
+  color: var(--pw-text);
+  font-weight: 700;
+}
+
+.preview-control-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.preview-label {
+  color: var(--pw-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.preview-segmented {
+  display: inline-flex;
+  background: var(--pw-control-bg);
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.preview-seg {
+  border: 0;
+  background: transparent;
+  color: var(--pw-muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.preview-seg:hover {
+  color: var(--pw-text);
+}
+
+.preview-seg.active {
+  background: var(--pw-accent-soft);
+  color: var(--pw-accent);
+  font-weight: 600;
+}
+
+.preview-select {
+  background: var(--pw-control-bg);
+  color: var(--pw-text);
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.preview-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.preview-action-btn {
+  background: var(--pw-control-bg);
+  color: var(--pw-text);
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.preview-action-btn:hover {
+  border-color: var(--pw-accent);
+  color: var(--pw-accent);
+}
+
+.preview-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 20px;
+}
+
+.preview-stage-fluid {
+  padding: 0;
+  overflow: hidden;
+}
+
+.preview-frame-wrap {
+  flex-shrink: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--pw-border);
+  box-shadow: var(--pw-shadow);
+  background: #ffffff;
+  max-width: 100%;
+}
+
+.preview-frame-fluid {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.preview-iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* Simulated OS Directory Picker inside iframe */
+.preview-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.preview-picker-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line, #dce3ec);
+  background: var(--paper, #ffffff);
+  color: inherit;
+  cursor: pointer;
+}
+
+.preview-picker-item:hover {
+  border-color: var(--primary, #1f6e82);
+}
+
+.preview-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.preview-picker-desc {
+  margin: 0;
+  font-size: 12px;
+}
+
+.preview-picker-path {
+  font-size: 11px;
+  opacity: 0.85;
+  word-break: break-all;
+}
+
+.preview-picker-actions {
+  margin-top: 12px;
+}

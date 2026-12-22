@@ -1,6 +1,7 @@
 # Dependencies & build outputs
 node_modules/
 dist/
+packages/ui/dist-preview/
 build/
 .turbo/
 .vite/

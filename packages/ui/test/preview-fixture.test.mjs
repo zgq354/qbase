@@ -1,0 +1,243 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  decodeBackups,
+  decodeCheck,
+  decodeHistory,
+  decodeIntegrationsStatus,
+  decodeOnboardingContext,
+  decodeStatus,
+  decodeVaultSummary,
+  decodeVaults,
+} from "@qbase/core/daemon-protocol";
+import {
+  DEFAULT_PREVIEW_CONFIG,
+  parsePreviewConfig,
+  resolveGuiUpdateForConfig,
+  serializePreviewConfig,
+} from "../src/preview/config.ts";
+import {
+  createMockAutostartController,
+  createMockClient,
+  getMockDirectoryPresets,
+} from "../src/preview/mock-client.ts";
+
+const FIXED_NOW = () => new Date("2026-12-22T08:00:00.000Z");
+
+test("preview config parsing normalizes platform-specific autostart and resolves channel-skew guiUpdate", () => {
+  const parsedWin = parsePreviewConfig("?platform=windows&host=desktop&surface=settings&autostart=pending_approval");
+  assert.equal(parsedWin.platform, "windows");
+  assert.equal(parsedWin.autostart, "enabled");
+
+  const parsedSkew = parsePreviewConfig("?platform=macos&host=desktop&scenario=channel-skew&channelSkewMode=unavailable");
+  assert.deepEqual(resolveGuiUpdateForConfig(parsedSkew), { state: "unavailable", channel: "preview" });
+
+  const defaultSkew = parsePreviewConfig("?platform=macos&host=desktop&scenario=channel-skew");
+  assert.deepEqual(resolveGuiUpdateForConfig(defaultSkew), {
+    state: "not_published_on_channel",
+    channel: "preview",
+  });
+
+  const serialized = serializePreviewConfig(defaultSkew);
+  assert.deepEqual(parsePreviewConfig(serialized), defaultSkew);
+});
+
+test("macOS active-workspace MockClient supports snapshot, backup, skill install, and native open actions", async () => {
+  const nativeEvents = [];
+  const client = createMockClient({
+    config: { ...DEFAULT_PREVIEW_CONFIG, platform: "macos", host: "desktop", scenario: "active-workspace" },
+    now: FIXED_NOW,
+    onNativeAction: (ev) => nativeEvents.push(ev),
+  });
+  const signal = new AbortController().signal;
+
+  const vaults = await client.read("vaults", decodeVaults, signal);
+  assert.equal(vaults.length, 2);
+  const mainVault = vaults[0];
+
+  const summary = await client.read(`vaults/${mainVault.vaultKey}/summary`, decodeVaultSummary, signal);
+  assert.equal(summary.platform, "darwin");
+  assert.equal(summary.displayPath, "~/qbase/my-qbase");
+  assert.equal(summary.canonicalPath, "/Users/demo/qbase/my-qbase");
+  assert.equal(summary.obsidian.state, "registered");
+
+  const statusBefore = await client.read(`vaults/${mainVault.vaultKey}/status`, decodeStatus, signal);
+  assert.equal(statusBefore.clean, false);
+  assert(statusBefore.entries.length > 0);
+
+  const snapOutcome = await client.write(mainVault.vaultKey, "snapshot", mainVault.vaultFingerprint, {
+    message: "测试快照",
+  });
+  assert.equal(snapOutcome.outcome, "succeeded");
+  assert.equal(snapOutcome.data.created, true);
+
+  const statusAfter = await client.read(`vaults/${mainVault.vaultKey}/status`, decodeStatus, signal);
+  assert.equal(statusAfter.clean, true);
+  assert.equal(statusAfter.entries.length, 0);
+
+  const history = await client.read(`vaults/${mainVault.vaultKey}/snapshots?limit=50`, decodeHistory, signal);
+  assert.equal(history[0].message, "测试快照");
+
+  const backupOutcome = await client.write(mainVault.vaultKey, "backup/sync", mainVault.vaultFingerprint, {});
+  assert.equal(backupOutcome.outcome, "succeeded");
+  const backups = await client.read(`vaults/${mainVault.vaultKey}/backups`, decodeBackups, signal);
+  assert.equal(backups.length, 2);
+  assert.equal(backups[0].stats.lastBackupAt, FIXED_NOW().toISOString());
+
+  const check = await client.read(`vaults/${mainVault.vaultKey}/check`, decodeCheck, signal);
+  assert.equal(check.report.ok, true);
+
+  const integrationsBefore = await client.read("integrations/status", decodeIntegrationsStatus, signal);
+  assert.equal(integrationsBefore.codexApp.installed, true);
+  const agyBefore = integrationsBefore.clients.find((c) => c.target === "agy");
+  assert.equal(agyBefore.skillInstalled, false);
+
+  const integrationsAfter = await client.installIntegrationSkill("agy");
+  const agyAfter = integrationsAfter.clients.find((c) => c.target === "agy");
+  assert.equal(agyAfter.skillInstalled, true);
+  assert.equal(agyAfter.outdated, false);
+
+  await client.openVault(mainVault.vaultKey, "folder");
+  await client.openVault(mainVault.vaultKey, "obsidian");
+  await client.openVault(mainVault.vaultKey, "codex");
+  assert.equal(nativeEvents.length, 3);
+  assert.match(nativeEvents[0].message, /访达/);
+  assert.match(nativeEvents[2].message, /Codex Desktop App/);
+});
+
+test("Windows MockClient uses win32 paths, Explorer copy, no Codex Desktop App, and HKCU autostart without pending_approval", async () => {
+  const nativeEvents = [];
+  const client = createMockClient({
+    config: { ...DEFAULT_PREVIEW_CONFIG, platform: "windows", host: "desktop", scenario: "active-workspace" },
+    now: FIXED_NOW,
+    onNativeAction: (ev) => nativeEvents.push(ev),
+  });
+  const signal = new AbortController().signal;
+
+  const vaults = await client.read("vaults", decodeVaults, signal);
+  const summary = await client.read(`vaults/${vaults[0].vaultKey}/summary`, decodeVaultSummary, signal);
+  assert.equal(summary.platform, "win32");
+  assert.equal(summary.displayPath, "C:\\Users\\demo\\qbase\\my-qbase");
+  assert.equal(summary.canonicalPath, "C:\\Users\\demo\\qbase\\my-qbase");
+
+  const integrations = await client.read("integrations/status", decodeIntegrationsStatus, signal);
+  assert.equal(integrations.codexApp.installed, false);
+
+  await client.openVault(vaults[0].vaultKey, "folder");
+  assert.match(nativeEvents[0].message, /文件资源管理器/);
+
+  const winAutostart = createMockAutostartController("windows", "pending_approval");
+  assert.equal(winAutostart.getStatus().pending_approval, undefined);
+  assert.equal(winAutostart.getStatus().enabled, true);
+
+  const macAutostart = createMockAutostartController("macos", "pending_approval");
+  assert.equal(macAutostart.getStatus().pending_approval, true);
+  assert.equal(macAutostart.getStatus().enabled, false);
+});
+
+test("probeVault, createVault, and attachVault handle macOS/Windows cloud-sync warnings and code-repo confirmation", async () => {
+  const macClient = createMockClient({
+    config: { ...DEFAULT_PREVIEW_CONFIG, platform: "macos", host: "desktop", scenario: "zero-vault" },
+    now: FIXED_NOW,
+  });
+  const signal = new AbortController().signal;
+
+  const initialVaults = await macClient.read("vaults", decodeVaults, signal);
+  assert.equal(initialVaults.length, 0);
+  const onboardingCtx = await macClient.read("onboarding/context", decodeOnboardingContext, signal);
+  assert.equal(onboardingCtx.obsidianVaults.length, 2);
+
+  const icloudProbe = await macClient.probeVault("~/Library/Mobile Documents/com~apple~CloudDocs/Notes");
+  assert.equal(icloudProbe.cloudSyncWarning?.provider, "icloud");
+
+  const desktopProbe = await macClient.probeVault("~/Desktop/TempNotes");
+  assert.equal(desktopProbe.cloudSyncWarning?.provider, "desktop_documents");
+
+  const created = await macClient.createVault({ name: "personal-kb", layout: "standard" });
+  assert.equal(created.path, "/Users/demo/qbase/personal-kb");
+  const afterCreate = await macClient.read("vaults", decodeVaults, signal);
+  assert.equal(afterCreate.length, 1);
+
+  const winClient = createMockClient({
+    config: { ...DEFAULT_PREVIEW_CONFIG, platform: "windows", host: "desktop", scenario: "onboarding-edge" },
+    now: FIXED_NOW,
+  });
+  assert.equal(getMockDirectoryPresets("windows").length, 4);
+  assert.equal(getMockDirectoryPresets("macos").length, 4);
+
+  const oneDriveProbe = await winClient.probeVault("C:\\Users\\demo\\OneDrive\\Notes");
+  assert.equal(oneDriveProbe.cloudSyncWarning?.provider, "onedrive");
+
+  const codeProbe = await winClient.probeVault("C:\\Users\\demo\\code\\app");
+  assert.equal(codeProbe.kind, "code_repo_warning");
+  assert.deepEqual(codeProbe.codeSignals, [".git", "package.json"]);
+
+  await assert.rejects(
+    () => winClient.attachVault({ path: "C:\\Users\\demo\\code\\app" }),
+    (err) => err?.code === "CODE_REPO_CONFIRM_REQUIRED",
+  );
+
+  const attachedCode = await winClient.attachVault({
+    path: "C:\\Users\\demo\\code\\app",
+    confirmCodeRepo: true,
+  });
+  assert.equal(attachedCode.mode, "initialized");
+
+  const attachedExisting = await winClient.attachVault({
+    path: "C:\\Users\\demo\\qbase-archive\\existing-qbase",
+  });
+  assert.equal(attachedExisting.mode, "attached");
+});
+
+test("channel-skew and disconnected SSE 429 scenarios behave as expected", async () => {
+  const signal = new AbortController().signal;
+  const skewClient = createMockClient({
+    config: { ...DEFAULT_PREVIEW_CONFIG, platform: "macos", host: "desktop", scenario: "channel-skew" },
+    now: FIXED_NOW,
+  });
+  const report = await skewClient.checkUpdates(signal);
+  assert.equal(report.channel, "preview");
+  assert.equal(report.needsUpdate, true);
+  assert(report.outdatedSkills.includes("claude"));
+
+  const sseClient = createMockClient({
+    config: {
+      ...DEFAULT_PREVIEW_CONFIG,
+      platform: "macos",
+      host: "browser-rw",
+      scenario: "disconnected",
+      disconnectMode: "sse-429",
+    },
+    now: FIXED_NOW,
+  });
+  let limited = false;
+  await sseClient.events(
+    "",
+    signal,
+    () => {},
+    () => {},
+    () => {
+      limited = true;
+    },
+  );
+  assert.equal(limited, true);
+});
+
+test("production dist contains zero preview/mock contamination and preview copy obeys public guardrails", () => {
+  const assetsDir = fileURLToPath(new URL("../dist/assets", import.meta.url));
+  const forbiddenInProd = /qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|qbase-preview:/;
+  for (const name of readdirSync(assetsDir)) {
+    const content = readFileSync(join(assetsDir, name), "utf8");
+    assert.doesNotMatch(content, forbiddenInProd, `Preview/mock code leaked into production asset ${name}`);
+  }
+
+  const previewDir = fileURLToPath(new URL("../src/preview", import.meta.url));
+  const forbiddenJargon = /\b(D1a|D1b|D2a|D2b|D3a|D3b|D4a|D4b|D4c|D4d|Option B)\b|形态\s*A|受管核心|受管 CLI/;
+  for (const name of readdirSync(previewDir)) {
+    const content = readFileSync(join(previewDir, name), "utf8");
+    assert.doesNotMatch(content, forbiddenJargon, `Forbidden internal jargon in src/preview/${name}`);
+  }
+});

@@ -1,0 +1,385 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ThemeMode } from "../hooks";
+import {
+  normalizeAutostartMode,
+  parsePreviewConfig,
+  serializePreviewConfig,
+  VIEWPORT_PRESETS,
+  type IframeToParentMessage,
+  type ParentToIframeMessage,
+  type PreviewAutostartMode,
+  type PreviewChannelSkewMode,
+  type PreviewConfig,
+  type PreviewDisconnectMode,
+  type PreviewHostMode,
+  type PreviewPlatform,
+  type PreviewScenario,
+  type PreviewSurface,
+  type PreviewViewport,
+} from "./config";
+
+const SCENARIO_OPTIONS: Array<{ value: PreviewScenario; label: string }> = [
+  { value: "active-workspace", label: "多仓活跃工作台" },
+  { value: "zero-vault", label: "0 仓冷启动欢迎页" },
+  { value: "onboarding-edge", label: "接入边角态与目录选择" },
+  { value: "channel-skew", label: "跨通道兼容态" },
+  { value: "disconnected", label: "会话断开 / SSE 429" },
+];
+
+const HOST_OPTIONS: Array<{ value: PreviewHostMode; label: string }> = [
+  { value: "desktop", label: "桌面壳（Tauri）" },
+  { value: "browser-rw", label: "浏览器可写（qbase ui）" },
+  { value: "browser-ro", label: "浏览器只读（--read-only）" },
+];
+
+const VIEWPORT_KEYS: PreviewViewport[] = ["desktop", "standard", "narrow", "settings", "fluid"];
+
+function readInitialConfig(): PreviewConfig {
+  return parsePreviewConfig(window.location.search);
+}
+
+export function PreviewShell() {
+  const [config, setConfig] = useState<PreviewConfig>(readInitialConfig);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  // Sync URL query params so any scenario link is shareable
+  useEffect(() => {
+    const query = serializePreviewConfig(config, false);
+    const nextUrl = `${window.location.pathname}?${query}${window.location.hash}`;
+    window.history.replaceState(null, "", nextUrl);
+  }, [config]);
+
+  // Listen for iframe-to-parent sync messages
+  useEffect(() => {
+    const onMessage = (event: MessageEvent<IframeToParentMessage>) => {
+      const data = event.data;
+      if (!data || typeof data !== "object") return;
+      if (data.type === "qbase-preview:theme-changed") {
+        setConfig((prev) => (prev.theme === data.theme ? prev : { ...prev, theme: data.theme }));
+      } else if (data.type === "qbase-preview:open-settings") {
+        setConfig((prev) => ({ ...prev, surface: "settings" }));
+      } else if (data.type === "qbase-preview:autostart-changed") {
+        setConfig((prev) => ({
+          ...prev,
+          autostart: normalizeAutostartMode(prev.platform, data.autostart),
+        }));
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
+  const postToIframe = useCallback((message: ParentToIframeMessage) => {
+    iframeRef.current?.contentWindow?.postMessage(message, "*");
+  }, []);
+
+  // Build iframe URL excluding theme/viewport/autostart changes that can be synced live via postMessage
+  const iframeKeyConfig = useMemo(
+    () => ({
+      platform: config.platform,
+      host: config.host,
+      surface: config.surface,
+      scenario: config.scenario,
+      disconnectMode: config.disconnectMode,
+      channelSkewMode: config.channelSkewMode,
+      nonce: config.nonce,
+    }),
+    [
+      config.platform,
+      config.host,
+      config.surface,
+      config.scenario,
+      config.disconnectMode,
+      config.channelSkewMode,
+      config.nonce,
+    ],
+  );
+
+  // Keep latest theme & autostart in ref so initial iframe URL always carries current values
+  const liveRefs = useRef({ theme: config.theme, autostart: config.autostart, viewport: config.viewport });
+  liveRefs.current = { theme: config.theme, autostart: config.autostart, viewport: config.viewport };
+
+  const iframeSrc = useMemo(() => {
+    const full: PreviewConfig = {
+      ...iframeKeyConfig,
+      theme: liveRefs.current.theme,
+      autostart: liveRefs.current.autostart,
+      viewport: liveRefs.current.viewport,
+    };
+    return `./app.html?${serializePreviewConfig(full, true)}`;
+  }, [iframeKeyConfig]);
+
+  const handlePlatformChange = (platform: PreviewPlatform) => {
+    setConfig((prev) => ({
+      ...prev,
+      platform,
+      autostart: normalizeAutostartMode(platform, prev.autostart),
+    }));
+  };
+
+  const handleHostChange = (host: PreviewHostMode) => {
+    setConfig((prev) => ({ ...prev, host }));
+  };
+
+  const handleSurfaceChange = (surface: PreviewSurface) => {
+    setConfig((prev) => ({ ...prev, surface }));
+  };
+
+  const handleScenarioChange = (scenario: PreviewScenario) => {
+    setConfig((prev) => {
+      const next: PreviewConfig = { ...prev, scenario };
+      if (scenario === "channel-skew") {
+        next.surface = "settings";
+      } else if (scenario === "zero-vault" || scenario === "onboarding-edge") {
+        next.surface = "main";
+      }
+      if (scenario === "disconnected" && prev.host === "desktop") {
+        next.host = "browser-rw";
+      }
+      return next;
+    });
+  };
+
+  const handleThemeChange = (theme: ThemeMode) => {
+    setConfig((prev) => ({ ...prev, theme }));
+    postToIframe({ type: "qbase-preview:set-theme", theme });
+  };
+
+  const handleAutostartChange = (autostart: PreviewAutostartMode) => {
+    const normalized = normalizeAutostartMode(config.platform, autostart);
+    setConfig((prev) => ({ ...prev, autostart: normalized }));
+    postToIframe({ type: "qbase-preview:set-autostart", autostart: normalized });
+  };
+
+  const handleReset = () => {
+    setConfig((prev) => ({ ...prev, nonce: prev.nonce + 1 }));
+  };
+
+  const handleCopyShareUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedUrl(true);
+      window.setTimeout(() => setCopiedUrl(false), 1600);
+    } catch {}
+  };
+
+  const viewportSpec = VIEWPORT_PRESETS[config.viewport];
+  const isFluid = config.viewport === "fluid";
+
+  return (
+    <div className="preview-workbench" data-shell-theme={config.theme === "dark" ? "dark" : "light"}>
+      <header className="preview-toolbar" aria-label="UI Fixture 控制栏">
+        <div className="preview-toolbar-row">
+          <div className="preview-brand">
+            <svg width="16" height="13" viewBox="3 5.5 18 14" fill="none" aria-hidden="true">
+              <rect x="3" y="5.5" width="11" height="3.3" rx="1.65" fill="currentColor" />
+              <rect x="16" y="5.5" width="5" height="3.3" rx="1.65" fill="currentColor" opacity="0.52" />
+              <rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor" />
+              <rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor" />
+            </svg>
+            <strong>qbase Fixture</strong>
+          </div>
+
+          <div className="preview-control-group">
+            <span className="preview-label">平台</span>
+            <div className="preview-segmented" role="group" aria-label="操作系统平台">
+              <button
+                type="button"
+                className={config.platform === "macos" ? "preview-seg active" : "preview-seg"}
+                onClick={() => handlePlatformChange("macos")}
+              >
+                macOS
+              </button>
+              <button
+                type="button"
+                className={config.platform === "windows" ? "preview-seg active" : "preview-seg"}
+                onClick={() => handlePlatformChange("windows")}
+              >
+                Windows
+              </button>
+            </div>
+          </div>
+
+          <label className="preview-control-group">
+            <span className="preview-label">宿主</span>
+            <select
+              className="preview-select"
+              value={config.host}
+              onChange={(e) => handleHostChange(e.target.value as PreviewHostMode)}
+            >
+              {HOST_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="preview-control-group">
+            <span className="preview-label">窗口</span>
+            <div className="preview-segmented" role="group" aria-label="窗口类型">
+              <button
+                type="button"
+                className={config.surface === "main" ? "preview-seg active" : "preview-seg"}
+                onClick={() => handleSurfaceChange("main")}
+              >
+                主窗口
+              </button>
+              <button
+                type="button"
+                className={config.surface === "settings" ? "preview-seg active" : "preview-seg"}
+                onClick={() => handleSurfaceChange("settings")}
+              >
+                独立设置窗
+              </button>
+            </div>
+          </div>
+
+          <label className="preview-control-group">
+            <span className="preview-label">场景</span>
+            <select
+              className="preview-select"
+              value={config.scenario}
+              onChange={(e) => handleScenarioChange(e.target.value as PreviewScenario)}
+            >
+              {SCENARIO_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {config.host === "desktop" && (
+            <label className="preview-control-group">
+              <span className="preview-label">自启</span>
+              <select
+                className="preview-select"
+                value={config.autostart}
+                onChange={(e) => handleAutostartChange(e.target.value as PreviewAutostartMode)}
+              >
+                <option value="enabled">已开启</option>
+                <option value="disabled">已关闭</option>
+                {config.platform === "macos" && <option value="pending_approval">待系统批准</option>}
+              </select>
+            </label>
+          )}
+
+          {config.scenario === "channel-skew" && config.host === "desktop" && (
+            <label className="preview-control-group">
+              <span className="preview-label">桌面壳</span>
+              <select
+                className="preview-select"
+                value={config.channelSkewMode}
+                onChange={(e) =>
+                  setConfig((prev) => ({
+                    ...prev,
+                    channelSkewMode: e.target.value as PreviewChannelSkewMode,
+                  }))
+                }
+              >
+                <option value="not_published">当前通道未发布</option>
+                <option value="unavailable">检查不可用</option>
+                <option value="available">有新版本</option>
+              </select>
+            </label>
+          )}
+
+          {config.scenario === "disconnected" && (
+            <label className="preview-control-group">
+              <span className="preview-label">断开态</span>
+              <select
+                className="preview-select"
+                value={config.disconnectMode}
+                onChange={(e) =>
+                  setConfig((prev) => ({
+                    ...prev,
+                    disconnectMode: e.target.value as PreviewDisconnectMode,
+                  }))
+                }
+              >
+                <option value="expired">会话过期只读</option>
+                <option value="sse-429">SSE 429 降级</option>
+              </select>
+            </label>
+          )}
+
+          <div className="preview-control-group">
+            <span className="preview-label">主题</span>
+            <div className="preview-segmented" role="group" aria-label="界面主题">
+              <button
+                type="button"
+                className={config.theme === "light" ? "preview-seg active" : "preview-seg"}
+                onClick={() => handleThemeChange("light")}
+              >
+                浅色
+              </button>
+              <button
+                type="button"
+                className={config.theme === "dark" ? "preview-seg active" : "preview-seg"}
+                onClick={() => handleThemeChange("dark")}
+              >
+                深色
+              </button>
+              <button
+                type="button"
+                className={config.theme === "system" ? "preview-seg active" : "preview-seg"}
+                onClick={() => handleThemeChange("system")}
+              >
+                系统
+              </button>
+            </div>
+          </div>
+
+          <label className="preview-control-group">
+            <span className="preview-label">视口</span>
+            <select
+              className="preview-select"
+              value={config.viewport}
+              onChange={(e) =>
+                setConfig((prev) => ({ ...prev, viewport: e.target.value as PreviewViewport }))
+              }
+            >
+              {VIEWPORT_KEYS.map((k) => (
+                <option key={k} value={k}>
+                  {VIEWPORT_PRESETS[k].label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="preview-toolbar-actions">
+            <button type="button" className="preview-action-btn" onClick={handleReset}>
+              重置场景
+            </button>
+            <button type="button" className="preview-action-btn" onClick={() => void handleCopyShareUrl()}>
+              {copiedUrl ? "已复制链接" : "复制链接"}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className={isFluid ? "preview-stage preview-stage-fluid" : "preview-stage"}>
+        <div
+          className={isFluid ? "preview-frame-wrap preview-frame-fluid" : "preview-frame-wrap"}
+          style={
+            isFluid
+              ? undefined
+              : {
+                  width: `${viewportSpec.width}px`,
+                  height: `${viewportSpec.height}px`,
+                }
+          }
+        >
+          <iframe
+            ref={iframeRef}
+            className="preview-iframe"
+            src={iframeSrc}
+            title="qbase UI Fixture Preview"
+          />
+        </div>
+      </main>
+    </div>
+  );
+}
