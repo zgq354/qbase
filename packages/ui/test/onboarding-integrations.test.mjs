@@ -10,6 +10,13 @@ import {
   decodeVaultCreate,
   decodeVaultProbe,
 } from "@qbase/core/daemon-protocol";
+import {
+  aiAssistantPriority,
+  obsidianStatusPillInfo,
+  partitionAiAssistantItems,
+  sortAiAssistantItems,
+  statusPillInfo,
+} from "../src/modules/integrations-helpers.ts";
 
 test("daemon-protocol onboarding and integrations decoders validate shapes strictly", () => {
   const ctx = decodeOnboardingContext({
@@ -195,10 +202,16 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   // and strictly distinguishes connectors !== undefined from legacy daemon fallback.
   assert.doesNotMatch(integrationsSrc, /handleOpen\(\s*["']folder["']\s*\)/);
   assert.doesNotMatch(integrationsSrc, /外部软链|外部符号链接/);
-  assert.match(integrationsSrc, /由其他目录管理/);
+  const integrationsHelpersSrc = readFileSync(new URL("../src/modules/integrations-helpers.ts", import.meta.url), "utf8");
+  assert.match(integrationsHelpersSrc, /由其他目录管理/);
   assert.match(integrationsSrc, /status\.data\?\.connectors !== undefined/);
   assert.match(integrationsSrc, /capabilities\.includes\(\s*["']open_vault["']\s*\)/);
   assert.match(integrationsSrc, /status\.data\?\.codexApp\.installed/);
+
+  // Verify .status-pill never wraps and .card-head left container stays shrinkable.
+  assert.match(css, /\.status-pill\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(css, /\.status-pill\s*\{[^}]*flex-shrink:\s*0/);
+  assert.match(css, /\.card-head\s*>\s*div:first-child\s*\{[^}]*min-width:\s*0[^}]*flex:\s*1/);
 
   // Verify user-facing copy alignment ("本地服务" instead of "受管核心" / "受管 CLI") and zero internal jargon.
   const settingsSrc = readFileSync(new URL("../src/modules/SettingsModule.tsx", import.meta.url), "utf8");
@@ -215,4 +228,233 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
     const content = readFileSync(new URL(rel, import.meta.url), "utf8");
     assert.doesNotMatch(content, forbiddenInternalJargon, `Forbidden internal jargon in ${rel}`);
   }
+});
+
+test("AI assistant list sorts stably across three priority tiers and handles app-without-skill edge case", () => {
+  const items = [
+    {
+      id: "cursor",
+      label: "Cursor",
+      detected: false,
+      client: {
+        target: "cursor",
+        label: "Cursor",
+        detected: false,
+        skillInstalled: false,
+        expectedVersion: "0.1.0",
+        outdated: false,
+        installCommand: "qbase skill install --target cursor",
+      },
+    },
+    {
+      id: "claude",
+      label: "Claude Code",
+      detected: true,
+      client: {
+        target: "claude",
+        label: "Claude Code",
+        detected: true,
+        skillInstalled: false,
+        expectedVersion: "0.1.0",
+        outdated: false,
+        installCommand: "qbase skill install --target claude",
+      },
+    },
+    {
+      id: "codex-app-only",
+      label: "Codex (App only, no Skill)",
+      detected: true,
+      connector: {
+        id: "codex",
+        kind: "ai_agent",
+        label: "Codex",
+        detected: true,
+        state: "ready",
+        capabilities: ["open_vault"],
+      },
+      client: {
+        target: "codex",
+        label: "Codex",
+        detected: true,
+        skillInstalled: false,
+        expectedVersion: "0.1.0",
+        outdated: false,
+        installCommand: "qbase skill install --target codex",
+      },
+    },
+    {
+      id: "codex-installed",
+      label: "Codex",
+      detected: true,
+      connector: {
+        id: "codex",
+        kind: "ai_agent",
+        label: "Codex",
+        detected: true,
+        state: "ready",
+        capabilities: ["open_vault", "install_skill"],
+      },
+      client: {
+        target: "codex",
+        label: "Codex",
+        detected: true,
+        skillInstalled: true,
+        installedVersion: "0.1.0",
+        expectedVersion: "0.1.0",
+        outdated: false,
+        installCommand: "qbase skill install --target codex",
+      },
+    },
+    {
+      id: "windsurf",
+      label: "Windsurf",
+      detected: false,
+      client: {
+        target: "windsurf",
+        label: "Windsurf",
+        detected: false,
+        skillInstalled: false,
+        expectedVersion: "0.1.0",
+        outdated: false,
+        installCommand: "qbase skill install --target windsurf",
+      },
+    },
+    {
+      id: "workbuddy-outdated",
+      label: "WorkBuddy",
+      detected: true,
+      connector: {
+        id: "workbuddy",
+        kind: "ai_agent",
+        label: "WorkBuddy",
+        detected: true,
+        state: "skill_outdated",
+        capabilities: ["install_skill"],
+      },
+      client: {
+        target: "workbuddy",
+        label: "WorkBuddy",
+        detected: true,
+        skillInstalled: true,
+        installedVersion: "0.0.9",
+        expectedVersion: "0.1.0",
+        outdated: true,
+        installCommand: "qbase skill install --target workbuddy",
+      },
+    },
+    {
+      id: "antigravity",
+      label: "Antigravity",
+      detected: true,
+      client: {
+        target: "antigravity",
+        label: "Antigravity",
+        detected: true,
+        skillInstalled: false,
+        expectedVersion: "0.1.0",
+        outdated: false,
+        installCommand: "qbase skill install --target antigravity",
+      },
+    },
+    {
+      id: "linked-ext",
+      label: "Linked External",
+      detected: true,
+      connector: {
+        id: "pi",
+        kind: "ai_agent",
+        label: "Pi",
+        detected: true,
+        state: "linked_external",
+        capabilities: [],
+      },
+    },
+    {
+      id: "connector-only-ready",
+      label: "Connector Only Ready",
+      detected: true,
+      connector: {
+        id: "dsh",
+        kind: "ai_agent",
+        label: "DSH",
+        detected: true,
+        state: "ready",
+        capabilities: ["open_vault"],
+      },
+    },
+  ];
+
+  // App installed (connector.state === "ready") but client.skillInstalled === false must be tier 1 and show "未安装".
+  const appOnly = items.find((i) => i.id === "codex-app-only");
+  assert.equal(aiAssistantPriority(appOnly), 1);
+  assert.deepEqual(statusPillInfo(appOnly), {
+    label: "未安装",
+    className: "status-pill status-pill-muted",
+  });
+
+  // Connector-only ready (no client) is tier 0 and shows "已接入".
+  const connectorOnly = items.find((i) => i.id === "connector-only-ready");
+  assert.equal(aiAssistantPriority(connectorOnly), 0);
+  assert.deepEqual(statusPillInfo(connectorOnly), {
+    label: "已接入",
+    className: "status-pill status-pill-ok",
+  });
+
+  // Stable sort across tiers 0 -> 1 -> 2 preserving original order within each tier.
+  const sorted = sortAiAssistantItems(items);
+  assert.deepEqual(
+    sorted.map((i) => i.id),
+    [
+      // Tier 0 (skill installed / outdated / linked_external / connector-only ready)
+      "codex-installed",
+      "workbuddy-outdated",
+      "linked-ext",
+      "connector-only-ready",
+      // Tier 1 (detected on machine, skill not installed)
+      "claude",
+      "codex-app-only",
+      "antigravity",
+      // Tier 2 (not detected, skill not installed)
+      "cursor",
+      "windsurf",
+    ],
+  );
+
+  // Partitioning puts tiers 0 & 1 into detectedClients (in 0 -> 1 order) and tier 2 into otherClients.
+  const { detectedClients, otherClients } = partitionAiAssistantItems(items);
+  assert.deepEqual(
+    detectedClients.map((i) => i.id),
+    [
+      "codex-installed",
+      "workbuddy-outdated",
+      "linked-ext",
+      "connector-only-ready",
+      "claude",
+      "codex-app-only",
+      "antigravity",
+    ],
+  );
+  assert.deepEqual(
+    otherClients.map((i) => i.id),
+    ["cursor", "windsurf"],
+  );
+});
+
+test("Obsidian status pill uses concise symmetric 3-char labels", () => {
+  assert.deepEqual(obsidianStatusPillInfo("registered", true), {
+    label: "已关联",
+    className: "status-pill status-pill-ok",
+  });
+  assert.deepEqual(obsidianStatusPillInfo("unregistered", true), {
+    label: "未关联",
+    className: "status-pill status-pill-warn",
+  });
+  assert.deepEqual(obsidianStatusPillInfo(undefined, true), {
+    label: "未关联",
+    className: "status-pill status-pill-warn",
+  });
+  assert.deepEqual(obsidianStatusPillInfo(undefined, false), {
+    label: "未安装",
+    className: "status-pill status-pill-muted",
+  });
 });
