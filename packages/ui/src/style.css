@@ -757,7 +757,7 @@ h2 {
 
 .list-row {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 12px;
   padding: 8px 0;
   border-top: 1px solid var(--line);
@@ -774,6 +774,14 @@ h2 {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.list-row > .commit-hash {
+  font-size: 12.5px;
+  line-height: 1.4;
+  padding: 0;
+  background: transparent;
+  vertical-align: baseline;
 }
 
 .list-row > .commit-hash,
@@ -952,10 +960,10 @@ h2 {
 .latest-version-bar {
   min-height: 42px;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 10px;
   flex-wrap: nowrap;
-  padding: 8px 12px;
+  padding: 10px 12px;
   border-radius: 8px;
   background: var(--bg);
   border: 1px solid var(--line);
@@ -964,18 +972,26 @@ h2 {
 }
 
 .latest-version-bar > .scope-label,
-.latest-version-bar > code,
 .latest-version-bar > time {
   flex-shrink: 0;
   line-height: 1.4;
 }
 
+.latest-version-bar > code {
+  flex-shrink: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  padding: 0;
+  background: transparent;
+  vertical-align: baseline;
+}
+
 .latest-version-bar > .link-btn {
   flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  align-self: center;
+  display: inline;
+  align-self: baseline;
   padding: 0;
+  border: 0;
   font-size: 13px;
   line-height: 1.4;
 }
