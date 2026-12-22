@@ -26,12 +26,12 @@ import {
   type VaultSummary,
   type VaultSummaryPlatform,
 } from "@qbase/core/daemon-protocol";
-import type { AutostartStatus, Client } from "../client";
+import type { AutostartStatus, Client } from "../../src/client";
 import type {
   PreviewAutostartMode,
   PreviewConfig,
   PreviewPlatform,
-} from "./config";
+} from "../config";
 
 export type MockDirectoryPreset = {
   id: string;

@@ -1,5 +1,5 @@
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
-import type { ThemeMode } from "../hooks";
+import type { ThemeMode } from "../src/hooks";
 
 export type PreviewPlatform = "macos" | "windows";
 export type PreviewHostMode = "desktop" | "browser-rw" | "browser-ro";

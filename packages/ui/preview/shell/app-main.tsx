@@ -4,8 +4,8 @@ import {
   resolveGuiUpdateForConfig,
   type IframeToParentMessage,
   type PreviewAutostartMode,
-} from "./config";
-import { createMockAutostartController } from "./mock-client";
+} from "../config";
+import { createMockAutostartController } from "../mocks/mock-client";
 import type { PreviewHostBridge } from "./PreviewApp";
 
 async function bootstrap() {
@@ -88,7 +88,7 @@ async function bootstrap() {
 
   const [{ PreviewApp }, { useAppStore }] = await Promise.all([
     import("./PreviewApp"),
-    import("../store/app-store"),
+    import("../../src/store/app-store"),
   ]);
 
   // Restore app.html pathname + query string after client.ts's initial replaceState("/")

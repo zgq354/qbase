@@ -18,12 +18,12 @@ import {
   parsePreviewConfig,
   resolveGuiUpdateForConfig,
   serializePreviewConfig,
-} from "../src/preview/config.ts";
+} from "../preview/config.ts";
 import {
   createMockAutostartController,
   createMockClient,
   getMockDirectoryPresets,
-} from "../src/preview/mock-client.ts";
+} from "../preview/mocks/mock-client.ts";
 
 const FIXED_NOW = () => new Date("2026-12-22T08:00:00.000Z");
 
@@ -241,7 +241,7 @@ test("production dist contains zero preview/mock contamination and preview copy 
     assert.doesNotMatch(content, forbiddenInProd, `Preview/mock code leaked into production asset ${name}`);
   }
 
-  const shellSrc = readFileSync(new URL("../src/preview/PreviewShell.tsx", import.meta.url), "utf8");
+  const shellSrc = readFileSync(new URL("../preview/shell/PreviewShell.tsx", import.meta.url), "utf8");
   assert.match(shellSrc, /preview-chrome-macos/);
   assert.match(shellSrc, /preview-chrome-windows/);
   assert.match(shellSrc, /preview-chrome-browser/);
@@ -249,14 +249,29 @@ test("production dist contains zero preview/mock contamination and preview copy 
   assert.match(shellSrc, /显示窗口框/);
 
   // Regression guard: fixed-viewport iframe must not use flex: 1 (flex-basis: 0%) which collapses height
-  const previewCss = readFileSync(new URL("../src/preview/preview.css", import.meta.url), "utf8");
+  const previewCss = readFileSync(new URL("../preview/shell/preview.css", import.meta.url), "utf8");
   assert.match(previewCss, /\.preview-iframe\s*\{[^}]*flex:\s*0\s+0\s+auto;/);
   assert.match(previewCss, /\.preview-frame-fluid\s*>\s*\.preview-iframe\s*\{[^}]*flex:\s*1\s+1\s+0%;[^}]*height:\s*100%;/);
 
-  const previewDir = fileURLToPath(new URL("../src/preview", import.meta.url));
+  // Static isolation guard: src/ must contain zero preview/mock files and zero reverse imports to ../preview/
+  const srcDir = fileURLToPath(new URL("../src", import.meta.url));
+  for (const entry of readdirSync(srcDir, { recursive: true, withFileTypes: true })) {
+    assert.doesNotMatch(entry.name, /preview|mock/i, `Unexpected preview/mock entry inside src/: ${entry.name}`);
+    if (entry.isFile()) {
+      const srcContent = readFileSync(join(entry.parentPath, entry.name), "utf8");
+      assert.doesNotMatch(
+        srcContent,
+        /(?:from\s+|import\s*\(\s*)["'][^"']*preview\//,
+        `Reverse import from src/ into preview/ detected in ${entry.name}`,
+      );
+    }
+  }
+
+  const previewDir = fileURLToPath(new URL("../preview", import.meta.url));
   const forbiddenJargon = /\b(D1a|D1b|D2a|D2b|D3a|D3b|D4a|D4b|D4c|D4d|Option B)\b|形态\s*A|受管核心|受管 CLI/;
-  for (const name of readdirSync(previewDir)) {
-    const content = readFileSync(join(previewDir, name), "utf8");
-    assert.doesNotMatch(content, forbiddenJargon, `Forbidden internal jargon in src/preview/${name}`);
+  for (const entry of readdirSync(previewDir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const content = readFileSync(join(entry.parentPath, entry.name), "utf8");
+    assert.doesNotMatch(content, forbiddenJargon, `Forbidden internal jargon in preview/${entry.name}`);
   }
 });

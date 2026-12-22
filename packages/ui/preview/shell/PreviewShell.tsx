@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useResolvedTheme, type ThemeMode } from "../hooks";
+import { useResolvedTheme, type ThemeMode } from "../../src/hooks";
 import {
   normalizeAutostartMode,
   parsePreviewConfig,
@@ -16,7 +16,7 @@ import {
   type PreviewScenario,
   type PreviewSurface,
   type PreviewViewport,
-} from "./config";
+} from "../config";
 
 const SCENARIO_OPTIONS: Array<{ value: PreviewScenario; label: string }> = [
   { value: "active-workspace", label: "多仓活跃工作台" },

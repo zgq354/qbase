@@ -1,5 +1,5 @@
-import { Dialog, DialogBody, DialogHeader } from "../components/Dialog";
-import type { PreviewPlatform } from "./config";
+import { Dialog, DialogBody, DialogHeader } from "../../src/components/Dialog";
+import type { PreviewPlatform } from "../config";
 import type { MockDirectoryPreset } from "./mock-client";
 
 export type MockDirectoryPickerProps = {

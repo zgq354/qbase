@@ -1,24 +1,24 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
-import { desktop, expired, guiUpdate, initialSurface } from "../client";
-import { AppToaster, toast } from "../components/Toaster";
-import { AppTooltipProvider } from "../components/Tooltip";
-import { createDaemonQueryClient } from "../data/queries";
-import { useResolvedTheme, useTheme, type ThemeMode } from "../hooks";
-import { AppShellContext, createAppRouter } from "../router";
-import { useAppStore } from "../store/app-store";
+import { desktop, expired, guiUpdate, initialSurface } from "../../src/client";
+import { AppToaster, toast } from "../../src/components/Toaster";
+import { AppTooltipProvider } from "../../src/components/Tooltip";
+import { createDaemonQueryClient } from "../../src/data/queries";
+import { useResolvedTheme, useTheme, type ThemeMode } from "../../src/hooks";
+import { AppShellContext, createAppRouter } from "../../src/router";
+import { useAppStore } from "../../src/store/app-store";
 import {
   resolveGuiUpdateForConfig,
   type IframeToParentMessage,
   type ParentToIframeMessage,
   type PreviewAutostartMode,
   type PreviewConfig,
-} from "./config";
-import { MockDirectoryPicker } from "./MockDirectoryPicker";
-import { createMockClient, getMockDirectoryPresets } from "./mock-client";
+} from "../config";
+import { MockDirectoryPicker } from "../mocks/MockDirectoryPicker";
+import { createMockClient, getMockDirectoryPresets } from "../mocks/mock-client";
 import "sonner/dist/styles.css";
-import "../style.css";
+import "../../src/style.css";
 import "./preview.css";
 
 export type PreviewHostBridge = {
