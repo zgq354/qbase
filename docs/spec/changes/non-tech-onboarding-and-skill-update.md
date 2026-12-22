@@ -3,6 +3,8 @@
 - **Status**: Proposed & implemented (pending PR review)
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8, §9)
 
+> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更涉及更新检查与 Skill 提示的现行权威规范见 [../distribution-and-update.md](../distribution-and-update.md)（§9 表达契约仍保留在 [../protocol-v0.md](../protocol-v0.md)）。
+
 ## ADDED
 
 1. **`protocol-v0.md` §9 面向非技术用户的表达契约（预制）**：

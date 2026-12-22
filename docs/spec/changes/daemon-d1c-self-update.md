@@ -4,6 +4,8 @@
 - **Date**: 2026-12-15
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 
+> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更对应现行权威规范见 [../distribution-and-update.md](../distribution-and-update.md)。
+
 ## ADDED
 
 1. **Explicit Install Type & Install Root Identity (`packages/runtime-node/src/install-identity.ts`)**:

@@ -3,6 +3,8 @@
 - **Status**: Implemented (PR #45)
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 
+> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更对应现行权威规范见 [../runtime-and-ipc.md](../runtime-and-ipc.md) 与 [../desktop-shell.md](../desktop-shell.md)。
+
 ## ADDED
 
 1. **浏览器工作台 CLI 只读降权参数（`qbase ui [--no-open] [--read-only]`）**：

@@ -1,8 +1,8 @@
 # qbase Web UI 架构与体验原则（Spec）
 
-- **Status**: Active（2026-12-20 起生效，随 D4 演进持续修订）
+- **Status**: Active（2026-12-20 起生效，随本地工作台演进持续修订）
 - **Applies To**: `packages/ui/**`、`packages/shell-tauri/**`（窗口与表面边界）
-- **Related**: [`docs/spec/protocol-v0.md`](protocol-v0.md)（§8 运行态与安全边界、§9 表达契约）
+- **Related**: [protocol-v0.md](protocol-v0.md)（§8 总览、§9 表达契约）、[runtime-and-ipc.md](runtime-and-ipc.md)（HTTP/SSE 与会话边界）、[desktop-shell.md](desktop-shell.md)（托盘壳与窗口拓扑）
 
 本规范沉淀 `qbase` 桌面端与浏览器本地工作台（`packages/ui`）必须遵守的 UI 工程与交互不变量。它约束结构边界、状态职责与防回归底线，不替代具体页面的产品与视觉设计走查。
 

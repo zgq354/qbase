@@ -3,6 +3,8 @@
 - **Status**: Proposed
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 
+> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更对应现行权威规范见 [../runtime-and-ipc.md](../runtime-and-ipc.md) 与 [../desktop-shell.md](../desktop-shell.md)。
+
 ## ADDED
 
 1. **桌面壳窄 OS 原生目录选择命令与主窗信任门禁（`packages/shell-tauri`）**：

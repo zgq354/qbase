@@ -3,6 +3,8 @@
 - Status: Verified & reconciled
 - Target Spec: protocol-v0.md §8（受管安装生命周期）
 
+> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更对应现行权威规范见 [../distribution-and-update.md](../distribution-and-update.md)。
+
 ## ADDED
 
 `--uninstall` / `-Uninstall` 离线尽力停服，只移除确认归属的受管入口和 preview 程序目录。Unix 拒绝删除存活 PID 对应的安装，只清理陈旧元数据及确认类型的 socket。Windows 占用时报错。保留仓库、备份、注册表文件、配置和 Skill。

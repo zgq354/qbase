@@ -1,0 +1,80 @@
+# qbase 薄桌面托盘壳、窗口会话与自启保活（Spec）
+
+- **Status**: Active（2026-12-22 拆出独立维护）
+- **Applies To**: `packages/shell-tauri/**`、`packages/ui/**`（宿主能力注入与窗口表面边界）
+- **Related**: [protocol-v0.md](protocol-v0.md)（协议总览）、[runtime-and-ipc.md](runtime-and-ipc.md)（本地运行态与 IPC/HTTP）、[distribution-and-update.md](distribution-and-update.md)（分发、换壳与自更新）、[ui-principles.md](ui-principles.md)（UI 原则）
+
+本规范定义 `qbase` 薄 Tauri v2 桌面托盘壳的职责边界、窄 OS 宿主胶水 ACL、窗口与纯内存会话管理、安全退出、跨平台开机自启、后台礼让保活及跨通道/跨版本偏斜兼容契约。
+
+---
+
+## 1. 薄托盘壳边界与窄 OS 宿主 ACL
+
+- Tauri v2 托盘壳不打包 Node、Git 或业务前端，不提供任何仓库业务 `tauri::command`。
+- 所有 OS 宿主胶水命令必须同时受显式 Tauri v2 Capability ACL 与 Rust 侧运行时窗口信任门禁约束，且绝不暴露至 Loopback HTTP：
+
+| 窗口槽位 | Capability / 门禁 | 允许命令 | 作用域与撤销条件 |
+|---|---|---|---|
+| `settings-*` | `settings-autostart` + Rust 活跃设置窗门禁 | `get_autostart_status`、`set_autostart_enabled` | 仅限 `http://127.0.0.1:*/*`，精确匹配活跃会话 origin 与请求体字段；会话过期或排空时立即撤销 |
+| `main-*` | `main-directory-picker` + `MainTrust` 代次门禁 | `pick_vault_directory` | 打开对话框前后双重校验活跃代次、标签、会话 origin 与空请求体 `{}`；仅返回规范化目录路径或取消，不执行仓库业务逻辑，经 `host_capabilities.directory_picker` 先扩后收暴露 |
+| `install` | `install`（受信本地安装页） | `bootstrap_managed_core` | 仅接受 `channel` 与 `enable_cli`，校验 v2 组件与 UI 后提交内部入口并按需启用外部 CLI |
+
+---
+
+## 2. 受管服务定位与进程归属
+
+- 桌面壳通过固定路径、完整入口模板与非软链检查定位受管 CLI，按「当前用户 + 规范化数据根」独立推导 IPC 端点。
+- 通信前校验私有运行态目录、元数据文件及 Windows 命名管道 ACL，并以规范化安装根的 SHA-256 前 **12** 位十六进制值核对 `install_id`。
+- 仅在实例锁内确认本地服务缺失或已死亡后才允许启动；身份不明、排空中或归属其他安装的实例不得接管。
+
+---
+
+## 3. 单实例托盘、命名业务窗与纯内存会话
+
+- **托盘与窗口拓扑**：单实例托盘在零窗口时常驻，常规最多管理 `main` 与 `settings` 两扇命名业务窗（外加低频 `aux` 引导/等待窗）；macOS 仅在全部窗口关闭时切回 `Accessory`。
+- **会话协商与单次注入**：打开窗口前校验 v1 健康响应与运行记录，向未排空的本安装实例按 `api_compat: 1` 和 `max_scope` 为每扇窗口协商独立内存会话。凭证连同只读 `surface`（`"main"` / `"settings"`）、`gui_update` 与可选 `host_capabilities`（遵循先扩后收契约，新 UI 探测能力后再调用壳侧命令以兼容旧壳）只在已验证的 `http://127.0.0.1:<port>/` 顶层文档初始化时交给已核验页面，禁止二次导航。
+- **新建窗口拦截**：`main` 窗口的 `on_new_window` 仅精确拦截同源 `/#surface=settings` 以打开独立设置窗，并始终拒绝新建 WebView。
+- **纯内存凭证隔离**：桌面壳严格维持纯内存会话，绝不将会话凭据读写进 `localStorage`（不影响外观主题等非敏感 UI 偏好）。
+- **关窗注销与非破坏性重连**：
+  - 关窗立即销毁对应 WebView，并优先经绑定实例的私有 IPC `http.revoke_session` 注销该窗会话；
+  - 会话失效、实例变化、排空或原地址失联时，已挂载页面原地进入非破坏性只读提示态（立即停止 `focus` 刷新、SSE 订阅与写操作，保留当前内容不抹屏），桌面壳按有界重连机制恢复新会话与窗口几何；
+  - 任意关窗与退出立即取消待完成的重连，且不丢弃已入队的其他窗口关闭事件。
+
+---
+
+## 4. 安全退出（托盘 Quit）
+
+- 执行 Quit 时先注销全部活跃窗口会话，再重新确认本地服务归属，并以 `expectedInstanceId` 请求排空。
+- 收到 `drained: true` 后仍须确认对应进程已真实退出。
+- 未能完成排空时保留托盘并提示稍后重试，**不强杀、不自动重启**；归属其他安装的本地服务保持运行不受影响。
+
+---
+
+## 5. 跨平台开机自启
+
+| 平台 | 实现机制 | 静默启动与旧版清理 |
+|---|---|---|
+| macOS | 原生 `ServiceManagement.framework` `SMAppService.mainApp`（macOS 13+）登记、查询与注销，实时反映授权与待批准状态 `pending_approval` | 登录项拉起时在主线程经 `NSAppleEventManager` 检测 `kAEOpenApplication` + `keyAELaunchedAsLogInItem`（`'lgit'`）进入 0 窗口静默托盘模式；保留只读校验的旧版 `~/Library/LaunchAgents/me.zgq.qbase.tray.plist` 探测以保证升级可见与可关闭；开启时先确认 `SMAppService` 生效后再清理旧 plist，全程使用 `openat(O_DIRECTORY \| O_NOFOLLOW)`、`fstatat(AT_SYMLINK_NOFOLLOW)` 与 `unlinkat` 防 TOCTOU 竞态 |
+| Windows | 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`（携带 `--background`，关闭时彻底移除） | 校验完整命令行 ≤ **260** UTF-16 字符且参数间须有空白分隔符，无需 UAC |
+| Linux | 暂不支持，返回 `{ supported: false, enabled: false }` | — |
+
+- **路径资格守卫**：开启与状态核验前均拒绝位于废纸篓、macOS AppTranslocation、`/Volumes/` 只读挂载卷以及包含任何控制字符的可执行路径。
+
+---
+
+## 6. 后台静默启动与礼让保活
+
+- **0 端口冷启动**：经 `--background` 或 macOS 登录项静默启动时，若受管本地服务已就绪则以 0 TCP 端口拉起 Daemon（不提前触发 `http.ensure`）；若未安装则静默驻留托盘不弹出安装窗；若启动时正遇更新则记录待启动意图（`pending_boot`），待更新结束后自动补拉。
+- **指数退避与熔断**：后台保活采用低频巡检与指数退避重试，3 次重试间隔依次为 **5s → 15s → 45s**，全部失败后触发熔断；仅在连续稳定运行满 **30s** 或用户显式点击打开/重连后重置失败计数。
+- **两类强制礼让**：
+  1. **更新与排空礼让**：检测到 `update.lock.sqlite` 被占用、`update-state.json` / `gui-update-state.json` 处于非终态或 Daemon `draining: true` 时，在任何 `daemon::probe()` 之前即静默退避且不计失败；
+  2. **显式停服礼让**：检测到 `Running → Absent`（用户显式执行 `qbase daemon stop`）时，无论是后台保活还是已开窗口的自动重连均**永不复活**，直至用户显式打开或外部再次拉起并被观测为 `Running` 后重新布防崩溃保活。
+
+---
+
+## 7. 跨通道/跨版本偏斜兼容与桌面端首装引导
+
+- **能力协商取代版本猜测**：桌面壳与本机 Daemon 通过 `health` 返回的 `ipc_protocol_version` 与可选 `capabilities` 集合协商能力，不依据通道名或 `semver` 猜测功能；仅当 `ipc_protocol_version` 超出支持区间时 Fail-Closed 并给出明确升级指引。
+- **`not_published_on_channel` 一等状态**：当目标通道 v2 清单合法但当前平台未发布 `gui` 组件时，`gui_update` 状态机与 `qbase gui status | install | update` 统一报告一等状态 `not_published_on_channel`（将 `unavailable` 严格留给网络、超时、清单或版本解析错误），设置界面以中性信息横幅展示兼容模式说明。
+- **切轨保留桌面壳**：`qbase update` 切换或更新至不含本平台 `gui` 组件的通道且本机已装桌面壳时，绝不卸载或改动桌面壳，而是明确提示核心与界面已切换、现有桌面壳继续以兼容模式运行。
+- **桌面端首装引导（Desktop-first）**：仅允许受信本地安装页的 `install` WebView 调用 `bootstrap_managed_core`（仅接受 `channel` 与 `enable_cli`）；安装页清晰标注各通道差异，校验 v2 组件与 UI 后提交内部入口并按需启用外部 CLI。

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
@@ -457,7 +457,8 @@ function resolveShortRevision() {
 }
 
 const skillSrc = resolve(root, "skills/qbase-vault/SKILL.md");
-const specSrc = resolve(root, "docs/spec/protocol-v0.md");
+const specDir = resolve(root, "docs/spec");
+const specSrc = resolve(specDir, "protocol-v0.md");
 const onboardingSrc = resolve(root, "docs/onboarding.md");
 const changelogSrc = resolve(root, "CHANGELOG.md");
 const cliPkgPath = resolve(root, "packages/runtime-node/package.json");
@@ -467,9 +468,27 @@ mkdirSync(resolve(siteDir, "spec"), { recursive: true });
 mkdirSync(resolve(siteDir, "docs"), { recursive: true });
 
 copyFileSync(skillSrc, resolve(siteDir, "skills/qbase-vault/SKILL.md"));
-copyFileSync(specSrc, resolve(siteDir, "spec/protocol-v0.md"));
 copyFileSync(onboardingSrc, resolve(siteDir, "onboarding.md"));
 copyFileSync(changelogSrc, resolve(siteDir, "changelog.md"));
+
+const specFiles = readdirSync(specDir, { withFileTypes: true })
+  .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+  .map((entry) => entry.name)
+  .sort((a, b) => {
+    if (a === "protocol-v0.md") return -1;
+    if (b === "protocol-v0.md") return 1;
+    return a.localeCompare(b);
+  });
+
+const specModules = specFiles.map((file) => {
+  const srcPath = resolve(specDir, file);
+  copyFileSync(srcPath, resolve(siteDir, "spec", file));
+  return {
+    id: file.replace(/\.md$/, ""),
+    url: `${baseUrl}/spec/${file}`,
+    sha256: sha256File(srcPath),
+  };
+});
 
 const { meta: skillMeta } = parseFrontmatter(readFileSync(skillSrc, "utf8"));
 const skillVersion = skillMeta.version || "0.1.0-dev";
@@ -525,6 +544,7 @@ const manifest = {
     version: "v0",
     url: `${baseUrl}/spec/protocol-v0.md`,
     sha256: sha256File(specSrc),
+    modules: specModules,
   },
   skill: {
     name: "qbase-vault",
@@ -585,7 +605,7 @@ const indexMd = `# qbase — 本地优先、AI 友好的个人知识库框架
 |---|---|---|
 | 了解全站 Markdown 索引 | [\`/index.md\`](${baseUrl}/index.md) · [\`/llms.txt\`](${baseUrl}/llms.txt) | 首页纯文本版（本页）与全站 LLMs 索引 |
 | 帮用户安装与初始化 qbase | [\`/onboarding.md\`](${baseUrl}/onboarding.md) · [\`/docs/quickstart.md\`](${baseUrl}/docs/quickstart.md) | 交互式引导脚本（首选）或快速上手原文（默认 \`preview\` 轨） |
-| 查已安装命令、Skill 与协议 | [\`/docs/skill.md\`](${baseUrl}/docs/skill.md) · [\`/skills/qbase-vault/SKILL.md\`](${baseUrl}/skills/qbase-vault/SKILL.md) · [\`/spec/protocol-v0.md\`](${baseUrl}/spec/protocol-v0.md) | 完整 CLI 命令、标准 Skill 正文与 \`qbase/v0\` 协议规范 |
+| 查已安装命令、Skill 与协议 | [\`/docs/skill.md\`](${baseUrl}/docs/skill.md) · [\`/skills/qbase-vault/SKILL.md\`](${baseUrl}/skills/qbase-vault/SKILL.md) · [\`/spec/protocol-v0.md\`](${baseUrl}/spec/protocol-v0.md) | 完整 CLI 命令、标准 Skill 正文与 \`qbase/v0\` 协议总览（含运行态、桌面壳、分发与 UI 子规范路由） |
 | 查设计方法论与版本更新 | [\`/docs/methodology.md\`](${baseUrl}/docs/methodology.md) · [\`/manifest.json\`](${baseUrl}/manifest.json) · [\`/changelog.md\`](${baseUrl}/changelog.md) | 核心方法论、SHA-256 更新清单与演进日志 |
 
 ---
@@ -647,6 +667,7 @@ Quickstart:  ${baseUrl}/docs/quickstart.md
 CLI & Skill: ${baseUrl}/docs/skill.md
 Skill:       ${baseUrl}/skills/qbase-vault/SKILL.md
 Protocol:    ${baseUrl}/spec/protocol-v0.md
+Spec Index:  ${baseUrl}/spec/runtime-and-ipc.md | ${baseUrl}/spec/desktop-shell.md | ${baseUrl}/spec/distribution-and-update.md | ${baseUrl}/spec/ui-principles.md
 Manifest:    ${baseUrl}/manifest.json
 \`\`\`
 
@@ -672,7 +693,11 @@ const llmsTxt = `# qbase
 ## Protocol & Agent Skill
 
 - [qbase-vault Agent Skill](${baseUrl}/skills/qbase-vault/SKILL.md): 可直接装入 Codex、Claude Code、Antigravity (agy)、Pi、DSH、WorkBuddy 的标准 Skill 正文。
-- [Protocol v0 规范原文](${baseUrl}/spec/protocol-v0.md): qbase/v0 目录协议、数据面边界、Binary Guard、备份与外部应用契约。
+- [Protocol v0 协议主入口](${baseUrl}/spec/protocol-v0.md): qbase/v0 目录协议、数据面边界、Binary Guard、备份、外部应用契约与子规范路由。
+- [本地运行态、IPC 与 HTTP/SSE 规范](${baseUrl}/spec/runtime-and-ipc.md): CLI 与单实例多仓本地服务、私有 IPC、按需 Loopback HTTP/SSE、浏览器会话安全、知识库引导与外部应用 Connector。
+- [薄桌面托盘壳规范](${baseUrl}/spec/desktop-shell.md): Tauri v2 薄托盘壳边界、窄 OS 宿主 ACL、命名窗口与纯内存会话、开机自启、礼让保活与跨通道偏斜兼容。
+- [多通道分发与原子自更新规范](${baseUrl}/spec/distribution-and-update.md): 双清单发布、安装身份与收据、内部受管入口、原子自更新事务与崩溃恢复、目录所有权与卸载守卫。
+- [Web UI 架构与体验原则](${baseUrl}/spec/ui-principles.md): 滚动容器与布局边界、单入口无环分包预算、本地优先离线可用、页面保活与非破坏性降级。
 
 ## Machine-Readable & Install
 

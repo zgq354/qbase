@@ -4,6 +4,8 @@
 - **Date**: 2026-12-17
 - **Target Spec**: `docs/spec/protocol-v0.md` (§8)
 
+> 规范去向：原 `protocol-v0.md` §8 已按主体拆分，本变更对应现行权威规范见 [../distribution-and-update.md](../distribution-and-update.md) 与 [../desktop-shell.md](../desktop-shell.md)。
+
 ## Scope & Non-Goals
 
 - **In Scope**:

@@ -1,0 +1,136 @@
+# qbase 多通道分发、原子自更新与本机目录生命周期（Spec）
+
+- **Status**: Active（2026-12-22 拆出独立维护）
+- **Applies To**: `scripts/preview/**`、`site/install.sh`、`site/install.ps1`、`packages/runtime-node/src/{distribution,gui}.ts`
+- **Related**: [protocol-v0.md](protocol-v0.md)（协议总览）、[runtime-and-ipc.md](runtime-and-ipc.md)（本地运行态与 IPC/HTTP）、[desktop-shell.md](desktop-shell.md)（桌面托盘壳）、[ui-principles.md](ui-principles.md)（UI 原则）
+
+本规范定义 `qbase` 多通道发布清单、安装身份与收据、静态 UI 托管校验、内部受管入口与跨安装器锁、原子自更新事务与崩溃恢复、本机目录所有权分层及首装/卸载守卫。
+
+---
+
+## 1. 安装身份、通道与收据
+
+- **不可变运行身份**：`install_id` 为规范化安装根的摘要，`release_id` 为规范化 release 目录的 SHA-256。Daemon 启动后 `install_id`、`release_id` 与 `channel` 固定不变，发现元数据（`daemon.json`）与 IPC `health` 必须一致；转发写命令要求版本与 `release_id` 均相同。
+- **安装模式区分**：`install.json`（schema 1）区分 `managed` 与 `portable`，`portable` 模式禁止原地自更新。
+- **通道声明一致性**：受管版保留每版 `preview.json` 作为组件收据。可选 `install.json.channel` 必须与收据一致；旧版缺字段时读取收据，两者均未声明时沿用 `preview`；非法值或冲突立即中止更新。
+- **v2 收据与持久迁移标记**：v2 更新每版写入 `release-v2.json` 并投影兼容的 `preview.json`；受管根保留持久迁移标记 `v2-migrated.json`，即便回滚至桥接版也不得清除。
+
+---
+
+## 2. 静态 UI 托管与构建校验
+
+- Daemon 从当前 release 的 `ui/` 目录提供静态页面，逐层校验目录链、`ui-manifest.json` 以及全部资源大小与 SHA-256 摘要。
+- 构建管线支持多 chunk 异步分包，自底向上按 SHA-256 重写模块引用、校验从 `index.html` 出发的闭合依赖图可达性（零孤立文件、零悬空引用、零循环依赖），并执行体积预算门禁。
+- 仅允许访问根页面与清单登记内的静态资源，页面与全部错误响应禁止缓存（`Cache-Control: no-store`）。
+- 私有 IPC 健康检查报告 `ui_mode`、`ui_version`、`api_compat` 与 `max_scope`。完整 UI 缺失或损坏时只提供只读探针；已签发的读写会话（含桌面壳与浏览器会话）绝不静默降级到探针，须立即撤销。
+
+---
+
+## 3. 双清单发布与回滚
+
+- **发布轨解耦**：
+  - `main` push 自动串行发布 `canary`（`dl-qbase-canary-channel`）；
+  - `preview` 仅通过手动 `workflow_dispatch` 串行发布与回滚（`dl-qbase-preview-channel`）。
+- **双清单结构**：
+  - 平铺 v1 `channels/<channel>.json` 保留 `objects/` 引用；
+  - v2 `channels/v2/<channel>.json` 按平台列出 Node、Git、CLI、可选 GUI 与 Windows portable，共享静态 UI；v2 组件存放于 `blobs/<module>/<aa>/<sha256>.<ext>`。
+- **原子发布与回滚**：
+  - 发布器核验旧对象，上传并回读组件及不可变计划 `channels/history/<channel>/<release_plan_id>.json`，再依次切换 v2 与 v1 清单；两份清单共享计划 ID；
+  - 回滚复用已校验历史组件生成新计划；首次切换前的纯 v1 摘要不能用作计划 ID。
+
+---
+
+## 4. 更新检查、切轨与两阶段清单迁移
+
+- **通道解析顺序**：`qbase update [check] [--channel <name>] [--json]` 按命令行参数、`QBASE_CHANNEL`、已装通道依次选择 `stable | preview | canary`，并在输出中报告通道来源。
+- **v2 优先与受控回退**：优先从 `https://dl-qbase.zgq.me` 读取目标通道 v2 清单；仅当明确返回 HTTP 404、当前 release 无 `release-v2.json` 且受管根无 `v2-migrated.json` 时允许回退 v1。清单损坏或字段冲突不得视为未迁移。
+- **更新触发与 Skill 提示**：通道、版本或本平台组件摘要变化均触发更新（版本仅比较相等性）。Skill 摘要与待同步客户端列表（`outdatedSkills`）独立报告，存在待同步 Skill 时在文本输出末尾给出同步提示。
+- **两阶段清单迁移**：
+  - 早期纯 v1 受管安装首次更新经 v1 获得桥接 CLI，第二次更新经 v2 补齐完整 UI；经官网脚本按 v1 首装后同样需执行一次更新以取得完整 UI；
+  - 校验归档大小、SHA-256 与解压边界后，以 v2 清单中的 `ui_manifest_sha256` 核验 UI 清单原始字节，再逐项校验资源；同版本亦支持修复损坏 UI。
+
+---
+
+## 5. 内部受管入口与跨安装器锁
+
+- **能力探测与转发入口**：Unix 首装探测目标 CLI 的 `--distribution-capabilities`，仅当返回 `internal_launcher: true` 时写入 `<managedRoot>/bin/qbase` 与外部 `~/.local/bin/qbase` 转发脚本（`# qbase-preview-forwarder`）；旧版 CLI 继续保留外部直接入口（`# qbase-preview`）。
+- **桥接切换与 Windows 入口**：桥接更新器在锁内先创建内部入口再替换外部入口，中断后可安全重试；Windows 沿用内部 `bin/qbase.cmd`。
+- **跨安装器锁顺序**：安装脚本、更新器与桌面引导共用稳定父目录的 `<managedRoot>/../preview.install.lock`（Unix 依赖 Perl）。锁序固定为先取安装锁、再取更新锁；卸载持锁直至清理结束。历史更新器未参与安装锁，首跳迁移前建议先停服，避免并发安装、卸载与更新。
+
+---
+
+## 6. 桌面壳私有控制 IPC 与原子换壳
+
+- 纯 CLI 安装默认不安装桌面壳，也不启用 Loopback HTTP。
+- `qbase gui install | update | status` 通过独立的桌面壳私有控制 IPC（`shell.json`、Unix socket 或 Windows 命名管道）查询运行状态。
+- 更新桌面壳时，`quit_for_update` 绑定事务、壳实例与安装身份，撤销活跃窗口会话并优雅退出桌面壳，同时保留本机 Daemon 继续运行。
+- 更新器核验目标包签名、确认旧壳进程已退出后执行原子替换，并按 `gui-update-state.json` 与磁盘状态支持中断恢复。
+
+---
+
+## 7. 四态实例探测、锁内原子事务与崩溃恢复
+
+### 7.1 四态实例探测与启动互斥
+
+| 探测状态 | 判定条件 |
+|---|---|
+| `running` | IPC 健康握手匹配（`install_id` / `release_id` / `channel`）且未处于排空态 |
+| `absent` | 无运行元数据且实例锁可立即获取 |
+| `confirmedDead` | 元数据中 PID 返回 `ESRCH`，并在取得实例锁后复验元数据与进程死亡状态 |
+| `unknown` | 其余全部情况（元数据损坏、仅存在持锁者、探测超时、正在排空中等） |
+
+- 普通启动（含前台模式）与自更新互斥；更新器通过专用子进程管道授权拉起新实例。
+- 停服严格绑定预期 `instance_id`；新实例验证须同时匹配子进程、安装身份、`release_id`、通道、版本与健康握手。
+
+### 7.2 锁内 7 步原子更新事务
+
+受管更新持有 `<previewRoot>/update.lock.sqlite`，严格按以下顺序推进：
+
+1. 复验当前入口归属并先恢复任何未完成事务；
+2. 联网获取清单并判断是否需要更新；
+3. 停服前完成全部组件 SHA-256 比对、旁路解压、版本与离线初始化自检，以及三轨能力检查（所有切入与回滚目标，含 `preview`，均须支持三轨）；
+4. 在 `update-state.json` 原子持久化旧入口内容、新旧两版路径与停服意图；
+5. 若原服务在运行，按 `expectedInstanceId` 请求停服排空；
+6. 原子替换受管入口（Windows 遇 `EBUSY / EPERM / EACCES` 执行有界重试）；
+7. 按需拉起并验证新实例，全部通过后提交 `committed`。
+
+- 首次从旧版迁入由历史更新器执行，兼容仅带 `preview.json` 收据的版本；只有完全不含更新器的早期旧版允许重跑首装脚本。
+
+### 7.3 五态崩溃恢复决策
+
+| 事务前服务态 | 当前入口指向 | 恢复动作与终态 |
+|---|---|---|
+| 未运行 | 旧入口 | 保持原状并清理未完成状态 |
+| 未运行 | 新入口 | 核验后补交 `committed` |
+| 运行中 | 旧入口 | 配健康旧实例直接闭环；若旧实例已确认退出则先恢复旧实例 |
+| 运行中 | 新入口 | 配健康新实例补交 `committed`；仅确认新实例已退出后才恢复旧入口与旧实例，且仅在应恢复的服务已健康时记录 `rolled_back` |
+| 任意 | 身份冲突 / `unknown` / 退出未确认 / 恢复失败 | 保留新旧两版，停止自动切换并提示人工检查，记录 `recovery_required` |
+
+- 历史早期版本的 `rolled_back` 状态同样须复验；缺失旧入口内容时，仅允许从完整核验的旧目录与元数据重建。
+
+---
+
+## 8. 本机目录所有权、有界 GC 与首装/卸载守卫
+
+### 8.1 三类本机目录所有权
+
+| 类别 | 路径范围 | 生命周期与清理边界 |
+|---|---|---|
+| 用户资产 | `<DATA_HOME>/backups/`、`<DATA_HOME>/runtime/registry.yaml`、用户配置与 Skill | 永不自动清理，显式卸载时完整保留 |
+| 运行态与锁 | `<DATA_HOME>/runtime/{daemon,shell}.{json,sock}` 与各类锁/事务文件 | 进程级或事务级生命周期，按规程核验清理 |
+| 受管程序与缓存 | 单一固定受管根 `<managedRoot>` 下的 `release.*` 与 `cache/` | 所有通道共享该安装根原地切轨，有界 GC 清理历史残留，卸载整体移除 |
+
+### 8.2 受管目录有界 GC
+
+- 由更新器在同时持有安装锁、更新锁与启动门锁的状态下执行，仅在事务已达终态（`update-state.json` 缺失、`committed` 或已闭环 `rolled_back`）且 Daemon 探测非 `unknown` 时生效。
+- 保留集合始终包含：当前生效 release、上一可用回滚 release（若存在）以及当前存活 Daemon 的 release（常规至多保留 **2** 版）。
+- 同步修剪 `cache/` 中未被保留 release 的 `preview.json` / `release-v2.json` 引用的悬空归档。
+- 主触发点为更新提交完成后，过渡期在检查无新版本时同步执行一次以收敛历史堆积；单条删除容错，遇文件占用不阻断更新。
+
+### 8.3 首装守卫与显式卸载
+
+- **首装守卫**：受管入口丢失时，若 `preview/` 下仍存在 `release.*` 目录或 `update-state.json`，首装必须拒绝并提示先执行卸载；仅残留 `cache/` 时允许重试。
+- **独立卸载入口**：`install.sh --uninstall` 与 `install.ps1 -Uninstall` 不依赖旧 CLI 可用。
+- **入口归属校验**：Unix 以完整的直接入口或转发脚本模板及 `0755` 权限、Windows 以受管单行 `qbase.cmd` 模板确认入口归属，遇软链或用户自定义入口拒绝删除。
+- **停服与残余运行态清理**：存在受管入口时限时尝试 `qbase daemon stop`。Unix 核对当前数据根下的 `runtime/daemon.json`，PID 存活时拒删并提示 PID 与手工停服命令（无法确认时保留现场）；确认陈旧后只清理该元数据和经 `lstat` 确认为 socket 的 `runtime/daemon.sock`。Windows 遇文件占用时提示停服后重试。
+- **资产保留红线**：卸载只移除受管入口与 `preview/` 程序目录，完整保留所有知识库、`<DATA_HOME>/backups/`、`runtime/registry.yaml`、配置与 Skill。
