@@ -36,6 +36,7 @@ export type AppStoreState = {
   drawerOpen: boolean;
   switcherOpen: boolean;
 
+  clearVault: (key: string) => void;
   markSessionExpired: () => void;
   setConnection: (connection: ConnectionState) => void;
   setDegraded: (degraded: boolean) => void;
@@ -142,6 +143,22 @@ const initialState = {
 
 export const useAppStore = create<AppStoreState>((set) => ({
   ...initialState,
+  clearVault: (key) => {
+    writeVaultHandoffPending(key, false);
+    function without<T>(entries: Record<string, T>) {
+      const copy = { ...entries };
+      delete copy[key];
+      return copy;
+    }
+    set((state) => ({
+      lastEventByVault: without(state.lastEventByVault),
+      feedbacksByVault: without(state.feedbacksByVault),
+      checkVisibleByVault: without(state.checkVisibleByVault),
+      handoffByVault: without(state.handoffByVault),
+      pendingVaultKey: state.pendingVaultKey === key ? "" : state.pendingVaultKey,
+      watchedVaultKey: state.watchedVaultKey === key ? "" : state.watchedVaultKey,
+    }));
+  },
   markSessionExpired: () => set({ sessionExpired: true }),
   setConnection: (connection) => set({ connection }),
   setDegraded: (degraded) => set({ degraded }),

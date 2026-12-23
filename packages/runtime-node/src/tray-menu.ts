@@ -549,6 +549,9 @@ export class TrayMenuController {
 
     // Atomic generation-guarded publish: stale concurrent builds are discarded.
     if (this.menuGeneration === gen) {
+      if (activeVaultAtStart && !sortedVaults.some((v) => v.vaultKey === activeVaultAtStart)) {
+        this.lastActiveVaultKey = sortedVaults[0]?.vaultKey ?? null;
+      }
       if (this.currentRevision !== null && this.currentRevision !== revision) {
         this.previousActions = this.currentActions;
       }

@@ -117,6 +117,8 @@ export default {
             id.includes("node_modules/@floating-ui/") ||
             id.includes("node_modules/sonner/") ||
             id.includes("/src/components/Dialog.tsx") ||
+            id.includes("/src/components/windows/ConfirmDialog.tsx") ||
+            id.includes("/src/hooks/useUnregisterVault.ts") ||
             id.includes("/src/components/ModuleSkeleton.tsx") ||
             id.includes("/src/components/Tooltip.tsx") ||
             id.includes("/src/components/Toaster.tsx") ||

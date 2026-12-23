@@ -1,3 +1,4 @@
+import { useUnregisterVault } from "../hooks/useUnregisterVault";
 import { Brand } from "../components/Brand";
 import { BootScreen, ModuleSkeleton } from "../components/ModuleSkeleton";
 import { loadLazyModule, preloadLazyModule, startLazyModule } from "../platform/module-loader";
@@ -100,7 +101,7 @@ export function MainWindowSurface({
   desktop,
   expiredMessage,
   routeVaultKey,
-  routeNav,
+  routeNav: requestedNav,
   onNavigate,
   onOpenSettings,
 }: MainWindowSurfaceProps) {
@@ -122,14 +123,15 @@ export function MainWindowSurface({
   const [pendingNavigateVaultKey, setPendingNavigateVaultKey] = useState<string | null>(null);
 
   const activeSession = !sessionExpired && client.isActive();
-  useEffect(() => {
-    startLazyModule(loaders[routeNav]);
-  }, [routeNav]);
-
   const list = useVaultsQuery(client, activeSession);
   const writeMutation = useVaultWriteMutation(client);
 
   const vault = list.data?.find((v) => v.vaultKey === routeVaultKey) ?? list.data?.[0];
+  const unregister = useUnregisterVault(client, activeSession, list.data, routeVaultKey);
+  const routeNav = routeVaultKey && list.data && routeVaultKey !== vault?.vaultKey ? "overview" : requestedNav;
+  useEffect(() => {
+    startLazyModule(loaders[routeNav]);
+  }, [routeNav]);
   const key = vault?.status === "ready" ? vault.vaultKey : "";
 
   const isZeroVaultWelcome = Boolean(list.data && list.data.length === 0 && !list.error);
@@ -173,10 +175,10 @@ export function MainWindowSurface({
 
   useEffect(() => {
     if (pendingNavigateVaultKey) return;
-    if (vault && routeVaultKey !== vault.vaultKey) {
-      onNavigate(vault.vaultKey, routeNav, true);
+    if (list.data && routeVaultKey !== (vault?.vaultKey ?? "")) {
+      onNavigate(vault?.vaultKey ?? "", routeNav, true);
     }
-  }, [vault, routeVaultKey, routeNav, onNavigate, pendingNavigateVaultKey]);
+  }, [list.data, vault, routeVaultKey, routeNav, onNavigate, pendingNavigateVaultKey]);
 
   const refresh = useCallback(() => {
     if (!useAppStore.getState().sessionExpired && client.isActive()) {
@@ -252,6 +254,11 @@ export function MainWindowSurface({
       c.signal,
       (e) => {
         useAppStore.getState().recordDaemonEvent(e, key);
+        if (e.type === "vaults.changed") {
+          // Resolve membership before issuing any more reads against the old key.
+          void queryClient.invalidateQueries({ queryKey: qbaseKeys.vaults });
+          return;
+        }
         if (e.type === "ready") {
           queue();
           return;
@@ -482,6 +489,16 @@ export function MainWindowSurface({
                 >
                   + 新建或接入知识库
                 </button>
+                {vault && unregister.allowed && (
+                  <button type="button" className="switcher-action" disabled={unregister.busy}
+                    onClick={() => {
+                      useAppStore.getState().setSwitcherOpen(false);
+                      useAppStore.getState().setDrawerOpen(false);
+                      void unregister.request(vault);
+                    }}>
+                    取消跟踪当前知识库
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -646,6 +663,10 @@ export function MainWindowSurface({
                 <section className="card empty-card">
                   <h2>{vault.name}</h2>
                   <p className="muted-copy">当前状态：{statusLabels[vault.status]}，请检查仓库目录与登记信息。</p>
+                  {unregister.allowed && (
+                    <button type="button" className="mini-btn" disabled={unregister.busy}
+                      onClick={() => void unregister.request(vault)}>取消跟踪此知识库</button>
+                  )}
                 </section>
               </div>
             </div>

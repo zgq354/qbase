@@ -430,3 +430,21 @@ test("desktop mode never touches localStorage or attaches storage listeners", as
   await client.disconnect();
   assert.deepEqual(env.storage.calls, []);
 });
+
+test("unregister posts only an empty object and decodes additive response fields", async (t) => {
+  setupBrowserEnv(t, { desktopSession: { token: VALID_TOKEN, scope: "read_write", surface: "main" } });
+  const vaultKey = "vk_1234567890abcdef";
+  globalThis.fetch = async (url, init) => {
+    if (url === "/v1/health") return Response.json({ ok: true, data: { instance_id: "desk" } });
+    assert.equal(url, "/v1/vaults/" + vaultKey + "/unregister");
+    assert.equal(init.method, "POST");
+    assert.equal(init.body, "{}");
+    return Response.json({ ok: true, exitCode: 0, data: { vaultKey, removed: true, future: 1 } });
+  };
+  const { connect } = await import("../src/client.ts?unregister");
+  const client = await connect(() => {});
+  assert.equal((await client.unregisterVault(vaultKey)).removed, true);
+  const { decodeVaultUnregister } = await import("@qbase/core/daemon-protocol");
+  assert.throws(() => decodeVaultUnregister({ vaultKey, removed: "true" }));
+  assert.throws(() => decodeVaultUnregister({ vaultKey: "bad", removed: true }));
+});

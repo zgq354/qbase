@@ -631,6 +631,7 @@ export function createMockClient({
   };
 
   const obsidianVaults: ObsidianDiscoveredVault[] = paths.discoveredObsidian.map((v) => ({ ...v }));
+  const listeners = new Set<(event: DaemonEvent) => void>();
   const vaultsMap = new Map<string, VaultFixtureState>();
 
   const seedWorkspaces = config.scenario !== "zero-vault";
@@ -1144,6 +1145,12 @@ export function createMockClient({
         path: fullCanonical,
       });
     },
+    async unregisterVault(vaultKey: string) {
+      requireWritable();
+      if (!vaultsMap.delete(vaultKey)) throw new Error("NOT_FOUND");
+      for (const emit of listeners) emit({ v: 1, type: "vaults.changed", ts: Date.now(), payload: {} });
+      return { vaultKey, removed: true };
+    },
     async attachVault(payload: { path: string; confirmCodeRepo?: boolean }): Promise<VaultAttachResult> {
       requireWritable();
       const probe = probePath(config.platform, payload.path, getRegisteredCanonicalSet());
@@ -1310,7 +1317,11 @@ export function createMockClient({
           resolve();
           return;
         }
-        signal.addEventListener("abort", () => resolve(), { once: true });
+        listeners.add(onEvent);
+        signal.addEventListener("abort", () => {
+          listeners.delete(onEvent);
+          resolve();
+        }, { once: true });
       });
     },
   };
