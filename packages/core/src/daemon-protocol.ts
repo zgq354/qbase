@@ -159,6 +159,7 @@ export type ExternalAppConnectorKind = "system" | "editor" | "ai_agent";
 export type ExternalAppConnectorCapability =
   | "open_vault"
   | "install_skill"
+  | "uninstall_skill"
   | "copy_launch_command"
   | "copy_starter_prompt";
 export type VaultOpenTarget = "folder" | "obsidian" | "codex" | "workbuddy";
@@ -469,7 +470,7 @@ const connectorStates = [
   "linked_external",
   "unknown",
 ];
-const connectorCapabilities = ["open_vault", "install_skill", "copy_launch_command", "copy_starter_prompt"];
+const connectorCapabilities = ["open_vault", "install_skill", "uninstall_skill", "copy_launch_command", "copy_starter_prompt"];
 function validConnectorGuidance(g: any): boolean {
   return (
     g !== null &&

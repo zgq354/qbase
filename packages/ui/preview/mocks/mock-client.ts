@@ -402,6 +402,7 @@ function buildConnectorsFromIntegrations(
         capabilities: [
           ...(isMac ? (["open_vault"] as const) : []),
           ...(canInstallSkill ? (["install_skill"] as const) : []),
+          ...(c.skillInstalled && !c.linkedExternal ? (["uninstall_skill"] as const) : []),
           "copy_launch_command",
           "copy_starter_prompt",
         ],
@@ -424,6 +425,7 @@ function buildConnectorsFromIntegrations(
         capabilities: [
           ...(canOpen ? (["open_vault", "copy_starter_prompt"] as const) : []),
           ...(canInstallSkill ? (["install_skill"] as const) : []),
+          ...(c.skillInstalled && !c.linkedExternal ? (["uninstall_skill"] as const) : []),
         ],
         ...(canOpen ? { supportsNewChat: true } : {}),
         ...(c.linkedExternal
@@ -438,7 +440,10 @@ function buildConnectorsFromIntegrations(
       label: c.label,
       detected: c.detected,
       state,
-      capabilities: canInstallSkill ? ["install_skill"] : [],
+      capabilities: [
+        ...(canInstallSkill ? (["install_skill"] as const) : []),
+        ...(c.skillInstalled && !c.linkedExternal ? (["uninstall_skill"] as const) : []),
+      ],
       ...(c.linkedExternal
         ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
         : {}),
@@ -890,6 +895,35 @@ export function createMockClient({
     }
   }
 
+  function changeSkill(target: SkillClientTarget, installed: boolean): IntegrationsStatus {
+    requireWritable();
+    const item = integrations.clients.find((c) => c.target === target);
+    if (!item) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
+    if (item.linkedExternal) throw new Error("请前往原目录管理 Skill");
+    item.skillInstalled = installed;
+    if (installed) {
+      item.detected = true;
+      item.installedVersion = item.expectedVersion ?? "0.2.0";
+    } else {
+      delete item.installedVersion;
+    }
+    item.outdated = false;
+    const nextSkills = installedClientsSummary();
+    for (const state of vaultsMap.values()) {
+      state.summary.skills = nextSkills;
+    }
+    return decodeIntegrationsStatus({
+      clients: integrations.clients.map((c) => ({ ...c })),
+      codexApp: { ...integrations.codexApp },
+      obsidian: { ...integrations.obsidian },
+      connectors: buildConnectorsFromIntegrations(
+        config.platform,
+        integrations.clients,
+        integrations.obsidian,
+      ),
+    });
+  }
+
   function requireWritable(): void {
     requireActive();
     if (scope !== "read_write") {
@@ -1145,28 +1179,11 @@ export function createMockClient({
         mode: probe.kind === "existing_qbase" ? "attached" : "initialized",
       });
     },
-    async installIntegrationSkill(target: SkillClientTarget): Promise<IntegrationsStatus> {
-      requireWritable();
-      const item = integrations.clients.find((c) => c.target === target);
-      if (!item) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
-      item.detected = true;
-      item.skillInstalled = true;
-      item.installedVersion = item.expectedVersion ?? "0.2.0";
-      item.outdated = false;
-      const nextSkills = installedClientsSummary();
-      for (const state of vaultsMap.values()) {
-        state.summary.skills = nextSkills;
-      }
-      return decodeIntegrationsStatus({
-        clients: integrations.clients.map((c) => ({ ...c })),
-        codexApp: { ...integrations.codexApp },
-        obsidian: { ...integrations.obsidian },
-        connectors: buildConnectorsFromIntegrations(
-          config.platform,
-          integrations.clients,
-          integrations.obsidian,
-        ),
-      });
+    async installIntegrationSkill(target: SkillClientTarget) {
+      return changeSkill(target, true);
+    },
+    async uninstallIntegrationSkill(target: SkillClientTarget) {
+      return changeSkill(target, false);
     },
     async write(
       key: string,

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { channels, parseChannel } from "./install-identity.js";
-import { checkUpdates, installSkill, runSelfUpdate, version } from "./distribution.js";
+import { checkUpdates, installSkill, uninstallSkill, runSelfUpdate, version } from "./distribution.js";
 import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync, type BackupSyncTargetResult } from "./backup.js";
 import {
   runAssetAdd,
@@ -59,6 +59,7 @@ function printHelp(): void {
 
 Usage:
   qbase --version
+  qbase skill uninstall [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>] [--force]
   qbase skill install [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>]
   qbase gui install | update | status [--json] (experimental)
   qbase update [--channel <name>] [--json]
@@ -140,6 +141,7 @@ async function main(): Promise<void> {
   const cwd = process.cwd();
 
   if (cmd === "--version") return console.log(`qbase ${version}`);
+  if (cmd === "skill" && argv[1] === "uninstall") return console.log(await uninstallSkill(argv.slice(2)));
   if (cmd === "skill" && argv[1] === "install") return console.log(await installSkill(argv.slice(2)));
   if (cmd === "--distribution-capabilities") return console.log(JSON.stringify({
     schema_version: 1, manifest_versions: [1,2], ui_bundle: true, internal_launcher: true, gui_swap: true,

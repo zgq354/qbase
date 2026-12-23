@@ -1748,3 +1748,28 @@ test("codexConnector parity: state_<N>.sqlite read-only lookup, URI modes, TOCTO
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test("all six Skill connectors gate uninstall on an installed, unlinked file", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "qbase-uninstall-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const targets = ["codex", "claude", "agy", "pi", "dsh", "workbuddy"];
+  const clientHomes = Object.fromEntries(targets.map(id => [id, join(root, id)]));
+  const check = async (expected: boolean) => {
+    const status = decodeIntegrationsStatus(await getIntegrationsStatus({ clientHomes, homeDir: root }));
+    for (const id of targets) {
+      assert.equal(status.connectors?.find(c => c.id === id)?.capabilities.includes("uninstall_skill"), expected, id);
+    }
+  };
+  for (const home of Object.values(clientHomes)) await mkdir(join(home, "skills", "qbase-vault"), { recursive: true });
+  await check(false);
+  for (const home of Object.values(clientHomes)) await writeFile(join(home, "skills", "qbase-vault", "SKILL.md"), "skill");
+  await check(true);
+  if (process.platform !== "win32") {
+    for (const home of Object.values(clientHomes)) {
+      const file = join(home, "skills", "qbase-vault", "SKILL.md");
+      await rename(file, file + ".original");
+      await symlink(file + ".original", file);
+    }
+    await check(false);
+  }
+});

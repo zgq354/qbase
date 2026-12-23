@@ -2517,6 +2517,7 @@ body.ds-dialog-open {
 }
 
 .integration-row {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2544,7 +2545,17 @@ body.ds-dialog-open {
   font-size: 12px;
 }
 
+.integration-row-actions button {
+  white-space: nowrap;
+}
+
+.integration-row-actions button:enabled {
+  cursor: pointer;
+}
+
 .integration-row-actions {
+  max-width: 100%;
+  overflow-x: auto;
   display: flex;
   align-items: center;
   gap: 6px;

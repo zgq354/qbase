@@ -9,7 +9,7 @@ import { ownedFile } from "./managed-launcher.js";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, rmdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -148,19 +148,42 @@ function detected() {
   return Object.entries(clients()).filter(([, path]) => existsSync(path));
 }
 
-async function selectDirectory(args: string[]): Promise<string> {
+async function uninstallTargets() {
+  const available: [string, string][] = [];
+  const installed: [string, string][] = [];
+  for (const entry of Object.entries(clients())) {
+    const home = entry[1];
+    const file = resolve(home, "skills", "qbase-vault", "SKILL.md");
+    try {
+      await rejectLinks(home);
+      if (!(await lstat(home)).isDirectory()) continue;
+      available.push(entry);
+      await rejectLinks(file);
+      if ((await lstat(file)).isFile()) installed.push(entry);
+    } catch (err) {
+      // A linked target may be installed. Never silently pick another in its place.
+      if (err instanceof LinkedPathError) {
+        if (!available.includes(entry)) available.push(entry);
+        installed.push(entry);
+      } else if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+  }
+  return installed.length ? installed : available;
+}
+
+async function selectDirectory(args: string[], uninstall = false): Promise<string> {
   if (args.length === 2 && args[1] && !args[1].startsWith("-")) {
     if (args[0] === "--dir") return resolve(args[1]);
     if (args[0] === "--target" && Object.hasOwn(clients(), args[1])) return resolve(clients()[args[1]]!, "skills");
   }
-  if (args.length) throw new Error("Usage: qbase skill install [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>]");
-  const available = detected();
+  if (args.length) throw new Error(`Usage: qbase skill ${uninstall ? "uninstall" : "install"} [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>]${uninstall ? " [--force]" : ""}`);
+  const available = uninstall ? await uninstallTargets() : detected();
   if (available.length === 1) return resolve(available[0]![1], "skills");
   if (available.length > 1 && process.stdin.isTTY) {
     const terminal = createInterface({ input: process.stdin, output: process.stderr });
     try {
       const name = await terminal.question(`Choose target (${available.map(([name]) => name).join("/")}): `);
-      return selectDirectory(["--target", name.trim()]);
+      return selectDirectory(["--target", name.trim()], uninstall);
     } finally {
       terminal.close();
     }
@@ -186,10 +209,58 @@ async function assertSkillTargetSafe(skillsDir: string, directory: string, file:
     await rejectLinks(file);
   } catch (err) {
     if (err instanceof LinkedPathError) {
-      throw new Error(`Skill target path contains a symbolic link: ${file}`);
+      throw new SkillTargetLinkedError(`Skill target path contains a symbolic link: ${file}`);
     }
     throw err;
   }
+}
+
+export class SkillTargetLinkedError extends Error {
+  readonly code = "BAD_REQUEST" as const;
+  override name = "SkillTargetLinkedError";
+}
+
+export class SkillLocalChangesError extends Error {
+  override name = "SkillLocalChangesError";
+  constructor(file: string) {
+    super(`Local changes in ${file}; move the file aside or pass --force to uninstall`);
+  }
+}
+
+export async function uninstallSkill(args: string[]): Promise<string> {
+  const options = [...args];
+  const force = options[0] === "--force" || options.at(-1) === "--force";
+  if (force) options.splice(options[0] === "--force" ? 0 : -1, 1);
+  const skillsDir = await selectDirectory(options, true);
+  const directory = join(skillsDir, "qbase-vault");
+  const file = join(directory, "SKILL.md");
+  const receipt = join(resolveLocalDataHome(), "skills", digest(file));
+
+  async function verify() {
+    await assertSkillTargetSafe(skillsDir, directory, file);
+    await rejectLinks(receipt);
+    const info = await lstat(file).catch((err) => {
+      if (err.code !== "ENOENT") throw err;
+    });
+    if (!info) return false;
+    if (!info.isFile()) throw new Error(`Expected a regular file: ${file}`);
+    if (!force) {
+      const expected = (await readOptional(receipt))?.toString().trim();
+      if (!expected || digest(await readFile(file)) !== expected) throw new SkillLocalChangesError(file);
+    }
+    return true;
+  }
+
+  // Recheck the path and contents immediately before removing the file.
+  const installed = (await verify()) && (await verify());
+  if (installed) await rm(file);
+  await rejectLinks(receipt);
+  await rm(receipt, { force: true });
+  await assertSkillTargetSafe(skillsDir, directory, file);
+  await rmdir(directory).catch((err) => {
+    if (err.code !== "ENOENT" && err.code !== "ENOTEMPTY") throw err;
+  });
+  return `${installed ? "Uninstalled" : "Not installed"}: ${file}`;
 }
 
 export async function installSkill(args: string[]) {
@@ -198,6 +269,7 @@ export async function installSkill(args: string[]) {
   const file = join(directory, "SKILL.md");
   const state = join(resolveLocalDataHome(), "skills");
   const receipt = join(state, digest(file));
+  await assertSkillTargetSafe(skillsDir, directory, file);
   const expected = await skillDigest();
   const current = await readOptional(file);
   if (current && digest(current) === expected) {

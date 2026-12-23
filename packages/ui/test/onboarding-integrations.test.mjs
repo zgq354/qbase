@@ -262,6 +262,8 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   const integrationsSrc = readFileSync(new URL("../src/modules/integrations/integrations.tsx", import.meta.url), "utf8");
   const integrationsHelpersSrc = readFileSync(new URL("../src/modules/integrations/integration-clients.ts", import.meta.url), "utf8");
   assert.match(integrationsSrc, /canonicalPath/);
+  assert.match(integrationsSrc, /hasConnectors && connector\?\.capabilities.includes\("uninstall_skill"\)/);
+  assert.match(integrationsSrc, /canUninstallSkill && clientInfo\?\.skillInstalled[\s\S]*disabled=\{!writable \|\| busy\}[\s\S]*卸载中….*卸载 Skill/);
   assert.doesNotMatch(integrationsSrc, /cd "\$\{codexDisplayPath\}"/);
   assert.match(integrationsHelpersSrc, /Set-Location -LiteralPath/);
   assert.doesNotMatch(integrationsHelpersSrc, /cd \/d/);

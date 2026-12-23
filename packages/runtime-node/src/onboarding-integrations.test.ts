@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { uninstallSkill } from "./distribution.js";
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -50,6 +52,7 @@ async function startTestLoopback(
   opts?: { getDraining?: () => boolean; onTrackWrite?: () => void },
 ) {
   let origin = "";
+  let changes = 0;
   let inFlight = 0;
   const loopback = new Loopback(
     {
@@ -67,6 +70,7 @@ async function startTestLoopback(
         throw new Error(`Unexpected command ${req.command}`);
       },
       outcome: () => undefined,
+      onIntegrationsChanged: () => { changes++; },
       trackWrite: async (fn) => {
         if (opts?.getDraining?.()) throw new Error("draining");
         opts?.onTrackWrite?.();
@@ -103,6 +107,7 @@ async function startTestLoopback(
 
   return {
     origin,
+    changes: () => changes,
     desktopToken: desktopGrant.session_token,
     desktopReadToken: desktopReadGrant.session_token,
     browserToken,
@@ -507,6 +512,10 @@ test("integrations status, Codex bundle validation, symlinked skill rejection, a
       expectedVersion: "0.2.0",
       codexApp: { platform: "darwin", appPaths: [validCodexApp], readPlistKey: readXmlPlistKeyForTest },
       obsidian: { platform: "darwin", configPath: join(tmp, "missing-obs.json"), appPaths: [] },
+      uninstallSkillFn: async (args) => {
+        assert.deepEqual(args, ["--target", "claude"]);
+        return uninstallSkill(["--dir", join(claudeHome, "skills")]);
+      },
       installSkillFn: async (args) => {
         const target = args[1]!;
         installedTargets.push(target);
@@ -568,6 +577,29 @@ test("integrations status, Codex bundle validation, symlinked skill rejection, a
     const updatedClaude = updated.clients.find((c) => c.target === "claude")!;
     assert.equal(updatedClaude.skillInstalled, true);
     assert.equal(updatedClaude.outdated, false);
+
+    const path = "/v1/integrations/skill/uninstall";
+    const remove = (body: unknown, token = server.desktopToken) => api(server.origin, token, path, body);
+    const target = { target: "claude" };
+    assert.equal((await remove(target, "invalid")).status, 401);
+    assert.equal((await api(server.origin, server.desktopToken, path)).json.code, "METHOD");
+    assert.equal((await remove(target, server.desktopReadToken)).status, 403);
+    for (const body of [{}, { target: "../evil" }, { ...target, force: true }, { target: "agy" }]) {
+      assert.equal((await remove(body)).status, 400);
+    }
+    const conflict = await remove(target);
+    assert.equal(conflict.status, 409);
+    assert.match(conflict.json.error!, /Local changes/);
+    assert.equal(server.changes(), 1);
+    const file = join(claudeHome, "skills", "qbase-vault", "SKILL.md");
+    const hash = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
+    const receipts = join(process.env.QBASE_DATA_HOME!, "skills");
+    await mkdir(receipts, { recursive: true });
+    await writeFile(join(receipts, hash(file)), hash(await readFile(file)));
+    const removed = await remove(target);
+    assert.equal(removed.status, 200);
+    assert.equal(server.changes(), 2);
+    assert.equal(decodeIntegrationsStatus(removed.json.data).clients.find(c => c.target === "claude")?.skillInstalled, false);
 
     // Vault open with target: "codex"
     await runVaultOpen(vaultDir, "codex");

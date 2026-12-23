@@ -24,7 +24,7 @@
 ### 1.2 无常驻 CLI 与转发语义
 
 - CLI 命令集包含 `init`、`snapshot`、`backup`、`asset`、`workspace`、`check`、`eject`、`daemon`、`vault`、`skill`、`update`，以及实验性入口 `ui (experimental)`、`gui (experimental)`。
-- 控制类命令（`daemon`、`vault`、`update`、`skill install`）与 `init` 固定走本地入口。
+- 控制类命令（`daemon`、`vault`、`update`、`skill install`、`skill uninstall`）与 `init` 固定走本地入口。
 - 仓库命令按读写分离：读命令不获取仓写锁；写命令在最外层统一命令边界获取一次单仓互斥权（内部嵌套写调用经执行上下文复用锁防自死锁，超时返回 `LOCK_BUSY`）。
 - CLI 转发发现经 `readDaemonInfo()` 探测用户级 `<DATA_HOME>/runtime/daemon.json`（区别于更新器严格四态探测 [distribution-and-update.md](distribution-and-update.md) §7.1 与桌面壳归属确认 [desktop-shell.md](desktop-shell.md) §2）：
   - 本地服务存活且兼容时，通过 `DaemonExecRequest` 携带 `requestId`、`vaultRoot` 与调用者 `cwd`（禁止在共享本地服务进程内调用 `process.chdir()`）转发执行，并保留部分成功退出码（`0 | 1`）；
@@ -48,7 +48,7 @@
   - `http.revoke_session` 校验 IPC `token`、`expectedInstanceId` 与 `session_token`（桌面壳侧的额外实例健康复核见 [desktop-shell.md](desktop-shell.md) §3）。
 - **声明式托盘快捷菜单（`tray.menu` 与 `tray.action`）**：
   - `health.capabilities` 声明 `"tray.menu"` 与 `"tray.action"`，全程走私有 IPC（0 TCP 端口，不触发 `http.ensure`）；
-  - `tray.menu` 返回 `{ version: 1, revision, items, instance_id }`：最多 20 仓、按整仓预算受统一 **256 节点**上限约束（绝不半途截断单个仓子菜单）；仓候选经有界批次非软链与配置校验；批量 Obsidian 探测单次读取 `obsidian.json`（两侧均具非零 `dev`/`ino` 时严格按同身份判定），外部应用整合探测另有 30 秒内存缓存（在 `skill/install` 或 `registry.changed` 时失效）；0 仓返回空列表，1 仓顶层平铺，2+ 仓顶层平铺活跃仓并将余仓收拢进「其他知识库」子菜单（最大嵌套深度 3）；
+  - `tray.menu` 返回 `{ version: 1, revision, items, instance_id }`：最多 20 仓、按整仓预算受统一 **256 节点**上限约束（绝不半途截断单个仓子菜单）；仓候选经有界批次非软链与配置校验；批量 Obsidian 探测单次读取 `obsidian.json`（两侧均具非零 `dev`/`ino` 时严格按同身份判定），外部应用整合探测另有 30 秒内存缓存（在 `skill/install`、`skill/uninstall` 或 `registry.changed` 时失效）；0 仓返回空列表，1 仓顶层平铺，2+ 仓顶层平铺活跃仓并将余仓收拢进「其他知识库」子菜单（最大嵌套深度 3）；
   - 菜单节点中的可执行项以 `id` 字段携带不透明标识（`act_<16hex>`，基于 `[instanceId, vaultKey, vaultId, target, mode ?? "default"]` 的 SHA-256 前 16 位），真实映射仅保存在本地服务内存动作表（按 generation 原子发布，保留当前与上一版共 2 份快照映射以容忍刷新竞态，每版上限 256 项），不向客户端暴露仓路径或 `vaultId`；
   - `tray.action` 接收请求载荷字段 `action_id`（非空且 ≤ 64 UTF-8 字节、无控制字符）并纳入 `inFlight` 排空追踪；查内存动作表后经 `resolveRegisteredVaultStrict` 复核 `vaultId` 一致性并在 `pinnedRoot.run` 隔离上下文中调用 `runVaultOpen`；成功后晋升该仓为顶层活跃仓并失效菜单缓存，未命中返回 `NOT_FOUND` 且禁止泄漏绝对路径或原始堆栈；Loopback HTTP 单仓请求（`/v1/vaults/:vk/...`）同步更新内存活跃仓，使工作台与托盘自然对齐。
 - **按需单次监听与原子发布**：首次并发调用 `http.ensure` 共享一次 `127.0.0.1:0` 监听启动，原子发布可选 `http_origin` 至 `daemon.json` 后才允许签发凭证；发布失败时立即关闭监听器并回退未启动态，进入排空后禁止迟到发布。
@@ -123,6 +123,7 @@
 | `POST /v1/vaults/{create,attach}` | `vault.onboarding` | `read_write` | 否 | 是 | 否 | 纳入排空追踪但不接受 `requestId`；桌面端受信；浏览器严禁任意路径初始化，越界前置于目录枚举返 `403` |
 | `GET /v1/integrations/status` | `integrations.manage` | `read` / `read_write` | 否 | 否 | 否 | 零网络只读探测，先扩后收返回旧字段与可选 `connectors` |
 | `POST /v1/integrations/skill/install` | `integrations.manage` | `read_write` | 否 | 是 | 否 | 纳入排空追踪但不接受 `requestId`；仅允许枚举白名单客户端 |
+| `POST /v1/integrations/skill/uninstall` | `integrations.manage` | `read_write` | 否 | 是 | 否 | 仅接受单字段 `{ target }`，纳入排空追踪 |
 | `GET /v1/requests/:requestId` | — | 原会话 Bearer | 否 | 否 | — | 查询本会话最近 128 个写请求结果；无法确认返回 `OUTCOME_UNKNOWN` |
 
 ### 4.3 关键只读聚合契约
@@ -193,6 +194,8 @@
   - `GET /v1/integrations/status`（零网络只读）遵循先扩后收契约：保留既有 `clients`、`codexApp`、`obsidian` 字段 100% 向后兼容，增量提供可选 `connectors?: ExternalAppConnectorStatus[]`（含 `id`、`kind`、`label`、`detected`、`state`、`capabilities` 及可选 `supportsNewChat` / `guidance` / `detail`）；仅当客户端已检测到或已安装 Skill 且未命中外部软链时声明 `install_skill`；
   - 注册表 `probeAllDetailed()` 单次探测并对单个 connector 异常与超时（默认 **3000 ms**）独立隔离降级为 `state: "unknown"`，前端优先按 `capabilities` 驱动渲染并在连接旧版服务时平滑回退；
   - `POST /v1/integrations/skill/install`（`read_write`，纳入排空追踪）采用严格枚举白名单（仅允许 `codex | claude | agy | pi | dsh | workbuddy`），按三阶段守卫执行：安装前校验目标路径链无软链逃逸 → `distribution.ts` 写入前二次复验（`mkdir` 前与 `replaceFile` 前）→ 安装完成后重探最新状态返回。
+  - 仅已安装 Skill 且路径无软链的客户端声明 `uninstall_skill`。旧版服务缺少此能力时隐藏卸载按钮。`POST /v1/integrations/skill/uninstall` 使用安装接口相同的目标白名单，成功后刷新托盘缓存并返回最新接入状态。遇到软链返回 `400 BAD_REQUEST`。缺少安装凭据或文件内容已变更时，`SkillLocalChangesError` 映射为 `409 CONFLICT`（按会话兼容级别降级）。
+  - `qbase skill uninstall [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>] [--force]` 删除指定目录下的 `qbase-vault/SKILL.md` 和安装凭据，仅清理空目录。文件不存在时仍清理残留凭据。仅 CLI 允许通过 `--force` 跳过内容校验，仍拒绝软链。
 
 ### 8.3 外部应用私有行为依赖与降级契约（Vendor-Private Assumptions）
 

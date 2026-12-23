@@ -94,6 +94,14 @@ export class ConnectorRegistry {
     }
     await connector.installSkill(ctx);
   }
+
+  async uninstallSkill(id: string, ctx: ConnectorProbeContext): Promise<void> {
+    const connector = this.connectors.get(id);
+    if (!connector || !connector.uninstallSkill) {
+      throw new Error(`Unsupported skill target: ${id}`);
+    }
+    await connector.uninstallSkill(ctx);
+  }
 }
 
 export type ReadonlyConnectorRegistry = Omit<ConnectorRegistry, "register">;
@@ -122,6 +130,7 @@ export function getDefaultConnectorRegistry(): ReadonlyConnectorRegistry {
       probeAll: (ctx) => reg.probeAll(ctx),
       openVault: (id, vaultCtx, ctx, openOptions) => reg.openVault(id, vaultCtx, ctx, openOptions),
       installSkill: (id, ctx) => reg.installSkill(id, ctx),
+      uninstallSkill: (id, ctx) => reg.uninstallSkill(id, ctx),
     };
   }
   return cachedDefaultRegistry;

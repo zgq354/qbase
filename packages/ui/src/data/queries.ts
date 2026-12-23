@@ -301,6 +301,12 @@ export function useInstallSkillMutation(client: Client) {
   });
 }
 
+export function useUninstallSkillMutation(client: Client) {
+  return useMutation<IntegrationsStatus, Error, SkillClientTarget>({
+    mutationFn: (target) => client.uninstallIntegrationSkill(target),
+  });
+}
+
 export type VaultWriteVariables = {
   vaultKey: string;
   op: "snapshot" | "backup/sync";

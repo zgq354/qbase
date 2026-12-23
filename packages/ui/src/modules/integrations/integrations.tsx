@@ -3,7 +3,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import type {
   ExternalAppConnectorStatus,
   IntegrationClientStatus,
-  SkillClientTarget,
   Vault,
   VaultOpenMode,
 } from "@qbase/core/daemon-protocol";
@@ -14,6 +13,7 @@ import { toast } from "../../components/Toaster";
 import {
   qbaseKeys,
   useInstallSkillMutation,
+  useUninstallSkillMutation,
   useIntegrationsStatusQuery,
   useOpenVaultMutation,
   useVaultSummaryQuery,
@@ -95,9 +95,9 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   const status = useIntegrationsStatusQuery(client, active);
   const summary = useVaultSummaryQuery(client, vault.vaultKey, active);
   const installMutation = useInstallSkillMutation(client);
+  const uninstallMutation = useUninstallSkillMutation(client);
   const openVaultMutation = useOpenVaultMutation(client, vault.vaultKey);
 
-  const [installingTarget, setInstallingTarget] = useState<SkillClientTarget | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copyTimerRef = useRef<number | undefined>(undefined);
 
@@ -172,19 +172,18 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   const canonicalVaultPath = summary.data?.canonicalPath ?? "";
   const vaultDisplayPath = summary.data?.displayPath ?? "";
 
-  const handleInstallSkill = async (item: IntegrationClientStatus) => {
-    setInstallingTarget(item.target);
+  const handleSkill = async (item: IntegrationClientStatus, uninstall = false) => {
+    const mutation = uninstall ? uninstallMutation : installMutation;
     try {
-      const updated = await installMutation.mutateAsync(item.target);
+      const updated = await mutation.mutateAsync(item.target);
       queryClient.setQueryData(qbaseKeys.integrationsStatus, updated);
       void queryClient.invalidateQueries({ queryKey: qbaseKeys.summary(vault.vaultKey) });
-      toast.success(item.skillInstalled ? `${item.label} Skill 已更新` : `${item.label} Skill 已安装`);
+      const result = uninstall ? "已卸载" : item.skillInstalled ? "已更新" : "已安装";
+      toast.success(`${item.label} Skill ${result}`);
     } catch (err) {
-      toast.error(`安装 ${item.label} Skill 失败`, {
+      toast.error(`${uninstall ? "卸载" : "安装"} ${item.label} Skill 失败`, {
         description: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setInstallingTarget(null);
     }
   };
 
@@ -219,6 +218,9 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
           ? connector?.capabilities.includes("install_skill") && clientInfo
           : !isLinkedExternal && clientInfo),
     );
+    const canUninstallSkill = Boolean(
+      hasConnectors && connector?.capabilities.includes("uninstall_skill") && clientInfo,
+    );
     const openTarget = item.id === "codex" || item.id === "workbuddy" ? item.id : null;
     const canOpenItem = Boolean(
       openTarget &&
@@ -227,7 +229,9 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
           : item.id === "codex" && status.data?.codexApp.installed),
     );
     const canNewChatItem = Boolean(openTarget && hasConnectors && connector?.supportsNewChat);
-    const isInstalling = clientInfo ? installingTarget === clientInfo.target : false;
+    const busy = installMutation.isPending || uninstallMutation.isPending;
+    const isInstalling = installMutation.isPending && installMutation.variables === clientInfo?.target;
+    const isUninstalling = uninstallMutation.isPending && uninstallMutation.variables === clientInfo?.target;
     const actionLabel = isInstalling
       ? "处理中…"
       : isLinkedExternal
@@ -294,12 +298,22 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
                   ? "mini-btn"
                   : "btn-primary btn-sm"
               }
-              disabled={!writable || !canInstallSkill || !clientInfo || isInstalling || installMutation.isPending}
+              disabled={!writable || !canInstallSkill || !clientInfo || busy}
               onClick={() => {
-                if (clientInfo) void handleInstallSkill(clientInfo);
+                if (clientInfo) void handleSkill(clientInfo);
               }}
             >
               {actionLabel}
+            </button>
+          )}
+          {canUninstallSkill && clientInfo?.skillInstalled && (
+            <button
+              type="button"
+              className="mini-btn"
+              disabled={!writable || busy}
+              onClick={() => void handleSkill(clientInfo, true)}
+            >
+              {isUninstalling ? "卸载中…" : "卸载 Skill"}
             </button>
           )}
           {isClientAvailable && !isLinkedExternal && copyCommand && (

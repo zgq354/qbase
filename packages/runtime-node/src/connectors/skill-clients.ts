@@ -8,7 +8,7 @@ import type {
   IntegrationClientStatus,
   SkillClientTarget,
 } from "@qbase/core/daemon-protocol";
-import { installSkill, skillClientHomes } from "../distribution.js";
+import { installSkill, uninstallSkill, SkillTargetLinkedError, skillClientHomes } from "../distribution.js";
 import { LinkedPathError, rejectLinks } from "../pinned-root.js";
 import type { AppConnector, ConnectorProbeContext, ConnectorProbeDetailedResult } from "./types.js";
 
@@ -26,13 +26,7 @@ export const CLIENT_LABELS: Record<SkillClientTarget, string> = {
 
 export const LINKED_EXTERNAL_GUIDANCE_SUMMARY = "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。";
 
-export class SkillTargetLinkedError extends Error {
-  readonly code = "BAD_REQUEST" as const;
-  constructor(message = LINKED_EXTERNAL_GUIDANCE_SUMMARY) {
-    super(message);
-    this.name = "SkillTargetLinkedError";
-  }
-}
+export { SkillTargetLinkedError };
 
 export function isSkillClientTarget(value: unknown): value is SkillClientTarget {
   return typeof value === "string" && (SKILL_CLIENT_TARGETS as readonly string[]).includes(value);
@@ -228,7 +222,7 @@ export async function probeSkillClient(
   return (await probeSkillClientDetailed(target, ctx, reference)).client;
 }
 
-export async function installSkillForTarget(
+async function checkSkillTarget(
   target: SkillClientTarget,
   ctx: ConnectorProbeContext,
 ): Promise<void> {
@@ -246,12 +240,20 @@ export async function installSkillForTarget(
   } catch (err) {
     if (err instanceof LinkedPathError) {
       throw new SkillTargetLinkedError(
-        `${CLIENT_LABELS[target]} 的 Skill 目录链接到了其他位置，不支持直接覆盖，请前往原目录更新。`,
+        `${CLIENT_LABELS[target]} 的 Skill 目录链接到了其他位置，请前往原目录管理。`,
       );
     }
     throw err;
   }
+}
 
+export async function uninstallSkillForTarget(target: SkillClientTarget, ctx: ConnectorProbeContext): Promise<void> {
+  await checkSkillTarget(target, ctx);
+  await (ctx.uninstallSkillFn ?? uninstallSkill)(["--target", target]);
+}
+
+export async function installSkillForTarget(target: SkillClientTarget, ctx: ConnectorProbeContext): Promise<void> {
+  await checkSkillTarget(target, ctx);
   const installer = ctx.installSkillFn ?? installSkill;
   await installer(["--target", target]);
 }
@@ -294,7 +296,10 @@ export function createSkillClientConnector(
       label,
       detected: client.detected,
       state,
-      capabilities: canInstallSkill ? ["install_skill"] : [],
+      capabilities: [
+        ...(canInstallSkill ? (["install_skill"] as const) : []),
+        ...(client.skillInstalled && !client.linkedExternal ? (["uninstall_skill"] as const) : []),
+      ],
       ...(client.linkedExternal
         ? {
             guidance: {
@@ -317,6 +322,10 @@ export function createSkillClientConnector(
     probeDetailed,
     async installSkill(ctx: ConnectorProbeContext): Promise<void> {
       await installSkillForTarget(target, ctx);
+    },
+
+    async uninstallSkill(ctx: ConnectorProbeContext): Promise<void> {
+      await uninstallSkillForTarget(target, ctx);
     },
   };
 }

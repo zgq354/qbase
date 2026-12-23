@@ -21,6 +21,7 @@ import {
 } from "./primitives.js";
 import {
   installSkillForTarget,
+  uninstallSkillForTarget,
   LINKED_EXTERNAL_GUIDANCE_SUMMARY,
   probeSkillClientDetailed,
 } from "./skill-clients.js";
@@ -448,6 +449,7 @@ async function probeCodexDetailed(ctx: ConnectorProbeContext): Promise<Connector
   const capabilities: ExternalAppConnectorCapability[] = [
     ...(canOpenVault ? (["open_vault"] as const) : []),
     ...(canInstallSkill ? (["install_skill"] as const) : []),
+    ...(skill.skillInstalled && !skill.linkedExternal ? (["uninstall_skill"] as const) : []),
     "copy_launch_command",
     "copy_starter_prompt",
   ];
@@ -591,5 +593,9 @@ export const codexConnector: AppConnector = {
 
   async installSkill(ctx: ConnectorProbeContext): Promise<void> {
     await installSkillForTarget("codex", ctx);
+  },
+
+  async uninstallSkill(ctx: ConnectorProbeContext): Promise<void> {
+    await uninstallSkillForTarget("codex", ctx);
   },
 };
