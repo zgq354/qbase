@@ -1,3 +1,4 @@
+import { CAPABILITIES } from "@qbase/core/capabilities";
 import {
   decodeIntegrationsStatus,
   decodeUpdateCheck,
@@ -631,6 +632,7 @@ export function createMockClient({
   };
 
   const obsidianVaults: ObsidianDiscoveredVault[] = paths.discoveredObsidian.map((v) => ({ ...v }));
+  const listeners = new Set<(event: DaemonEvent) => void>();
   const vaultsMap = new Map<string, VaultFixtureState>();
 
   const seedWorkspaces = config.scenario !== "zero-vault";
@@ -1020,7 +1022,11 @@ export function createMockClient({
         channel: "preview",
         daemon_version: isChannelSkew ? "0.2.0-preview.3" : "0.2.0-preview.5",
         ipc_protocol_version: 1,
-        capabilities: ["vaults", "snapshots", "backups", "onboarding", "integrations", "tray.menu", "tray.action", "integrations.skill_uninstall"],
+        capabilities: [
+          "vaults", "snapshots", "backups", "onboarding", "integrations",
+          CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
+          CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.VAULTS_UNREGISTER,
+        ],
         ui_mode: config.host === "desktop" ? "desktop" : "browser",
         ui_version: "0.2.0-preview.5",
         max_scope: scope,
@@ -1143,6 +1149,12 @@ export function createMockClient({
         name,
         path: fullCanonical,
       });
+    },
+    async unregisterVault(vaultKey: string) {
+      requireWritable();
+      if (!vaultsMap.delete(vaultKey)) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
+      for (const emit of listeners) emit({ v: 1, type: "vaults.changed", ts: Date.now(), payload: {} });
+      return { vaultKey, removed: true };
     },
     async attachVault(payload: { path: string; confirmCodeRepo?: boolean }): Promise<VaultAttachResult> {
       requireWritable();
@@ -1310,7 +1322,11 @@ export function createMockClient({
           resolve();
           return;
         }
-        signal.addEventListener("abort", () => resolve(), { once: true });
+        listeners.add(onEvent);
+        signal.addEventListener("abort", () => {
+          listeners.delete(onEvent);
+          resolve();
+        }, { once: true });
       });
     },
   };

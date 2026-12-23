@@ -25,7 +25,7 @@ export type AppStoreState = {
   subscriptionNonce: number;
   lastEventByVault: Record<string, VaultEventSummary | undefined>;
   // Per-vault write & feedback state
-  pendingVaultKey: string;
+  pendingWrites: Record<string, symbol | undefined>;
   feedbacksByVault: Record<string, WriteFeedback | undefined>;
   // Per-vault UI state & shell chrome
   checkVisibleByVault: Record<string, boolean | undefined>;
@@ -36,6 +36,7 @@ export type AppStoreState = {
   drawerOpen: boolean;
   switcherOpen: boolean;
 
+  clearVault: (key: string) => void;
   markSessionExpired: () => void;
   setConnection: (connection: ConnectionState) => void;
   setDegraded: (degraded: boolean) => void;
@@ -43,7 +44,8 @@ export type AppStoreState = {
   setWatchedVault: (vaultKey: string) => void;
   recordDaemonEvent: (event: DaemonEvent, activeVaultKey: string) => void;
   requestResubscribe: () => void;
-  setPendingVault: (vaultKey: string) => void;
+  beginWrite: (key: string) => symbol | undefined;
+  finishWrite: (key: string, token: symbol) => void;
   setVaultFeedback: (vaultKey: string, feedback: WriteFeedback | undefined) => void;
   dismissVaultFeedback: (vaultKey: string) => void;
   setCheckVisible: (vaultKey: string, visible: boolean) => void;
@@ -129,7 +131,7 @@ const initialState = {
   watchedVaultKey: "",
   subscriptionNonce: 0,
   lastEventByVault: {} as Record<string, VaultEventSummary | undefined>,
-  pendingVaultKey: "",
+  pendingWrites: {} as Record<string, symbol | undefined>,
   feedbacksByVault: {} as Record<string, WriteFeedback | undefined>,
   checkVisibleByVault: {} as Record<string, boolean | undefined>,
   handoffByVault: {} as Record<string, boolean | undefined>,
@@ -140,8 +142,24 @@ const initialState = {
   switcherOpen: false,
 };
 
-export const useAppStore = create<AppStoreState>((set) => ({
+export const useAppStore = create<AppStoreState>((set, get) => ({
   ...initialState,
+  clearVault: (key) => {
+    writeVaultHandoffPending(key, false);
+    function without<T>(entries: Record<string, T>) {
+      const copy = { ...entries };
+      delete copy[key];
+      return copy;
+    }
+    set((state) => ({
+      lastEventByVault: without(state.lastEventByVault),
+      feedbacksByVault: without(state.feedbacksByVault),
+      checkVisibleByVault: without(state.checkVisibleByVault),
+      handoffByVault: without(state.handoffByVault),
+      pendingWrites: without(state.pendingWrites),
+      watchedVaultKey: state.watchedVaultKey === key ? "" : state.watchedVaultKey,
+    }));
+  },
   markSessionExpired: () => set({ sessionExpired: true }),
   setConnection: (connection) => set({ connection }),
   setDegraded: (degraded) => set({ degraded }),
@@ -167,7 +185,18 @@ export const useAppStore = create<AppStoreState>((set) => ({
       return next;
     }),
   requestResubscribe: () => set((state) => ({ subscriptionNonce: state.subscriptionNonce + 1, sseLimited: false })),
-  setPendingVault: (pendingVaultKey) => set({ pendingVaultKey }),
+  beginWrite: (key) => {
+    if (get().pendingWrites[key]) return undefined;
+    const token = Symbol();
+    set((state) => ({ pendingWrites: { ...state.pendingWrites, [key]: token } }));
+    return token;
+  },
+  finishWrite: (key, token) => {
+    if (get().pendingWrites[key] !== token) return;
+    const pendingWrites = { ...get().pendingWrites };
+    delete pendingWrites[key];
+    set({ pendingWrites });
+  },
   setVaultFeedback: (vaultKey, feedback) =>
     set((state) => ({
       feedbacksByVault: { ...state.feedbacksByVault, [vaultKey]: feedback },

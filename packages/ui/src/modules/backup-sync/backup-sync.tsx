@@ -21,7 +21,7 @@ export default function BackupSyncModule({
 }: BackupSyncProps) {
   const sessionExpired = useAppStore((s) => s.sessionExpired);
   const connection = useAppStore((s) => (s.sessionExpired ? "已断开" : s.connection));
-  const saving = useAppStore((s) => s.pendingVaultKey === vault.vaultKey);
+  const saving = useAppStore((s) => Boolean(s.pendingWrites[vault.vaultKey]));
   const feedback = useAppStore((s) => s.feedbacksByVault[vault.vaultKey]);
 
   const active = !sessionExpired && client.isActive();

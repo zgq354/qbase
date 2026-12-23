@@ -1,4 +1,4 @@
-import { QueryClient, queryOptions, useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { QueryClient, queryOptions, useQueryClient, useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import {
   decodeBackups,
   decodeCheck,
@@ -286,6 +286,28 @@ export function useProbeVaultMutation(client: Client) {
 export function useCreateVaultMutation(client: Client) {
   return useMutation<VaultCreateResult, Error, { name: string; parentDir?: string; layout: VaultCreateLayout }>({
     mutationFn: (payload) => client.createVault(payload),
+  });
+}
+
+export function forgetVault(qc: QueryClient, key: string, clearStore: (key: string) => void) {
+  qc.removeQueries({ queryKey: qbaseKeys.vaultRoot(key) });
+  clearStore(key);
+  void qc.invalidateQueries({ queryKey: qbaseKeys.onboardingContext });
+}
+
+export function useUnregisterVaultMutation(client: Client, clearStore: (key: string) => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ vaultKey }: Vault) => {
+      const result = await client.unregisterVault(vaultKey);
+      if (!result.removed || result.vaultKey !== vaultKey) throw new Error("取消跟踪失败");
+    },
+    onSuccess: async (_, { vaultKey }) => {
+      await qc.cancelQueries({ queryKey: qbaseKeys.vaults });
+      qc.setQueryData<Vault[]>(qbaseKeys.vaults, (list) => list?.filter(v => v.vaultKey !== vaultKey));
+      forgetVault(qc, vaultKey, clearStore);
+      await qc.invalidateQueries({ queryKey: qbaseKeys.vaults });
+    },
   });
 }
 

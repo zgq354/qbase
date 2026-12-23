@@ -63,6 +63,7 @@
 | `tray.menu` | daemon | shell | — |
 | `tray.action` | daemon | shell | — |
 | `integrations.skill_uninstall` | daemon | ui | — |
+| `vaults.unregister` | daemon | ui | — |
 | `host.autostart` | host | ui | settings |
 | `host.directory_picker` | host | ui | main |
 | `open_vault` | connector | ui | — |

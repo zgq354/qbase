@@ -120,6 +120,7 @@
 | `POST /v1/vaults/:vk/open` | `vault.open` | `read_write` | 否 | 否 | 否 | 仅接受 `{}` 或 `{ target: "folder" \| "obsidian" \| "codex" \| "workbuddy", mode?: "default" \| "new" }`（仅 `codex` 与 `workbuddy` 允许 `mode`，不接受 `requestId`），走 `AppConnector` |
 | `GET /v1/onboarding/context` | `vault.onboarding` | `read` / `read_write` | 否 | 否 | 否 | 返回默认非云盘根目录、`sessionKind` 与只读 Obsidian 列表（无 `vaultId`） |
 | `POST /v1/vaults/probe` | `vault.onboarding` | `read` / `read_write` | 否 | 否 | 否 | 探测路径四态分类与云盘风险；浏览器会话受路径白名单约束 |
+| `POST /v1/vaults/:vk/unregister` | `vaults.unregister` | `read_write` | 否 | 是 | 否 | 仅接受 `{}`，按登记键取消本机跟踪，无需访问知识库 |
 | `POST /v1/vaults/{create,attach}` | `vault.onboarding` | `read_write` | 否 | 是 | 否 | 纳入排空追踪但不接受 `requestId`；桌面端受信；浏览器严禁任意路径初始化，越界前置于目录枚举返 `403` |
 | `GET /v1/integrations/status` | `integrations.manage` | `read` / `read_write` | 否 | 否 | 否 | 零网络只读探测，先扩后收返回旧字段与可选 `connectors` |
 | `POST /v1/integrations/skill/install` | `integrations.manage` | `read_write` | 否 | 是 | 否 | 纳入排空追踪但不接受 `requestId`；仅允许枚举白名单客户端 |
@@ -157,6 +158,10 @@
 
 - **`GET /v1/onboarding/context`**（只读）：返回默认非云盘根目录（macOS / Linux 为 `~/qbase`，Windows 为 `%USERPROFILE%\qbase`）、会话来源 `sessionKind` 与经 `obsidian.json` 非软链校验后的只读本地 Obsidian 仓库列表，绝不暴露内部 `vaultId`。
 - **`POST /v1/vaults/probe`**（只读）：拒绝相对路径、UNC/设备命名空间、根目录与软链越界；浏览器会话仅允许探测默认根目录（及直接子目录）、已登记仓库与经核验的 Obsidian 候选目录；返回四态分类（`empty_new`、`existing_qbase`、`plain_or_obsidian`、`code_repo_warning`）与云盘同步风险提示。
+- **`POST /v1/vaults/:vk/unregister`** 与 `qbase vault unregister` 语义一致。仅凭登记键（`^vk_[a-f0-9]{16}$`）操作登记簿，跳过知识库身份复验，支持 `ready`、`missing`、`conflict` 和 `unavailable`。
+  - UI 仅在已认证的 `GET /v1/health` 声明 `vaults.unregister` 且会话可写时显示取消跟踪入口。旧服务未声明该能力时，仍可使用原有的新建和接入操作。
+  - 仅限读写会话，正文必须是空 JSON 对象。读取后复验会话，写入纳入排空追踪。方法错误返回 `METHOD`，会话无效返回 `UNAUTHORIZED`，只读返回 `FORBIDDEN`，非法 JSON、非对象或额外字段返回 `BAD_REQUEST`，请求中止或服务排空返回 `DRAINING`，未登记或重复取消返回 `NOT_FOUND`，登记写入失败返回 `EXEC_FAILED`。
+  - 成功响应的 `data` 仅含 `{ vaultKey, removed: true }`，不返回主机路径。刷新托盘并通过 SSE 广播 `vaults.changed`。仅移除 `registry.yaml` 中的登记并将路径记入 `unregistered_paths`，普通 CLI 访问不会自动恢复登记，显式接入或注册会清除此记录。保留本地目录、`.qbase/`、笔记、Git 历史与所有备份。
 - **`POST /v1/vaults/create` 与 `POST /v1/vaults/attach`**（`read_write`，纳入在途排空追踪）：
   - `create` 支持 `layout: "standard" | "minimal"`；`attach` 支持可选确认标志 `confirmCodeRepo`；
   - 桌面端会话受信任执行本地目录新建或接入；

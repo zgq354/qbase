@@ -8,6 +8,7 @@ export type ConfirmDialogOptions = {
   content?: ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
+  tone?: "default" | "destructive";
   destructive?: boolean;
   closeOnBackdrop?: boolean;
   size?: DialogSize;
@@ -20,7 +21,8 @@ function ConfirmDialog({
   content,
   confirmLabel,
   cancelLabel,
-  destructive = false,
+  tone,
+  destructive = tone === "destructive",
   closeOnBackdrop = true,
   size = "sm",
 }: ConfirmDialogOptions & { ctx: WindowContext<boolean> }) {
