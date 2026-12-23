@@ -2,7 +2,7 @@ import type { ExternalAppConnectorStatus } from "@qbase/core/daemon-protocol";
 import { codexConnector } from "./codex.js";
 import { folderConnector } from "./folder.js";
 import { obsidianConnector } from "./obsidian.js";
-import { skillClientConnectors } from "./skill-clients.js";
+import { createSkillClientConnector, SKILL_CLIENT_TARGETS } from "./skill-clients.js";
 import { workbuddyConnector } from "./workbuddy.js";
 import type {
   AppConnector,
@@ -94,6 +94,14 @@ export class ConnectorRegistry {
     }
     await connector.installSkill(ctx);
   }
+
+  async uninstallSkill(id: string, ctx: ConnectorProbeContext): Promise<void> {
+    const connector = this.connectors.get(id);
+    if (!connector || !connector.uninstallSkill) {
+      throw new Error(`Unsupported skill target: ${id}`);
+    }
+    await connector.uninstallSkill(ctx);
+  }
 }
 
 export type ReadonlyConnectorRegistry = Omit<ConnectorRegistry, "register">;
@@ -102,11 +110,11 @@ export function createDefaultConnectorRegistry(): ConnectorRegistry {
   const registry = new ConnectorRegistry();
   registry.register(folderConnector);
   registry.register(obsidianConnector);
-  registry.register(codexConnector);
-  for (const clientConnector of skillClientConnectors) {
-    registry.register(clientConnector);
+  for (const target of SKILL_CLIENT_TARGETS) {
+    if (target === "codex") registry.register(codexConnector);
+    else if (target === "workbuddy") registry.register(workbuddyConnector);
+    else registry.register(createSkillClientConnector(target));
   }
-  registry.register(workbuddyConnector);
   return registry;
 }
 
@@ -122,6 +130,7 @@ export function getDefaultConnectorRegistry(): ReadonlyConnectorRegistry {
       probeAll: (ctx) => reg.probeAll(ctx),
       openVault: (id, vaultCtx, ctx, openOptions) => reg.openVault(id, vaultCtx, ctx, openOptions),
       installSkill: (id, ctx) => reg.installSkill(id, ctx),
+      uninstallSkill: (id, ctx) => reg.uninstallSkill(id, ctx),
     };
   }
   return cachedDefaultRegistry;

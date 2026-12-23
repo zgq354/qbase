@@ -405,6 +405,7 @@ function buildConnectorsFromIntegrations(
           "copy_launch_command",
           "copy_starter_prompt",
         ],
+        ...(c.skillInstalled && !c.linkedExternal ? { supportsUninstallSkill: true } : {}),
         ...(isMac ? { supportsNewChat: true } : {}),
         ...(c.linkedExternal
           ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
@@ -425,6 +426,7 @@ function buildConnectorsFromIntegrations(
           ...(canOpen ? (["open_vault", "copy_starter_prompt"] as const) : []),
           ...(canInstallSkill ? (["install_skill"] as const) : []),
         ],
+        ...(c.skillInstalled && !c.linkedExternal ? { supportsUninstallSkill: true } : {}),
         ...(canOpen ? { supportsNewChat: true } : {}),
         ...(c.linkedExternal
           ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
@@ -439,6 +441,7 @@ function buildConnectorsFromIntegrations(
       detected: c.detected,
       state,
       capabilities: canInstallSkill ? ["install_skill"] : [],
+      ...(c.skillInstalled && !c.linkedExternal ? { supportsUninstallSkill: true } : {}),
       ...(c.linkedExternal
         ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
         : {}),
@@ -460,6 +463,25 @@ function buildInitialIntegrations(platform: PreviewPlatform): IntegrationsStatus
       installCommand: "qbase skill install --target codex",
     },
     {
+      target: "agy",
+      label: "Antigravity",
+      detected: true,
+      skillInstalled: false,
+      expectedVersion: "0.2.0",
+      outdated: false,
+      installCommand: "qbase skill install --target agy",
+    },
+    {
+      target: "workbuddy",
+      label: "WorkBuddy",
+      detected: platform === "macos" || platform === "windows",
+      skillInstalled: platform === "macos" || platform === "windows",
+      ...(platform === "macos" || platform === "windows" ? { installedVersion: "0.2.0" } : {}),
+      expectedVersion: "0.2.0",
+      outdated: false,
+      installCommand: "qbase skill install --target workbuddy",
+    },
+    {
       target: "claude",
       label: "Claude Code",
       detected: true,
@@ -468,15 +490,6 @@ function buildInitialIntegrations(platform: PreviewPlatform): IntegrationsStatus
       expectedVersion: "0.2.0",
       outdated: true,
       installCommand: "qbase skill install --target claude",
-    },
-    {
-      target: "agy",
-      label: "Antigravity",
-      detected: true,
-      skillInstalled: false,
-      expectedVersion: "0.2.0",
-      outdated: false,
-      installCommand: "qbase skill install --target agy",
     },
     {
       target: "pi",
@@ -495,16 +508,6 @@ function buildInitialIntegrations(platform: PreviewPlatform): IntegrationsStatus
       expectedVersion: "0.2.0",
       outdated: false,
       installCommand: "qbase skill install --target dsh",
-    },
-    {
-      target: "workbuddy",
-      label: "WorkBuddy",
-      detected: platform === "macos" || platform === "windows",
-      skillInstalled: platform === "macos" || platform === "windows",
-      ...(platform === "macos" || platform === "windows" ? { installedVersion: "0.2.0" } : {}),
-      expectedVersion: "0.2.0",
-      outdated: false,
-      installCommand: "qbase skill install --target workbuddy",
     },
   ];
   const obsidian = { installed: true, vaultCount: 3 };
@@ -890,6 +893,38 @@ export function createMockClient({
     }
   }
 
+  async function changeSkill(target: SkillClientTarget, installed: boolean): Promise<IntegrationsStatus> {
+    if (typeof window !== "undefined") {
+      await new Promise(resolve => window.setTimeout(resolve, config.slow ? 700 : 320));
+    }
+    requireWritable();
+    const item = integrations.clients.find((c) => c.target === target);
+    if (!item) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
+    if (item.linkedExternal) throw new Error("请前往原目录管理 Skill");
+    item.skillInstalled = installed;
+    if (installed) {
+      item.detected = true;
+      item.installedVersion = item.expectedVersion ?? "0.2.0";
+    } else {
+      delete item.installedVersion;
+    }
+    item.outdated = false;
+    const nextSkills = installedClientsSummary();
+    for (const state of vaultsMap.values()) {
+      state.summary.skills = nextSkills;
+    }
+    return decodeIntegrationsStatus({
+      clients: integrations.clients.map((c) => ({ ...c })),
+      codexApp: { ...integrations.codexApp },
+      obsidian: { ...integrations.obsidian },
+      connectors: buildConnectorsFromIntegrations(
+        config.platform,
+        integrations.clients,
+        integrations.obsidian,
+      ),
+    });
+  }
+
   function requireWritable(): void {
     requireActive();
     if (scope !== "read_write") {
@@ -1145,28 +1180,11 @@ export function createMockClient({
         mode: probe.kind === "existing_qbase" ? "attached" : "initialized",
       });
     },
-    async installIntegrationSkill(target: SkillClientTarget): Promise<IntegrationsStatus> {
-      requireWritable();
-      const item = integrations.clients.find((c) => c.target === target);
-      if (!item) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
-      item.detected = true;
-      item.skillInstalled = true;
-      item.installedVersion = item.expectedVersion ?? "0.2.0";
-      item.outdated = false;
-      const nextSkills = installedClientsSummary();
-      for (const state of vaultsMap.values()) {
-        state.summary.skills = nextSkills;
-      }
-      return decodeIntegrationsStatus({
-        clients: integrations.clients.map((c) => ({ ...c })),
-        codexApp: { ...integrations.codexApp },
-        obsidian: { ...integrations.obsidian },
-        connectors: buildConnectorsFromIntegrations(
-          config.platform,
-          integrations.clients,
-          integrations.obsidian,
-        ),
-      });
+    async installIntegrationSkill(target: SkillClientTarget) {
+      return changeSkill(target, true);
+    },
+    async uninstallIntegrationSkill(target: SkillClientTarget) {
+      return changeSkill(target, false);
     },
     async write(
       key: string,

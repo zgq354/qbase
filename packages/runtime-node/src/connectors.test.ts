@@ -713,7 +713,7 @@ test("ConnectorRegistry enforces per-connector timeout & fault isolation and /v1
       createDefaultConnectorRegistry()
         .list()
         .map((c) => c.id),
-      ["folder", "obsidian", "codex", "claude", "agy", "pi", "dsh", "workbuddy"],
+      ["folder", "obsidian", "codex", "agy", "workbuddy", "claude", "pi", "dsh"],
     );
 
     const grant = (await loopback.issue("http.issue_session", "read", true)) as unknown as {
@@ -1746,5 +1746,41 @@ test("codexConnector parity: state_<N>.sqlite read-only lookup, URI modes, TOCTO
     if (prevQbaseDataHome === undefined) delete process.env.QBASE_DATA_HOME;
     else process.env.QBASE_DATA_HOME = prevQbaseDataHome;
     await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("integration clients and probed AI connectors share the canonical assistant order", async () => {
+  const status = await getIntegrationsStatus({ clientHomes: {} });
+  const expected = ["codex", "agy", "workbuddy", "claude", "pi", "dsh"];
+  assert.deepEqual(status.clients.map(client => client.target), expected);
+  assert.deepEqual(status.connectors?.map(connector => connector.id), ["folder", "obsidian", ...expected]);
+});
+
+test("all six Skill connectors gate uninstall on an installed, unlinked file", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "qbase-uninstall-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const targets = ["codex", "agy", "workbuddy", "claude", "pi", "dsh"];
+  const clientHomes = Object.fromEntries(targets.map(id => [id, join(root, id)]));
+  const check = async (expected: boolean) => {
+    const status = decodeIntegrationsStatus(await getIntegrationsStatus({ clientHomes, homeDir: root }));
+    for (const id of targets) {
+      const connector = status.connectors?.find(c => c.id === id);
+      assert.ok(connector, id);
+      assert.equal(connector.supportsUninstallSkill, expected ? true : undefined, id);
+      const legacy = ["open_vault", "install_skill", "copy_launch_command", "copy_starter_prompt"];
+      assert.ok(connector.capabilities.every(cap => legacy.includes(cap)), id);
+    }
+  };
+  for (const home of Object.values(clientHomes)) await mkdir(join(home, "skills", "qbase-vault"), { recursive: true });
+  await check(false);
+  for (const home of Object.values(clientHomes)) await writeFile(join(home, "skills", "qbase-vault", "SKILL.md"), "skill");
+  await check(true);
+  if (process.platform !== "win32") {
+    for (const home of Object.values(clientHomes)) {
+      const file = join(home, "skills", "qbase-vault", "SKILL.md");
+      await rename(file, file + ".original");
+      await symlink(file + ".original", file);
+    }
+    await check(false);
   }
 });

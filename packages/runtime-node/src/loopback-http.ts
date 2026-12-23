@@ -1,3 +1,4 @@
+import { SkillLocalChangesError } from "./distribution.js";
 import { StaticUi } from "./static-ui.js";
 import { verifiedEntry, vaults, businessCode, compatible } from "./http-business.js";
 import { VaultEvents } from "./vault-events.js";
@@ -15,6 +16,7 @@ import {
 import {
   getIntegrationsStatus,
   installIntegrationSkill,
+  uninstallIntegrationSkill,
   isSkillClientTarget,
   SkillTargetLinkedError,
 } from "./integrations.js";
@@ -360,7 +362,7 @@ export async function application(request: Request, context: DaemonRequestContex
       return fail("EXEC_FAILED");
     }
   }
-  if (path === "/v1/integrations/skill/install") {
+  if (path === "/v1/integrations/skill/install" || path === "/v1/integrations/skill/uninstall") {
     if (!post) return fail("METHOD");
     if (session.scope !== "read_write") return fail("FORBIDDEN");
     const input = await body(request);
@@ -371,7 +373,8 @@ export async function application(request: Request, context: DaemonRequestContex
     if (keys.length !== 1 || keys[0] !== "target" || !isSkillClientTarget(input.target)) {
       return fail("BAD_REQUEST");
     }
-    const run = async () => installIntegrationSkill(input.target);
+    const changeSkill = path.endsWith("/uninstall") ? uninstallIntegrationSkill : installIntegrationSkill;
+    const run = () => changeSkill(input.target);
     try {
       const updated = await (context.trackWrite ? context.trackWrite(run) : run());
       credentials.touch(session);
@@ -379,6 +382,7 @@ export async function application(request: Request, context: DaemonRequestContex
       return success(updated);
     } catch (err) {
       if (context.health().draining) return fail("DRAINING");
+      if (err instanceof SkillLocalChangesError) return fail(compatible("CONFLICT", session.negotiatedApiCompat), err.message);
       if (err instanceof SkillTargetLinkedError) return fail("BAD_REQUEST", err.message);
       return fail("EXEC_FAILED", err instanceof Error ? err.message : undefined);
     }

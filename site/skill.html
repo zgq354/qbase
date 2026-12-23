@@ -64,11 +64,13 @@
 
 <p><code>qbase-vault</code> 是面向主流 AI 编码与桌面 Agent 的标准 Skill 包。装入后，任意 Agent 进入 qbase 仓库都会按同一套信息角色、只读红线、两档快照节奏与 <code>qbase</code> CLI 开展协作。</p>
 
-<h3>安装与更新 Skill</h3>
+<h3>安装、更新与卸载 Skill</h3>
 
 <p>推荐直接通过 CLI 安装并自动校验 SHA-256（支持 <code>codex</code>、<code>claude</code>、<code>agy</code>、<code>pi</code>、<code>dsh</code>、<code>workbuddy</code> 或任意 <code>--dir</code>；已有相同内容自动跳过，发现本地改动安全停止不覆盖）：</p>
 
 <pre><code>qbase skill install --target codex   # 可选: codex | claude | agy | pi | dsh | workbuddy</code></pre>
+
+<p>要卸载 Codex 中的 Skill，运行 <code>qbase skill uninstall --target codex</code>。也可用 <code>--dir &lt;skills-dir&gt;</code> 指定安装目录。卸载会保留同目录的其他文件。缺少安装凭据或 <code>SKILL.md</code> 已修改时，命令会停止。请先备份文件，确认放弃修改后再追加 <code>--force</code>。路径包含符号链接时，强制卸载也会停止。</p>
 
 <p>如需手动拉取，原始地址如下：</p>
 
@@ -113,7 +115,7 @@ Changelog: https://qbase.zgq.me/changelog.md</code></pre>
 <tr><td><strong>导出</strong></td><td><code>qbase eject &lt;out-dir&gt;</code></td><td>无损导出人类可读文件名与普通目录结构的脱离 qbase 快照</td></tr>
 <tr><td><strong>本机 Daemon</strong></td><td><code>qbase daemon start [--foreground] [--json]</code> / <code>stop [--json]</code> / <code>status [--json]</code></td><td>启停或查看用户级本机常驻 Daemon 状态</td></tr>
 <tr><td><strong>多仓登记</strong></td><td><code>qbase vault list [--json]</code> / <code>register [dir] [--json]</code> / <code>unregister &lt;vaultKey / path&gt; [--json]</code></td><td>查看、登记或退订本机多仓发现登记簿中的仓库</td></tr>
-<tr><td><strong>Skill 与升级</strong></td><td><code>qbase skill install</code> / <code>qbase update [check] [--channel &lt;name&gt;] [--json]</code></td><td>安装或更新 Skill，检查或原地原子升级 CLI（对外默认 <code>preview</code>）</td></tr>
+<tr><td><strong>Skill 与升级</strong></td><td><code>qbase skill install</code> / <code>qbase skill uninstall</code> / <code>qbase update [check] [--channel &lt;name&gt;] [--json]</code></td><td>安装、更新或卸载 Skill，检查或原地原子升级 CLI（对外默认 <code>preview</code>）</td></tr>
 <tr><td><strong>桌面界面（实验）</strong></td><td><code>qbase ui [--no-open]</code> (experimental) / <code>qbase gui install</code> / <code>update</code> / <code>status [--json]</code> (experimental)</td><td>可选实验能力：通过受保护的本机 Loopback HTTP 打开静态 Web UI，或管理瘦身托盘壳</td></tr>
 </tbody></table></div>
 

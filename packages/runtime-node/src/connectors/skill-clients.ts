@@ -8,11 +8,11 @@ import type {
   IntegrationClientStatus,
   SkillClientTarget,
 } from "@qbase/core/daemon-protocol";
-import { installSkill, skillClientHomes } from "../distribution.js";
+import { installSkill, uninstallSkill, SkillTargetLinkedError, skillClientHomes } from "../distribution.js";
 import { LinkedPathError, rejectLinks } from "../pinned-root.js";
 import type { AppConnector, ConnectorProbeContext, ConnectorProbeDetailedResult } from "./types.js";
 
-export const SKILL_CLIENT_TARGETS = ["codex", "claude", "agy", "pi", "dsh", "workbuddy"] as const;
+export const SKILL_CLIENT_TARGETS = ["codex", "agy", "workbuddy", "claude", "pi", "dsh"] as const;
 export const MAX_SKILL_FILE_BYTES = 256 * 1024; // 256 KiB
 
 export const CLIENT_LABELS: Record<SkillClientTarget, string> = {
@@ -26,13 +26,7 @@ export const CLIENT_LABELS: Record<SkillClientTarget, string> = {
 
 export const LINKED_EXTERNAL_GUIDANCE_SUMMARY = "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。";
 
-export class SkillTargetLinkedError extends Error {
-  readonly code = "BAD_REQUEST" as const;
-  constructor(message = LINKED_EXTERNAL_GUIDANCE_SUMMARY) {
-    super(message);
-    this.name = "SkillTargetLinkedError";
-  }
-}
+export { SkillTargetLinkedError };
 
 export function isSkillClientTarget(value: unknown): value is SkillClientTarget {
   return typeof value === "string" && (SKILL_CLIENT_TARGETS as readonly string[]).includes(value);
@@ -228,32 +222,43 @@ export async function probeSkillClient(
   return (await probeSkillClientDetailed(target, ctx, reference)).client;
 }
 
-export async function installSkillForTarget(
+async function checkedSkillsDirectory(
   target: SkillClientTarget,
   ctx: ConnectorProbeContext,
-): Promise<void> {
+): Promise<string> {
   const homes = ctx.clientHomes ?? skillClientHomes();
   const clientHome = homes[target];
   if (!clientHome) {
     throw new Error("Missing client home for target");
   }
 
+  const skillsDir = resolve(clientHome, "skills");
   try {
     await rejectLinks(clientHome);
-    await rejectLinks(join(clientHome, "skills"));
-    await rejectLinks(join(clientHome, "skills", "qbase-vault"));
-    await rejectLinks(join(clientHome, "skills", "qbase-vault", "SKILL.md"));
+    await rejectLinks(skillsDir);
+    await rejectLinks(join(skillsDir, "qbase-vault"));
+    await rejectLinks(join(skillsDir, "qbase-vault", "SKILL.md"));
   } catch (err) {
     if (err instanceof LinkedPathError) {
       throw new SkillTargetLinkedError(
-        `${CLIENT_LABELS[target]} 的 Skill 目录链接到了其他位置，不支持直接覆盖，请前往原目录更新。`,
+        `${CLIENT_LABELS[target]} 的 Skill 目录链接到了其他位置，请前往原目录管理。`,
       );
     }
     throw err;
   }
+  return skillsDir;
+}
 
-  const installer = ctx.installSkillFn ?? installSkill;
-  await installer(["--target", target]);
+export async function uninstallSkillForTarget(target: SkillClientTarget, ctx: ConnectorProbeContext): Promise<void> {
+  const skillsDir = await checkedSkillsDirectory(target, ctx);
+  if (ctx.uninstallSkillFn) await ctx.uninstallSkillFn(["--target", target]);
+  else await uninstallSkill(["--dir", skillsDir]);
+}
+
+export async function installSkillForTarget(target: SkillClientTarget, ctx: ConnectorProbeContext): Promise<void> {
+  const skillsDir = await checkedSkillsDirectory(target, ctx);
+  if (ctx.installSkillFn) await ctx.installSkillFn(["--target", target]);
+  else await installSkill(["--dir", skillsDir]);
 }
 
 export function createSkillClientConnector(
@@ -295,6 +300,7 @@ export function createSkillClientConnector(
       detected: client.detected,
       state,
       capabilities: canInstallSkill ? ["install_skill"] : [],
+      ...(client.skillInstalled && !client.linkedExternal ? { supportsUninstallSkill: true } : {}),
       ...(client.linkedExternal
         ? {
             guidance: {
@@ -318,12 +324,9 @@ export function createSkillClientConnector(
     async installSkill(ctx: ConnectorProbeContext): Promise<void> {
       await installSkillForTarget(target, ctx);
     },
+
+    async uninstallSkill(ctx: ConnectorProbeContext): Promise<void> {
+      await uninstallSkillForTarget(target, ctx);
+    },
   };
 }
-
-export const skillClientConnectors: readonly AppConnector[] = [
-  createSkillClientConnector("claude"),
-  createSkillClientConnector("agy"),
-  createSkillClientConnector("pi"),
-  createSkillClientConnector("dsh"),
-];

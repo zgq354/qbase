@@ -99,6 +99,9 @@ test("macOS active-workspace MockClient supports snapshot, backup, skill install
   assert.equal(check.report.ok, true);
 
   const integrationsBefore = await client.read("integrations/status", decodeIntegrationsStatus, signal);
+  const expectedOrder = ["codex", "agy", "workbuddy", "claude", "pi", "dsh"];
+  assert.deepEqual(integrationsBefore.clients.map(c => c.target), expectedOrder);
+  assert.deepEqual(integrationsBefore.connectors.map(c => c.id), ["folder", "obsidian", ...expectedOrder]);
   assert.equal(integrationsBefore.codexApp.installed, true);
   const macCodex = integrationsBefore.connectors?.find((c) => c.id === "codex");
   assert.equal(macCodex?.capabilities.includes("open_vault"), true);
@@ -124,6 +127,12 @@ test("macOS active-workspace MockClient supports snapshot, backup, skill install
   assert.equal(piAfter.detected, true);
   assert.equal(piAfter.skillInstalled, true);
   assert.equal(piAfter.outdated, false);
+  const canUninstall = (status) => status.connectors.find((c) => c.id === "pi").supportsUninstallSkill;
+  assert.equal(canUninstall(integrationsAfter), true);
+  const removed = await client.uninstallIntegrationSkill("pi");
+  assert.equal(canUninstall(removed), undefined);
+  assert.equal(removed.clients.find((c) => c.target === "pi").skillInstalled, false);
+  assert.equal(canUninstall(await client.installIntegrationSkill("pi")), true);
 
   const agyAfterRes = await client.installIntegrationSkill("agy");
   const agyAfter = agyAfterRes.clients.find((c) => c.target === "agy");

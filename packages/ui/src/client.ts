@@ -491,6 +491,13 @@ export async function connect(stop: () => void) {
       if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
       return decodeIntegrationsStatus(reply.data);
     },
+
+    async uninstallIntegrationSkill(target: SkillClientTarget): Promise<IntegrationsStatus> {
+      const res = await request("integrations/skill/uninstall", AbortSignal.timeout(30000), { target });
+      const reply = decodeReply(await res.text());
+      if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
+      return decodeIntegrationsStatus(reply.data);
+    },
     async write(
       key: string,
       op: "snapshot" | "backup/sync",

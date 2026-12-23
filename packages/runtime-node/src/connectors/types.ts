@@ -94,6 +94,7 @@ export interface ConnectorProbeContext {
   workbuddyApp?: WorkBuddyAppDetectionOptions;
   obsidian?: ObsidianDetectionOptions;
   installSkillFn?: (args: string[]) => Promise<string>;
+  uninstallSkillFn?: (args: string[]) => Promise<string>;
   launchDirectory?: (dirPath: string) => Promise<void>;
   launchUri?: (uri: string) => Promise<void>;
   launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
@@ -127,4 +128,5 @@ export interface AppConnector {
     openOptions?: VaultOpenExecutionOptions,
   ): Promise<void>;
   installSkill?(ctx: ConnectorProbeContext): Promise<void>;
+  uninstallSkill?(ctx: ConnectorProbeContext): Promise<void>;
 }

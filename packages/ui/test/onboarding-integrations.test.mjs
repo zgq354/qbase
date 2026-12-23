@@ -11,14 +11,12 @@ import {
   decodeVaultProbe,
 } from "@qbase/core/daemon-protocol";
 import {
-  aiAssistantPriority,
   buildCodexTerminalCommand,
   hasCopyLaunchCommandCapability,
   hasDetectedAiAgent,
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
   resolveOverviewAiLaunchers,
-  sortAiAssistantItems,
   statusPillInfo,
 } from "../src/modules/integrations/integration-clients.ts";
 
@@ -114,6 +112,7 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
         state: "ready",
         capabilities: ["open_vault", "copy_starter_prompt", "install_skill"],
         supportsNewChat: true,
+        supportsUninstallSkill: true,
       },
     ],
   });
@@ -122,8 +121,12 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
   assert.equal(expandedIntegrations.connectors?.[1]?.supportsNewChat, true);
   assert.equal(expandedIntegrations.clients[0].linkedExternal, true);
 
-  // P1-5 cross-version regression: frozen legacy `main` decoder (strictly 4 capabilities, ignores optional supportsNewChat)
-  // must accept new server responses carrying supportsNewChat: true.
+  // Shipped v1 clients ignore optional fields but reject any new capability string.
+  assert.equal(expandedIntegrations.connectors[1].supportsUninstallSkill, true);
+  assert.throws(() => decodeIntegrationsStatus({
+    ...expandedIntegrations,
+    connectors: [{ ...expandedIntegrations.connectors[1], supportsUninstallSkill: "yes" }],
+  }));
   const legacyCapabilities = ["open_vault", "install_skill", "copy_launch_command", "copy_starter_prompt"];
   const legacyDecodeConnector = (c) =>
     c !== null &&
@@ -140,24 +143,17 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
     c.capabilities.every((cap) => typeof cap === "string" && legacyCapabilities.includes(cap));
   assert.equal(expandedIntegrations.connectors?.every(legacyDecodeConnector), true);
 
-  // Reject invalid connector payload (including unknown "new_chat" capability or non-boolean supportsNewChat)
-  assert.throws(() =>
-    decodeIntegrationsStatus({
-      clients: [],
-      codexApp: { installed: false },
-      obsidian: { installed: false, vaultCount: 0 },
-      connectors: [
-        {
-          id: "workbuddy",
-          kind: "ai_agent",
-          label: "WorkBuddy",
-          detected: true,
-          state: "ready",
-          capabilities: ["open_vault", "new_chat"],
-        },
-      ],
-    }),
-  );
+  const withCapabilities = (capabilities) => decodeIntegrationsStatus({
+    ...expandedIntegrations,
+    connectors: [{ ...expandedIntegrations.connectors[1], capabilities }],
+  });
+  const future = ["open_vault", "future_skill_action", "x".repeat(64)];
+  assert.deepEqual(withCapabilities(future).connectors[0].capabilities, future);
+  for (const invalid of ["", "x".repeat(65), 42, null, {}, []]) {
+    assert.throws(() => withCapabilities(["open_vault", invalid]));
+  }
+  assert.throws(() => withCapabilities("open_vault"));
+
   assert.throws(() =>
     decodeIntegrationsStatus({
       clients: [],
@@ -189,23 +185,6 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
           detected: true,
           state: "ready",
           capabilities: [],
-        },
-      ],
-    }),
-  );
-  assert.throws(() =>
-    decodeIntegrationsStatus({
-      clients: [],
-      codexApp: { installed: false },
-      obsidian: { installed: false, vaultCount: 0 },
-      connectors: [
-        {
-          id: "codex",
-          kind: "ai_agent",
-          label: "Codex",
-          detected: true,
-          state: "ready",
-          capabilities: ["unknown_cap"],
         },
       ],
     }),
@@ -262,12 +241,27 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   const integrationsSrc = readFileSync(new URL("../src/modules/integrations/integrations.tsx", import.meta.url), "utf8");
   const integrationsHelpersSrc = readFileSync(new URL("../src/modules/integrations/integration-clients.ts", import.meta.url), "utf8");
   assert.match(integrationsSrc, /canonicalPath/);
+  for (const pending of ["isInstalling", "isUninstalling"]) {
+    assert.ok(integrationsSrc.includes(`aria-busy={${pending} || undefined}`));
+    assert.ok(integrationsSrc.includes(`{${pending} && <span className="btn-spinner" aria-hidden="true" />}`));
+  }
+  assert.match(integrationsSrc, /clientInfo\.skillInstalled \? "更新中…" : "安装中…"/);
+  assert.match(integrationsSrc, /isUninstalling \? "卸载中…"/);
+  assert.match(integrationsSrc, /idleLabel="复制目录路径"/);
+  assert.doesNotMatch(integrationsSrc, /重新校验|复制命令|同步更新|"其他目录管理"|copyCommand/);
+  assert.match(integrationsSrc, /!isLinkedExternal &&\s+isClientAvailable &&\s+\(!clientInfo\?\.skillInstalled \|\| clientInfo\.outdated\)/);
+  assert.match(integrationsSrc, /canInstallSkill && clientInfo &&[\s\S]*className="mini-btn btn-primary"[\s\S]*clientInfo\.skillInstalled \? "更新 Skill" : "安装 Skill"/);
+  assert.match(integrationsSrc, /integration-row-meta[\s\S]*skillVersionSubtitle\(clientInfo\)/);
+  assert.match(integrationsSrc, /client\.installedVersion === client\.expectedVersion[\s\S]*· 已是最新/);
+  assert.match(integrationsSrc, /invalidateQueries\(\{ queryKey: qbaseKeys\.updateCheck \}\)/);
+  assert.match(integrationsSrc, /hasConnectors && connector\?\.supportsUninstallSkill/);
+  assert.match(integrationsSrc, /canUninstallSkill && clientInfo\?\.skillInstalled[\s\S]*disabled=\{!writable \|\| busy\}[\s\S]*卸载中….*卸载 Skill/);
   assert.doesNotMatch(integrationsSrc, /cd "\$\{codexDisplayPath\}"/);
   assert.match(integrationsHelpersSrc, /Set-Location -LiteralPath/);
   assert.doesNotMatch(integrationsHelpersSrc, /cd \/d/);
 
   // Verify IntegrationsModule provides generic inline open actions for open_vault/supportsNewChat AI connectors,
-  // removes the bottom terminal/starter-prompt sub-card, and hides install/copy buttons for undetected clients.
+  // removes the bottom terminal/starter-prompt sub-card, and hides install buttons for undetected clients.
   assert.doesNotMatch(integrationsSrc, /在 Codex 中打开此知识库/);
   assert.doesNotMatch(integrationsSrc, /终端与开场提示词/);
   assert.doesNotMatch(integrationsSrc, /codex-quick-card/);
@@ -307,7 +301,7 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   }
 });
 
-test("AI assistant list sorts stably across three priority tiers and handles app-without-skill edge case", () => {
+test("AI assistant groups preserve input order across Skill installs and uninstalls", () => {
   const items = [
     {
       id: "cursor",
@@ -461,63 +455,37 @@ test("AI assistant list sorts stably across three priority tiers and handles app
     },
   ];
 
-  // App installed (connector.state === "ready") but client.skillInstalled === false must be tier 1 and show "未安装".
+  // App installed (connector.state === "ready") but client.skillInstalled === false must show "未安装".
   const appOnly = items.find((i) => i.id === "codex-app-only");
-  assert.equal(aiAssistantPriority(appOnly), 1);
   assert.deepEqual(statusPillInfo(appOnly), {
     label: "未安装",
     className: "status-pill status-pill-muted",
   });
 
-  // Connector-only ready (no client) is tier 0 and shows "已接入".
+  // Connector-only ready (no client) shows "已接入".
   const connectorOnly = items.find((i) => i.id === "connector-only-ready");
-  assert.equal(aiAssistantPriority(connectorOnly), 0);
   assert.deepEqual(statusPillInfo(connectorOnly), {
     label: "已接入",
     className: "status-pill status-pill-ok",
   });
 
-  // Stable sort across tiers 0 -> 1 -> 2 preserving original order within each tier.
-  const sorted = sortAiAssistantItems(items);
-  assert.deepEqual(
-    sorted.map((i) => i.id),
-    [
-      // Tier 0 (skill installed / outdated / linked_external / connector-only ready)
-      "codex-installed",
-      "workbuddy-outdated",
-      "linked-ext",
-      "connector-only-ready",
-      // Tier 1 (detected on machine, skill not installed)
-      "claude",
-      "codex-app-only",
-      "antigravity",
-      // Tier 2 (not detected, skill not installed)
-      "cursor",
-      "windsurf",
-    ],
-  );
-
-  // Partitioning puts tiers 0 & 1 into detectedClients (in 0 -> 1 order) and tier 2 into otherClients.
-  const { detectedClients, otherClients } = partitionAiAssistantItems(items);
-  assert.deepEqual(
-    detectedClients.map((i) => i.id),
-    [
-      "codex-installed",
-      "workbuddy-outdated",
-      "linked-ext",
-      "connector-only-ready",
-      "claude",
-      "codex-app-only",
-      "antigravity",
-    ],
-  );
-  assert.deepEqual(
-    otherClients.map((i) => i.id),
-    ["cursor", "windsurf"],
-  );
+  const checkOrder = () => {
+    const { detectedClients, otherClients } = partitionAiAssistantItems(items);
+    assert.deepEqual(detectedClients.map(item => item.id), [
+      "claude", "codex-app-only", "codex-installed", "workbuddy-outdated",
+      "antigravity", "linked-ext", "connector-only-ready",
+    ]);
+    assert.deepEqual(otherClients.map(item => item.id), ["cursor", "windsurf"]);
+  };
+  checkOrder();
+  const agy = items.find(item => item.id === "antigravity");
+  agy.client.skillInstalled = true;
+  checkOrder();
+  agy.client.skillInstalled = false;
+  checkOrder();
 });
 
-test("resolveOverviewAiLaunchers sorts by priority, honors preferredId, and falls back cleanly", () => {
+test("resolveOverviewAiLaunchers preserves connector order and honors preferredId", () => {
   const status = {
     clients: [
       {
@@ -579,21 +547,22 @@ test("resolveOverviewAiLaunchers sorts by priority, honors preferredId, and fall
     ],
   };
 
-  // WorkBuddy has Skill installed (tier 0) while Codex only has app detected (tier 1) -> WorkBuddy sorts first.
+  // An installed WorkBuddy Skill does not move it ahead of Codex.
   const defaultResolved = resolveOverviewAiLaunchers(status, null);
   assert.deepEqual(defaultResolved.launchers, [
-    { id: "workbuddy", label: "WorkBuddy", supportsNewChat: true },
     { id: "codex", label: "Codex", supportsNewChat: false },
+    { id: "workbuddy", label: "WorkBuddy", supportsNewChat: true },
   ]);
-  assert.equal(defaultResolved.primary?.id, "workbuddy");
+  assert.equal(defaultResolved.primary?.id, "codex");
 
   // Preferred launcher overrides default primary when still available.
-  const preferredCodex = resolveOverviewAiLaunchers(status, "codex");
-  assert.equal(preferredCodex.primary?.id, "codex");
+  const preferred = resolveOverviewAiLaunchers(status, "workbuddy");
+  assert.equal(preferred.primary?.id, "workbuddy");
+  assert.deepEqual(preferred.launchers, defaultResolved.launchers);
 
   // Unavailable preferred launcher falls back to first available launcher.
   const stalePreferred = resolveOverviewAiLaunchers(status, "nonexistent");
-  assert.equal(stalePreferred.primary?.id, "workbuddy");
+  assert.equal(stalePreferred.primary?.id, "codex");
 
   // Legacy daemon (connectors === undefined) falls back to codexApp.installed.
   const legacyResolved = resolveOverviewAiLaunchers(

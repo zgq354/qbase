@@ -3,7 +3,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import type {
   ExternalAppConnectorStatus,
   IntegrationClientStatus,
-  SkillClientTarget,
   Vault,
   VaultOpenMode,
 } from "@qbase/core/daemon-protocol";
@@ -14,10 +13,12 @@ import { toast } from "../../components/Toaster";
 import {
   qbaseKeys,
   useInstallSkillMutation,
+  useUninstallSkillMutation,
   useIntegrationsStatusQuery,
   useOpenVaultMutation,
   useVaultSummaryQuery,
 } from "../../data/queries";
+import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
 import { useAppStore } from "../../store/app-store";
 import {
   obsidianStatusPillInfo,
@@ -28,7 +29,6 @@ import {
 
 export {
   AI_STARTER_PROMPT,
-  aiAssistantPriority,
   buildCodexTerminalCommand,
   hasCopyLaunchCommandCapability,
   hasDetectedAiAgent,
@@ -37,7 +37,6 @@ export {
   PREFERRED_AI_LAUNCHER_STORAGE_KEY,
   readPreferredAiLauncher,
   resolveOverviewAiLaunchers,
-  sortAiAssistantItems,
   statusPillInfo,
   writePreferredAiLauncher,
   type AiAssistantViewItem,
@@ -82,8 +81,21 @@ async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
+function skillVersionSubtitle(client: IntegrationClientStatus): string {
+  const current = `当前版本 ${client.installedVersion ?? "未知"}`;
+  if (client.outdated) {
+    return client.expectedVersion
+      ? `${current} · 可更新至 ${client.expectedVersion}`
+      : `${current} · 有可用更新`;
+  }
+  return client.expectedVersion && client.installedVersion === client.expectedVersion
+    ? `${current} · 已是最新`
+    : current;
+}
+
 export default function IntegrationsModule({ client, vault, showHeader = true }: IntegrationsModuleProps) {
   const queryClient = useQueryClient();
+  const confirm = useConfirmDialog();
   const sessionExpired = useAppStore((s) => s.sessionExpired);
   const connection = useAppStore((s) => (s.sessionExpired ? "已断开" : s.connection));
   const setPreferredAiLauncher = useAppStore((s) => s.setPreferredAiLauncher);
@@ -95,10 +107,10 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   const status = useIntegrationsStatusQuery(client, active);
   const summary = useVaultSummaryQuery(client, vault.vaultKey, active);
   const installMutation = useInstallSkillMutation(client);
+  const uninstallMutation = useUninstallSkillMutation(client);
   const openVaultMutation = useOpenVaultMutation(client, vault.vaultKey);
 
-  const [installingTarget, setInstallingTarget] = useState<SkillClientTarget | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [pathCopied, setPathCopied] = useState(false);
   const copyTimerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -106,18 +118,6 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
       if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
     };
   }, []);
-
-  const flashCopied = async (id: string, text: string, toastTitle: string) => {
-    const ok = await copyToClipboard(text);
-    if (!ok) {
-      toast.error("复制失败，请手动复制");
-      return;
-    }
-    setCopiedId(id);
-    if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 1800);
-    toast.success(toastTitle);
-  };
 
   // Strictly distinguish new daemon (`connectors !== undefined`, even if `[]`) from legacy daemon (`connectors === undefined`).
   const hasConnectors = status.data?.connectors !== undefined;
@@ -172,19 +172,41 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   const canonicalVaultPath = summary.data?.canonicalPath ?? "";
   const vaultDisplayPath = summary.data?.displayPath ?? "";
 
-  const handleInstallSkill = async (item: IntegrationClientStatus) => {
-    setInstallingTarget(item.target);
+  const copyVaultPath = async () => {
+    if (!(await copyToClipboard(canonicalVaultPath))) {
+      toast.error("复制失败，请手动复制");
+      return;
+    }
+    setPathCopied(true);
+    if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setPathCopied(false), 1800);
+    toast.success("已复制知识库绝对路径");
+  };
+
+  const handleSkill = async (item: IntegrationClientStatus, uninstall = false) => {
+    const action = uninstall ? "卸载" : item.skillInstalled ? "更新" : "安装";
+    if (uninstall) {
+      const handle = confirm({
+        title: `卸载 ${item.label} 的 qbase-vault Skill？`,
+        description: `将移除 ${item.label} 目录中由 qbase 安装的 Skill 文件，不会影响你的知识库或本地笔记；之后可随时在此页面重新安装。`,
+        confirmLabel: "确认卸载",
+        cancelLabel: "取消",
+        destructive: true,
+      });
+      if (!(await handle.result.catch(() => false))) return;
+    }
     try {
-      const updated = await installMutation.mutateAsync(item.target);
+      const updated = uninstall
+        ? await uninstallMutation.mutateAsync(item.target)
+        : await installMutation.mutateAsync(item.target);
       queryClient.setQueryData(qbaseKeys.integrationsStatus, updated);
       void queryClient.invalidateQueries({ queryKey: qbaseKeys.summary(vault.vaultKey) });
-      toast.success(item.skillInstalled ? `${item.label} Skill 已更新` : `${item.label} Skill 已安装`);
+      void queryClient.invalidateQueries({ queryKey: qbaseKeys.updateCheck });
+      toast.success(`${item.label} Skill 已${action}`);
     } catch (err) {
-      toast.error(`安装 ${item.label} Skill 失败`, {
+      toast.error(`${action} ${item.label} Skill 失败`, {
         description: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setInstallingTarget(null);
     }
   };
 
@@ -213,11 +235,13 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     const isLinkedExternal = connector?.state === "linked_external" || Boolean(clientInfo?.linkedExternal);
     const isUnknown = connector?.state === "unknown";
     const isClientAvailable = item.detected || Boolean(clientInfo?.skillInstalled);
-    const canInstallSkill = Boolean(
+    const canInstallSkill =
+      !isLinkedExternal &&
       isClientAvailable &&
-        (hasConnectors
-          ? connector?.capabilities.includes("install_skill") && clientInfo
-          : !isLinkedExternal && clientInfo),
+      (!clientInfo?.skillInstalled || clientInfo.outdated) &&
+      (!hasConnectors || connector?.capabilities.includes("install_skill"));
+    const canUninstallSkill = Boolean(
+      !isLinkedExternal && hasConnectors && connector?.supportsUninstallSkill && clientInfo,
     );
     const openTarget = item.id === "codex" || item.id === "workbuddy" ? item.id : null;
     const canOpenItem = Boolean(
@@ -227,18 +251,9 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
           : item.id === "codex" && status.data?.codexApp.installed),
     );
     const canNewChatItem = Boolean(openTarget && hasConnectors && connector?.supportsNewChat);
-    const isInstalling = clientInfo ? installingTarget === clientInfo.target : false;
-    const actionLabel = isInstalling
-      ? "处理中…"
-      : isLinkedExternal
-        ? "其他目录管理"
-        : clientInfo?.skillInstalled
-          ? clientInfo.outdated
-            ? "同步更新"
-            : "重新校验"
-          : "安装 Skill";
-
-    const copyCommand = clientInfo?.installCommand ?? connector?.guidance?.command;
+    const busy = installMutation.isPending || uninstallMutation.isPending;
+    const isInstalling = installMutation.isPending && installMutation.variables === clientInfo?.target;
+    const isUninstalling = uninstallMutation.isPending && uninstallMutation.variables === clientInfo?.target;
 
     return (
       <div className="integration-row" key={item.id}>
@@ -253,13 +268,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
               : isUnknown
                 ? (connector?.detail ?? "暂时无法读取此工具状态，请稍后重试")
                 : clientInfo?.skillInstalled
-                  ? `当前版本 ${clientInfo.installedVersion ?? "未知"}${
-                      clientInfo.outdated
-                        ? clientInfo.expectedVersion
-                          ? ` · 可更新至 ${clientInfo.expectedVersion}`
-                          : " · 有可用更新"
-                        : ""
-                    }`
+                  ? skillVersionSubtitle(clientInfo)
                   : item.detected
                     ? (connector?.guidance?.summary ?? "已检测到客户端，点击右侧一键安装 qbase-vault Skill")
                     : (connector?.guidance?.summary ?? "未检测到本机安装，安装客户端后即可一键接入")}
@@ -286,29 +295,30 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
               新建对话
             </button>
           )}
-          {(canInstallSkill || isLinkedExternal) && (
+          {canInstallSkill && clientInfo && (
             <button
               type="button"
-              className={
-                isLinkedExternal || (clientInfo?.skillInstalled && !clientInfo.outdated)
-                  ? "mini-btn"
-                  : "btn-primary btn-sm"
-              }
-              disabled={!writable || !canInstallSkill || !clientInfo || isInstalling || installMutation.isPending}
-              onClick={() => {
-                if (clientInfo) void handleInstallSkill(clientInfo);
-              }}
+              className="mini-btn btn-primary"
+              aria-busy={isInstalling || undefined}
+              disabled={!writable || busy}
+              onClick={() => void handleSkill(clientInfo)}
             >
-              {actionLabel}
+              {isInstalling && <span className="btn-spinner" aria-hidden="true" />}
+              {isInstalling
+                ? (clientInfo.skillInstalled ? "更新中…" : "安装中…")
+                : (clientInfo.skillInstalled ? "更新 Skill" : "安装 Skill")}
             </button>
           )}
-          {isClientAvailable && !isLinkedExternal && copyCommand && (
+          {canUninstallSkill && clientInfo?.skillInstalled && (
             <button
               type="button"
               className="mini-btn"
-              onClick={() => void flashCopied(`cmd:${item.id}`, copyCommand, `已复制 ${item.label} 安装命令`)}
+              aria-busy={isUninstalling || undefined}
+              disabled={!writable || busy}
+              onClick={() => void handleSkill(clientInfo, true)}
             >
-              <StableCopyLabel copied={copiedId === `cmd:${item.id}`} idleLabel="复制命令" />
+              {isUninstalling && <span className="btn-spinner" aria-hidden="true" />}
+              {isUninstalling ? "卸载中…" : "卸载 Skill"}
             </button>
           )}
         </div>
@@ -408,9 +418,9 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
                 type="button"
                 className="mini-btn"
                 disabled={!canonicalVaultPath}
-                onClick={() => void flashCopied("vault-path", canonicalVaultPath, "已复制知识库绝对路径")}
+                onClick={() => void copyVaultPath()}
               >
-                <StableCopyLabel copied={copiedId === "vault-path"} idleLabel="复制目录路径" />
+                <StableCopyLabel copied={pathCopied} idleLabel="复制目录路径" />
               </button>
             </div>
           </div>

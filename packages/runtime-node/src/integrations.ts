@@ -31,6 +31,7 @@ export interface IntegrationsOptions {
   workbuddyApp?: WorkBuddyAppDetectionOptions;
   obsidian?: ObsidianDetectionOptions;
   installSkillFn?: (args: string[]) => Promise<string>;
+  uninstallSkillFn?: (args: string[]) => Promise<string>;
   registry?: ReadonlyConnectorRegistry;
 }
 
@@ -62,6 +63,7 @@ function buildProbeContext(
     ...(effective?.workbuddyApp !== undefined ? { workbuddyApp: effective.workbuddyApp } : {}),
     ...(effective?.obsidian !== undefined ? { obsidian: effective.obsidian } : {}),
     ...(effective?.installSkillFn !== undefined ? { installSkillFn: effective.installSkillFn } : {}),
+    ...(effective?.uninstallSkillFn !== undefined ? { uninstallSkillFn: effective.uninstallSkillFn } : {}),
   };
 }
 
@@ -114,5 +116,19 @@ export async function installIntegrationSkill(
   const registry = effective?.registry ?? getDefaultConnectorRegistry();
   const ctx = buildProbeContext(effective);
   await registry.installSkill(target, ctx);
+  return getIntegrationsStatus(effective);
+}
+
+export async function uninstallIntegrationSkill(
+  target: unknown,
+  options?: IntegrationsOptions,
+): Promise<IntegrationsStatus> {
+  if (!isSkillClientTarget(target)) {
+    throw new Error("Invalid skill client target");
+  }
+  const effective = options ?? integrationsHooks ?? undefined;
+  const registry = effective?.registry ?? getDefaultConnectorRegistry();
+  const ctx = buildProbeContext(effective);
+  await registry.uninstallSkill(target, ctx);
   return getIntegrationsStatus(effective);
 }

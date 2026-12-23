@@ -13,13 +13,15 @@ cta_secondary_href: "/manifest.json"
 
 `qbase-vault` 是面向主流 AI 编码与桌面 Agent 的标准 Skill 包。装入后，任意 Agent 进入 qbase 仓库都会按同一套信息角色、只读红线、两档快照节奏与 `qbase` CLI 开展协作。
 
-### 安装与更新 Skill
+### 安装、更新与卸载 Skill
 
 推荐直接通过 CLI 安装并自动校验 SHA-256（支持 `codex`、`claude`、`agy`、`pi`、`dsh`、`workbuddy` 或任意 `--dir`；已有相同内容自动跳过，发现本地改动安全停止不覆盖）：
 
 ```bash
 qbase skill install --target codex   # 可选: codex | claude | agy | pi | dsh | workbuddy
 ```
+
+要卸载 Codex 中的 Skill，运行 `qbase skill uninstall --target codex`。也可用 `--dir <skills-dir>` 指定安装目录。卸载会保留同目录的其他文件。缺少安装凭据或 `SKILL.md` 已修改时，命令会停止。请先备份文件，确认放弃修改后再追加 `--force`。路径包含符号链接时，强制卸载也会停止。
 
 如需手动拉取，原始地址如下：
 
@@ -63,7 +65,7 @@ CLI 内置隔离的私有 Node 与精简原生 Git，不依赖用户系统 Git �
 | **导出** | `qbase eject <out-dir>` | 无损导出人类可读文件名与普通目录结构的脱离 qbase 快照 |
 | **本机 Daemon** | `qbase daemon start [--foreground] [--json]` / `stop [--json]` / `status [--json]` | 启停或查看用户级本机常驻 Daemon 状态 |
 | **多仓登记** | `qbase vault list [--json]` / `register [dir] [--json]` / `unregister <vaultKey / path> [--json]` | 查看、登记或退订本机多仓发现登记簿中的仓库 |
-| **Skill 与升级** | `qbase skill install` / `qbase update [check] [--channel <name>] [--json]` | 安装或更新 Skill，检查或原地原子升级 CLI（对外默认 `preview`） |
+| **Skill 与升级** | `qbase skill install` / `qbase skill uninstall` / `qbase update [check] [--channel <name>] [--json]` | 安装、更新或卸载 Skill，检查或原地原子升级 CLI（对外默认 `preview`） |
 | **桌面界面（实验）** | `qbase ui [--no-open]` (experimental) / `qbase gui install` / `update` / `status [--json]` (experimental) | 可选实验能力：通过受保护的本机 Loopback HTTP 打开静态 Web UI，或管理瘦身托盘壳 |
 
 ## 4. 演进分层与本机 Daemon 联动

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -16,6 +16,9 @@ import {
   checkUpdates,
   DaemonDrainFailedError,
   installSkill,
+  uninstallSkill,
+  SkillLocalChangesError,
+  SkillTargetLinkedError,
   PortableInstallUnsupportedError,
   renameWithRetry,
   runSelfUpdate,
@@ -23,6 +26,7 @@ import {
   UpdateLockBusyError,
   type UpdateTransactionState,
 } from "./distribution.js";
+import { installIntegrationSkill, uninstallIntegrationSkill } from "./integrations.js";
 import { formatInstallMetadata, resolveInstallIdentity } from "./install-identity.js";
 
 test("Skill installs verify bytes, skip unchanged files and preserve local edits", async context => {
@@ -90,7 +94,56 @@ test("Skill installs verify bytes, skip unchanged files and preserve local edits
   assert.equal(components["skill:dsh"], "current");
   assert.equal(components["skill:codex"], "different");
   assert.deepEqual(outdatedSkills, ["codex"]);
+  await assert.rejects(uninstallSkill(["--unknown"]), /Usage/);
+  if (!process.stdin.isTTY) await assert.rejects(uninstallSkill([]), /Specify/);
+  await assert.rejects(uninstallSkill(["--target", "codex"]), SkillLocalChangesError);
   assert.equal(await readFile(file, "utf8"), "custom");
+  await uninstallSkill(["--force", "--target", "codex"]);
+  assert.equal(existsSync(join(root, "codex", "skills", "qbase-vault")), false);
+
+  const dir = join(root, "pi", "skills", "qbase-vault");
+  const extra = join(dir, "notes.md");
+  await writeFile(extra, "keep");
+  assert.match(await uninstallSkill(["--target", "pi"]), /^Uninstalled:/);
+  assert.equal(await readFile(extra, "utf8"), "keep");
+  const piFile = join(dir, "SKILL.md");
+  assert.equal(existsSync(piFile), false);
+  await writeFile(piFile, "unmanaged");
+  await assert.rejects(uninstallSkill(["--target", "pi"]), SkillLocalChangesError);
+  await uninstallSkill(["--dir", join(root, "pi", "skills"), "--force"]);
+  if (process.platform !== "win32") {
+    await symlink(extra, piFile);
+    await assert.rejects(uninstallSkill(["--target", "pi", "--force"]), SkillTargetLinkedError);
+    assert.equal(await readFile(piFile, "utf8"), "keep");
+  }
+
+  const stale = join(root, "agy", "skills", "qbase-vault", "SKILL.md");
+  const receipt = join(root, "skills", createHash("sha256").update(stale).digest("hex"));
+  assert.ok(existsSync(receipt));
+  await rm(stale);
+  for (let i = 0; i < 2; i++) assert.equal(await uninstallSkill(["--target", "agy"]), `Not installed: ${stale}`);
+  assert.equal(existsSync(receipt), false);
+  assert.equal(existsSync(join(root, "agy", "skills", "qbase-vault")), false);
+  if (process.platform !== "win32") await rm(piFile);
+  await context.test("custom Claude home isolates both operations from the managed default", async () => {
+    const custom = join(root, "custom-claude");
+    const options = { clientHomes: { claude: custom } };
+    const relative = join("skills", "qbase-vault", "SKILL.md");
+    const defaultFile = join(root, "claude", relative);
+    const customFile = join(custom, relative);
+    text = "custom release";
+    await installIntegrationSkill("claude", options);
+    assert.equal(await readFile(defaultFile, "utf8"), "next");
+    assert.equal(await readFile(customFile, "utf8"), text);
+    const status = await uninstallIntegrationSkill("claude", options);
+    assert.equal(status.clients.find(c => c.target === "claude")?.skillInstalled, false);
+    assert.equal(existsSync(customFile), false);
+    assert.equal(await readFile(defaultFile, "utf8"), "next");
+  });
+  await uninstallSkill(["--target", "claude"]);
+  const last = join(root, "dsh", "skills", "qbase-vault");
+  assert.equal(await uninstallSkill([]), `Uninstalled: ${join(last, "SKILL.md")}`);
+  assert.equal(existsSync(last), false);
 });
 
 test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and swaps launcher atomically", async context => {

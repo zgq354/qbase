@@ -21,6 +21,7 @@ import {
 } from "./primitives.js";
 import {
   installSkillForTarget,
+  uninstallSkillForTarget,
   LINKED_EXTERNAL_GUIDANCE_SUMMARY,
   probeSkillClientDetailed,
 } from "./skill-clients.js";
@@ -474,6 +475,7 @@ async function probeWorkBuddyDetailed(ctx: ConnectorProbeContext): Promise<Conne
     detected,
     state,
     capabilities,
+    ...(skill.skillInstalled && !skill.linkedExternal ? { supportsUninstallSkill: true } : {}),
     ...(canOpenVault ? { supportsNewChat: true } : {}),
     ...(skill.linkedExternal
       ? {
@@ -606,5 +608,9 @@ export const workbuddyConnector: AppConnector = {
 
   async installSkill(ctx: ConnectorProbeContext): Promise<void> {
     await installSkillForTarget("workbuddy", ctx);
+  },
+
+  async uninstallSkill(ctx: ConnectorProbeContext): Promise<void> {
+    await uninstallSkillForTarget("workbuddy", ctx);
   },
 };
