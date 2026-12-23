@@ -22,6 +22,7 @@ export type PreviewConfig = {
   scenario: PreviewScenario;
   theme: ThemeMode;
   viewport: PreviewViewport;
+  slow: boolean;
   frame: boolean;
   autostart: PreviewAutostartMode;
   disconnectMode: PreviewDisconnectMode;
@@ -36,6 +37,7 @@ export const DEFAULT_PREVIEW_CONFIG: PreviewConfig = {
   scenario: "active-workspace",
   theme: "light",
   viewport: "desktop",
+  slow: false,
   frame: true,
   autostart: "enabled",
   disconnectMode: "expired",
@@ -130,6 +132,7 @@ export function parsePreviewConfig(search: string): PreviewConfig {
     viewport: VALID_VIEWPORTS.has(rawViewport)
       ? (rawViewport as PreviewViewport)
       : DEFAULT_PREVIEW_CONFIG.viewport,
+    slow: params.get("slow") === "1",
     frame: rawFrame === "0" || rawFrame === "false" ? false : true,
     autostart: normalizeAutostartMode(platform, autostartRaw),
     disconnectMode: VALID_DISCONNECT.has(rawDisconnect)
@@ -150,6 +153,7 @@ export function serializePreviewConfig(config: PreviewConfig, includeNonce = fal
   params.set("scenario", config.scenario);
   params.set("theme", config.theme);
   params.set("viewport", config.viewport);
+  if (config.slow) params.set("slow", "1");
   if (!config.frame) {
     params.set("frame", "0");
   }

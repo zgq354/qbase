@@ -1,4 +1,4 @@
-import { QueryClient, useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { QueryClient, queryOptions, useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import {
   decodeBackups,
   decodeCheck,
@@ -98,10 +98,84 @@ export function useVaultsQuery(client: Client, active: boolean): UseQueryResult<
   });
 }
 
-export function useVaultStatusQuery(client: Client, vaultKey: string, active: boolean): UseQueryResult<Status, Error> {
-  return useQuery({
+function statusOptions(client: Client, vaultKey: string) {
+  return queryOptions({
     queryKey: qbaseKeys.status(vaultKey),
     queryFn: ({ signal }) => client.read(`vaults/${vaultKey}/status`, decodeStatus, signal),
+  });
+}
+
+function summaryOptions(client: Client, vaultKey: string) {
+  return queryOptions({
+    queryKey: qbaseKeys.summary(vaultKey),
+    queryFn: ({ signal }) => client.read(`vaults/${vaultKey}/summary`, decodeVaultSummary, signal),
+  });
+}
+
+function snapshotsOptions(client: Client, vaultKey: string) {
+  return queryOptions({
+    queryKey: qbaseKeys.snapshots(vaultKey),
+    queryFn: ({ signal }) => client.read(`vaults/${vaultKey}/snapshots?limit=50`, decodeHistory, signal),
+  });
+}
+
+function backupsOptions(client: Client, vaultKey: string) {
+  return queryOptions({
+    queryKey: qbaseKeys.backups(vaultKey),
+    queryFn: ({ signal }) => client.read(`vaults/${vaultKey}/backups`, decodeBackups, signal),
+  });
+}
+
+function healthOptions(client: Client) {
+  return queryOptions({
+    queryKey: qbaseKeys.health,
+    queryFn: ({ signal }) => client.readHealth(signal),
+    staleTime: 30_000,
+  });
+}
+
+function onboardingContextOptions(client: Client) {
+  return queryOptions({
+    queryKey: qbaseKeys.onboardingContext,
+    queryFn: ({ signal }) => client.read("onboarding/context", decodeOnboardingContext, signal),
+    staleTime: 15_000,
+  });
+}
+
+function integrationsStatusOptions(client: Client) {
+  return queryOptions({
+    queryKey: qbaseKeys.integrationsStatus,
+    queryFn: ({ signal }) => client.read("integrations/status", decodeIntegrationsStatus, signal),
+    staleTime: 15_000,
+  });
+}
+
+export async function prefetchSectionQueries(
+  queryClient: QueryClient,
+  client: Client,
+  vaultKey: string,
+  section: "overview" | "assets" | "versions" | "backup" | "integrations" | "settings" | "onboarding",
+): Promise<void> {
+  const pending: Promise<void>[] = [];
+  if (section === "overview" || section === "integrations") {
+    pending.push(queryClient.prefetchQuery(integrationsStatusOptions(client)));
+    if (vaultKey) pending.push(queryClient.prefetchQuery(summaryOptions(client, vaultKey)));
+  }
+  if (section === "settings") pending.push(queryClient.prefetchQuery(healthOptions(client)));
+  if (section === "onboarding") pending.push(queryClient.prefetchQuery(onboardingContextOptions(client)));
+  if (vaultKey && (section === "overview" || section === "backup")) {
+    pending.push(queryClient.prefetchQuery(statusOptions(client, vaultKey)));
+    pending.push(queryClient.prefetchQuery(backupsOptions(client, vaultKey)));
+  }
+  if (vaultKey && (section === "overview" || section === "versions")) {
+    pending.push(queryClient.prefetchQuery(snapshotsOptions(client, vaultKey)));
+  }
+  await Promise.allSettled(pending);
+}
+
+export function useVaultStatusQuery(client: Client, vaultKey: string, active: boolean): UseQueryResult<Status, Error> {
+  return useQuery({
+    ...statusOptions(client, vaultKey),
     enabled: Boolean(vaultKey) && active && client.isActive(),
   });
 }
@@ -112,8 +186,7 @@ export function useVaultSummaryQuery(
   active: boolean,
 ): UseQueryResult<VaultSummary, Error> {
   return useQuery({
-    queryKey: qbaseKeys.summary(vaultKey),
-    queryFn: ({ signal }) => client.read(`vaults/${vaultKey}/summary`, decodeVaultSummary, signal),
+    ...summaryOptions(client, vaultKey),
     enabled: Boolean(vaultKey) && active && client.isActive(),
   });
 }
@@ -124,8 +197,7 @@ export function useVaultSnapshotsQuery(
   active: boolean,
 ): UseQueryResult<HistoryEntry[], Error> {
   return useQuery({
-    queryKey: qbaseKeys.snapshots(vaultKey),
-    queryFn: ({ signal }) => client.read(`vaults/${vaultKey}/snapshots?limit=50`, decodeHistory, signal),
+    ...snapshotsOptions(client, vaultKey),
     enabled: Boolean(vaultKey) && active && client.isActive(),
   });
 }
@@ -136,8 +208,7 @@ export function useVaultBackupsQuery(
   active: boolean,
 ): UseQueryResult<BackupTarget[], Error> {
   return useQuery({
-    queryKey: qbaseKeys.backups(vaultKey),
-    queryFn: ({ signal }) => client.read(`vaults/${vaultKey}/backups`, decodeBackups, signal),
+    ...backupsOptions(client, vaultKey),
     enabled: Boolean(vaultKey) && active && client.isActive(),
   });
 }
@@ -155,10 +226,8 @@ export function useVaultCheckQuery(client: Client, vaultKey: string): UseQueryRe
 
 export function useDaemonHealthQuery(client: Client, active: boolean): UseQueryResult<DaemonHealth, Error> {
   return useQuery({
-    queryKey: qbaseKeys.health,
-    queryFn: ({ signal }) => client.readHealth(signal),
+    ...healthOptions(client),
     enabled: active && client.isActive(),
-    staleTime: 30_000,
   });
 }
 
@@ -193,10 +262,8 @@ export function useOnboardingContextQuery(
   active: boolean,
 ): UseQueryResult<OnboardingContext, Error> {
   return useQuery({
-    queryKey: qbaseKeys.onboardingContext,
-    queryFn: ({ signal }) => client.read("onboarding/context", decodeOnboardingContext, signal),
+    ...onboardingContextOptions(client),
     enabled: active && client.isActive(),
-    staleTime: 15_000,
   });
 }
 
@@ -205,10 +272,8 @@ export function useIntegrationsStatusQuery(
   active: boolean,
 ): UseQueryResult<IntegrationsStatus, Error> {
   return useQuery({
-    queryKey: qbaseKeys.integrationsStatus,
-    queryFn: ({ signal }) => client.read("integrations/status", decodeIntegrationsStatus, signal),
+    ...integrationsStatusOptions(client),
     enabled: active && client.isActive(),
-    staleTime: 15_000,
   });
 }
 

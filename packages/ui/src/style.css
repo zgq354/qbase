@@ -480,11 +480,6 @@ body,
   gap: 12px;
 }
 
-.module-loading {
-  padding: 32px clamp(20px, 4vw, 48px);
-  color: var(--muted);
-  font-size: 13px;
-}
 
 h1 {
   font-size: 22px;
@@ -959,6 +954,40 @@ h2 {
   text-decoration: underline;
 }
 
+.boot-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100vh;
+  background: var(--bg);
+}
+
+.boot-screen .skeleton-bar {
+  width: 80px;
+  height: 4px;
+}
+
+@keyframes skeleton-pulse {
+  50% { background-color: var(--wash); }
+}
+
+.skeleton-bar,
+.skeleton-pill,
+.skeleton-card {
+  background: var(--line);
+  animation: skeleton-pulse 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-bar,
+  .skeleton-pill,
+  .skeleton-card {
+    animation: none;
+  }
+}
+
 .skeleton-stack {
   display: flex;
   flex-direction: column;
@@ -969,7 +998,6 @@ h2 {
 .skeleton-bar {
   height: 13px;
   border-radius: 4px;
-  background: var(--line);
 }
 
 .skeleton-bar.wide {
@@ -993,7 +1021,6 @@ h2 {
   width: 68px;
   height: 22px;
   border-radius: 999px;
-  background: var(--line);
 }
 
 .changes-body {
@@ -2128,18 +2155,10 @@ body.ds-dialog-open {
   min-height: 368px;
 }
 
-.onboarding-dialog-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-height: 368px;
-}
 
 .skeleton-card {
   height: 76px;
   border-radius: var(--radius-md);
-  background: var(--bg);
-  border: 1px solid var(--line);
 }
 
 .onboarding-hero {

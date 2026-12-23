@@ -1,6 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Brand } from "../components/Brand";
+import { BootScreen, ModuleSkeleton } from "../components/ModuleSkeleton";
+import { loadLazyModule, preloadLazyModule, startLazyModule } from "../platform/module-loader";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { decodeOnboardingContext, type GuiUpdate, type Outcome } from "@qbase/core/daemon-protocol";
+import { vaultKeyPattern, type GuiUpdate, type Outcome } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { useHostBridge } from "../platform/runtime";
 import { CopyCommandButton } from "../components/CopyCommandButton";
@@ -11,20 +14,37 @@ import {
   invalidateAllOperational,
   invalidateForDaemonEvent,
   invalidateVaultOperational,
+  prefetchSectionQueries,
   qbaseKeys,
   useVaultWriteMutation,
   useVaultsQuery,
 } from "../data/queries";
 import { classifySucceededToast, describe } from "../result";
 import { useAppStore } from "../store/app-store";
+import { loadSettingsModule } from "./SettingsWindowSurface";
 
-const OverviewHealthModule = lazy(() => import("../modules/OverviewHealthModule"));
-const SnapshotsModule = lazy(() => import("../modules/SnapshotsModule"));
-const BackupSyncModule = lazy(() => import("../modules/BackupSyncModule"));
-const AssetsPlaceholderModule = lazy(() => import("../modules/AssetsPlaceholderModule"));
-const IntegrationsModule = lazy(() => import("../modules/IntegrationsModule"));
-const loadOnboardingPanel = () => import("../modules/OnboardingPanel");
-const OnboardingPanel = lazy(loadOnboardingPanel);
+const loaders = {
+  overview: () => import("../modules/overview/overview"),
+  assets: () => import("../modules/assets/assets"),
+  versions: () => import("../modules/snapshots/snapshots"),
+  backup: () => import("../modules/backup-sync/backup-sync"),
+  integrations: () => import("../modules/integrations/integrations"),
+  settings: loadSettingsModule,
+  onboarding: () => import("../modules/onboarding/onboarding"),
+};
+
+const lazyModules = {
+  overview: lazy(() => loadLazyModule(loaders.overview)),
+  assets: lazy(() => loadLazyModule(loaders.assets)),
+  versions: lazy(() => loadLazyModule(loaders.versions)),
+  backup: lazy(() => loadLazyModule(loaders.backup)),
+  integrations: lazy(() => loadLazyModule(loaders.integrations)),
+  onboarding: lazy(() => loadLazyModule(loaders.onboarding)),
+};
+
+type Modules = {
+  [K in keyof typeof lazyModules]: (typeof lazyModules)[K] | Awaited<ReturnType<(typeof loaders)[K]>>["default"];
+};
 
 export type NavKey = "overview" | "assets" | "versions" | "backup" | "integrations";
 
@@ -102,11 +122,48 @@ export function MainWindowSurface({
   const [pendingNavigateVaultKey, setPendingNavigateVaultKey] = useState<string | null>(null);
 
   const activeSession = !sessionExpired && client.isActive();
+  useEffect(() => {
+    startLazyModule(loaders[routeNav]);
+  }, [routeNav]);
+
   const list = useVaultsQuery(client, activeSession);
   const writeMutation = useVaultWriteMutation(client);
 
   const vault = list.data?.find((v) => v.vaultKey === routeVaultKey) ?? list.data?.[0];
   const key = vault?.status === "ready" ? vault.vaultKey : "";
+
+  const isZeroVaultWelcome = Boolean(list.data && list.data.length === 0 && !list.error);
+  const effectiveVaultKey = key || (!list.data && vaultKeyPattern.test(routeVaultKey) ? routeVaultKey : "");
+
+  // 首屏直接使用已就绪的组件，避免首次渲染 React.lazy 时再次挂起。
+  const [bootModules, setBootModules] = useState<Modules | null>(() => activeSession && !vault ? null : lazyModules);
+  const modules = bootModules ?? lazyModules;
+  const skipBoot = !activeSession || Boolean(list.error) || Boolean(vault && !key);
+  const bootPending = !bootModules && !skipBoot;
+  const target = isZeroVaultWelcome ? "onboarding" : routeNav;
+
+  useLayoutEffect(() => {
+    if (skipBoot) {
+      if (!bootModules) setBootModules(lazyModules);
+      return;
+    }
+    const queries = prefetchSectionQueries(queryClient, client, effectiveVaultKey, target);
+    if (bootModules || (!key && target !== "onboarding")) return;
+
+    let cancelled = false;
+    const chunk = loadLazyModule<{ default: Modules[typeof target] }>(loaders[target]);
+    void Promise.allSettled([chunk, queries]).then(([result]) => {
+      if (cancelled) return;
+      setBootModules(result.status === "fulfilled" ? { ...lazyModules, [target]: result.value.default } : lazyModules);
+    });
+    return () => { cancelled = true; };
+  }, [skipBoot, bootModules, key, effectiveVaultKey, target, queryClient, client]);
+
+  useEffect(() => {
+    if (!activeSession || !onboardingDialogOpen) return;
+    startLazyModule(loaders.onboarding);
+    void prefetchSectionQueries(queryClient, client, "", "onboarding");
+  }, [activeSession, queryClient, client, onboardingDialogOpen]);
 
   useEffect(() => {
     if (pendingNavigateVaultKey && list.data?.some((v) => v.vaultKey === pendingNavigateVaultKey)) {
@@ -137,13 +194,9 @@ export function MainWindowSurface({
   }, [drawerOpen]);
 
   const prefetchOnboarding = useCallback(() => {
-    void loadOnboardingPanel();
+    preloadLazyModule(loaders.onboarding);
     if (!useAppStore.getState().sessionExpired && client.isActive()) {
-      void queryClient.prefetchQuery({
-        queryKey: qbaseKeys.onboardingContext,
-        queryFn: ({ signal }) => client.read("onboarding/context", decodeOnboardingContext, signal),
-        staleTime: 15_000,
-      });
+      prefetchSectionQueries(queryClient, client, "", "onboarding");
     }
   }, [client, queryClient]);
 
@@ -263,15 +316,15 @@ export function MainWindowSurface({
   const activeTitle = navItems.find((n) => n.key === routeNav)?.label ?? "概览";
   const effectiveConnection: ConnectionDisplayState = sessionExpired ? "已断开" : sseLimited ? "手动刷新" : connection;
   const connectionLabel = formatConnectionPillLabel(effectiveConnection);
-  const isZeroVaultWelcome = Boolean(list.data && list.data.length === 0 && !list.error);
 
   const tabs = useMemo<ReadonlyArray<KeepAliveTab<NavKey>>>(() => {
     if (!vault || !key) return [];
     return [
       {
         key: "overview",
+        fallback: <ModuleSkeleton preset="overview" label="正在加载概览" />,
         render: () => (
-          <OverviewHealthModule
+          <modules.overview
             client={client}
             vault={vault}
             showHeader={false}
@@ -285,36 +338,30 @@ export function MainWindowSurface({
       },
       {
         key: "assets",
-        render: () => <AssetsPlaceholderModule vaultName={vault.name} showHeader={false} />,
+        render: () => <modules.assets vaultName={vault.name} showHeader={false} />,
       },
       {
         key: "versions",
-        render: () => <SnapshotsModule client={client} vault={vault} showHeader={false} />,
+        render: () => <modules.versions client={client} vault={vault} showHeader={false} />,
       },
       {
         key: "backup",
-        render: () => <BackupSyncModule client={client} vault={vault} showHeader={false} onSubmit={submit} />,
+        render: () => <modules.backup client={client} vault={vault} showHeader={false} onSubmit={submit} />,
       },
       {
         key: "integrations",
-        render: () => <IntegrationsModule client={client} vault={vault} showHeader={false} />,
+        render: () => <modules.integrations client={client} vault={vault} showHeader={false} />,
       },
     ];
-  }, [vault, key, client, refresh, submit, onNavigate]);
+  }, [vault, key, client, refresh, submit, onNavigate, modules]);
+
+  if (bootPending) return <BootScreen />;
 
   if (isZeroVaultWelcome) {
     return (
       <div className="welcome-shell">
         <header className="welcome-topbar">
-          <div className="brand">
-            <svg className="brand-mark" width="18" height="14" viewBox="3 5.5 18 14" fill="none" aria-hidden="true">
-              <rect x="3" y="5.5" width="11" height="3.3" rx="1.65" fill="currentColor" />
-              <rect x="16" y="5.5" width="5" height="3.3" rx="1.65" fill="currentColor" opacity="0.52" />
-              <rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor" />
-              <rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor" />
-            </svg>
-            <strong>qbase</strong>
-          </div>
+          <Brand />
           <div className="topbar-actions">
             <span className="conn-pill">
               <span className={effectiveConnection === "已连接" ? "dot dot-ok" : "dot dot-warn"} />
@@ -340,8 +387,8 @@ export function MainWindowSurface({
           </div>
         )}
         <main className="welcome-main">
-          <Suspense fallback={<div className="module-loading">正在加载引导页…</div>}>
-            <OnboardingPanel client={client} mode="welcome" onCompleted={handleOnboardingCompleted} />
+          <Suspense fallback={<ModuleSkeleton preset="onboarding" label="正在加载引导页" />}>
+            <modules.onboarding client={client} mode="welcome" onCompleted={handleOnboardingCompleted} />
           </Suspense>
         </main>
       </div>
@@ -361,17 +408,7 @@ export function MainWindowSurface({
         <div className={hideSidebarBrand ? "sidebar-inner sidebar-inner-compact-top" : "sidebar-inner"}>
           <div className="sidebar-top">
           <div className={hideSidebarBrand ? "brand-row brand-row-drawer-only" : "brand-row"}>
-            {!hideSidebarBrand && (
-              <div className="brand">
-                <svg className="brand-mark" width="18" height="14" viewBox="3 5.5 18 14" fill="none" aria-hidden="true">
-                  <rect x="3" y="5.5" width="11" height="3.3" rx="1.65" fill="currentColor" />
-                  <rect x="16" y="5.5" width="5" height="3.3" rx="1.65" fill="currentColor" opacity="0.52" />
-                  <rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor" />
-                  <rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor" />
-                </svg>
-                <strong>qbase</strong>
-              </div>
-            )}
+            {!hideSidebarBrand && <Brand />}
             <button
               type="button"
               className="drawer-close icon-btn"
@@ -454,9 +491,13 @@ export function MainWindowSurface({
             <button
               key={item.key}
               type="button"
+              onMouseEnter={() => preloadLazyModule(loaders[item.key])}
+              onFocus={() => preloadLazyModule(loaders[item.key])}
               aria-current={routeNav === item.key ? "page" : undefined}
               className={routeNav === item.key ? "nav-item active" : "nav-item"}
               onClick={() => {
+                startLazyModule(loaders[item.key]);
+                if (activeSession) prefetchSectionQueries(queryClient, client, key, item.key);
                 onNavigate(vault?.vaultKey ?? "", item.key);
                 useAppStore.getState().setDrawerOpen(false);
               }}
@@ -469,6 +510,8 @@ export function MainWindowSurface({
         <div className="sidebar-footer">
           <button
             type="button"
+            onMouseEnter={() => preloadLazyModule(loaders.settings)}
+            onFocus={() => preloadLazyModule(loaders.settings)}
             className="nav-item"
             onClick={() => {
               useAppStore.getState().setDrawerOpen(false);
@@ -584,10 +627,12 @@ export function MainWindowSurface({
             <div className="tab-pane-scroll">
               <div className="module-stack">
                 <section className="card empty-card">
-                  <h2>{list.error ? "读取仓库失败" : list.data ? "暂无已登记知识库" : "正在读取知识库…"}</h2>
-                  <p className="muted-copy">
-                    {list.error ? String(list.error) : list.data ? "可通过引导窗口或命令行创建与接入本地知识库。" : "请稍候…"}
-                  </p>
+                  <h2>{list.error ? "读取仓库失败" : !activeSession ? "已断开连接" : "暂无已登记知识库"}</h2>
+                  {(list.error || activeSession) && (
+                    <p className="muted-copy">
+                      {list.error ? String(list.error) : "可通过引导窗口或命令行创建与接入本地知识库。"}
+                    </p>
+                  )}
                 </section>
               </div>
             </div>
@@ -618,19 +663,9 @@ export function MainWindowSurface({
         />
         <DialogBody>
           <Suspense
-            fallback={
-              <div className="onboarding-dialog-skeleton" aria-busy="true" aria-label="正在准备知识库引导">
-                <div className="onboarding-mode-grid">
-                  <div className="skeleton-card" />
-                  <div className="skeleton-card" />
-                </div>
-                <div className="skeleton-bar wide" />
-                <div className="skeleton-bar wide" />
-                <div className="skeleton-bar narrow" />
-              </div>
-            }
+            fallback={<ModuleSkeleton preset="onboarding" mode="dialog" label="正在准备知识库引导" />}
           >
-            <OnboardingPanel
+            <modules.onboarding
               client={client}
               mode="dialog"
               onCompleted={handleOnboardingCompleted}

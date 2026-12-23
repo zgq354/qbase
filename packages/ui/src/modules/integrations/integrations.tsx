@@ -7,24 +7,24 @@ import type {
   Vault,
   VaultOpenMode,
 } from "@qbase/core/daemon-protocol";
-import type { Client } from "../client";
-import { CopyCommandButton } from "../components/CopyCommandButton";
-import { StableCopyLabel } from "../components/StableCopyLabel";
-import { toast } from "../components/Toaster";
+import type { Client } from "../../client";
+import { CopyCommandButton } from "../../components/CopyCommandButton";
+import { StableCopyLabel } from "../../components/StableCopyLabel";
+import { toast } from "../../components/Toaster";
 import {
   qbaseKeys,
   useInstallSkillMutation,
   useIntegrationsStatusQuery,
   useOpenVaultMutation,
   useVaultSummaryQuery,
-} from "../data/queries";
-import { useAppStore } from "../store/app-store";
+} from "../../data/queries";
+import { useAppStore } from "../../store/app-store";
 import {
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
   statusPillInfo,
   type AiAssistantViewItem,
-} from "./integrations-helpers";
+} from "./integration-clients";
 
 export {
   AI_STARTER_PROMPT,
@@ -42,7 +42,7 @@ export {
   writePreferredAiLauncher,
   type AiAssistantViewItem,
   type OverviewAiLauncher,
-} from "./integrations-helpers";
+} from "./integration-clients";
 
 export type IntegrationsModuleProps = {
   client: Client;

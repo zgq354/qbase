@@ -135,7 +135,7 @@ function isSupportedAiOpenTarget(id: string): id is "codex" | "workbuddy" {
 }
 
 /**
- * Three-tier priority matching packages/ui/src/modules/integrations-helpers.ts:
+ * Three-tier priority matching packages/ui/src/modules/integrations/integration-clients.ts:
  * - 0: Skill installed / connected (including outdated, linked_external, or connector-only ready)
  * - 1: Client detected on this machine, Skill not yet installed
  * - 2: Client not detected

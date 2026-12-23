@@ -1,12 +1,12 @@
 import { useState } from "react";
 import type { Vault } from "@qbase/core/daemon-protocol";
-import type { Client } from "../client";
-import { StableCopyLabel } from "../components/StableCopyLabel";
-import { toast } from "../components/Toaster";
-import { Tooltip } from "../components/Tooltip";
-import { useVaultSnapshotsQuery } from "../data/queries";
-import { formatRelativeTime } from "../format";
-import { useAppStore } from "../store/app-store";
+import type { Client } from "../../client";
+import { StableCopyLabel } from "../../components/StableCopyLabel";
+import { toast } from "../../components/Toaster";
+import { Tooltip } from "../../components/Tooltip";
+import { useVaultSnapshotsQuery } from "../../data/queries";
+import { formatRelativeTime } from "../../format";
+import { useAppStore } from "../../store/app-store";
 
 export type SnapshotsProps = {
   client: Client;

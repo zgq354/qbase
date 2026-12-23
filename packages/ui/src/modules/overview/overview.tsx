@@ -1,9 +1,10 @@
+import { DEFAULT_SKELETON_REVEAL_DELAY_MS, ModuleSkeleton } from "../../components/ModuleSkeleton";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Outcome, Vault, VaultOpenMode, VaultSummary } from "@qbase/core/daemon-protocol";
-import type { Client } from "../client";
-import { StableCopyLabel } from "../components/StableCopyLabel";
-import { toast } from "../components/Toaster";
-import { Tooltip } from "../components/Tooltip";
+import type { Client } from "../../client";
+import { StableCopyLabel } from "../../components/StableCopyLabel";
+import { toast } from "../../components/Toaster";
+import { Tooltip } from "../../components/Tooltip";
 import {
   useIntegrationsStatusQuery,
   useOpenVaultMutation,
@@ -12,20 +13,21 @@ import {
   useVaultSnapshotsQuery,
   useVaultStatusQuery,
   useVaultSummaryQuery,
-} from "../data/queries";
-import { computeAccumulationDays, formatBytes, formatRelativeTime } from "../format";
-import { isVaultHandoffPending, useAppStore, type WriteFeedback } from "../store/app-store";
+} from "../../data/queries";
+import { computeAccumulationDays, formatBytes, formatRelativeTime } from "../../format";
+import { isVaultHandoffPending, useAppStore, type WriteFeedback } from "../../store/app-store";
 import {
   AI_STARTER_PROMPT,
   buildCodexTerminalCommand,
   hasCopyLaunchCommandCapability,
   hasDetectedAiAgent,
   resolveOverviewAiLaunchers,
-} from "./integrations-helpers";
+} from "../integrations/integration-clients";
 
 export type { WriteFeedback };
 
 export type OverviewHealthProps = {
+  initialSkeletonDelayMs?: number;
   client: Client;
   vault: Vault;
   showHeader?: boolean;
@@ -105,6 +107,7 @@ export default function OverviewHealthModule({
   client,
   vault,
   showHeader = true,
+  initialSkeletonDelayMs = DEFAULT_SKELETON_REVEAL_DELAY_MS,
   onRefresh,
   onSubmit,
   onNavigateVersions,
@@ -488,6 +491,10 @@ export default function OverviewHealthModule({
       )}
     </div>
   );
+
+  if (active && !feedback && !sum && !summaryError && !s && !statusError) {
+    return <ModuleSkeleton preset="overview" label="正在加载概览" revealDelayMs={initialSkeletonDelayMs} />;
+  }
 
   return (
     <div className="module-stack">

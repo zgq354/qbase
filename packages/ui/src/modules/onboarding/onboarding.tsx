@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { VaultCreateLayout, VaultProbeResult } from "@qbase/core/daemon-protocol";
-import { useHostBridge, type Client } from "../platform/runtime";
-import { CopyCommandButton } from "../components/CopyCommandButton";
-import { toast } from "../components/Toaster";
+import { useHostBridge, type Client } from "../../platform/runtime";
+import { CopyCommandButton } from "../../components/CopyCommandButton";
+import { toast } from "../../components/Toaster";
 import {
   useAttachVaultMutation,
   useCreateVaultMutation,
   useOnboardingContextQuery,
   useProbeVaultMutation,
-} from "../data/queries";
-import { useAppStore } from "../store/app-store";
+} from "../../data/queries";
+import { useAppStore } from "../../store/app-store";
 
 export type OnboardingPath = "create" | "attach";
 

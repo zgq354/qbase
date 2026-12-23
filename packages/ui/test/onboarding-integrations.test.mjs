@@ -20,7 +20,7 @@ import {
   resolveOverviewAiLaunchers,
   sortAiAssistantItems,
   statusPillInfo,
-} from "../src/modules/integrations-helpers.ts";
+} from "../src/modules/integrations/integration-clients.ts";
 
 test("daemon-protocol onboarding and integrations decoders validate shapes strictly", () => {
   const ctx = decodeOnboardingContext({
@@ -259,8 +259,8 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   }
 
   // Verify Codex terminal command helper uses canonicalPath with safe quoting (PowerShell on win32, POSIX sh elsewhere).
-  const integrationsSrc = readFileSync(new URL("../src/modules/IntegrationsModule.tsx", import.meta.url), "utf8");
-  const integrationsHelpersSrc = readFileSync(new URL("../src/modules/integrations-helpers.ts", import.meta.url), "utf8");
+  const integrationsSrc = readFileSync(new URL("../src/modules/integrations/integrations.tsx", import.meta.url), "utf8");
+  const integrationsHelpersSrc = readFileSync(new URL("../src/modules/integrations/integration-clients.ts", import.meta.url), "utf8");
   assert.match(integrationsSrc, /canonicalPath/);
   assert.doesNotMatch(integrationsSrc, /cd "\$\{codexDisplayPath\}"/);
   assert.match(integrationsHelpersSrc, /Set-Location -LiteralPath/);
@@ -291,14 +291,14 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   assert.match(css, /\.card-head\s*>\s*div:first-child\s*\{[^}]*min-width:\s*0[^}]*flex:\s*1/);
 
   // Verify user-facing copy alignment ("本地服务" instead of "受管核心" / "受管 CLI") and zero internal jargon.
-  const settingsSrc = readFileSync(new URL("../src/modules/SettingsModule.tsx", import.meta.url), "utf8");
+  const settingsSrc = readFileSync(new URL("../src/modules/settings/settings.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(settingsSrc, /受管核心|受管 CLI/);
 
   const userFacingFiles = [
-    "../src/modules/OnboardingPanel.tsx",
-    "../src/modules/IntegrationsModule.tsx",
+    "../src/modules/onboarding/onboarding.tsx",
+    "../src/modules/integrations/integrations.tsx",
     "../src/surfaces/MainWindowSurface.tsx",
-    "../src/modules/OverviewHealthModule.tsx",
+    "../src/modules/overview/overview.tsx",
   ];
   const forbiddenInternalJargon = /\b(D1a|D1b|D2a|D2b|D3a|D3b|D4a|D4b|D4c|D4d|Option B)\b|形态\s*A/;
   for (const rel of userFacingFiles) {

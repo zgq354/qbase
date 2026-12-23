@@ -9,7 +9,19 @@ const previewRoot = resolve(uiDir, "preview");
 export default defineConfig({
   root: previewRoot,
   base: "./",
-  plugins: [stripSonnerRuntimeStyleInject(), stripStyleSingletonRuntimeInject()],
+  plugins: [
+    {
+      name: "preview-module-loader",
+      enforce: "pre",
+      resolveId(source, importer) {
+        if (importer && resolve(dirname(importer), source.replace(/\.ts$/, "")) === resolve(uiDir, "src/platform/module-loader")) {
+          return resolve(previewRoot, "mocks/preview-module-loader.ts");
+        }
+      },
+    },
+    stripSonnerRuntimeStyleInject(),
+    stripStyleSingletonRuntimeInject(),
+  ],
   server: {
     host: "127.0.0.1",
     port: 4179,

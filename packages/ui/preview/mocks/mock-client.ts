@@ -904,7 +904,8 @@ export function createMockClient({
       active = false;
       onDisconnect?.();
     },
-    async read<T>(path: string, decode: (value: unknown) => T, _signal: AbortSignal): Promise<T> {
+    async read<T>(path: string, decode: (value: unknown) => T, signal: AbortSignal): Promise<T> {
+      if (config.slow) await delayRead(signal);
       requireActive();
       const [pathname] = path.split("?");
 
@@ -1297,4 +1298,19 @@ export function createMockClient({
   };
 
   return client;
+}
+
+function delayRead(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, 700);
+    function abort() {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal.addEventListener("abort", abort, { once: true });
+  });
 }
