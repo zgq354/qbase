@@ -11,6 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { QBASE_BACKUP_CONFIG_REL, runBackupAdd } from "./backup.js";
+import { vaults } from "./http-business.js";
 import { Loopback } from "./loopback-http.js";
 import { TrayMenuController } from "./tray-menu.js";
 import { runInit } from "./commands.js";
@@ -509,6 +510,35 @@ test("session issuance omits the optional hint when registry YAML is malformed",
     assert.equal((await response.json()).data.instance_id, handle.info.instance_id);
   } finally {
     await handle.close();
+  }
+});
+
+test("registry treats a linked vault config as missing regardless of external target existence", async (t) => {
+  const { request } = await isolatedScope(t);
+  const root = await realpath(request.vaultRoot);
+  const config = join(root, ".qbase", "config.yaml");
+  const external = root + "-external.yaml";
+  await registerVault(root, { explicit: true });
+  assert.equal((await vaults(false))[0]?.status, "ready");
+  await rename(config, external);
+  const missing = await vaults(false);
+  assert.equal(missing[0]?.status, "missing");
+  try {
+    await symlink(external, config);
+  } catch (err) {
+    if (process.platform !== "win32" || (err as NodeJS.ErrnoException).code !== "EPERM") throw err;
+    return t.skip("Creating a file symlink requires Windows developer mode or elevated privileges");
+  }
+  const stats = t.mock.method(fs, "stat");
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(await vaults(false), missing);
+    await rm(external);
+    assert.deepEqual(await vaults(false), missing);
+    assert.ok(!stats.mock.calls.some(call => call.arguments[0] === config));
+  } finally {
+    stats.mock.restore();
+    syncBuiltinESMExports();
   }
 });
 

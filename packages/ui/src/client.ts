@@ -296,6 +296,19 @@ export type BootstrapReader = {
   readBootstrap(vaultKey?: string, signal?: AbortSignal): Promise<BootstrapPayload>;
 };
 
+function waitForRetry(delay: number, signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal.aborted) return resolve();
+    const timer = setTimeout(finish, delay);
+    function finish() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    }
+    signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
 export async function connect(
   stop: () => void,
   onUpgrade?: (state: UpgradeRequired) => void,
@@ -454,10 +467,21 @@ export async function connect(
     }
     return res;
   }
+
+  async function readSessionReply(response: Response) {
+    let body: string;
+    try {
+      body = await response.text();
+    } finally {
+      requireSession();
+    }
+    return decodeReply(body);
+  }
+
   async function readHealth(signal: AbortSignal): Promise<DaemonHealth> {
     const res = await request("health", AbortSignal.any([signal, AbortSignal.timeout(15000)]));
-    const reply = decodeReply(await res.text());
-    if (!res.ok || !reply.ok || reply.exitCode !== 0 || !token) throw Error("Invalid handshake");
+    const reply = await readSessionReply(res);
+    if (!res.ok || !reply.ok || reply.exitCode !== 0) throw Error("Invalid handshake");
     const health = decodeDaemonHealth(reply.data);
     if (health.instance_id !== instance) {
       end();
@@ -474,7 +498,7 @@ export async function connect(
   async function readBootstrap(vaultKey?: string, signal = new AbortController().signal) {
     const path = "bootstrap" + (vaultKey ? "?vaultKey=" + encodeURIComponent(vaultKey) : "");
     const res = await request(path, AbortSignal.any([signal, AbortSignal.timeout(15000)]));
-    const reply = decodeReply(await res.text());
+    const reply = await readSessionReply(res);
     if (!reply.ok) throw Error(reply.code);
     const data = decodeBootstrap(reply.data);
     requireSession();
@@ -490,6 +514,7 @@ export async function connect(
       startingBootstrap = false;
       await hydration;
     }
+    requireSession();
   } catch (error) {
     unsubscribeStorage?.();
     throw error;
@@ -520,9 +545,8 @@ export async function connect(
       } catch {}
     },
     async read<T>(path: string, decode: (value: unknown) => T, signal: AbortSignal) {
-      const reply = decodeReply(
-        await (await request(path, AbortSignal.any([signal, AbortSignal.timeout(15000)]))).text(),
-      );
+      const res = await request(path, AbortSignal.any([signal, AbortSignal.timeout(15000)]));
+      const reply = await readSessionReply(res);
       if (!reply.ok) throw Error(reply.code);
       return decode(reply.data);
     },
@@ -636,16 +660,21 @@ export async function connect(
       reconnect: () => void,
       onLimit?: () => void,
     ) {
+      const retrySignal = AbortSignal.any([signal, terminal.signal]);
+      const conflictDelays = [100, 200, 400];
+      let conflicts = 0;
       while (token && !signal.aborted) {
         try {
-          const res = await request("events" + (key ? "?vaultKey=" + key : ""), signal);
-          if (key && res.status === 409) {
+          const watchKey = conflicts > conflictDelays.length ? "" : key;
+          const res = await request("events" + (watchKey ? "?vaultKey=" + watchKey : ""), signal);
+          if (watchKey && res.status === 409) {
             // send() has already handled UPGRADE_REQUIRED. A stale watch needs a fresh vault list.
             const reply = decodeReply(await res.text());
             if (!reply.ok && reply.code === "CONFLICT" && token && !signal.aborted) {
-              onEvent({ v: 1, type: "vaults.changed", ts: Date.now(), payload: {} });
-              // Keep registry events flowing until the refreshed selection replaces this subscription.
-              key = "";
+              if (!conflicts) onEvent({ v: 1, type: "vaults.changed", ts: Date.now(), payload: {} });
+              // A changed selection aborts this watch. The same key may become ready again.
+              const delay = conflictDelays[conflicts++];
+              if (delay !== undefined) await waitForRetry(delay, retrySignal);
               continue;
             }
           }
@@ -672,6 +701,7 @@ export async function connect(
                   end();
                   return;
                 }
+                if (e.type === "ready") conflicts = 0;
                 if (!signal.aborted) onEvent(e);
               }
             }
@@ -681,7 +711,7 @@ export async function connect(
         } catch {}
         if (!signal.aborted && token) {
           reconnect();
-          await new Promise((resolve) => setTimeout(resolve, 1500));
+          await waitForRetry(1500, retrySignal);
         }
       }
     },

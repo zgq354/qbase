@@ -690,7 +690,7 @@ test("a vault unregistered during bootstrap causes a membership refresh and a gl
     if (event.type === "ready") controller.abort();
   }, () => controller.abort());
   assert.deepEqual(events, ["vaults.changed", "ready"]);
-  assert.deepEqual(watches, ["/v1/events?vaultKey=" + key, "/v1/events"]);
+  assert.deepEqual(watches, [...Array(4).fill("/v1/events?vaultKey=" + key), "/v1/events"]);
   assert.ok(client.isActive());
 });
 
@@ -721,7 +721,7 @@ for (const phase of ["headers", "body", "cache commit"]) {
       };
     };
     let stopped = 0;
-    const client = await connect(() => stopped++, undefined, (reader, health, signal) =>
+    const connecting = connect(() => stopped++, undefined, (reader, health, signal) =>
       hydrateBootstrap(cache, {
         ...reader,
         async readBootstrap(...args) {
@@ -730,9 +730,83 @@ for (const phase of ["headers", "body", "cache commit"]) {
           return payload;
         },
       }, health, "", signal));
+    await assert.rejects(connecting, /会话失效/);
     assert.equal(stopped, 1);
-    assert.equal(client.isActive(), false);
     assert.equal(env.storage.store.has(STORAGE_KEY), false);
     assert.equal(cache.getQueryCache().getAll().length, 0);
+  });
+}
+
+for (const changed of [false, true]) {
+  test("SSE conflict " + (changed ? "stops retries when selection changes" : "recovers a ready same-key watch"),
+    { timeout: 3000 }, async (t) => {
+      setupBrowserEnv(t, { desktopSession: { token: VALID_TOKEN, scope: "read", surface: "main" } });
+      const { connect } = await import("../src/client.ts?recover-watch=" + changed);
+      const key = "vk_1234567890abcdef";
+      const watches = [];
+      const controller = new AbortController();
+      globalThis.fetch = async url => {
+        if (url === "/v1/health") return Response.json({ ok: true, exitCode: 0, data: { instance_id: "same" } });
+        watches.push(url);
+        if (watches.length === 1) {
+          return Response.json({ ok: false, code: "CONFLICT", error: "CONFLICT" }, { status: 409 });
+        }
+        const frames = [
+          { type: "ready", payload: { instance_id: "same", watch: "active" } },
+          { type: "vault.mutated", payload: {} },
+        ];
+        return new Response(frames.map(event =>
+          "data: " + JSON.stringify({ v: 1, ts: 1, vaultKey: key, ...event }) + "\n\n").join(""));
+      };
+      const client = await connect(() => {});
+      const events = [];
+      await client.events(key, controller.signal, event => {
+        events.push(event.type);
+        if (changed) queueMicrotask(() => controller.abort());
+        if (event.type === "vault.mutated") controller.abort();
+      }, () => controller.abort());
+      assert.deepEqual(events, changed ? ["vaults.changed"] : ["vaults.changed", "ready", "vault.mutated"]);
+      assert.deepEqual(watches, Array(changed ? 1 : 2).fill("/v1/events?vaultKey=" + key));
+    });
+}
+
+for (const phase of ["health", "bootstrap-error", "fallback", "connect-return"]) {
+  test("browser expiry during " + phase + " terminates the session", async (t) => {
+    const env = setupBrowserEnv(t);
+    const { connect } = await import("../src/client.ts?expire-read=" + phase);
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const expiresAt = now + 1000;
+    env.storage.store.set(STORAGE_KEY, JSON.stringify({ instanceId: "same", token: VALID_TOKEN, scope: "read", expiresAt }));
+    globalThis.fetch = async (url, init) => {
+      if (!init.headers?.Authorization) return Response.json({ data: { instance_id: "same" } });
+      const health = url === "/v1/health";
+      const error = url === "/v1/bootstrap";
+      return {
+        ok: !error,
+        status: error ? 404 : 200,
+        async text() {
+          if (!health || phase === "health") now = expiresAt;
+          return JSON.stringify(error ? { ok: false, code: "NOT_FOUND", error: "missing" }
+            : { ok: true, exitCode: 0, data: health ? { instance_id: "same" } : [] });
+        },
+      };
+    };
+    let stopped = 0;
+    const connecting = connect(() => stopped++, undefined, async () => {
+      if (phase === "connect-return") now = expiresAt;
+    });
+    if (phase === "health" || phase === "connect-return") {
+      await assert.rejects(connecting, /会话失效/);
+    } else {
+      const client = await connecting;
+      const reading = phase === "bootstrap-error"
+        ? client.readBootstrap(undefined, t.signal)
+        : client.read("vaults", value => value, t.signal);
+      await assert.rejects(reading, /会话失效/);
+      assert.equal(client.isActive(), false);
+    }
+    assert.equal(stopped, 1);
+    assert.equal(env.storage.store.has(STORAGE_KEY), false);
   });
 }

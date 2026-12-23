@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { QueryClient } from "@tanstack/react-query";
-import { createDaemonQueryClient, invalidateForDaemonEvent, qbaseKeys } from "../src/data/queries.ts";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { createDaemonQueryClient, invalidateAllOperational, invalidateForDaemonEvent, prefetchSectionQueries, qbaseKeys } from "../src/data/queries.ts";
 
 test("createDaemonQueryClient sets networkMode: always so loopback operations work offline", () => {
   const qc = createDaemonQueryClient();
@@ -43,3 +43,37 @@ test("invalidateForDaemonEvent invalidates vault operational queries without clo
   assert.equal(qc.getQueryState(qbaseKeys.summary("v2"))?.isInvalidated, true);
   assert.equal(qc.getQueryState(qbaseKeys.check("v1"))?.isInvalidated, false);
 });
+
+for (const mounted of [false, true]) {
+  test("ready replaces an unfinished fallback prefetch " + (mounted ? "with an observer" : "before mount"), async t => {
+    const cache = createDaemonQueryClient();
+    const vaultKey = "vk_1234567890abcdef";
+    const queryKey = qbaseKeys.snapshots(vaultKey);
+    const reads = [];
+    const client = {
+      read(path, decode, signal) {
+        const pending = Promise.withResolvers();
+        reads.push({ path, signal, ...pending });
+        return pending.promise.then(decode);
+      },
+    };
+    const prefetch = prefetchSectionQueries(cache, client, vaultKey, "versions");
+    const observer = mounted ? new QueryObserver(cache, cache.getQueryCache().find({ queryKey }).options) : null;
+    const unsubscribe = observer?.subscribe(() => {});
+    t.after(() => { unsubscribe?.(); cache.clear(); });
+    assert.equal(reads.length, 1);
+    invalidateAllOperational(cache, vaultKey);
+    assert.equal(reads.length, 2);
+    assert.equal(reads[0].signal.aborted, true);
+    assert.equal(reads[1].path, reads[0].path);
+    const latest = [{ commit: "new", date: "2026-12-23", message: "saved during admission" }];
+    reads[1].resolve(latest);
+    await prefetch;
+    assert.deepEqual(cache.getQueryData(queryKey), latest);
+    // Even a transport ignoring cancellation cannot overwrite the replacement.
+    reads[0].resolve([]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(cache.getQueryData(queryKey), latest);
+    assert.equal(cache.getQueryState(queryKey).isInvalidated, false);
+  });
+}
