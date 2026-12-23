@@ -13,7 +13,7 @@ import {
   decodeVaultProbe,
 } from "@qbase/core/daemon-protocol";
 import { runInit } from "./commands.js";
-import { DAEMON_CAPABILITIES } from "./daemon.js";
+import { DAEMON_EXEC_COMMANDS, LEGACY_FEATURE_ADVERTISEMENTS } from "./daemon.js";
 import { git } from "./git.js";
 import { resolveInstallIdentity } from "./install-identity.js";
 import { setIntegrationsHooksForTest } from "./integrations.js";
@@ -58,7 +58,7 @@ async function startTestLoopback(
     {
       health: () => ({
         instance_id: "test-inst-d4b",
-        capabilities: [...DAEMON_CAPABILITIES],
+        capabilities: [...DAEMON_EXEC_COMMANDS, ...LEGACY_FEATURE_ADVERTISEMENTS],
         draining: opts?.getDraining?.() ?? false,
         in_flight: inFlight,
       }),

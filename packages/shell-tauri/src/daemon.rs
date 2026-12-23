@@ -1,3 +1,4 @@
+use crate::capabilities::{self, parse_capabilities};
 use crate::{paths, transport};
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
@@ -31,16 +32,6 @@ pub fn negotiate_ipc_protocol(version: Option<u64>) -> std::result::Result<(), U
     }
 }
 
-pub fn parse_capabilities(v: &Value) -> Vec<String> {
-    v.get("capabilities")
-        .and_then(|c| c.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| item.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
-}
 impl State {
     pub fn startable(&self) -> bool {
         matches!(self, Self::Absent | Self::ConfirmedDead)
@@ -57,6 +48,7 @@ fn active(info: &Value) -> Result<()> {
     Ok(())
 }
 fn capability(v: &Value) -> Result<(bool, bool)> {
+    ensure!(parse_capabilities(v).is_some());
     if ["api_compat", "ui_version", "ui_mode", "max_scope"]
         .iter()
         .all(|k| v.get(*k).is_none())
@@ -217,11 +209,12 @@ impl Daemon {
         self.0["instance_id"].clone()
     }
     pub fn capabilities(&self) -> Vec<String> {
-        parse_capabilities(&self.0["health"])
+        parse_capabilities(&self.0["health"]).unwrap_or_default()
     }
     pub fn supports_tray_menu(&self) -> bool {
         let caps = self.capabilities();
-        caps.iter().any(|c| c == "tray.menu") && caps.iter().any(|c| c == "tray.action")
+        caps.iter().any(|c| c == capabilities::TRAY_MENU)
+            && caps.iter().any(|c| c == capabilities::TRAY_ACTION)
     }
     pub fn tray_menu(&self) -> Result<Value> {
         active(&self.0)?;
@@ -229,7 +222,7 @@ impl Daemon {
         for key in ["instance_id", "install_id", "release_id", "channel"] {
             payload[key] = self.0[key].clone();
         }
-        let data = self.call("tray.menu", payload)?;
+        let data = self.call(capabilities::TRAY_MENU, payload)?;
         ensure!(data["instance_id"] == self.0["instance_id"]);
         Ok(data)
     }
@@ -244,7 +237,7 @@ impl Daemon {
         for key in ["instance_id", "install_id", "release_id", "channel"] {
             payload[key] = self.0[key].clone();
         }
-        let data = self.call("tray.action", payload)?;
+        let data = self.call(capabilities::TRAY_ACTION, payload)?;
         ensure!(data["instance_id"] == self.0["instance_id"] && data["opened"] == true);
         Ok(())
     }
@@ -539,6 +532,23 @@ mod tests {
         );
     }
     #[test]
+    fn shared_capability_vectors() {
+        let vectors: Vec<Value> =
+            serde_json::from_str(include_str!("../tests/capability-vectors.json")).unwrap();
+        for v in vectors {
+            let entries = match v["repeat"].as_u64() {
+                Some(n) => Value::Array(vec![v["entries"][0].clone(); n as usize]),
+                None => v["entries"].clone(),
+            };
+            let envelope = json!({"capabilities": entries});
+            let health = v.get("health").unwrap_or(&envelope);
+            let valid = v["valid"].as_bool().unwrap();
+            assert_eq!(capability(health).is_ok(), valid, "{v}");
+            assert_eq!(parse_capabilities(health).is_some(), valid, "{v}");
+        }
+    }
+
+    #[test]
     fn protocol_and_capability_negotiation() {
         assert_eq!(negotiate_ipc_protocol(Some(1)), Ok(()));
         assert_eq!(
@@ -565,17 +575,17 @@ mod tests {
                 max: 1
             })
         );
-        assert!(parse_capabilities(&json!({})).is_empty());
+        assert!(parse_capabilities(&json!({})).unwrap().is_empty());
         assert_eq!(
-            parse_capabilities(&json!({"capabilities": ["snapshot.save", "vault.summary"]})),
+            parse_capabilities(&json!({"capabilities": ["snapshot.save", "vault.summary"]})).unwrap(),
             vec!["snapshot.save".to_string(), "vault.summary".to_string()]
         );
         // Legacy daemon without tray capabilities gracefully degrades (supports_tray_menu == false).
         let legacy = Daemon(json!({"health": {"capabilities": ["snapshot.save", "vault.open"]}}));
         assert!(!legacy.supports_tray_menu());
-        let partial = Daemon(json!({"health": {"capabilities": ["tray.menu"]}}));
+        let partial = Daemon(json!({"health": {"capabilities": [capabilities::TRAY_MENU]}}));
         assert!(!partial.supports_tray_menu());
-        let modern = Daemon(json!({"health": {"capabilities": ["tray.menu", "tray.action"]}}));
+        let modern = Daemon(json!({"health": {"capabilities": [capabilities::TRAY_MENU, capabilities::TRAY_ACTION]}}));
         assert!(modern.supports_tray_menu());
     }
     #[test]

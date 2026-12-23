@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -7,10 +7,29 @@ import * as current from "@qbase/core/daemon-protocol";
 import * as preview from "./preview-v1.fixture.js";
 import { runBackupAdd } from "./backup.js";
 import { runInit } from "./commands.js";
-import { requestHttp, sendIpcRequest, startDaemonServer } from "./daemon.js";
+import { DAEMON_EXEC_COMMANDS, LEGACY_FEATURE_ADVERTISEMENTS, requestHttp, sendIpcRequest, startDaemonServer } from "./daemon.js";
 import { setIntegrationsHooksForTest } from "./integrations.js";
 import { registerVault } from "./runtime-registry.js";
 import { stageUi } from "./ui-fixture.js";
+
+test("shared shell and TypeScript capability decoder vectors", async () => {
+  const path = new URL("../../shell-tauri/tests/capability-vectors.json", import.meta.url);
+  for (const { health, entries, repeat, valid } of JSON.parse(await readFile(path, "utf8"))) {
+    const capabilities = repeat ? Array(repeat).fill(entries[0]) : entries;
+    const decode = () => current.decodeDaemonHealth(health === undefined ? { capabilities } : health);
+    if (valid) assert.deepEqual(decode().capabilities, capabilities);
+    else assert.throws(decode, health === undefined ? /Invalid health capabilities/ : /Invalid health payload/);
+  }
+});
+
+test("exec allowlist matches the 21 command dispatch branches", async () => {
+  const source = await readFile(new URL("../src/daemon.ts", import.meta.url), "utf8");
+  const dispatch = source.split("async function executeVaultCommandInDaemon(")[1]!.split("\n}")[0]!;
+  const cases = [...dispatch.matchAll(/^\s*case "([^"]+)":/gm)].map(match => match[1]);
+  assert.equal(DAEMON_EXEC_COMMANDS.length, 21);
+  assert.deepEqual(cases.sort(), [...DAEMON_EXEC_COMMANDS].sort());
+  assert.deepEqual(LEGACY_FEATURE_ADVERTISEMENTS, ["vault.onboarding", "integrations.manage"]);
+});
 
 test("preview v1 and current readers consume the same authenticated loopback replies", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "qbase-compat-"));
@@ -68,6 +87,18 @@ test("preview v1 and current readers consume the same authenticated loopback rep
     assert.ok(response.ok);
     assert.deepEqual(health.capabilities, current.decodeDaemonHealth(response.data).capabilities);
     assert.deepEqual(health.capabilities, daemon.info.capabilities);
+    assert.deepEqual(health.capabilities, [
+      ...DAEMON_EXEC_COMMANDS, ...LEGACY_FEATURE_ADVERTISEMENTS, ...current.DAEMON_FEATURE_CAPABILITIES,
+    ]);
+    for (const command of LEGACY_FEATURE_ADVERTISEMENTS) {
+      const { response } = await sendIpcRequest(daemon.info.ipc_path, {
+        id: command, token: daemon.info.token, op: "exec",
+        payload: { requestId: command, command, args: {}, cwd: root, vaultRoot: root, isWrite: false },
+      });
+      assert.equal(response.ok, false);
+      assert.equal(response.code, "BAD_REQUEST");
+      assert.equal(response.error, "Invalid exec payload");
+    }
     for (const name of ["tray.menu", "tray.action", "integrations.skill_uninstall"]) {
       assert.ok(current.hasDaemonCapability(health, name));
     }

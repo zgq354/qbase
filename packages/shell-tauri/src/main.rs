@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod autostart;
 mod bootstrap;
+mod capabilities;
 mod control;
 mod daemon;
 #[cfg(feature = "desktop")]

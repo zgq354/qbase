@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "exports": {
+    "./capabilities": "./dist/capabilities.js",
     "./daemon-protocol": "./dist/daemon-protocol.js",
     "./config": "./dist/config.js",
     "./asset-model": "./dist/asset-model.js",

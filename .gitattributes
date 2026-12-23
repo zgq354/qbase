@@ -8,3 +8,7 @@ docs/*.md text eol=lf
 site/docs/*.md text eol=lf
 site/*.md text eol=lf
 site/llms.txt text eol=lf
+
+docs/spec/capabilities.json text eol=lf
+packages/core/src/capabilities.ts text eol=lf
+packages/shell-tauri/src/capabilities.rs text eol=lf

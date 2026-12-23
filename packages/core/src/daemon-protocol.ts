@@ -172,11 +172,7 @@ export type VaultAttachResult = {
 };
 export type SkillClientTarget = "codex" | "claude" | "agy" | "pi" | "dsh" | "workbuddy";
 export type ExternalAppConnectorKind = "system" | "editor" | "ai_agent";
-export type ExternalAppConnectorCapability =
-  | "open_vault"
-  | "install_skill"
-  | "copy_launch_command"
-  | "copy_starter_prompt";
+export type ExternalAppConnectorCapability = import("./capabilities.js").ConnectorCapability;
 export type VaultOpenTarget = "folder" | "obsidian" | "codex" | "workbuddy";
 export type VaultOpenMode = "default" | "new";
 export type ExternalAppConnectorState =
@@ -612,3 +608,4 @@ export function decodeOutcome(
     return unknown;
   }
 }
+export * from "./capabilities.js";

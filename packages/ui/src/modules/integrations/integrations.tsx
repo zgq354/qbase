@@ -1,3 +1,4 @@
+import { CAPABILITIES } from "@qbase/core/capabilities";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type {
@@ -168,7 +169,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   const obsidianInstalled = hasConnectors
     ? Boolean(obsidianConnector?.detected)
     : Boolean(status.data?.obsidian.installed);
-  const canOpenObsidian = hasConnectors ? Boolean(obsidianConnector?.capabilities.includes("open_vault")) : true;
+  const canOpenObsidian = hasConnectors ? Boolean(obsidianConnector?.capabilities.includes(CAPABILITIES.OPEN_VAULT)) : true;
 
   const canonicalVaultPath = summary.data?.canonicalPath ?? "";
   const vaultDisplayPath = summary.data?.displayPath ?? "";
@@ -240,7 +241,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
       !isLinkedExternal &&
       isClientAvailable &&
       (!clientInfo?.skillInstalled || clientInfo.outdated) &&
-      (!hasConnectors || connector?.capabilities.includes("install_skill"));
+      (!hasConnectors || connector?.capabilities.includes(CAPABILITIES.INSTALL_SKILL));
     const canUninstallSkill = Boolean(
       !isLinkedExternal && hasConnectors && connector?.supportsUninstallSkill && clientInfo,
     );
@@ -248,7 +249,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     const canOpenItem = Boolean(
       openTarget &&
         (hasConnectors
-          ? connector?.capabilities.includes("open_vault")
+          ? connector?.capabilities.includes(CAPABILITIES.OPEN_VAULT)
           : item.id === "codex" && status.data?.codexApp.installed),
     );
     const canNewChatItem = Boolean(openTarget && hasConnectors && connector?.supportsNewChat);

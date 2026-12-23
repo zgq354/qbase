@@ -1,0 +1,22 @@
+[
+  { "health": {}, "valid": true },
+  { "health": null, "valid": false },
+  { "health": [], "valid": false },
+  { "health": 1, "valid": false },
+  { "health": false, "valid": false },
+  { "health": "tray.menu", "valid": false },
+  { "entries": [], "valid": true },
+  { "entries": ["0", "Aa9._:-", "future.extension"], "valid": true },
+  { "entries": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], "valid": true },
+  { "entries": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], "valid": false },
+  { "entries": [""], "valid": false },
+  { "entries": ["_bad"], "valid": false },
+  { "entries": ["a\u0000b"], "valid": false },
+  { "entries": ["a\n"], "valid": false },
+  { "entries": ["a中"], "valid": false },
+  { "entries": ["tray.menu", "tray.action", 1], "valid": false },
+  { "entries": null, "valid": false },
+  { "entries": "tray.menu", "valid": false },
+  { "entries": ["a"], "repeat": 256, "valid": true },
+  { "entries": ["a"], "repeat": 257, "valid": false }
+]

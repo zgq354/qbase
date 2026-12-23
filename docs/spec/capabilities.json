@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "capabilities": [
+    { "id": "tray.menu", "scope": "daemon", "consumers": ["shell"] },
+    { "id": "tray.action", "scope": "daemon", "consumers": ["shell"] },
+    { "id": "integrations.skill_uninstall", "scope": "daemon", "consumers": ["ui"] },
+    { "id": "host.autostart", "scope": "host", "consumers": ["ui"], "surface": "settings" },
+    { "id": "host.directory_picker", "scope": "host", "consumers": ["ui"], "surface": "main" },
+    { "id": "open_vault", "scope": "connector", "consumers": ["ui"] },
+    { "id": "install_skill", "scope": "connector", "consumers": ["ui"] },
+    { "id": "copy_launch_command", "scope": "connector", "consumers": ["ui"] },
+    { "id": "copy_starter_prompt", "scope": "connector", "consumers": ["ui"] }
+  ]
+}
