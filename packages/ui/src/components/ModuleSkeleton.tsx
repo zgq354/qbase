@@ -4,9 +4,11 @@ export const DEFAULT_SKELETON_REVEAL_DELAY_MS = 120;
 
 export function DelayedFallback({
   delayMs = DEFAULT_SKELETON_REVEAL_DELAY_MS,
+  placeholder = null,
   children,
 }: {
   delayMs?: number;
+  placeholder?: ReactNode;
   children: ReactNode;
 }) {
   const [revealed, setRevealed] = useState(false);
@@ -16,7 +18,7 @@ export function DelayedFallback({
     return () => clearTimeout(timer);
   }, [delayMs]);
 
-  return delayMs <= 0 || revealed ? children : null;
+  return delayMs <= 0 || revealed ? children : placeholder;
 }
 
 type ModuleSkeletonProps = {
@@ -34,7 +36,14 @@ export function ModuleSkeleton({
 }: ModuleSkeletonProps) {
   const frame = preset === "onboarding" ? `onboarding-${mode}-inner` : "module-stack";
   return (
-    <DelayedFallback delayMs={revealDelayMs}>
+    <DelayedFallback
+      delayMs={revealDelayMs}
+      placeholder={
+        preset === "onboarding" && mode === "dialog" ? (
+          <div className="onboarding-dialog-inner" aria-hidden="true" />
+        ) : null
+      }
+    >
       <div className={frame} role="status" aria-busy="true" aria-label={label}>
         {preset === "onboarding" ? (
           <>

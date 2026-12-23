@@ -27,6 +27,18 @@ test("skeleton presets expose a single labelled status only when revealed", () =
   assert.match(source("style.css"), /@media \(prefers-reduced-motion: reduce\)\s*{[^}]*\.skeleton-bar[^}]*animation: none/);
 });
 
+test("onboarding dialog reserves height without visible bars during the 120ms delay", () => {
+  const fallback = React.createElement(DelayedFallback, { placeholder: "reserved" }, "revealed");
+  assert.equal(renderToStaticMarkup(fallback), "reserved");
+  const render = (mode, revealDelayMs) => renderToStaticMarkup(
+    React.createElement(ModuleSkeleton, { preset: "onboarding", mode, revealDelayMs }),
+  );
+  assert.equal(render("dialog"), '<div class="onboarding-dialog-inner" aria-hidden="true"></div>');
+  assert.match(source("style.css"), /\.onboarding-dialog-inner\s*\{[^}]*min-height:\s*368px/);
+  assert.equal(render("welcome"), "");
+  assert.match(render("dialog", 0), /skeleton-bar/);
+});
+
 test("fallback reveals after 120ms and cleans up on early unmount", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const reveal = t.mock.fn();
