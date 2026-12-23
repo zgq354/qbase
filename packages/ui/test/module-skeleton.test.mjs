@@ -15,7 +15,22 @@ function loadTsx(path, require = createRequire(import.meta.url)) {
   new Function("require", "exports", outputText)(require, exports);
   return exports;
 }
-const { ModuleSkeleton, DelayedFallback } = loadTsx("components/ModuleSkeleton.tsx");
+const brand = loadTsx("components/Brand.tsx");
+const { BootScreen, ModuleSkeleton, DelayedFallback } = loadTsx("components/ModuleSkeleton.tsx", (id) =>
+  id === "./Brand" ? brand : createRequire(import.meta.url)(id),
+);
+
+test("boot waits 120ms before revealing only the brand and one neutral status bar", () => {
+  assert.equal(renderToStaticMarkup(React.createElement(BootScreen)), "");
+  const fallback = BootScreen({});
+  assert.equal(fallback.type, DelayedFallback);
+  assert.equal(fallback.props.delayMs, 120);
+  const html = renderToStaticMarkup(fallback.props.children);
+  assert.match(html, /class="boot-screen" role="status" aria-busy="true" aria-label="正在读取知识库"/);
+  assert.match(html, /qbase/);
+  assert.equal(html.match(/skeleton-bar/g)?.length, 1);
+  assert.doesNotMatch(html, /desk|sidebar|welcome-shell|topbar|class="card|style=/);
+});
 
 test("skeleton presets expose a single labelled status only when revealed", () => {
   const render = (props) => renderToStaticMarkup(React.createElement(ModuleSkeleton, props));
@@ -131,7 +146,7 @@ test("slow preview ignores hover but active start shares one 700ms delay with la
 test("route start and query prefetch run in parallel and overview retains its uncached fallback", () => {
   const main = source("surfaces/MainWindowSurface.tsx");
   assert.match(main, /startLazyModule\(loaders\[routeNav\]\)/);
-  assert.match(main, /prefetchSectionQueries\(queryClient, client, effectiveVaultKey, routeNav\)/);
+  assert.match(main, /prefetchSectionQueries\(queryClient, client, effectiveVaultKey, target\)/);
   assert.match(main, /startLazyModule\(loaders\[item.key\]\);\s*if \(activeSession\) prefetchSectionQueries\(queryClient, client, key, item.key\)/);
   const overview = source("modules/overview/overview.tsx");
   assert.match(overview, /if \(active && !feedback && !sum && !summaryError && !s && !statusError\) \{\s*return <ModuleSkeleton preset="overview" label="正在加载概览" revealDelayMs=\{initialSkeletonDelayMs\}/);
@@ -194,6 +209,8 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
   const chunk = Promise.withResolvers();
   const queries = Promise.withResolvers();
   const next = Promise.withResolvers();
+  const onboarding = Promise.withResolvers();
+  const context = Promise.withResolvers();
   let layoutEffect;
   let cleanup;
   let index;
@@ -213,14 +230,21 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
     "@qbase/core/daemon-protocol": { vaultKeyPattern: /^vk$/ },
     "../store/app-store": { useAppStore: (select) => select({ connection: "已连接" }) },
     "../platform/runtime": { useHostBridge: () => ({}) },
+    "../components/Brand": brand,
     "../platform/module-loader": { loadLazyModule: () => chunk.promise },
     "../data/queries": {
       useVaultsQuery: () => list,
       useVaultWriteMutation: () => ({}),
-      prefetchSectionQueries: (_, __, key, section) => section === "overview" ? queries.promise : next.promise,
+      prefetchSectionQueries(_, __, key, section) {
+        if (section === "onboarding") {
+          assert.equal(key, "");
+          return context.promise;
+        }
+        return section === "overview" ? queries.promise : next.promise;
+      },
     },
     "../components/Dialog": { Dialog: () => null },
-    "../components/ModuleSkeleton": { ModuleSkeleton: () => "boot-skeleton" },
+    "../components/ModuleSkeleton": { BootScreen: () => "neutral-boot", ModuleSkeleton: () => "extra-skeleton" },
     "../components/KeepAliveTabs": { KeepAliveTabs: () => "tabs-mounted" },
   };
   const surface = loadTsx("surfaces/MainWindowSurface.tsx", (id) => mocks[id] ?? {});
@@ -228,7 +252,7 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
     index = 0;
     return renderToStaticMarkup(React.createElement(surface.MainWindowSurface, {
       client, routeNav, routeVaultKey: "", guiUpdate: {}, desktop: true,
-    })).match(/<main class="content-region">([\s\S]*?)<\/main>/)[1];
+    }));
   }
   function commit(routeNav) {
     const html = render(routeNav);
@@ -238,20 +262,36 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
   }
 
   const initial = commit();
-  assert.match(initial, /boot-skeleton/);
+  assert.equal(initial, "neutral-boot");
   list.data = [ready];
   assert.equal(commit(), initial);
   queries.resolve();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(render(), initial);
   assert.equal(commit("versions"), initial);
-  chunk.resolve();
+  chunk.resolve({ default: () => "workspace-content" });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(render("versions"), initial);
   next.reject(new Error("query failed"));
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(render("versions"), "tabs-mounted");
-  assert.equal(render("backup"), "tabs-mounted");
+  assert.match(render("versions"), /tabs-mounted/);
+  assert.match(render("backup"), /tabs-mounted/);
+
+  // 空列表确定前后都只保留启动页，直到引导模块和上下文都就绪。
+  state.length = 0;
+  list.data = undefined;
+  mocks["../platform/module-loader"].loadLazyModule = () => onboarding.promise;
+  assert.equal(commit(), initial);
+  list.data = [];
+  assert.equal(commit(), initial);
+  onboarding.resolve({ default: () => "welcome-content" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(render(), initial);
+  context.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  const welcome = render();
+  assert.match(welcome, /welcome-shell[\s\S]*welcome-content/);
+  assert.doesNotMatch(welcome, /class="desk"|sidebar|extra-skeleton/);
 
   for (const disconnected of [false, true]) {
     state.length = 0;
@@ -265,6 +305,6 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
     client.isActive = () => true;
     list.error = null;
     list.data = [ready];
-    assert.equal(render(), "tabs-mounted");
+    assert.match(render(), /tabs-mounted/);
   }
 });

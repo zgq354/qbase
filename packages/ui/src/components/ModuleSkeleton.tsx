@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Brand } from "./Brand";
 
 export const DEFAULT_SKELETON_REVEAL_DELAY_MS = 120;
 
@@ -19,6 +20,17 @@ export function DelayedFallback({
   }, [delayMs]);
 
   return delayMs <= 0 || revealed ? children : placeholder;
+}
+
+export function BootScreen({ label = "正在读取知识库" }: { label?: string }) {
+  return (
+    <DelayedFallback delayMs={DEFAULT_SKELETON_REVEAL_DELAY_MS}>
+      <div className="boot-screen" role="status" aria-busy="true" aria-label={label}>
+        <Brand />
+        <div className="skeleton-bar" />
+      </div>
+    </DelayedFallback>
+  );
 }
 
 type ModuleSkeletonProps = {

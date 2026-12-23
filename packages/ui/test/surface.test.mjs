@@ -110,7 +110,9 @@ test("brand mark uses tight-cropped staggered bedrock SVG and C2 color tokens", 
   const mainTsx = readFileSync(resolve(uiRoot, "src/surfaces/MainWindowSurface.tsx"), "utf8");
 
   assert.match(html, /viewBox="3 5\.5 18 14"/);
-  assert.match(mainTsx, /viewBox="3 5\.5 18 14"/);
+  assert.match(mainTsx, /<Brand \/>/);
+  const brand = readFileSync(resolve(uiRoot, "src/components/Brand.tsx"), "utf8");
+  assert.match(brand, /viewBox="3 5\.5 18 14"/);
   assert.doesNotMatch(html, /aside strong:before/);
   assert.match(css, /--bg:\s*#f5f7fa;/i);
   assert.match(css, /--bg:\s*#101419;/i);

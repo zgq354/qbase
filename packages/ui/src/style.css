@@ -954,6 +954,21 @@ h2 {
   text-decoration: underline;
 }
 
+.boot-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100vh;
+  background: var(--bg);
+}
+
+.boot-screen .skeleton-bar {
+  width: 80px;
+  height: 4px;
+}
+
 @keyframes skeleton-pulse {
   50% { background-color: var(--wash); }
 }
