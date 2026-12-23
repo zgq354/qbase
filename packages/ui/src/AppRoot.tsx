@@ -1,3 +1,4 @@
+import { UpgradeScreen } from "./components/UpgradeScreen";
 import { useEffect, useMemo, type ReactNode } from "react";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
@@ -54,6 +55,7 @@ export function AppRoot({
   const theme = controlledTheme ?? internalTheme;
   const onThemeChange = controlledOnThemeChange ?? setInternalTheme;
   const resolvedTheme = useResolvedTheme(theme);
+  const upgrade = useAppStore((s) => s.upgradeRequired);
   const sessionExpired = useAppStore((s) => s.sessionExpired);
 
   const queryClient = useMemo(
@@ -63,15 +65,19 @@ export function AppRoot({
   const router = useMemo(() => externalRouter ?? createAppRouter(), [externalRouter]);
 
   useEffect(() => {
-    if (sessionExpired) {
+    if (sessionExpired || upgrade) {
       void queryClient.cancelQueries();
     }
-  }, [sessionExpired, queryClient]);
+  }, [sessionExpired, upgrade, queryClient]);
 
   const fallbackHost = hostFallback ?? {
     desktop: false,
     expiredMessage: "会话失效，请重新运行 qbase ui",
   };
+
+  if (upgrade) {
+    return <UpgradeScreen desktop={runtime?.host.desktop ?? fallbackHost.desktop} state={upgrade} />;
+  }
 
   return (
     <LayerProvider>

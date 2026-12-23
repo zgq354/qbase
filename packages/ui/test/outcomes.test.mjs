@@ -73,3 +73,29 @@ test("disconnect only queries the original session and never replays a write", a
   assert.equal(writes, 2);
   assert.equal(lookups, 1);
 });
+
+test("HTTP alignment requires health and treats omitted revisions as baseline one", async () => {
+  const { checkHttpProtocolAlignment: align, decodeDaemonHealth } = await import("@qbase/core/daemon-protocol");
+  assert.equal(align(1, 1), "unverified");
+  assert.equal(align(1, 1, null), "unverified");
+  assert.equal(align(1, 1, {}), "aligned");
+  assert.equal(align(1, 2, {}), "upgrade_service");
+  assert.equal(align(1, 2, { api_rev: 2 }), "aligned");
+  assert.equal(align(1, 1, { min_ui_rev: 2 }), "upgrade_or_reload_ui");
+  assert.equal(align(1, 3, { api_rev: 2, min_ui_rev: 2 }), "upgrade_or_reload_ui");
+  assert.equal(align(2, 2, { api_rev: 2, min_ui_rev: 2 }), "aligned");
+  assert.throws(() => decodeDaemonHealth({ api_rev: 1, min_ui_rev: 2 }));
+  const refused = failure("UPGRADE_REQUIRED");
+  for (const invalid of [0, -1, 1.5, "1", null, 4294967296, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => decodeDaemonHealth({ api_rev: invalid }));
+    assert.throws(() => decodeDaemonHealth({ min_ui_rev: invalid }));
+    assert.throws(() => decodeReply(JSON.stringify({ ...refused, min_ui_rev: invalid })));
+  }
+  assert.throws(() => decodeReply(JSON.stringify({ ...refused, target: "unknown" })));
+  for (const target of ["ui", "service", "shell"]) {
+    decodeReply(JSON.stringify({ ...refused, target, min_ui_rev: 4294967295 }));
+  }
+  assert.deepEqual(decodeOutcome(409, JSON.stringify(refused), "snapshot"), {
+    outcome: "failed", code: refused.code, error: refused.error,
+  });
+});

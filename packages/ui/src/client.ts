@@ -1,4 +1,8 @@
+import type { UpgradeRequired } from "./store/app-store";
 import {
+  checkHttpProtocolAlignment,
+  UI_API_REV,
+  MIN_DAEMON_API_REV,
   decodeDaemonHealth,
   decodeReply,
   decodeEvent,
@@ -279,14 +283,48 @@ export function openSurface(surface: Surface): void {
 
 export const expired = desktop ? "会话失效，等待桌面端重新连接" : "会话失效，请重新运行 qbase ui";
 
-async function identity(signal?: AbortSignal) {
-  const r = await fetch("/v1/health", { redirect: "error", signal: signal ?? null });
-  const id = (await r.json()).data.instance_id;
-  if (!r.ok || typeof id !== "string" || !id) throw Error();
-  return id;
-}
+class UpgradeRefusal extends Error {}
 
-export async function connect(stop: () => void) {
+export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequired) => void) {
+  const streams = new AbortController();
+  let token = "";
+  let unsubscribeStorage: (() => void) | undefined;
+  let verifiedInstance: string | undefined;
+  let halted = false;
+
+  function upgrade(target: UpgradeRequired["target"], message: string, minUiRev?: number): never {
+    if (!halted) {
+      halted = true;
+      token = "";
+      unsubscribeStorage?.();
+      streams.abort();
+      onUpgrade?.({
+        target, message,
+        ...(minUiRev !== undefined && { minUiRev }),
+        ...(verifiedInstance && { instanceId: verifiedInstance }),
+      });
+    }
+    throw new UpgradeRefusal(message);
+  }
+
+  async function send(url: string, init: RequestInit) {
+    const response = await fetch(url, init);
+    if (response.status === 409) {
+      const reply = decodeReply(await response.clone().text());
+      if (!reply.ok && reply.code === "UPGRADE_REQUIRED") {
+        upgrade(reply.target ?? "ui", reply.error, reply.min_ui_rev);
+      }
+    }
+    return response;
+  }
+
+  async function identity(signal: AbortSignal) {
+    const r = await send("/v1/health", { redirect: "error", signal });
+    const id = (await r.json()).data.instance_id;
+    if (!r.ok || typeof id !== "string" || !id) throw Error();
+    return id;
+  }
+
   const instance = await identity(AbortSignal.timeout(5000));
   let grant: Grant | undefined = typeof injected === "string" ? { token: injected, scope: "read" } : injected;
   injected = undefined;
@@ -294,7 +332,7 @@ export async function connect(stop: () => void) {
   ticket = null;
   if (!desktop) {
     if (currentTicket) {
-      const r = await fetch("/v1/auth/exchange", {
+      const r = await send("/v1/auth/exchange", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ticket: currentTicket }),
@@ -331,9 +369,8 @@ export async function connect(stop: () => void) {
     }
   }
   if (!grant || !isValidToken(grant.token)) throw Error();
-  let token = grant.token;
+  token = grant.token;
   const expiresAt = !desktop ? grant.expiresAt : undefined;
-  let unsubscribeStorage: (() => void) | undefined;
   const end = (opts?: { clearStorage?: boolean }) => {
     const activeToken = token;
     if (!activeToken) return;
@@ -368,10 +405,14 @@ export async function connect(stop: () => void) {
       throw Error(expired);
     }
     if (!token) throw Error(expired);
-    const res = await fetch("/v1/" + path, {
+    const res = await send("/v1/" + path, {
       signal,
       redirect: "error",
-      headers: { Authorization: "Bearer " + token, ...(body ? { "Content-Type": "application/json" } : {}) },
+      headers: {
+        "X-Qbase-Api-Rev": String(UI_API_REV),
+        Authorization: "Bearer " + token,
+        ...(body ? { "Content-Type": "application/json" } : {}),
+      },
       ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
     });
     if (res.status === 401 || res.status === 503) {
@@ -380,7 +421,32 @@ export async function connect(stop: () => void) {
     }
     return res;
   }
+  async function readHealth(signal: AbortSignal): Promise<DaemonHealth> {
+    const res = await request("health", AbortSignal.any([signal, AbortSignal.timeout(15000)]));
+    const reply = decodeReply(await res.text());
+    if (!res.ok || !reply.ok || reply.exitCode !== 0 || !token) throw Error("Invalid handshake");
+    const health = decodeDaemonHealth(reply.data);
+    if (health.instance_id !== undefined && health.instance_id !== instance) {
+      end();
+      throw Error(expired);
+    }
+    verifiedInstance = health.instance_id;
+    const alignment = checkHttpProtocolAlignment(UI_API_REV, MIN_DAEMON_API_REV, health);
+    if (alignment !== "aligned") {
+      upgrade(alignment === "upgrade_service" ? "service" : "ui", alignment, health.min_ui_rev);
+    }
+    return health;
+  }
+
+  let initialHealth: DaemonHealth;
+  try {
+    initialHealth = await readHealth(AbortSignal.timeout(5000));
+  } catch (error) {
+    unsubscribeStorage?.();
+    throw error;
+  }
   return {
+    initialHealth,
     scope: grant.scope,
     isActive: () => Boolean(token),
     async disconnect(): Promise<void> {
@@ -389,10 +455,11 @@ export async function connect(stop: () => void) {
       if (!currentToken || desktop) return;
       try {
         if ((await identity(AbortSignal.timeout(5000))) !== instance) return;
-        await fetch("/v1/auth/logout", {
+        await send("/v1/auth/logout", {
           method: "POST",
           redirect: "error",
           headers: {
+            "X-Qbase-Api-Rev": String(UI_API_REV),
             Authorization: "Bearer " + currentToken,
             "Content-Type": "application/json",
           },
@@ -408,13 +475,7 @@ export async function connect(stop: () => void) {
       if (!reply.ok) throw Error(reply.code);
       return decode(reply.data);
     },
-    async readHealth(signal: AbortSignal): Promise<DaemonHealth> {
-      const reply = decodeReply(
-        await (await request("health", AbortSignal.any([signal, AbortSignal.timeout(15000)]))).text(),
-      );
-      if (!reply.ok) throw Error(reply.code);
-      return decodeDaemonHealth(reply.data);
-    },
+    readHealth,
     async checkUpdates(signal: AbortSignal): Promise<UpdateCheckReport> {
       const reply = decodeReply(
         await (await request("update/check", AbortSignal.any([signal, AbortSignal.timeout(20000)]))).text(),
@@ -504,7 +565,9 @@ export async function connect(stop: () => void) {
         });
         const source = await res.text();
         return token ? decodeOutcome(res.status, source, op) : { outcome: "unknown" };
-      } catch {
+      } catch (error) {
+        if (error instanceof UpgradeRefusal)
+          return { outcome: "failed", code: "UPGRADE_REQUIRED", error: error.message };
         // A lost response may follow a completed commit. Only look up this session's receipt.
         if (token)
           try {
@@ -522,6 +585,7 @@ export async function connect(stop: () => void) {
       reconnect: () => void,
       onLimit?: () => void,
     ) {
+      signal = AbortSignal.any([signal, streams.signal]);
       while (token && !signal.aborted) {
         try {
           const res = await request("events" + (key ? "?vaultKey=" + key : ""), signal);

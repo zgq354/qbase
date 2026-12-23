@@ -52,6 +52,18 @@
 - **Web UI 与桌面壳（Injected Grant）**。读取 `window.qbaseSession.host_capabilities`，缺失时按无宿主扩展处理。预留可选的 `shell_hint`，仅传递非敏感提示，不参与授权和能力判断。
 - **Web UI 与本地服务（Loopback HTTP）**。携带有效会话的 `GET /v1/health` 返回与 IPC 同源的 `capabilities[]`。匿名探测仅返回 `instance_id`。旧服务省略能力列表时保留基础操作，新增能力视为不可用。新可选端点返回 `404` 时静默降级，不吞掉鉴权失败、写入结果不明等错误。
 
+### HTTP 修订与执行前拒收
+
+主窗和设置窗均须在进入业务路由前完成认证健康握手。UI 与内置页的认证请求携带 `X-Qbase-Api-Rev: 1`，当前服务端仍允许旧客户端省略该头。HTTP 修订独立于 IPC 与 `api_compat`，不投影到 Rust。
+
+- 缺失或失败的握手为 `unverified`。合法旧响应省略的 `api_rev` 和 `min_ui_rev` 分别按 1 处理，不据此推断可选能力。显式修订须为 1 至 4294967295 的整数，同时提供时须满足 `min_ui_rev <= api_rev`。
+- 先比较服务要求的最低页面修订与当前 UI 修订，再比较服务修订与 UI 要求的最低服务修订。前者过高时更新页面，后者不足时更新本地服务。两项通过才可继续。
+- HTTP `409 Conflict` 配合失败码 `UPGRADE_REQUIRED` 表示执行前拒收。可选 `target` 仅允许 `ui`、`service`、`shell`，可选 `min_ui_rev` 沿用上述范围。明确拒写直接返回失败，不查询回执。丢失写入响应仍只查原会话回执，无法确认时保留结果未知。
+
+### 窗口宿主能力
+
+桌面壳仅在主窗声明可用的 `directory_picker`，仅在设置窗声明可用的 `autostart`，另一项明确为假。浏览器和辅助页无宿主扩展。Tauri ACL 与 Rust 窗口、来源校验继续独立执行。
+
 ### 跨层能力符号
 
 下表由 `docs/spec/capabilities.json` 生成。窗口列记录宿主能力的目标窗口，实际可用性以运行时授权和声明为准。执行 `pnpm spec:sync` 更新投影，执行 `pnpm spec:check` 只读检查。

@@ -19,22 +19,38 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere;border-top:2px solid #2bcac5;pa
   let token = window.qbaseSession;
   delete window.qbaseSession;
   if (typeof token === "object") token = token?.scope === "read" ? token.token : null;
+  const controller = new AbortController();
+  let incompatible = false;
   const stop = () => {
+    controller.abort();
     token = null;
+    if (incompatible) {
+      status.textContent = "当前页面与本地服务版本不兼容。请更新并重启 qbase，再重新打开页面。你的本地笔记不受影响。";
+      return;
+    }
     status.textContent = "连接失效，请重新运行 qbase ui";
+  };
+  const send = async (url, options) => {
+    const res = await fetch(url, {...options, signal:controller.signal});
+    if (res.status===409 && (await res.clone().json()).code==="UPGRADE_REQUIRED") {
+      incompatible=true;
+      stop();
+      throw Error();
+    }
+    return res;
   };
   try {
     if (ticket) {
-      const res = await fetch("/v1/auth/exchange",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket})});
+      const res = await send("/v1/auth/exchange",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket})});
       if (!res.ok) return stop();
       token = (await res.json()).data.session_token;
     }
     if (!token) return stop();
-    const identity = async () => (await (await fetch("/v1/health",{redirect:"error"})).json()).data.instance_id;
+    const identity = async () => (await (await send("/v1/health",{redirect:"error"})).json()).data.instance_id;
     const instance = ${JSON.stringify(instanceId)};
     const get = async path => {
       if (!instance || await identity()!==instance || !token) {stop();throw Error()}
-      const result = await fetch("/v1/"+path,{headers:{Authorization:"Bearer "+token},redirect:"error"});
+      const result = await send("/v1/"+path,{headers:{"X-Qbase-Api-Rev":"1",Authorization:"Bearer "+token},redirect:"error"});
       if (result.status===401) {stop();status.textContent="会话已失效，请重新运行 qbase ui";throw Error()}
       return result;
     };
@@ -52,6 +68,11 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere;border-top:2px solid #2bcac5;pa
         } while (pending && token);
       } catch {if (token) stop()} finally {busy=false}
     }
+    const health = await get("health");
+    if (!health.ok) return stop();
+    const info = (await health.json()).data;
+    if (info.instance_id!==instance) return stop();
+    if (info.min_ui_rev>1) {incompatible=true;return stop()}
     await refresh();
     if (!token) return;
     window.addEventListener("focus",refresh);
@@ -78,6 +99,7 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere;border-top:2px solid #2bcac5;pa
           }
         }
       } catch {if (!token) return}
+      if (!token) return;
       await new Promise(resolve=>setTimeout(resolve,500*2**attempt));
     }
   } catch {stop()} finally {if(token) stop()}

@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { AppRoot } from "./AppRoot";
 import { connect } from "./client";
-import { createDaemonQueryClient } from "./data/queries";
+import { createDaemonQueryClient, qbaseKeys } from "./data/queries";
 import { createProductionHost } from "./platform/production-host";
 import { createAppRouter } from "./router";
 import { useAppStore } from "./store/app-store";
@@ -15,15 +15,19 @@ let mounted = false;
 
 const onExpired = () => {
   void queryClient.cancelQueries();
-  useAppStore.getState().markSessionExpired();
+  if (!useAppStore.getState().upgradeRequired) useAppStore.getState().markSessionExpired();
   if (mounted) return;
   root.render(
     <AppRoot runtime={null} hostFallback={host} queryClient={queryClient} router={router} />,
   );
 };
 
-connect(onExpired)
+connect(onExpired, (upgradeRequired) => {
+  useAppStore.setState({ upgradeRequired, sessionExpired: false });
+  void queryClient.cancelQueries();
+})
   .then((client) => {
+    queryClient.setQueryData(qbaseKeys.health, client.initialHealth);
     mounted = true;
     root.render(
       <AppRoot

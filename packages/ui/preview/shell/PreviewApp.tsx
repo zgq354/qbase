@@ -63,6 +63,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
     () =>
       createMockClient({
         config,
+        getUpgradeRequired: () => useAppStore.getState().upgradeRequired,
         onNativeAction: (event) => {
           toast.info(event.message);
         },

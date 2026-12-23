@@ -1,5 +1,6 @@
 export type Scope = "read" | "read_write";
 export const errorStatus = {
+  UPGRADE_REQUIRED: 409,
   LOCK_BUSY: 409,
   BINARY_GUARD_BLOCKED: 422,
   VAULT_IDENTITY_MISMATCH: 409,
@@ -20,7 +21,7 @@ export const errorStatus = {
   DRAINING: 503,
 } as const;
 export type ErrorCode = keyof typeof errorStatus;
-export type Reply = { ok: true; exitCode: 0 | 1; data: unknown } | { ok: false; code: ErrorCode; error: string };
+export type Reply = { ok: true; exitCode: 0 | 1; data: unknown } | { ok: false; code: ErrorCode; error: string; target?: "ui" | "service" | "shell"; min_ui_rev?: number };
 type Extensible<T extends string> = T | (string & {});
 
 function extensionName(value: unknown): value is string {
@@ -59,7 +60,9 @@ export function decodeReply(source: string): Reply {
     r?.ok === false &&
     typeof r.code === "string" &&
     Object.hasOwn(errorStatus, r.code) &&
-    typeof r.error === "string"
+    typeof r.error === "string" &&
+    (r.target === undefined || ["ui", "service", "shell"].includes(r.target)) &&
+    (r.min_ui_rev === undefined || validRevision(r.min_ui_rev))
   )
     return r;
   throw new Error("Invalid v1 reply");
@@ -97,7 +100,27 @@ export type GuiUpdate = {
   state: "unavailable" | "up_to_date" | "available" | "not_published_on_channel";
   channel?: string;
 };
+export const UI_API_REV = 1;
+export const MIN_DAEMON_API_REV = 1;
+
+function validRevision(value: number) {
+  return Number.isSafeInteger(value) && value >= 1 && value <= 0xffffffff;
+}
+
+export function checkHttpProtocolAlignment(
+  localUiRev: number,
+  localMinApiRev: number,
+  health?: DaemonHealth | null,
+) {
+  if (!health) return "unverified";
+  if ((health.min_ui_rev ?? 1) > localUiRev) return "upgrade_or_reload_ui";
+  if ((health.api_rev ?? 1) < localMinApiRev) return "upgrade_service";
+  return "aligned";
+}
+
 export type DaemonHealth = {
+  api_rev?: number;
+  min_ui_rev?: number;
   pid?: number;
   instance_id?: string;
   install_id?: string;
@@ -283,7 +306,7 @@ export type CheckResult = {
 };
 export type Outcome =
   | { outcome: "succeeded" | "partial_success"; data: SnapshotResult | SyncResult }
-  | { outcome: "failed"; code: ErrorCode }
+  | { outcome: "failed"; code: ErrorCode; error?: string }
   | { outcome: "unknown" };
 
 const string = (x: unknown): x is string => typeof x === "string";
@@ -302,6 +325,12 @@ export function decodeDaemonHealth(value: unknown): DaemonHealth {
   const health = value as DaemonHealth;
   if (health.capabilities !== undefined && !validCapabilities(health.capabilities)) {
     throw Error("Invalid health capabilities");
+  }
+  const { api_rev, min_ui_rev } = health;
+  if ((api_rev !== undefined && !validRevision(api_rev)) ||
+      (min_ui_rev !== undefined && !validRevision(min_ui_rev)) ||
+      (api_rev !== undefined && min_ui_rev !== undefined && min_ui_rev > api_rev)) {
+    throw Error("Invalid HTTP revisions");
   }
   return health;
 }
@@ -601,6 +630,8 @@ export function decodeOutcome(
     const outer = decodeReply(source);
     if (lookup && (status !== 200 || !outer.ok || outer.exitCode !== 0)) return unknown;
     const reply = lookup && outer.ok ? decodeReply(JSON.stringify(outer.data)) : outer;
+    if (!reply.ok && status === 409 && reply.code === "UPGRADE_REQUIRED")
+      return { outcome: "failed", code: reply.code, error: reply.error };
     if (!reply.ok)
       return reply.code === "OUTCOME_UNKNOWN" ||
         reply.code === "UNAUTHORIZED" ||
