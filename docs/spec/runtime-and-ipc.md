@@ -99,6 +99,9 @@
 ### 4.1 通用请求校验护栏
 
 - **Host 与 Origin 精确校验**：原始 `Host` 头必须唯一且精确匹配 `127.0.0.1:<port>`；`Origin` 出现时须唯一同源（拒绝 `Origin: null`、重复头、`localhost` 及跨源），`/v1/auth/exchange` 必填 `Origin`；忽略 `Forwarded` / `X-Forwarded-Host`，禁止通配 CORS。
+- **HTTP 修订**：认证健康响应声明 `1 <= min_ui_rev <= api_rev <= 4294967295`，当前均为 1。使用 `headersDistinct` 检查 `X-Qbase-Api-Rev`，若提供则必须唯一、匹配 `^[1-9]\d{0,9}$` 且不超过 4294967295，否则返回 `400 BAD_REQUEST`。该头不改变会话权限。
+- **最低修订检查**：`GET /`、`GET /assets/*`、匿名与认证 `GET /v1/health`、`POST /v1/auth/exchange`、`POST /v1/auth/logout` 和原会话 `GET /v1/requests/:requestId` 豁免。对 `GET /v1/events` 和所有认证业务读写（包括仓库、集成与更新检查），先认证，凭据无效返回 `401 UNAUTHORIZED`。省略修订头按 1 处理，默认兼容 preview。达到最低修订即可继续，允许超过服务修订。
+- **执行前拒收**：低于最低修订时，在订阅 SSE、登记写请求或执行操作前返回 `409 Conflict`，设置 `Cache-Control: no-store` 和 `Content-Type: application/json`。响应中的 `min_ui_rev` 为实际最低修订，例如 `{"ok":false,"code":"UPGRADE_REQUIRED","error":"Client API revision is too old","target":"ui","min_ui_rev":2}`。
 - **匿名边界**：仅静态根页面、清单白名单资源与最小健康信息允许匿名读取。
 - **POST 载荷与字段白名单**：所有 `POST` 请求均强制限长 JSON（`Content-Type: application/json`，上限 **16,384 字节**），具体字段严格遵守各路由白名单；所有路由均拒绝调用方传入 `cwd`、`vaultRoot`、`isWrite`、原始命令名或未知字段；`check` 严格只读（禁止 `fix` 与 `cleanJunk`）。
 
@@ -107,7 +110,7 @@
 | 路由 | 能力标识 | 认证 / Scope | 仓写锁 | 排空追踪 | 结果查询（`/v1/requests/:id`） | 核心约束与语义 |
 |---|---|---|---|---|---|---|
 | `GET /`、`/assets/<file>` | — | 匿名 | 否 | 否 | 否 | 仅允许清单白名单资源；根页面与错误响应 `no-store` |
-| `GET /v1/health` | — | 匿名最小 / Bearer 完整 | 否 | 否 | 否 | 匿名仅返存活与 `instance_id`，绝不暴露仓库路径 |
+| `GET /v1/health` | — | 匿名最小 / Bearer 完整 | 否 | 否 | 否 | 匿名数据仅含 `instance_id`，认证数据另含 `api_rev` 与 `min_ui_rev` |
 | `POST /v1/auth/exchange` | — | 一次性 `ticket` + 必填同源 `Origin` | 否 | 否 | 否 | 原子核销票据，返回 `{ session_token, scope, expires_at }` |
 | `POST /v1/auth/logout` | — | 任意有效 Bearer | 否 | 否 | 否 | 注销当前会话并立即关闭其全部 SSE 流 |
 | `GET /v1/update/check` | — | `read` / `read_write` | 否 | 否 | 否 | 只读检查更新与 `outdatedSkills`，不执行写操作 |

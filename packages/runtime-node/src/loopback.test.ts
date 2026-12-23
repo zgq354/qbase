@@ -1,3 +1,4 @@
+import { setIntegrationsHooksForTest } from "./integrations.js";
 import { parse } from "yaml";
 import { stageUi } from "./ui-fixture.js";
 import { fingerprint } from "./http-business.js";
@@ -1034,4 +1035,101 @@ test("unregister bypasses identity verification for broken vaults", async (t) =>
     const result = await write("/v1/vaults/" + v.vaultKey + "/unregister", {});
     assert.deepEqual((await result.json()).data, { vaultKey: v.vaultKey, removed: true });
   }
+});
+
+test("HTTP revision options must form a positive ordered u32 pair", () => {
+  const context = { health: () => ({}), execute: async () => { throw Error(); }, outcome: () => null };
+  for (const [apiRev, minUiRev] of [[1, 2], [2, 0], [2, 1.5], [4294967296, 1], [NaN, 1]] as const) {
+    assert.throws(() => new Loopback(context, () => {}, undefined, { apiRev, minUiRev }), /Invalid HTTP revisions/);
+  }
+});
+
+test("HTTP revision syntax is strict even with the default floor", async (t) => {
+  const daemon = await startDaemonServer();
+  t.after(() => daemon.close());
+  const { origin, session_token } = await requestHttp("http.issue_session");
+  const get = client(origin, session_token);
+  for (const value of ["", "0", "-1", "01", "1.5", "1e3", "1, 2", "4294967296", "abc"]) {
+    const response = await get("/v1/vaults", undefined, { "X-Qbase-Api-Rev": value });
+    assert.equal(response.status, 400, value);
+    assert.equal((await response.json()).code, "BAD_REQUEST");
+  }
+  assert.equal((await get("/v1/vaults", undefined, { "X-Qbase-Api-Rev": "4294967295" })).status, 200);
+  const socket = createConnection(Number(new URL(origin).port), "127.0.0.1");
+  socket.write([
+    "GET /v1/vaults HTTP/1.1", "Host: " + origin.slice(7), "Authorization: Bearer " + session_token,
+    "X-Qbase-Api-Rev: 1", "x-qbase-api-rev: 1", "Connection: close", "", "",
+  ].join("\r\n"));
+  let raw = "";
+  for await (const chunk of socket) raw += chunk;
+  assert.match(raw, /^HTTP\/1.1 400/);
+  assert.match(raw, /"code":"BAD_REQUEST"/);
+});
+
+test("raised HTTP floor preserves recovery and rejects old clients before writes or SSE", async (t) => {
+  const v = await vault("revision-floor");
+  await writeFile(join(v.path, "pending.md"), "pending");
+  let installs = 0;
+  setIntegrationsHooksForTest({
+    homeDir: home, clientHomes: { claude: join(home, "claude") },
+    installSkillFn: async () => { installs++; return "installed"; },
+  });
+  t.after(() => setIntegrationsHooksForTest(null));
+  const daemon = await startDaemonServer({
+    uiReleaseDir: await stageUi(home), loopbackOptions: { apiRev: 2, minUiRev: 2 },
+  });
+  t.after(() => daemon.close());
+  const { origin, session_token } = await requestHttp("http.issue_session", "read_write", 1);
+  const anon = client(origin);
+  const write = client(origin, session_token);
+  const base = "/v1/vaults/" + v.vaultKey;
+  const revision = (value: number) => ({ "X-Qbase-Api-Rev": String(value) });
+  assert.equal((await anon("/")).status, 200);
+  assert.deepEqual((await (await anon("/v1/health")).json()).data, { instance_id: daemon.info.instance_id });
+  const { ticket } = await requestHttp("http.issue_ticket");
+  const exchange = await anon("/v1/auth/exchange", { ticket }, { origin });
+  assert.equal(exchange.status, 200);
+  const read = client(origin, (await exchange.json()).data.session_token);
+  const health = (await (await read("/v1/health")).json()).data;
+  assert.equal(health.api_rev, 2);
+  assert.equal(health.min_ui_rev, 2);
+  assert.equal((await read(base + "/unregister", {}, revision(3))).status, 403);
+  const snapshot = { expectedVaultFingerprint: await fingerprint(v.path), requestId: "floor" };
+  const { registryPath } = await resolveRuntimePaths();
+  const registry = await readFile(registryPath);
+  const history = async () => (await (await write(base + "/snapshots", undefined, revision(2))).json()).data;
+  const before = await history();
+  assert.ok(before);
+  for (const headers of [{}, revision(1)]) {
+    const invalid = await client(origin, "invalid")("/v1/vaults", undefined, headers);
+    assert.equal(invalid.status, 401);
+    assert.equal((await invalid.json()).code, "UNAUTHORIZED");
+    for (const [path, body] of [
+      ["/v1/events"], ["/v1/vaults"], ["/v1/update/check"], [base + "/snapshot", snapshot],
+      [base + "/unregister", {}], ["/v1/integrations/skill/install", { target: "claude" }],
+    ] as const) {
+      const response = await write(path, body, headers);
+      assert.equal(response.status, 409, path);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.equal(response.headers.get("content-type"), "application/json");
+      assert.deepEqual(await response.json(), {
+        ok: false, code: "UPGRADE_REQUIRED", error: "Client API revision is too old", target: "ui", min_ui_rev: 2,
+      });
+    }
+  }
+  assert.equal(installs, 0);
+  assert.deepEqual(await readFile(registryPath), registry);
+  assert.deepEqual(await history(), before);
+  assert.equal((await (await write("/v1/requests/floor")).json()).code, "OUTCOME_UNKNOWN");
+  for (const rev of [2, 3]) {
+    assert.equal((await write("/v1/vaults", undefined, revision(rev))).status, 200);
+    const events = await write("/v1/events", undefined, revision(rev));
+    assert.equal(events.status, 200);
+    await events.body!.cancel();
+  }
+  assert.equal((await write(base + "/snapshot", snapshot, revision(2))).status, 200);
+  assert.equal((await write("/v1/requests/floor", undefined, revision(1))).status, 200);
+  assert.equal((await write(base + "/unregister", {}, revision(3))).status, 200);
+  assert.equal((await read("/v1/auth/logout", {})).status, 200);
+  assert.equal((await read("/v1/health")).status, 401);
 });

@@ -17,7 +17,7 @@ async function runProbe(revisions: Record<string, unknown> = {}) {
     async fetch(path: string, { headers }: { headers?: Record<string, string> }) {
       if (headers?.Authorization) requests.push([path, headers["X-Qbase-Api-Rev"]!]);
       if (path === "/v1/events") {
-        return Response.json({ ok: false, code: "UPGRADE_REQUIRED", error: "upgrade" }, { status: 409 });
+        return Response.json({ ok: false, code: "UPGRADE_REQUIRED", error: "Client API revision is too old", target: "ui", min_ui_rev: 2 }, { status: 409 });
       }
       return Response.json({ data: path === "/v1/vaults" ? [] : { instance_id: "same", ...(headers?.Authorization && revisions) } });
     },
@@ -42,7 +42,7 @@ test("probe rejects invalid authenticated revisions before listing or subscribin
 });
 
 test("probe sends HTTP revision and stops on event stream upgrade refusal", async () => {
-  const { requests, timers, status } = await runProbe();
+  const { requests, timers, status } = await runProbe({ api_rev: 1, min_ui_rev: 1 });
   assert.deepEqual(requests, [["/v1/health", "1"], ["/v1/vaults", "1"], ["/v1/events", "1"]]);
   assert.equal(timers, 0);
   assert.match(status.textContent, /更新并重启/);
