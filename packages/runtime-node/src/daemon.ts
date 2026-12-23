@@ -840,7 +840,9 @@ export async function startDaemonServer(options?: {
               }
               try {
                 const hint = req.op === "http.issue_session"
-                  ? { shell_hint: (await registryEntries()).length ? "workspace" : "welcome" }
+                  ? await registryEntries()
+                      .then(entries => ({ shell_hint: entries.length ? "workspace" : "welcome" }))
+                      .catch(() => ({}))
                   : {};
                 const data =
                   req.op === "registry.changed"

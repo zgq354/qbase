@@ -292,6 +292,7 @@ export const expired = desktop ? "会话失效，等待桌面端重新连接" : 
 export class UpgradeRefusal extends Error { override name = "UpgradeRefusal"; }
 
 export type BootstrapReader = {
+  requireSession?: () => void;
   readBootstrap(vaultKey?: string, signal?: AbortSignal): Promise<BootstrapPayload>;
 };
 
@@ -414,13 +415,17 @@ export async function connect(
     window.addEventListener("storage", onStorage);
     unsubscribeStorage = () => window.removeEventListener("storage", onStorage);
   }
-  let startingBootstrap = false;
-  async function request(path: string, signal: AbortSignal, body?: unknown) {
+  function requireSession() {
     if (!token) throw Error(expired);
     if (expiresAt !== undefined && Date.now() >= expiresAt) {
       end();
       throw Error(expired);
     }
+  }
+
+  let startingBootstrap = false;
+  async function request(path: string, signal: AbortSignal, body?: unknown) {
+    requireSession();
     // Manual checks outlive their tab, but no read may outlive the connection.
     if (!body || path === "vaults/probe") signal = AbortSignal.any([signal, terminal.signal]);
     const bootstrap = path === "bootstrap" || path.startsWith("bootstrap?");
@@ -431,7 +436,7 @@ export async function connect(
       end();
       throw Error(expired);
     }
-    if (!token) throw Error(expired);
+    requireSession();
     const res = await send("/v1/" + path, {
       signal,
       redirect: "error",
@@ -442,6 +447,7 @@ export async function connect(
       },
       ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
     });
+    requireSession();
     if (res.status === 401 || (res.status === 503 && !bootstrap)) {
       end();
       throw Error(expired);
@@ -470,7 +476,9 @@ export async function connect(
     const res = await request(path, AbortSignal.any([signal, AbortSignal.timeout(15000)]));
     const reply = decodeReply(await res.text());
     if (!reply.ok) throw Error(reply.code);
-    return decodeBootstrap(reply.data);
+    const data = decodeBootstrap(reply.data);
+    requireSession();
+    return data;
   }
 
   let initialHealth: DaemonHealth;
@@ -478,7 +486,7 @@ export async function connect(
     initialHealth = await readHealth(AbortSignal.timeout(5000));
     if (onHealth) {
       startingBootstrap = true;
-      const hydration = onHealth({ readBootstrap }, initialHealth, terminal.signal);
+      const hydration = onHealth({ readBootstrap, requireSession }, initialHealth, terminal.signal);
       startingBootstrap = false;
       await hydration;
     }
@@ -631,6 +639,16 @@ export async function connect(
       while (token && !signal.aborted) {
         try {
           const res = await request("events" + (key ? "?vaultKey=" + key : ""), signal);
+          if (key && res.status === 409) {
+            // send() has already handled UPGRADE_REQUIRED. A stale watch needs a fresh vault list.
+            const reply = decodeReply(await res.text());
+            if (!reply.ok && reply.code === "CONFLICT" && token && !signal.aborted) {
+              onEvent({ v: 1, type: "vaults.changed", ts: Date.now(), payload: {} });
+              // Keep registry events flowing until the refreshed selection replaces this subscription.
+              key = "";
+              continue;
+            }
+          }
           if (res.status === 429) {
             onLimit?.();
             return;

@@ -292,14 +292,14 @@ export function MainWindowSurface({
       (e) => {
         if (!isKnownDaemonEventType(e.type)) return;
         useAppStore.getState().recordDaemonEvent(e, key);
-        if (e.type === "vaults.changed") {
-          // Resolve membership before issuing any more reads against the old key.
+        // SSE has no replay. Reconcile changes between bootstrap and watch admission.
+        if (e.type === "vaults.changed" || (e.type === "ready" && initialHydration.current)) {
+          if (e.type === "ready") initialHydration.current = false;
           void queryClient.invalidateQueries({ queryKey: qbaseKeys.vaults });
           return;
         }
         if (e.type === "ready") {
-          if (!initialHydration.current) queue();
-          initialHydration.current = false;
+          queue();
           return;
         }
         if (!e.vaultKey || e.vaultKey === key) queue(e);

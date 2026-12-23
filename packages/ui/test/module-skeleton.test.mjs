@@ -323,3 +323,52 @@ test("desktop hint starts the welcome or requested workspace module synchronousl
   assert.match(String(started[1]), /snapshots/);
   assert.ok(source("main.tsx").indexOf("preloadMain(shellHint") < source("main.tsx").indexOf("connect(onExpired"));
 });
+
+test("first SSE ready refetches membership after an empty bootstrap without clearing welcome data", async (t) => {
+  const { QueryObserver } = await import("@tanstack/react-query");
+  const queries = await import("../src/data/queries.ts");
+  const cache = queries.createDaemonQueryClient();
+  const queryKey = queries.qbaseKeys.vaults;
+  const registered = [{ vaultKey: "vk_1234567890abcdef", status: "ready" }];
+  cache.setQueryData(queryKey, []);
+  const refresh = Promise.withResolvers();
+  const observer = new QueryObserver(cache, { queryKey, queryFn: () => refresh.promise });
+  const unsubscribe = observer.subscribe(() => {});
+  t.after(() => { unsubscribe(); cache.clear(); delete globalThis.window; });
+  globalThis.window = new EventTarget();
+  const effects = [];
+  const store = { setWatchedVault() {}, recordDaemonEvent() {} };
+  const mocks = {
+    react: { ...React, useEffect: effect => effects.push(effect) },
+    "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
+    "@tanstack/react-query": { useQueryClient: () => cache },
+    "@qbase/core/daemon-protocol": await import("@qbase/core/daemon-protocol"),
+    "../store/app-store": { useAppStore: Object.assign(select => select(store), { getState: () => store }) },
+    "../platform/runtime": { useHostBridge: () => ({}) },
+    "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../data/queries": {
+      ...queries,
+      useDaemonHealthQuery: () => ({}),
+      useVaultsQuery: () => observer.getCurrentResult(),
+      useVaultWriteMutation: () => ({}),
+    },
+    "../components/ModuleSkeleton": { BootScreen: () => "boot" },
+  };
+  const { MainWindowSurface } = loadTsx("surfaces/MainWindowSurface.tsx", id => mocks[id] ?? {});
+  let emit;
+  const client = { isActive: () => true, events: (_key, _signal, onEvent) => { emit = onEvent; } };
+  renderToStaticMarkup(React.createElement(MainWindowSurface, {
+    client, routeNav: "overview", routeVaultKey: "", guiUpdate: {}, desktop: true,
+  }));
+  for (const effect of effects) {
+    const cleanup = effect();
+    if (cleanup) t.after(cleanup);
+  }
+  assert.equal(cache.isFetching(), 0);
+  emit({ v: 1, type: "ready", ts: 1, payload: { instance_id: "same", watch: "global" } });
+  assert.equal(cache.isFetching(), 1);
+  assert.deepEqual(cache.getQueryData(queryKey), []);
+  refresh.resolve(registered);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(cache.getQueryData(queryKey), registered);
+});

@@ -15,6 +15,7 @@ export async function hydrateBootstrap(
   let data;
   try {
     data = await client.readBootstrap(vaultKeyPattern.test(routeVaultKey) ? routeVaultKey : undefined, signal);
+    client.requireSession?.();
   } catch (error) {
     if (error instanceof Error && (error.name === "UpgradeRefusal" || error.message === "UPGRADE_REQUIRED")) throw error;
     return;

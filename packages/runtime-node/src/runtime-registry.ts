@@ -339,6 +339,8 @@ export async function listRegisteredVaults(): Promise<ListedVaultEntry[]> {
     }
     if (ok) {
       try {
+        // verifyRoot checks every component of .qbase/local/backup.yaml before enumeration reads it.
+        await verifyRoot(v.path);
         const bcfg = await loadBackupConfig(v.path);
         for (const t of bcfg.targets) {
           const canonTarget = await canonicalizePath(t.path);
