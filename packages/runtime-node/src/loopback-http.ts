@@ -2,7 +2,7 @@ import { SkillLocalChangesError } from "./distribution.js";
 import { StaticUi } from "./static-ui.js";
 import { verifiedEntry, vaults, businessCode, compatible } from "./http-business.js";
 import { VaultEvents } from "./vault-events.js";
-import { resolveRegisteredVaultStrict } from "./runtime-registry.js";
+import { resolveRegisteredVaultStrict, unregisterVault } from "./runtime-registry.js";
 import { probe } from "./probe.js";
 import {
   attachVaultFromOnboarding,
@@ -318,6 +318,29 @@ export async function application(request: Request, context: DaemonRequestContex
       if (err instanceof OnboardingConflictError)
         return fail(compatible(err.code, session.negotiatedApiCompat), err.message);
       return fail("EXEC_FAILED");
+    }
+  }
+  const unregister = /^\/v1\/vaults\/(vk_[a-f0-9]{16})\/unregister$/.exec(path);
+  if (unregister) {
+    if (!post) return fail("METHOD");
+    if (session.scope !== "read_write") return fail("FORBIDDEN");
+    const input = await body(request);
+    if (input instanceof Response) return input;
+    if (Object.keys(input).length) return fail("BAD_REQUEST");
+    if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
+    if (request.signal.aborted || context.health().draining) return fail("DRAINING");
+    // Registry-only operation: even an unreachable vault can be forgotten.
+    const vaultKey = unregister[1]!;
+    const run = () => unregisterVault(vaultKey);
+    try {
+      const res = await (context.trackWrite ? context.trackWrite(run) : run());
+      if (!res.removed) return fail("NOT_FOUND", "Vault not registered");
+      credentials.touch(session);
+      context.onRegistryChanged?.();
+      void context.events.registryChanged();
+      return success({ vaultKey, removed: true });
+    } catch {
+      return fail(context.health().draining ? "DRAINING" : "EXEC_FAILED");
     }
   }
   if (path === "/v1/vaults/attach") {

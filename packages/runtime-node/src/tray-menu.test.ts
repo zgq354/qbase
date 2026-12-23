@@ -833,3 +833,53 @@ test("daemon IPC: tray.menu and tray.action enforce quadruple identity, draining
     await rm(base, { recursive: true, force: true });
   }
 });
+
+test("tray-menu: refreshing after unregister replaces the active vault and clears the final menu", async () => {
+  const a = makeVault(1, "2026-01-01");
+  const b = makeVault(2, "2026-01-02");
+  let vaults = [a, b];
+  const controller = new TrayMenuController({
+    instanceId: "d_test0001",
+    platform: "darwin",
+    listVaults: async () => vaults,
+    getIntegrationsStatus: async () => makeIntegrations(),
+    detectObsidianBatch: async () => new Map(),
+  });
+  controller.setLastActiveVaultKey(a.vaultKey);
+  const initial = await controller.getSnapshot();
+  vaults = [b];
+  controller.invalidate();
+  const single = await controller.getSnapshot();
+  assert.notEqual(single.revision, initial.revision);
+  assert.ok(single.items.length);
+  assert.equal(controller.getLastActiveVaultKey(), b.vaultKey);
+  vaults = [];
+  controller.invalidate();
+  assert.deepEqual((await controller.getSnapshot()).items, []);
+  assert.equal(controller.getLastActiveVaultKey(), null);
+});
+
+test("tray-menu: a transient enumeration failure preserves the active selection", async () => {
+  const active = makeVault(1, "2026-01-01");
+  const newer = makeVault(2, "2026-01-02");
+  let fail = false;
+  const controller = new TrayMenuController({
+    instanceId: "d_test0001",
+    platform: "darwin",
+    listVaults: async () => {
+      if (fail) throw new Error("registry temporarily unavailable");
+      return [newer, active];
+    },
+    getIntegrationsStatus: async () => makeIntegrations(),
+    detectObsidianBatch: async () => new Map(),
+  });
+  controller.setLastActiveVaultKey(active.vaultKey);
+  const before = await controller.getSnapshot();
+  fail = true;
+  controller.invalidate();
+  await controller.getSnapshot();
+  assert.equal(controller.getLastActiveVaultKey(), active.vaultKey);
+  fail = false;
+  controller.invalidate();
+  assert.equal((await controller.getSnapshot()).revision, before.revision);
+});

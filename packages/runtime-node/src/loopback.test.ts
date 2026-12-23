@@ -1,3 +1,4 @@
+import { parse } from "yaml";
 import { stageUi } from "./ui-fixture.js";
 import { fingerprint } from "./http-business.js";
 import { VaultEvents } from "./vault-events.js";
@@ -971,4 +972,66 @@ test("invalid manifests, CSP digest and linked asset directories cannot grant wr
   await rename(assets, assets + "-real");
   await symlink(assets + "-real", assets, "junction");
   assert.equal(cap().ui_mode, "probe");
+});
+
+test("unregister validates access, preserves files, broadcasts membership and allows explicit attach", { timeout: 15000 }, async (t) => {
+  const v = await vault("unregister-ready");
+  const note = join(v.path, "keep.md");
+  await writeFile(note, "keep");
+  const config = join(v.path, ".qbase/config.yaml");
+  const before = await readFile(config);
+  const daemon = await startDaemonServer({ uiReleaseDir: await stageUi(home) });
+  t.after(() => daemon.close());
+  const { origin, session_token } = await requestHttp("http.issue_session", "read_write", 1);
+  const write = client(origin, session_token);
+  const read = client(origin, (await requestHttp("http.issue_session", "read")).session_token);
+  const path = "/v1/vaults/" + v.vaultKey + "/unregister";
+  const next = frames(await write("/v1/events"));
+  await next("ready");
+  assert.equal((await (await client(origin)(path, {})).json()).code, "UNAUTHORIZED");
+  assert.equal((await (await read(path, {})).json()).code, "FORBIDDEN");
+  assert.equal((await (await write(path)).json()).code, "METHOD");
+  for (const body of [[], null, 1, { path: v.path }]) {
+    assert.equal((await (await write(path, body)).json()).code, "BAD_REQUEST");
+  }
+  const invalid = await fetch(origin + path, {
+    method: "POST", body: "{", headers: { Authorization: "Bearer " + session_token, "Content-Type": "application/json" },
+  });
+  assert.equal((await invalid.json()).code, "BAD_REQUEST");
+  assert.deepEqual((await (await write(path, {})).json()).data, { vaultKey: v.vaultKey, removed: true });
+  await next("vaults.changed");
+  const again = await write(path, {});
+  assert.equal(again.status, 404);
+  assert.equal((await again.json()).code, "NOT_FOUND");
+  assert.equal(await readFile(note, "utf8"), "keep");
+  assert.deepEqual(await readFile(config), before);
+  const { registryPath } = await resolveRuntimePaths();
+  const skipped = async () => parse(await readFile(registryPath, "utf8")).unregistered_paths?.includes(v.path) ?? false;
+  assert.equal(await skipped(), true);
+  assert.equal((await registerVault(v.path)).skippedUnregistered, true);
+  const attached = await (await write("/v1/vaults/attach", { path: v.path })).json();
+  assert.equal(attached.data?.vaultKey, v.vaultKey, JSON.stringify(attached));
+  assert.equal(await skipped(), false);
+  await resolveRegisteredVaultStrict(v.vaultKey);
+});
+
+test("unregister bypasses identity verification for broken vaults", async (t) => {
+  const daemon = await startDaemonServer({ uiReleaseDir: await stageUi(home) });
+  t.after(() => daemon.close());
+  const { origin, session_token } = await requestHttp("http.issue_session", "read_write", 1);
+  const write = client(origin, session_token);
+  for (const status of ["missing", "conflict", "unavailable"]) {
+    const v = await vault("unregister-" + status);
+    const config = join(v.path, ".qbase/config.yaml");
+    if (status === "missing") await rm(v.path, { recursive: true });
+    else if (status === "unavailable") await writeFile(config, "invalid: [");
+    else {
+      await writeFile(config, (await readFile(config, "utf8")).replace(v.vaultId!, "replacement"));
+      await tryTouchVaultRegistry(v.path);
+    }
+    const list = (await (await write("/v1/vaults")).json()).data;
+    assert.equal(list.find((item: typeof v) => item.vaultKey === v.vaultKey)?.status, status);
+    const result = await write("/v1/vaults/" + v.vaultKey + "/unregister", {});
+    assert.deepEqual((await result.json()).data, { vaultKey: v.vaultKey, removed: true });
+  }
 });

@@ -4,7 +4,8 @@ import { useHostBridge, type AutostartStatus, type Client } from "../../platform
 import { StableCopyLabel } from "../../components/StableCopyLabel";
 import { toast } from "../../components/Toaster";
 import { Tooltip } from "../../components/Tooltip";
-import { useDaemonHealthQuery, useUpdateCheckQuery } from "../../data/queries";
+import { useUnregisterVault } from "../../data/useUnregisterVault";
+import { useVaultsQuery, useDaemonHealthQuery, useUpdateCheckQuery } from "../../data/queries";
 import type { ThemeMode } from "../../hooks";
 
 export type SettingsProps = {
@@ -29,7 +30,9 @@ function truncateId(value: string): string {
 
 export default function SettingsModule({ client, active, theme, onThemeChange, guiUpdate, desktop }: SettingsProps) {
   const host = useHostBridge();
+  const vaults = useVaultsQuery(client, active);
   const health = useDaemonHealthQuery(client, active);
+  const unregister = useUnregisterVault(client, active, vaults.data, health.data);
   const updateCheck = useUpdateCheckQuery(client);
   const [releaseExpanded, setReleaseExpanded] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");
@@ -126,6 +129,33 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
           <p className="muted-copy">{desktop ? "偏好设置、运行环境与版本更新" : "浏览器工作台 · 偏好设置与运行环境"}</p>
         </div>
       </div>
+
+      <section className="card">
+        <div className="card-head"><h2>已跟踪的知识库</h2></div>
+        {vaults.error && (
+          <div className="setting-row">
+            <span className="muted-copy">无法读取知识库列表</span>
+            <button type="button" className="mini-btn" disabled={!active || vaults.isFetching}
+              onClick={() => void vaults.refetch()}>重试</button>
+          </div>
+        )}
+        {vaults.data?.length === 0 && <p className="muted-copy">暂无已跟踪的知识库</p>}
+        {vaults.data?.map(vault => (
+          <div key={vault.vaultKey} className="setting-row">
+            <div className="list-title">{vault.name} <span className="pill">
+              {{ ready: "就绪", missing: "目录不可达", conflict: "配置冲突", unavailable: "暂不可用" }[vault.status]}
+            </span></div>
+            {unregister.allowed && (
+              <button type="button" className="mini-btn" disabled={unregister.busy}
+                onClick={() => void unregister.request(vault)}>
+                {unregister.pendingKey === vault.vaultKey
+                  ? <><span className="btn-spinner" aria-hidden="true" />取消中…</>
+                  : "取消跟踪"}
+              </button>
+            )}
+          </div>
+        ))}
+      </section>
 
       {showAutostartRow && autostart && (
         <section className="card">

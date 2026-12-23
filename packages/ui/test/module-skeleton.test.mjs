@@ -232,7 +232,9 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
     "../platform/runtime": { useHostBridge: () => ({}) },
     "../components/Brand": brand,
     "../platform/module-loader": { loadLazyModule: () => chunk.promise },
+    "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
     "../data/queries": {
+      useDaemonHealthQuery: () => ({}),
       useVaultsQuery: () => list,
       useVaultWriteMutation: () => ({}),
       prefetchSectionQueries(_, __, key, section) {

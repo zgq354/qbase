@@ -164,6 +164,7 @@ export type VaultCreateResult = {
   name: string;
   path: string;
 };
+export type VaultUnregisterResult = { vaultKey: string; removed: boolean };
 export type VaultAttachResult = {
   vaultKey: string;
   name: string;
@@ -471,6 +472,13 @@ export function decodeVaultCreate(x: any) {
       vaultKeyPattern.test(x.vaultKey) &&
       string(x.name) &&
       string(x.path),
+  );
+}
+export function decodeVaultUnregister(x: any) {
+  return checked<VaultUnregisterResult>(
+    x,
+    x !== null && typeof x === "object" && !Array.isArray(x) &&
+      string(x.vaultKey) && vaultKeyPattern.test(x.vaultKey) && typeof x.removed === "boolean",
   );
 }
 export function decodeVaultAttach(x: any) {

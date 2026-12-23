@@ -439,14 +439,13 @@ export class TrayMenuController {
     activeVaultAtStart: string | null,
   ): Promise<{ snapshot: TrayMenuSnapshot; published: boolean }> {
     const [rawVaults, integrations] = await Promise.all([
-      (this.listVaultsFn
-        ? this.listVaultsFn()
-        : defaultListVaults(this.platform, activeVaultAtStart)
-      ).catch(() => [] as TrayMenuVaultCandidate[]),
+      Promise.resolve()
+        .then(() => this.listVaultsFn ? this.listVaultsFn() : defaultListVaults(this.platform, activeVaultAtStart))
+        .catch(() => null),
       this.getCachedIntegrations(),
     ]);
 
-    const sortedVaults = orderByRecency(rawVaults, activeVaultAtStart).slice(0, MAX_TRAY_VAULTS);
+    const sortedVaults = orderByRecency(rawVaults ?? [], activeVaultAtStart).slice(0, MAX_TRAY_VAULTS);
     const obsidianMap =
       sortedVaults.length > 0
         ? await this.detectObsidianBatchFn(sortedVaults.map((v) => v.path)).catch(() => new Map<string, boolean>())
@@ -549,6 +548,9 @@ export class TrayMenuController {
 
     // Atomic generation-guarded publish: stale concurrent builds are discarded.
     if (this.menuGeneration === gen) {
+      if (rawVaults !== null && activeVaultAtStart && !sortedVaults.some((v) => v.vaultKey === activeVaultAtStart)) {
+        this.lastActiveVaultKey = sortedVaults[0]?.vaultKey ?? null;
+      }
       if (this.currentRevision !== null && this.currentRevision !== revision) {
         this.previousActions = this.currentActions;
       }

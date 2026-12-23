@@ -7,6 +7,7 @@ import {
   decodeUpdateCheck,
   decodeVaultProbe,
   decodeVaultCreate,
+  decodeVaultUnregister,
   decodeVaultAttach,
   decodeIntegrationsStatus,
   type DaemonHealth,
@@ -458,6 +459,12 @@ export async function connect(stop: () => void) {
       const reply = decodeReply(await res.text());
       if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
       return decodeVaultCreate(reply.data);
+    },
+    async unregisterVault(key: string) {
+      const res = await request("vaults/" + key + "/unregister", AbortSignal.timeout(30000), {});
+      const reply = decodeReply(await res.text());
+      if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
+      return decodeVaultUnregister(reply.data);
     },
     async attachVault(payload: { path: string; confirmCodeRepo?: boolean }): Promise<VaultAttachResult> {
       const body =
