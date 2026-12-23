@@ -178,6 +178,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
       const updated = await mutation.mutateAsync(item.target);
       queryClient.setQueryData(qbaseKeys.integrationsStatus, updated);
       void queryClient.invalidateQueries({ queryKey: qbaseKeys.summary(vault.vaultKey) });
+      void queryClient.invalidateQueries({ queryKey: qbaseKeys.updateCheck });
       const result = uninstall ? "已卸载" : item.skillInstalled ? "已更新" : "已安装";
       toast.success(`${item.label} Skill ${result}`);
     } catch (err) {

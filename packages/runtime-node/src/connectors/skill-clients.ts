@@ -222,21 +222,22 @@ export async function probeSkillClient(
   return (await probeSkillClientDetailed(target, ctx, reference)).client;
 }
 
-async function checkSkillTarget(
+async function checkedSkillsDirectory(
   target: SkillClientTarget,
   ctx: ConnectorProbeContext,
-): Promise<void> {
+): Promise<string> {
   const homes = ctx.clientHomes ?? skillClientHomes();
   const clientHome = homes[target];
   if (!clientHome) {
     throw new Error("Missing client home for target");
   }
 
+  const skillsDir = resolve(clientHome, "skills");
   try {
     await rejectLinks(clientHome);
-    await rejectLinks(join(clientHome, "skills"));
-    await rejectLinks(join(clientHome, "skills", "qbase-vault"));
-    await rejectLinks(join(clientHome, "skills", "qbase-vault", "SKILL.md"));
+    await rejectLinks(skillsDir);
+    await rejectLinks(join(skillsDir, "qbase-vault"));
+    await rejectLinks(join(skillsDir, "qbase-vault", "SKILL.md"));
   } catch (err) {
     if (err instanceof LinkedPathError) {
       throw new SkillTargetLinkedError(
@@ -245,17 +246,19 @@ async function checkSkillTarget(
     }
     throw err;
   }
+  return skillsDir;
 }
 
 export async function uninstallSkillForTarget(target: SkillClientTarget, ctx: ConnectorProbeContext): Promise<void> {
-  await checkSkillTarget(target, ctx);
-  await (ctx.uninstallSkillFn ?? uninstallSkill)(["--target", target]);
+  const skillsDir = await checkedSkillsDirectory(target, ctx);
+  if (ctx.uninstallSkillFn) await ctx.uninstallSkillFn(["--target", target]);
+  else await uninstallSkill(["--dir", skillsDir]);
 }
 
 export async function installSkillForTarget(target: SkillClientTarget, ctx: ConnectorProbeContext): Promise<void> {
-  await checkSkillTarget(target, ctx);
-  const installer = ctx.installSkillFn ?? installSkill;
-  await installer(["--target", target]);
+  const skillsDir = await checkedSkillsDirectory(target, ctx);
+  if (ctx.installSkillFn) await ctx.installSkillFn(["--target", target]);
+  else await installSkill(["--dir", skillsDir]);
 }
 
 export function createSkillClientConnector(

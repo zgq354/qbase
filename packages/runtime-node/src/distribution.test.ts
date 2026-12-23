@@ -26,6 +26,7 @@ import {
   UpdateLockBusyError,
   type UpdateTransactionState,
 } from "./distribution.js";
+import { installIntegrationSkill, uninstallIntegrationSkill } from "./integrations.js";
 import { formatInstallMetadata, resolveInstallIdentity } from "./install-identity.js";
 
 test("Skill installs verify bytes, skip unchanged files and preserve local edits", async context => {
@@ -124,6 +125,21 @@ test("Skill installs verify bytes, skip unchanged files and preserve local edits
   assert.equal(existsSync(receipt), false);
   assert.equal(existsSync(join(root, "agy", "skills", "qbase-vault")), false);
   if (process.platform !== "win32") await rm(piFile);
+  await context.test("custom Claude home isolates both operations from the managed default", async () => {
+    const custom = join(root, "custom-claude");
+    const options = { clientHomes: { claude: custom } };
+    const relative = join("skills", "qbase-vault", "SKILL.md");
+    const defaultFile = join(root, "claude", relative);
+    const customFile = join(custom, relative);
+    text = "custom release";
+    await installIntegrationSkill("claude", options);
+    assert.equal(await readFile(defaultFile, "utf8"), "next");
+    assert.equal(await readFile(customFile, "utf8"), text);
+    const status = await uninstallIntegrationSkill("claude", options);
+    assert.equal(status.clients.find(c => c.target === "claude")?.skillInstalled, false);
+    assert.equal(existsSync(customFile), false);
+    assert.equal(await readFile(defaultFile, "utf8"), "next");
+  });
   await uninstallSkill(["--target", "claude"]);
   const last = join(root, "dsh", "skills", "qbase-vault");
   assert.equal(await uninstallSkill([]), `Uninstalled: ${join(last, "SKILL.md")}`);

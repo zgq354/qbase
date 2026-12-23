@@ -140,24 +140,17 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
     c.capabilities.every((cap) => typeof cap === "string" && legacyCapabilities.includes(cap));
   assert.equal(expandedIntegrations.connectors?.every(legacyDecodeConnector), true);
 
-  // Reject invalid connector payload (including unknown "new_chat" capability or non-boolean supportsNewChat)
-  assert.throws(() =>
-    decodeIntegrationsStatus({
-      clients: [],
-      codexApp: { installed: false },
-      obsidian: { installed: false, vaultCount: 0 },
-      connectors: [
-        {
-          id: "workbuddy",
-          kind: "ai_agent",
-          label: "WorkBuddy",
-          detected: true,
-          state: "ready",
-          capabilities: ["open_vault", "new_chat"],
-        },
-      ],
-    }),
-  );
+  const withCapabilities = (capabilities) => decodeIntegrationsStatus({
+    ...expandedIntegrations,
+    connectors: [{ ...expandedIntegrations.connectors[1], capabilities }],
+  });
+  const future = ["open_vault", "future_skill_action", "x".repeat(64)];
+  assert.deepEqual(withCapabilities(future).connectors[0].capabilities, future);
+  for (const invalid of ["", "x".repeat(65), 42, null, {}, []]) {
+    assert.throws(() => withCapabilities(["open_vault", invalid]));
+  }
+  assert.throws(() => withCapabilities("open_vault"));
+
   assert.throws(() =>
     decodeIntegrationsStatus({
       clients: [],
@@ -189,23 +182,6 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
           detected: true,
           state: "ready",
           capabilities: [],
-        },
-      ],
-    }),
-  );
-  assert.throws(() =>
-    decodeIntegrationsStatus({
-      clients: [],
-      codexApp: { installed: false },
-      obsidian: { installed: false, vaultCount: 0 },
-      connectors: [
-        {
-          id: "codex",
-          kind: "ai_agent",
-          label: "Codex",
-          detected: true,
-          state: "ready",
-          capabilities: ["unknown_cap"],
         },
       ],
     }),
@@ -262,6 +238,7 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   const integrationsSrc = readFileSync(new URL("../src/modules/integrations/integrations.tsx", import.meta.url), "utf8");
   const integrationsHelpersSrc = readFileSync(new URL("../src/modules/integrations/integration-clients.ts", import.meta.url), "utf8");
   assert.match(integrationsSrc, /canonicalPath/);
+  assert.match(integrationsSrc, /invalidateQueries\(\{ queryKey: qbaseKeys\.updateCheck \}\)/);
   assert.match(integrationsSrc, /hasConnectors && connector\?\.capabilities.includes\("uninstall_skill"\)/);
   assert.match(integrationsSrc, /canUninstallSkill && clientInfo\?\.skillInstalled[\s\S]*disabled=\{!writable \|\| busy\}[\s\S]*卸载中….*卸载 Skill/);
   assert.doesNotMatch(integrationsSrc, /cd "\$\{codexDisplayPath\}"/);

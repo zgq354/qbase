@@ -470,7 +470,6 @@ const connectorStates = [
   "linked_external",
   "unknown",
 ];
-const connectorCapabilities = ["open_vault", "install_skill", "uninstall_skill", "copy_launch_command", "copy_starter_prompt"];
 function validConnectorGuidance(g: any): boolean {
   return (
     g !== null &&
@@ -493,7 +492,8 @@ function validExternalAppConnector(c: any): boolean {
     c.label.length > 0 &&
     bool(c.detected) &&
     connectorStates.includes(c.state) &&
-    list(c.capabilities, (cap) => string(cap) && connectorCapabilities.includes(cap)) &&
+    // Newer services may advertise capabilities this client does not use.
+    list(c.capabilities, (cap) => string(cap) && cap.length > 0 && cap.length <= 64) &&
     (c.supportsNewChat === undefined || bool(c.supportsNewChat)) &&
     (c.guidance === undefined || validConnectorGuidance(c.guidance)) &&
     (c.detail === undefined || string(c.detail))

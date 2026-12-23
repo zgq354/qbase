@@ -215,6 +215,17 @@ async function assertSkillTargetSafe(skillsDir: string, directory: string, file:
   }
 }
 
+async function assertSkillReceiptSafe(receipt: string): Promise<void> {
+  try {
+    await rejectLinks(receipt);
+  } catch (err) {
+    if (err instanceof LinkedPathError) {
+      throw new SkillTargetLinkedError(`Skill receipt path contains a symbolic link: ${receipt}`);
+    }
+    throw err;
+  }
+}
+
 export class SkillTargetLinkedError extends Error {
   readonly code = "BAD_REQUEST" as const;
   override name = "SkillTargetLinkedError";
@@ -238,7 +249,7 @@ export async function uninstallSkill(args: string[]): Promise<string> {
 
   async function verify() {
     await assertSkillTargetSafe(skillsDir, directory, file);
-    await rejectLinks(receipt);
+    await assertSkillReceiptSafe(receipt);
     const info = await lstat(file).catch((err) => {
       if (err.code !== "ENOENT") throw err;
     });
@@ -254,7 +265,7 @@ export async function uninstallSkill(args: string[]): Promise<string> {
   // Recheck the path and contents immediately before removing the file.
   const installed = (await verify()) && (await verify());
   if (installed) await rm(file);
-  await rejectLinks(receipt);
+  await assertSkillReceiptSafe(receipt);
   await rm(receipt, { force: true });
   await assertSkillTargetSafe(skillsDir, directory, file);
   await rmdir(directory).catch((err) => {
@@ -270,6 +281,7 @@ export async function installSkill(args: string[]) {
   const state = join(resolveLocalDataHome(), "skills");
   const receipt = join(state, digest(file));
   await assertSkillTargetSafe(skillsDir, directory, file);
+  await assertSkillReceiptSafe(receipt);
   const expected = await skillDigest();
   const current = await readOptional(file);
   if (current && digest(current) === expected) {
@@ -285,11 +297,13 @@ export async function installSkill(args: string[]) {
   const bytes = await download(skillUrl);
   if (digest(bytes) !== expected) throw new Error("Skill SHA-256 mismatch");
   await assertSkillTargetSafe(skillsDir, directory, file);
+  await assertSkillReceiptSafe(receipt);
   await mkdir(directory, { recursive: true });
   await mkdir(state, { recursive: true });
   const latest = await readOptional(file);
   if (latest ? !current?.equals(latest) : current) throw new Error("Skill changed during installation");
   await assertSkillTargetSafe(skillsDir, directory, file);
+  await assertSkillReceiptSafe(receipt);
   await replaceFile(file, bytes);
   await replaceFile(receipt, expected);
   return `Installed: ${file}`;
