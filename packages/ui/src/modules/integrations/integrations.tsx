@@ -24,7 +24,7 @@ import {
   partitionAiAssistantItems,
   statusPillInfo,
   type AiAssistantViewItem,
-} from "./helpers";
+} from "./integration-clients";
 
 export {
   AI_STARTER_PROMPT,
@@ -42,7 +42,7 @@ export {
   writePreferredAiLauncher,
   type AiAssistantViewItem,
   type OverviewAiLauncher,
-} from "./helpers";
+} from "./integration-clients";
 
 export type IntegrationsModuleProps = {
   client: Client;

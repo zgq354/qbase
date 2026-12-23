@@ -21,7 +21,7 @@ import {
   hasCopyLaunchCommandCapability,
   hasDetectedAiAgent,
   resolveOverviewAiLaunchers,
-} from "../integrations/helpers";
+} from "../integrations/integration-clients";
 
 export type { WriteFeedback };
 

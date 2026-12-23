@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import React from "react";
@@ -55,5 +55,17 @@ test("navigation preloads on hover and focus and all surfaces use skeletons", ()
   for (const file of ["surfaces/MainWindowSurface.tsx", "surfaces/SettingsWindowSurface.tsx", "components/KeepAliveTabs.tsx"]) {
     assert.match(source(file), /<ModuleSkeleton/);
     assert.doesNotMatch(source(file), /正在加载(模块|设置|引导页)…|正在读取知识库…|请稍候…/);
+  }
+});
+
+test("modules use explicit same-name entries without index barrels", () => {
+  const root = new URL("../src/modules/", import.meta.url);
+  for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    assert.doesNotMatch(entry.name, /^index\.tsx?$/);
+  }
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const path = `${entry.name}/${entry.name}.tsx`;
+    assert.ok(statSync(new URL(path, root)).isFile(), path);
   }
 });

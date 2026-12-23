@@ -21,13 +21,13 @@ import { classifySucceededToast, describe } from "../result";
 import { useAppStore } from "../store/app-store";
 
 const loaders = {
-  overview: () => import("../modules/overview"),
-  assets: () => import("../modules/assets"),
-  versions: () => import("../modules/snapshots"),
-  backup: () => import("../modules/backup-sync"),
-  integrations: () => import("../modules/integrations"),
-  settings: () => import("../modules/settings"),
-  onboarding: () => import("../modules/onboarding"),
+  overview: () => import("../modules/overview/overview"),
+  assets: () => import("../modules/assets/assets"),
+  versions: () => import("../modules/snapshots/snapshots"),
+  backup: () => import("../modules/backup-sync/backup-sync"),
+  integrations: () => import("../modules/integrations/integrations"),
+  settings: () => import("../modules/settings/settings"),
+  onboarding: () => import("../modules/onboarding/onboarding"),
 };
 
 const OverviewHealthModule = lazy(() => loadLazyModule(loaders.overview));

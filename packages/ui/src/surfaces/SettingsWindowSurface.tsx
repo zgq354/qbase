@@ -7,7 +7,7 @@ import { CopyCommandButton } from "../components/CopyCommandButton";
 import type { ThemeMode } from "../hooks";
 import { useAppStore } from "../store/app-store";
 
-const SettingsModule = lazy(() => loadLazyModule(() => import("../modules/settings")));
+const SettingsModule = lazy(() => loadLazyModule(() => import("../modules/settings/settings")));
 
 export type SettingsWindowSurfaceProps = {
   client: Client;
