@@ -265,7 +265,7 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   assert.doesNotMatch(integrationsSrc, /外部软链|外部符号链接/);
   assert.match(integrationsHelpersSrc, /由其他目录管理/);
   assert.match(integrationsSrc, /status\.data\?\.connectors !== undefined/);
-  assert.match(integrationsSrc, /capabilities\.includes\(\s*["']open_vault["']\s*\)/);
+  assert.match(integrationsSrc, /capabilities\.includes\(\s*CAPABILITIES\.OPEN_VAULT\s*\)/);
   assert.match(integrationsSrc, /status\.data\?\.codexApp\.installed/);
 
   // Verify .status-pill never wraps and .card-head left container stays shrinkable.

@@ -52,6 +52,26 @@
 - **Web UI 与桌面壳（Injected Grant）**。读取 `window.qbaseSession.host_capabilities`，缺失时按无宿主扩展处理。预留可选的 `shell_hint`，仅传递非敏感提示，不参与授权和能力判断。
 - **Web UI 与本地服务（Loopback HTTP）**。携带有效会话的 `GET /v1/health` 返回与 IPC 同源的 `capabilities[]`。匿名探测仅返回 `instance_id`。旧服务省略能力列表时保留基础操作，新增能力视为不可用。新可选端点返回 `404` 时静默降级，不吞掉鉴权失败、写入结果不明等错误。
 
+### 跨层能力符号
+
+下表由 `docs/spec/capabilities.json` 生成。窗口列记录宿主能力的目标窗口，实际可用性以运行时授权和声明为准。执行 `pnpm spec:sync` 更新投影，执行 `pnpm spec:check` 只读检查。
+
+<!-- AUTO-GENERATED:CAPABILITIES:START -->
+
+| 能力 | 作用域 | 消费端 | 窗口 |
+|---|---|---|---|
+| `tray.menu` | daemon | shell | — |
+| `tray.action` | daemon | shell | — |
+| `integrations.skill_uninstall` | daemon | ui | — |
+| `host.autostart` | host | ui | settings |
+| `host.directory_picker` | host | ui | main |
+| `open_vault` | connector | ui, shell | — |
+| `install_skill` | connector | ui | — |
+| `copy_launch_command` | connector | ui | — |
+| `copy_starter_prompt` | connector | ui | — |
+
+<!-- AUTO-GENERATED:CAPABILITIES:END -->
+
 ## 6. 机械兼容门禁
 
 `packages/runtime-node/src/compat-contract.test.ts` 随 `pnpm verify` 运行。真实本地服务返回的健康、仓库列表、摘要、状态、历史、备份、快照写入和应用接入响应须同时通过冻结的 `preview` v1 解码器与当前解码器。安装和卸载 Skill 后分别检查结果。
