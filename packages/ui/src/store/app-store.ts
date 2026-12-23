@@ -14,9 +14,18 @@ export type VaultEventSummary = {
   receivedAt: number;
 };
 
+export type UpgradeRequired = {
+  target?: "ui" | "service" | "shell";
+  canReload?: boolean;
+  message: string;
+  minUiRev?: number;
+  instanceId?: string;
+};
+
 export type AppStoreState = {
   // Session lifecycle
   sessionExpired: boolean;
+  upgradeRequired: UpgradeRequired | null;
   // SSE & multi-vault watch state
   connection: ConnectionState;
   degraded: boolean;
@@ -125,6 +134,7 @@ function writeSkillGuideDismissed(dismissed: boolean): void {
 
 const initialState = {
   sessionExpired: false,
+  upgradeRequired: null,
   connection: "连接中" as ConnectionState,
   degraded: false,
   sseLimited: false,

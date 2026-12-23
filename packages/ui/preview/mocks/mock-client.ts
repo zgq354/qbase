@@ -1,3 +1,4 @@
+import type { UpgradeRequired } from "../../src/store/app-store";
 import { CAPABILITIES } from "@qbase/core/capabilities";
 import {
   decodeIntegrationsStatus,
@@ -62,6 +63,7 @@ export type CreateMockClientOptions = {
   now?: () => Date;
   onNativeAction?: (event: MockNativeActionEvent) => void;
   onDisconnect?: () => void;
+  getUpgradeRequired?: () => UpgradeRequired | null;
 };
 
 type VaultFixtureState = {
@@ -618,10 +620,12 @@ export function createMockClient({
   now = () => new Date(),
   onNativeAction,
   onDisconnect,
+  getUpgradeRequired,
 }: CreateMockClientOptions): Client {
   const paths = buildPlatformPaths(config.platform);
   const scope: Scope = config.host === "browser-ro" ? "read" : "read_write";
   let active = true;
+  const isActive = () => active && !getUpgradeRequired?.();
   let nextVaultSeq = 3;
   let commitSeq = 100;
 
@@ -890,6 +894,7 @@ export function createMockClient({
   }
 
   function requireActive(): void {
+    if (getUpgradeRequired?.()) throw Error("UPGRADE_REQUIRED");
     if (!active) {
       throw new Error("会话已断开");
     }
@@ -934,9 +939,31 @@ export function createMockClient({
     }
   }
 
+  const isChannelSkew = config.scenario === "channel-skew";
+  const initialHealth: DaemonHealth = {
+    pid: config.platform === "windows" ? 14820 : 42819,
+    instance_id: `preview-${config.platform}-${config.scenario}`,
+    install_id: "inst_preview_00000001",
+    release_id: isChannelSkew ? "preview-20261215-7a9c12e4f0b1" : "preview-20261222-9f4e21a8c3d0",
+    channel: "preview",
+    daemon_version: isChannelSkew ? "0.2.0-preview.3" : "0.2.0-preview.5",
+    ipc_protocol_version: 1,
+    capabilities: [
+      "vaults", "snapshots", "backups", "onboarding", "integrations",
+      CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
+      CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.VAULTS_UNREGISTER,
+    ],
+    ui_mode: config.host === "desktop" ? "desktop" : "browser",
+    ui_version: "0.2.0-preview.5",
+    max_scope: scope,
+    draining: false,
+    in_flight: 0,
+  };
+
   const client: Client = {
+    initialHealth,
     scope,
-    isActive: () => active,
+    isActive,
     async disconnect(): Promise<void> {
       active = false;
       onDisconnect?.();
@@ -1013,26 +1040,7 @@ export function createMockClient({
     },
     async readHealth(_signal: AbortSignal): Promise<DaemonHealth> {
       requireActive();
-      const isChannelSkew = config.scenario === "channel-skew";
-      return {
-        pid: config.platform === "windows" ? 14820 : 42819,
-        instance_id: `preview-${config.platform}-${config.scenario}`,
-        install_id: "inst_preview_00000001",
-        release_id: isChannelSkew ? "preview-20261215-7a9c12e4f0b1" : "preview-20261222-9f4e21a8c3d0",
-        channel: "preview",
-        daemon_version: isChannelSkew ? "0.2.0-preview.3" : "0.2.0-preview.5",
-        ipc_protocol_version: 1,
-        capabilities: [
-          "vaults", "snapshots", "backups", "onboarding", "integrations",
-          CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
-          CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.VAULTS_UNREGISTER,
-        ],
-        ui_mode: config.host === "desktop" ? "desktop" : "browser",
-        ui_version: "0.2.0-preview.5",
-        max_scope: scope,
-        draining: false,
-        in_flight: 0,
-      };
+      return initialHealth;
     },
     async checkUpdates(_signal: AbortSignal): Promise<UpdateCheckReport> {
       requireActive();
@@ -1204,6 +1212,7 @@ export function createMockClient({
       expectedVaultFingerprint: string,
       options: object,
     ): Promise<Outcome> {
+      if (getUpgradeRequired?.()) return { outcome: "failed", code: "UPGRADE_REQUIRED" };
       if (!active) return { outcome: "failed", code: "UNAUTHORIZED" };
       if (scope !== "read_write") return { outcome: "failed", code: "FORBIDDEN" };
       const state = vaultsMap.get(key);
@@ -1303,7 +1312,7 @@ export function createMockClient({
       _reconnect: () => void,
       onLimit?: () => void,
     ): Promise<void> {
-      if (!active || signal.aborted) return;
+      if (!isActive() || signal.aborted) return;
       if (config.scenario === "disconnected" && config.disconnectMode === "sse-429") {
         onLimit?.();
         return;

@@ -448,3 +448,14 @@ test("slow preview survives sharing and cancels pending vault reads", async () =
   controller.abort();
   await assert.rejects(result, { name: "AbortError" });
 });
+
+test("mock client exposes the initial health and respects terminal upgrade state", async () => {
+  let upgrade = null;
+  const client = createMockClient({ config: DEFAULT_PREVIEW_CONFIG, getUpgradeRequired: () => upgrade });
+  const signal = new AbortController().signal;
+  assert.deepEqual(await client.readHealth(signal), client.initialHealth);
+  upgrade = { target: "service", message: "update" };
+  assert.equal(client.isActive(), false);
+  await assert.rejects(client.readHealth(signal), /UPGRADE_REQUIRED/);
+  assert.equal((await client.write("demo", "snapshot", "fp", {})).code, "UPGRADE_REQUIRED");
+});

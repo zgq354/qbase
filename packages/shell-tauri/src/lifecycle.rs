@@ -62,6 +62,13 @@ impl Gate {
         }
     }
 }
+fn host_capabilities(surface: &str, picker: bool, autostart: bool) -> serde_json::Value {
+    serde_json::json!({
+        "autostart": surface == "settings" && autostart,
+        "directory_picker": surface == "main" && picker
+    })
+}
+
 pub fn script(origin: &str, token: &str, scope: &str, surface: &str, modern: bool) -> String {
     let grant = if modern {
         serde_json::json!({
@@ -69,10 +76,11 @@ pub fn script(origin: &str, token: &str, scope: &str, surface: &str, modern: boo
             "scope": scope,
             "surface": surface,
             "gui_update": crate::bootstrap::hint(),
-            "host_capabilities": {
-                "autostart": crate::autostart::is_supported(),
-                "directory_picker": crate::picker::is_supported()
-            }
+            "host_capabilities": host_capabilities(
+                surface,
+                crate::picker::is_supported(),
+                crate::autostart::is_supported()
+            )
         })
     } else {
         serde_json::json!(token)
@@ -84,6 +92,20 @@ pub fn script(origin: &str, token: &str, scope: &str, surface: &str, modern: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn surface_limits_hold_even_when_both_features_are_supported() {
+        for (surface, picker, autostart) in [
+            ("main", true, false),
+            ("settings", false, true),
+            ("unknown", false, false),
+        ] {
+            assert_eq!(
+                host_capabilities(surface, true, true),
+                serde_json::json!({"directory_picker": picker, "autostart": autostart})
+            );
+        }
+    }
+
     #[test]
     fn injection_is_scoped_and_legacy_safe() {
         for modern in [false, true] {
@@ -97,7 +119,14 @@ mod tests {
                 assert_eq!(js.contains(r#""token":"secret""#), modern);
                 assert_eq!(js.contains(&format!(r#""surface":"{surface}""#)), modern);
                 assert_eq!(js.contains(r#""host_capabilities""#), modern);
-                assert_eq!(js.contains(r#""directory_picker":true"#), modern);
+                assert_eq!(
+                    js.contains(r#""directory_picker":true"#),
+                    modern && surface == "main" && crate::picker::is_supported()
+                );
+                assert_eq!(
+                    js.contains(r#""autostart":true"#),
+                    modern && surface == "settings" && crate::autostart::is_supported()
+                );
             }
         }
     }
