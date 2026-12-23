@@ -246,7 +246,7 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   assert.match(integrationsSrc, /idleLabel="复制目录路径"/);
   assert.doesNotMatch(integrationsSrc, /重新校验|复制命令|同步更新|"其他目录管理"|copyCommand/);
   assert.match(integrationsSrc, /!isLinkedExternal &&\s+isClientAvailable &&\s+\(!clientInfo\?\.skillInstalled \|\| clientInfo\.outdated\)/);
-  assert.match(integrationsSrc, /canInstallSkill && clientInfo &&[\s\S]*className="btn-primary btn-sm"[\s\S]*clientInfo\.skillInstalled \? "更新 Skill" : "安装 Skill"/);
+  assert.match(integrationsSrc, /canInstallSkill && clientInfo &&[\s\S]*className="mini-btn btn-primary"[\s\S]*clientInfo\.skillInstalled \? "更新 Skill" : "安装 Skill"/);
   assert.match(integrationsSrc, /integration-row-meta[\s\S]*skillVersionSubtitle\(clientInfo\)/);
   assert.match(integrationsSrc, /client\.installedVersion === client\.expectedVersion[\s\S]*· 已是最新/);
   assert.match(integrationsSrc, /invalidateQueries\(\{ queryKey: qbaseKeys\.updateCheck \}\)/);

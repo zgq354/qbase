@@ -300,7 +300,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
           {canInstallSkill && clientInfo && (
             <button
               type="button"
-              className="btn-primary btn-sm"
+              className="mini-btn btn-primary"
               disabled={!writable || busy}
               onClick={() => void handleSkill(clientInfo)}
             >
