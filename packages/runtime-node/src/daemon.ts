@@ -774,7 +774,7 @@ export async function startDaemonServer(options?: {
               req.op === "http.issue_ticket" ||
               req.op === "registry.changed"
             ) {
-              const p = req.payload as Partial<DaemonInfo> & { scope?: Scope;api_compat?:number };
+              const p = req.payload as Partial<DaemonInfo> & { scope?: Scope; api_compat?: unknown };
               const scope = p?.scope ?? "read";
               if (
                 draining ||
@@ -785,11 +785,19 @@ export async function startDaemonServer(options?: {
                 writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE" });
                 return;
               }
+              if (
+                (req.op === "http.issue_session" || req.op === "http.issue_ticket") &&
+                p.api_compat !== undefined &&
+                (typeof p.api_compat !== "number" || !Number.isSafeInteger(p.api_compat) || p.api_compat < 1)
+              ) {
+                writeResponse(socket, { id: req.id, ok: false, code: "BAD_REQUEST", error: "Invalid api_compat" });
+                return;
+              }
               try {
                 const data =
                   req.op === "registry.changed"
                     ? (trayMenu.invalidate({ integrations: true }), (await http.events.registryChanged()) ?? {})
-                    : await http.issue(req.op, scope,p.api_compat===1);
+                    : await http.issue(req.op, scope, p.api_compat === 1);
                 writeResponse(socket, { id: req.id, ok: true, data: { ...data, instance_id: info.instance_id } });
               } catch {
                 writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE" });

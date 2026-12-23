@@ -2,6 +2,7 @@ import {
   decodeDaemonHealth,
   decodeReply,
   decodeEvent,
+  isKnownDaemonEventType,
   decodeOutcome,
   decodeUpdateCheck,
   decodeVaultProbe,
@@ -535,6 +536,7 @@ export async function connect(stop: () => void) {
                 const data = frame.split("\n").find((l) => l.startsWith("data: "));
                 if (!data) continue;
                 const e = decodeEvent(data.slice(6));
+                if (!isKnownDaemonEventType(e.type)) continue;
                 if (e.type === "daemon.draining" || (e.type === "ready" && e.payload.instance_id !== instance)) {
                   end();
                   return;

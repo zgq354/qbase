@@ -21,6 +21,7 @@ import {
 import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
 import { useAppStore } from "../../store/app-store";
 import {
+  isUnknownConnectorState,
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
   statusPillInfo,
@@ -233,7 +234,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     const connector = item.connector;
     const pill = statusPillInfo(item);
     const isLinkedExternal = connector?.state === "linked_external" || Boolean(clientInfo?.linkedExternal);
-    const isUnknown = connector?.state === "unknown";
+    const isUnknown = isUnknownConnectorState(connector);
     const isClientAvailable = item.detected || Boolean(clientInfo?.skillInstalled);
     const canInstallSkill =
       !isLinkedExternal &&
@@ -263,7 +264,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
             <span className={pill.className}>{pill.label}</span>
           </div>
           <span className="muted-copy integration-row-meta">
-            {isLinkedExternal
+            {isLinkedExternal && !isUnknown
               ? (connector?.guidance?.summary ?? LINKED_EXTERNAL_FALLBACK_COPY)
               : isUnknown
                 ? (connector?.detail ?? "暂时无法读取此工具状态，请稍后重试")

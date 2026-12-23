@@ -24,7 +24,11 @@ export type Reply = { ok: true; exitCode: 0 | 1; data: unknown } | { ok: false; 
 type Extensible<T extends string> = T | (string & {});
 
 function extensionName(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= 64;
+  return typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/.test(value);
+}
+
+function validCapabilities(value: unknown): boolean {
+  return Array.isArray(value) && value.length <= 256 && value.every(extensionName);
 }
 
 const types = [
@@ -35,6 +39,10 @@ const types = [
   "watch.degraded",
   "daemon.draining",
 ] as const;
+export function isKnownDaemonEventType(type: string): boolean {
+  return types.some(known => known === type);
+}
+
 export type DaemonEvent = {
   v: 1;
   type: Extensible<(typeof types)[number]>;
@@ -77,8 +85,10 @@ export function decodeEvent(source: string): DaemonEvent {
 
 export function encode(message: DaemonEvent | Reply): string {
   const source = JSON.stringify(message);
-  if ("v" in message) decodeEvent(source);
-  else decodeReply(source);
+  if ("v" in message) {
+    const event = decodeEvent(source);
+    if (!isKnownDaemonEventType(event.type)) throw Error("Unknown outbound event type");
+  } else decodeReply(source);
   return source;
 }
 
@@ -293,7 +303,7 @@ function checked<T>(x: unknown, valid: boolean): T {
 export function decodeDaemonHealth(value: unknown): DaemonHealth {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Invalid health payload");
   const health = value as DaemonHealth;
-  if (health.capabilities !== undefined && !list(health.capabilities, extensionName)) {
+  if (health.capabilities !== undefined && !validCapabilities(health.capabilities)) {
     throw Error("Invalid health capabilities");
   }
   return health;
@@ -504,7 +514,7 @@ function validExternalAppConnector(c: any): boolean {
     bool(c.detected) &&
     extensionName(c.state) &&
     // Newer services may advertise capabilities this client does not use.
-    list(c.capabilities, extensionName) &&
+    validCapabilities(c.capabilities) &&
     (c.supportsUninstallSkill === undefined || bool(c.supportsUninstallSkill)) &&
     (c.supportsNewChat === undefined || bool(c.supportsNewChat)) &&
     (c.guidance === undefined || validConnectorGuidance(c.guidance)) &&

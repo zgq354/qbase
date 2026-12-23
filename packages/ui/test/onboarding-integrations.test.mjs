@@ -744,3 +744,15 @@ test("Obsidian status pill uses concise symmetric 3-char labels", () => {
     className: "status-pill status-pill-muted",
   });
 });
+
+test("unrecognized connector states take precedence over installation hints", () => {
+  for (const state of ["disabled", "future_state", "unknown"]) {
+    const connector = { id: "app", label: "App", kind: "ai_agent", detected: true, state, capabilities: [] };
+    for (const client of [undefined, { skillInstalled: false }, { skillInstalled: true }]) {
+      assert.deepEqual(statusPillInfo({ ...connector, connector, client }), {
+        label: "状态未知",
+        className: "status-pill status-pill-muted",
+      });
+    }
+  }
+});

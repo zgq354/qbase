@@ -1,5 +1,5 @@
-// Frozen preview v1 wire checks. Only type imports may follow the current protocol.
-// Keep the four shipped connector capabilities until the preview baseline retires.
+// Frozen preview v1: main@06054df plus the closed four-capability allowlist from e17d8d5.
+// This covers both pre-PR #59 and PR #59 readers. Only type imports may follow current code.
 import type {
   Vault, Status, Snapshot, VaultSummary, BackupTarget, IntegrationsStatus, Outcome,
   SnapshotResult, SyncResult, DaemonHealth,

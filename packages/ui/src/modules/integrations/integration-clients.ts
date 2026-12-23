@@ -172,12 +172,17 @@ export function resolveOverviewAiLaunchers(
   return { primary, launchers };
 }
 
+export function isUnknownConnectorState(connector?: ExternalAppConnectorStatus): boolean {
+  return connector !== undefined &&
+    !["ready", "installed_unregistered", "not_installed", "skill_outdated", "linked_external"].includes(connector.state);
+}
+
 export function statusPillInfo(item: AiAssistantViewItem): StatusPillInfo {
+  if (isUnknownConnectorState(item.connector)) {
+    return { label: "状态未知", className: "status-pill status-pill-muted" };
+  }
   if (item.connector?.state === "linked_external" || item.client?.linkedExternal) {
     return { label: "由其他目录管理", className: "status-pill status-pill-warn" };
-  }
-  if (item.connector?.state === "unknown") {
-    return { label: "状态未知", className: "status-pill status-pill-muted" };
   }
   if (item.connector) {
     if (item.connector.state === "skill_outdated") {

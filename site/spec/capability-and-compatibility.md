@@ -27,21 +27,23 @@
 
 ## 3. 两级演进机制
 
-**硬门禁**使用整数主版本。接收方先检查对应版本，缺失必填版本、格式错误或超出支持范围时停止相关操作，说明收到的版本、支持范围和升级步骤。
+**硬门禁**使用整数主版本。接收方先检查对应版本，缺失必填版本、格式错误或超出支持范围时禁止执行依赖该版本的操作。恢复方式如下。
 
 | 字段 | 拒绝范围与恢复方式 |
 |---|---|
 | `ipc_protocol_version` | 停止发送不兼容的 IPC 命令，升级桌面壳或本地服务后重连 |
-| `api_compat` | 拒绝不兼容的 API 会话，更新本地服务并重新加载配套页面 |
+| `api_compat` | 仅数值 1 可协商写入，仍须满足授权与完整 UI 条件。更新本地服务并重新加载配套页面后重试 |
 | `manifest.schema_version` | 停止解析和应用更新，先升级安装器或更新程序 |
-| `bootstrap_version` | 停止执行不兼容的引导流程，使用当前通道的新版安装脚本重新安装 |
+| `bootstrap_version` | 预留字段（将在 HTTP 首屏预注引入时启用），当前不参与协商 |
+
+`http.issue_session` 和 `http.issue_ticket` 兼容旧调用方。省略 `api_compat` 或提供不支持的正安全整数（如 2）时仅签发只读凭据。显式传入 `null`、字符串、非整数或非正数等非法值时返回 `BAD_REQUEST`，不签发凭据。
 
 **软能力**在门禁通过后逐项判断。新增标识使用 `<domain>.<feature>[.vN]`，如 `tray.menu`、`tray.action`、`integrations.skill_uninstall`、`http.bootstrap.v1`、`host.autostart` 和 `host.directory_picker`。按完整字符串匹配，不从 SemVer、通道或构建日期推断。能力仅描述功能可用性，权限和写入条件仍须逐次校验。
 
 ## 4. 三条在线演进红线
 
 1. **先扩展再收缩（Expand-and-Contract）**。同一 `api_compat` 内只增加可选字段，保留原字段、类型、含义和错误语义。删除或改型须等旧基线退出并切换主版本。
-2. **宽容读取（Tolerant Reader）**。先校验外层对象、数组和必填字段。`capabilities[]` 各项、`DaemonEvent.type`、`connector.kind`、`connector.state` 和 `cloudSyncWarning.provider` 均须为长度 1 至 64 的字符串。未知值可保留，消费方忽略未知事件和能力，对陌生应用状态或同步来源显示通用提示。类型错误、空串或超长值须拒绝。
+2. **宽容读取（Tolerant Reader）**。先校验外层对象、数组和必填字段。`capabilities[]` 各项、`DaemonEvent.type`、`connector.kind`、`connector.state` 和 `cloudSyncWarning.provider` 均须匹配 `^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$`。健康响应和每个连接器的能力列表分别最多 256 项。发送端仅编码已知事件类型。未知值可保留，消费方忽略未知事件和能力，对陌生应用状态或同步来源显示通用提示。类型错误、空串或超长值须拒绝。
 3. **双轨过渡**。仍有受支持的 `preview` 客户端按封闭枚举解码时，发送端保留旧集合。连接器能力限于 `open_vault`、`install_skill`、`copy_launch_command`、`copy_starter_prompt`。可用 `supportsNewChat`、`supportsUninstallSkill` 等可选布尔字段承载增量，或仅向明确支持新格式的客户端返回扩展值。旧基线退出后再结束双轨。
 
 ## 5. 三条通信面的能力交换点

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import * as current from "@qbase/core/daemon-protocol";
 import * as preview from "./preview-v1.fixture.js";
+import { runBackupAdd } from "./backup.js";
 import { runInit } from "./commands.js";
 import { requestHttp, sendIpcRequest, startDaemonServer } from "./daemon.js";
 import { setIntegrationsHooksForTest } from "./integrations.js";
@@ -37,6 +38,7 @@ test("preview v1 and current readers consume the same authenticated loopback rep
   });
   const root = join(home, "vault");
   await runInit(root, { skipBackup: true });
+  await runBackupAdd(root, join(home, "backup"), { name: "local" });
   await registerVault(root, { explicit: true });
   const daemon = await startDaemonServer({ uiReleaseDir: await stageUi(home) });
   try {
@@ -75,7 +77,9 @@ test("preview v1 and current readers consume the same authenticated loopback rep
     await read(base + "summary", preview.decodeVaultSummary, current.decodeVaultSummary);
     const status = await read(base + "status", preview.decodeStatus, current.decodeStatus);
     await read(base + "snapshots", preview.decodeHistory, current.decodeHistory);
-    await read(base + "backups", preview.decodeBackups, current.decodeBackups);
+    const backups = await read(base + "backups", preview.decodeBackups, current.decodeBackups);
+    assert.ok(backups.length >= 1);
+    assert.ok(backups.some(target => target.name === "local"));
     const { source } = await request(base + "snapshot", {
       requestId: "compat", expectedVaultFingerprint: status.vaultFingerprint,
     });
@@ -117,7 +121,18 @@ test("future extensions stay readable while malformed fields fail validation", (
   assert.throws(() => preview.decodeIntegrationsStatus(integrations({ capabilities: [future] })));
   current.decodeIntegrationsStatus(integrations({ kind: future, state: future, capabilities: [future], extra: true }));
   current.decodeVaultProbe(probe(future));
-  for (const bad of [null, 42, {}, [], "", future + "x"]) {
+  const incoming = current.decodeEvent(event("future.changed"));
+  assert.equal(current.isKnownDaemonEventType(incoming.type), false);
+  assert.throws(() => current.encode(incoming), /Unknown outbound/);
+  const known = current.decodeEvent(event("vaults.changed"));
+  assert.deepEqual(current.decodeEvent(current.encode(known)), known);
+  const capabilities = Array(256).fill("test.v1");
+  current.decodeDaemonHealth({ capabilities });
+  current.decodeIntegrationsStatus(integrations({ capabilities }));
+  capabilities.push("extra");
+  assert.throws(() => current.decodeDaemonHealth({ capabilities }));
+  assert.throws(() => current.decodeIntegrationsStatus(integrations({ capabilities })));
+  for (const bad of [null, 42, {}, [], "", future + "x", "a\0b", "a\rb", "a\nb", "a b", "a\t", "<tag>", ".x"]) {
     assert.throws(() => current.decodeEvent(event(bad)));
     assert.throws(() => current.decodeDaemonHealth({ capabilities: [bad] }));
     assert.throws(() => current.decodeVaultProbe(probe(bad)));
