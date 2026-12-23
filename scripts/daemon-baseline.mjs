@@ -63,7 +63,7 @@ try {
     const { session_token } = await requestHttp("http.issue_session");
     const before = performance.now();
     const res = await fetch(origin + "/v1/events?vaultKey=" + key, {
-      headers: { Authorization: "Bearer " + session_token },
+      headers: { "X-Qbase-Api-Rev": "1", Authorization: "Bearer " + session_token },
       signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]),
     });
     if (!res.ok) throw Error(await res.text());

@@ -25,7 +25,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { fingerprintPattern, errorStatus, type ErrorCode, type Scope } from "@qbase/core/daemon-protocol";
+import { decodeDaemonHealth, UI_API_REV, fingerprintPattern, errorStatus, type ErrorCode, type Scope } from "@qbase/core/daemon-protocol";
 import type { DaemonExecRequest, DaemonExecResult } from "./daemon.js";
 
 export type HttpOp = "http.ensure" | "http.issue_ticket" | "http.issue_session" | "registry.changed";
@@ -33,7 +33,11 @@ export type HttpOp = "http.ensure" | "http.issue_ticket" | "http.issue_session" 
 export const BROWSER_SESSION_IDLE_TTL_MS = 2 * 60 * 60 * 1000;
 export const BROWSER_SESSION_ABSOLUTE_TTL_MS = 12 * 60 * 60 * 1000;
 
+const defaultRevisions = { api_rev: UI_API_REV, min_ui_rev: 1 };
+
 export interface LoopbackOptions {
+  apiRev?: number;
+  minUiRev?: number;
   now?: () => number;
   monotonicNow?: () => number;
   browserIdleTtlMs?: number;
@@ -198,7 +202,11 @@ async function body(request: Request) {
   return fail("BAD_REQUEST");
 }
 
-export async function application(request: Request, context: DaemonRequestContext): Promise<Response> {
+export async function application(
+  request: Request,
+  context: DaemonRequestContext,
+  revisions: typeof defaultRevisions = defaultRevisions,
+): Promise<Response> {
   const { pathname: path, search, origin } = new URL(request.url);
   const { credentials } = context;
   const post = request.method === "POST";
@@ -232,7 +240,26 @@ export async function application(request: Request, context: DaemonRequestContex
   if (path === "/v1/health") {
     if (post) return fail("METHOD");
     credentials.touch(session);
-    return success(context.health());
+    return success({ ...context.health(), ...revisions });
+  }
+  const query = /^\/v1\/requests\/([\w-]{1,96})$/.exec(path);
+  if (query) {
+    if (post) return fail("METHOD");
+    credentials.touch(session);
+    const outcome = context.outcome(JSON.stringify([session.id, query[1]])) as
+      { ok: boolean; code: ErrorCode } | undefined;
+    if (outcome && !outcome.ok) {
+      const code = compatible(outcome.code, session.negotiatedApiCompat);
+      return success({ ok: false, code, error: code });
+    }
+    return outcome ? success(outcome) : fail("OUTCOME_UNKNOWN");
+  }
+  // Missing revisions identify legacy preview clients. Scope still comes from the session.
+  if (Number(request.headers.get("X-Qbase-Api-Rev") ?? 1) < revisions.min_ui_rev) {
+    return Response.json({
+      ok: false, code: "UPGRADE_REQUIRED", error: "Client API revision is too old",
+      target: "ui", min_ui_rev: revisions.min_ui_rev,
+    }, { status: errorStatus.UPGRADE_REQUIRED });
   }
   if (path === "/v1/update/check") {
     if (post) return fail("METHOD");
@@ -422,18 +449,6 @@ export async function application(request: Request, context: DaemonRequestContex
     credentials.touch(session);
     return context.events.open(String(context.health().instance_id), request.signal, session.close, entry);
   }
-  const query = /^\/v1\/requests\/([\w-]{1,96})$/.exec(path);
-  if (query) {
-    if (post) return fail("METHOD");
-    credentials.touch(session);
-    const outcome = context.outcome(JSON.stringify([session.id, query[1]])) as
-      { ok: boolean; code: ErrorCode } | undefined;
-    if (outcome && !outcome.ok) {
-      const code = compatible(outcome.code, session.negotiatedApiCompat);
-      return success({ ok: false, code, error: code });
-    }
-    return outcome ? success(outcome) : fail("OUTCOME_UNKNOWN");
-  }
   const match = /^\/v1\/vaults\/(vk_[a-f0-9]{16})\/(.+)$/.exec(path);
   if (!match || !Object.hasOwn(routes, match[2]!)) return fail("NOT_FOUND");
   const command = routes[match[2] as keyof typeof routes];
@@ -513,6 +528,7 @@ export class Loopback {
   private origin = "";
   private active = 0;
   private transport = Promise.withResolvers<void>();
+  private readonly revisions: typeof defaultRevisions;
   readonly events = new VaultEvents();
   private credentials: Credentials;
   private cleanup?: NodeJS.Timeout;
@@ -522,6 +538,9 @@ export class Loopback {
     private ui = new StaticUi(),
     private options?: LoopbackOptions,
   ) {
+    const { apiRev = defaultRevisions.api_rev, minUiRev = defaultRevisions.min_ui_rev } = options ?? {};
+    this.revisions = { api_rev: apiRev, min_ui_rev: minUiRev };
+    decodeDaemonHealth(this.revisions);
     this.credentials = new Credentials(options);
   }
 
@@ -594,7 +613,7 @@ export class Loopback {
       if (!res.writableFinished) abort.abort();
     });
     const signal = req.signal ? AbortSignal.any([req.signal, abort.signal]) : abort.signal;
-    const { host, origin, authorization } = req.headersDistinct;
+    const { host, origin, authorization, "x-qbase-api-rev": rev } = req.headersDistinct;
     this.active++;
     try {
       let response: Response;
@@ -622,6 +641,8 @@ export class Loopback {
         /\/\.{1,2}$/.test(raw)
       )
         response = fail("BAD_REQUEST");
+      else if (rev && (rev.length !== 1 || !/^[1-9]\d{0,9}$/.test(rev[0]!) || Number(rev[0]) > 0xffffffff))
+        response = fail("BAD_REQUEST");
       else if (full && !this.checkUi() && raw === "/") response = fail("CONFLICT");
       else if (raw.startsWith("/assets/"))
         response = req.method === "GET" ? (this.ui.serve(raw) ?? fail("NOT_FOUND")) : fail("METHOD");
@@ -643,7 +664,7 @@ export class Loopback {
           ...this.context,
           events: this.events,
           credentials: this.credentials,
-        }).catch(() => fail("EXEC_FAILED"));
+        }, this.revisions).catch(() => fail("EXEC_FAILED"));
         if (!req.complete) res.shouldKeepAlive = false;
       }
       response.headers.forEach((value, key) => res.setHeader(key, value));

@@ -54,8 +54,11 @@
 
 ### HTTP 修订与执行前拒收
 
-主窗和设置窗均须在进入业务路由前完成认证健康握手。UI 与内置页的认证请求携带 `X-Qbase-Api-Rev: 1`，当前服务端仍允许旧客户端省略该头。HTTP 修订独立于 IPC 与 `api_compat`，不投影到 Rust。
+主窗和设置窗均须在进入业务路由前完成认证健康握手。UI 与内置页的认证请求携带 `X-Qbase-Api-Rev: 1`，认证 `GET /v1/health` 公布 `api_rev` 与 `min_ui_rev`，两者当前均为 1。匿名健康数据仅含 `instance_id`。HTTP 修订独立于 IPC 与 `api_compat`，不投影到 Rust。
 
+- `X-Qbase-Api-Rev` 只声明客户端修订，不授予权限。仅接受单个无前导零的十进制正整数，最大 4294967295。重复或非法头返回 `400 BAD_REQUEST`。
+- 默认最低修订为 1，允许 preview 省略该头。认证通过后，`GET /v1/events` 和全部业务读写要求客户端修订（省略按 1）至少达到 `min_ui_rev`，允许高于 `api_rev`。静态页面与资源、匿名和认证健康检查、票据交换、注销及原会话回执查询豁免最低修订检查。
+- 低于最低修订时，在订阅或执行前返回 `409 Conflict`。例如最低修订为 2 时返回 `{"ok":false,"code":"UPGRADE_REQUIRED","error":"Client API revision is too old","target":"ui","min_ui_rev":2}`。详见[请求校验](runtime-and-ipc.md#41-通用请求校验护栏)。
 - 缺失或失败的握手为 `unverified`。合法旧响应省略的 `api_rev` 和 `min_ui_rev` 分别按 1 处理，不据此推断可选能力。显式修订须为 1 至 4294967295 的整数，同时提供时须满足 `min_ui_rev <= api_rev`。
 - 先比较服务要求的最低页面修订与当前 UI 修订，再比较服务修订与 UI 要求的最低服务修订。前者过高时更新页面，后者不足时更新本地服务。两项通过才可继续。
 - HTTP `409 Conflict` 配合失败码 `UPGRADE_REQUIRED` 表示执行前拒收。可选 `target` 仅允许 `ui`、`service`、`shell`，可选 `min_ui_rev` 沿用上述范围。明确拒写直接返回失败，不查询回执。丢失写入响应仍只查原会话回执，无法确认时保留结果未知。

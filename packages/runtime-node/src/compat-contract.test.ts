@@ -81,6 +81,8 @@ test("preview v1 and current readers consume the same authenticated loopback rep
       return result;
     }
     const health = await read("health", preview.decodeDaemonHealth, current.decodeDaemonHealth);
+    assert.equal(health.api_rev, 1);
+    assert.equal(health.min_ui_rev, 1);
     const { response } = await sendIpcRequest(daemon.info.ipc_path, {
       id: "compat", token: daemon.info.token, op: "health",
     });
