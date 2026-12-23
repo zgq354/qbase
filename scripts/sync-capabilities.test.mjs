@@ -24,7 +24,7 @@ test("only shell symbols change Rust bytes and check never repairs drift", t => 
   const write = (file, data) => writeFileSync(join(cwd, file), data);
   const baseline = read(rust);
   const data = JSON.parse(read(registry));
-  data.capabilities.push({ id: "vaults.unregister", scope: "daemon", consumers: ["ui"] });
+  data.capabilities.push({ id: "test.ui_only", scope: "daemon", consumers: ["ui"] });
   write(registry, JSON.stringify(data));
   run("--check", 1);
   run("--write");

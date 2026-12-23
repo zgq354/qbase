@@ -4,7 +4,7 @@ import { BootScreen, ModuleSkeleton } from "../components/ModuleSkeleton";
 import { loadLazyModule, preloadLazyModule, startLazyModule } from "../platform/module-loader";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { vaultKeyPattern, type GuiUpdate, type Outcome } from "@qbase/core/daemon-protocol";
+import { isKnownDaemonEventType, vaultKeyPattern, type GuiUpdate, type Outcome } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { useHostBridge } from "../platform/runtime";
 import { CopyCommandButton } from "../components/CopyCommandButton";
@@ -17,6 +17,7 @@ import {
   invalidateVaultOperational,
   prefetchSectionQueries,
   qbaseKeys,
+  useDaemonHealthQuery,
   useVaultWriteMutation,
   useVaultsQuery,
 } from "../data/queries";
@@ -146,7 +147,8 @@ export function MainWindowSurface({
   const writeMutation = useVaultWriteMutation(client);
 
   const vault = list.data?.find((v) => v.vaultKey === routeVaultKey) ?? list.data?.[0];
-  const unregister = useUnregisterVault(client, activeSession, list.data, routeVaultKey);
+  const health = useDaemonHealthQuery(client, activeSession && client.scope === "read_write");
+  const unregister = useUnregisterVault(client, activeSession, list.data, health.data, routeVaultKey);
   const routeNav = routeVaultKey && list.data && routeVaultKey !== vault?.vaultKey ? "overview" : requestedNav;
   useEffect(() => {
     startLazyModule(loaders[routeNav]);
@@ -282,6 +284,7 @@ export function MainWindowSurface({
       key,
       c.signal,
       (e) => {
+        if (!isKnownDaemonEventType(e.type)) return;
         useAppStore.getState().recordDaemonEvent(e, key);
         if (e.type === "vaults.changed") {
           // Resolve membership before issuing any more reads against the old key.

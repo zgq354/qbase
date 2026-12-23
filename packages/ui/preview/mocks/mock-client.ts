@@ -1,3 +1,4 @@
+import { CAPABILITIES } from "@qbase/core/capabilities";
 import {
   decodeIntegrationsStatus,
   decodeUpdateCheck,
@@ -1021,7 +1022,11 @@ export function createMockClient({
         channel: "preview",
         daemon_version: isChannelSkew ? "0.2.0-preview.3" : "0.2.0-preview.5",
         ipc_protocol_version: 1,
-        capabilities: ["vaults", "snapshots", "backups", "onboarding", "integrations", "tray.menu", "tray.action", "integrations.skill_uninstall"],
+        capabilities: [
+          "vaults", "snapshots", "backups", "onboarding", "integrations",
+          CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
+          CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.VAULTS_UNREGISTER,
+        ],
         ui_mode: config.host === "desktop" ? "desktop" : "browser",
         ui_version: "0.2.0-preview.5",
         max_scope: scope,

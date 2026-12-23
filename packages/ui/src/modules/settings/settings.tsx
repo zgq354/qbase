@@ -31,8 +31,8 @@ function truncateId(value: string): string {
 export default function SettingsModule({ client, active, theme, onThemeChange, guiUpdate, desktop }: SettingsProps) {
   const host = useHostBridge();
   const vaults = useVaultsQuery(client, active);
-  const unregister = useUnregisterVault(client, active, vaults.data);
   const health = useDaemonHealthQuery(client, active);
+  const unregister = useUnregisterVault(client, active, vaults.data, health.data);
   const updateCheck = useUpdateCheckQuery(client);
   const [releaseExpanded, setReleaseExpanded] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");

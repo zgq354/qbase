@@ -45,10 +45,11 @@ async function until(check) {
 const button = label => [...document.querySelectorAll("button")].find(b => b.textContent.trim() === label);
 const click = async label => (await until(() => button(label))).click();
 
-async function mount(t, host = "browser-rw", surface = "main", missing = false) {
+async function mount(t, host = "browser-rw", surface = "main", missing = false, configureClient) {
   mod.exports.useAppStore.getState().resetForTest();
   const config = { ...DEFAULT_PREVIEW_CONFIG, host, surface };
   const client = createMockClient({ config });
+  configureClient?.(client);
   const read = client.read.bind(client);
   if (missing) client.read = async (path, ...args) => {
     const data = await read(path, ...args);
@@ -269,4 +270,22 @@ test("a status-only change marks cached operations stale when the vault becomes 
   await client.unregisterVault(b.vaultKey);
   await until(() => button("取消跟踪此知识库"));
   await until(() => queryClient.getQueryState(status)?.isInvalidated);
+});
+
+test("older authenticated services hide all unregister controls but keep onboarding", async t => {
+  const { router, queryClient } = await mount(t, "browser-rw", "main", true, client => {
+    const readHealth = client.readHealth;
+    client.readHealth = async signal => {
+      const health = await readHealth(signal);
+      return { ...health, capabilities: ["vaults", "integrations.skill_uninstall"] };
+    };
+  });
+  await until(() => queryClient.getQueryData(qbaseKeys.health));
+  (await until(() => document.querySelector(".switcher-trigger"))).click();
+  await until(() => button("新建或接入知识库") && document.querySelector(".empty-card"));
+  assert.ok(!button("取消跟踪当前知识库"));
+  assert.ok(!button("取消跟踪此知识库"));
+  await router.navigate({ to: "/settings" });
+  await until(() => document.querySelector(".setting-row .pill"));
+  assert.ok(!button("取消跟踪"));
 });

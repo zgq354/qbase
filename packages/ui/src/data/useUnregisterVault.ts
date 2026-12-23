@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { Vault } from "@qbase/core/daemon-protocol";
+import { CAPABILITIES } from "@qbase/core/capabilities";
+import { hasDaemonCapability, type DaemonHealth, type Vault } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { toast } from "../components/Toaster";
 import { useConfirmDialog } from "../components/windows/ConfirmDialog";
@@ -13,12 +14,19 @@ function showRemoved(vaultName: string) {
   });
 }
 
-export function useUnregisterVault(client: Client, active: boolean, vaults: Vault[] | undefined, routeKey?: string) {
+export function useUnregisterVault(
+  client: Client,
+  active: boolean,
+  vaults: Vault[] | undefined,
+  health: DaemonHealth | undefined,
+  routeKey?: string,
+) {
   const confirm = useConfirmDialog();
   const qc = useQueryClient();
   const clear = useAppStore.getState().clearVault;
   const mutation = useUnregisterVaultMutation(client, clear);
-  const allowed = active && client.isActive() && client.scope === "read_write";
+  const allowed = active && client.isActive() && client.scope === "read_write" &&
+    hasDaemonCapability(health, CAPABILITIES.VAULTS_UNREGISTER);
 
   // Other windows and CLI changes arrive through a registry refresh.
   const previous = useRef(vaults);
