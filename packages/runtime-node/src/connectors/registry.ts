@@ -2,7 +2,7 @@ import type { ExternalAppConnectorStatus } from "@qbase/core/daemon-protocol";
 import { codexConnector } from "./codex.js";
 import { folderConnector } from "./folder.js";
 import { obsidianConnector } from "./obsidian.js";
-import { skillClientConnectors } from "./skill-clients.js";
+import { createSkillClientConnector, SKILL_CLIENT_TARGETS } from "./skill-clients.js";
 import { workbuddyConnector } from "./workbuddy.js";
 import type {
   AppConnector,
@@ -110,11 +110,11 @@ export function createDefaultConnectorRegistry(): ConnectorRegistry {
   const registry = new ConnectorRegistry();
   registry.register(folderConnector);
   registry.register(obsidianConnector);
-  registry.register(codexConnector);
-  for (const clientConnector of skillClientConnectors) {
-    registry.register(clientConnector);
+  for (const target of SKILL_CLIENT_TARGETS) {
+    if (target === "codex") registry.register(codexConnector);
+    else if (target === "workbuddy") registry.register(workbuddyConnector);
+    else registry.register(createSkillClientConnector(target));
   }
-  registry.register(workbuddyConnector);
   return registry;
 }
 

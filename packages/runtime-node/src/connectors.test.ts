@@ -713,7 +713,7 @@ test("ConnectorRegistry enforces per-connector timeout & fault isolation and /v1
       createDefaultConnectorRegistry()
         .list()
         .map((c) => c.id),
-      ["folder", "obsidian", "codex", "claude", "agy", "pi", "dsh", "workbuddy"],
+      ["folder", "obsidian", "codex", "agy", "workbuddy", "claude", "pi", "dsh"],
     );
 
     const grant = (await loopback.issue("http.issue_session", "read", true)) as unknown as {
@@ -1749,10 +1749,17 @@ test("codexConnector parity: state_<N>.sqlite read-only lookup, URI modes, TOCTO
   }
 });
 
+test("integration clients and probed AI connectors share the canonical assistant order", async () => {
+  const status = await getIntegrationsStatus({ clientHomes: {} });
+  const expected = ["codex", "agy", "workbuddy", "claude", "pi", "dsh"];
+  assert.deepEqual(status.clients.map(client => client.target), expected);
+  assert.deepEqual(status.connectors?.map(connector => connector.id), ["folder", "obsidian", ...expected]);
+});
+
 test("all six Skill connectors gate uninstall on an installed, unlinked file", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "qbase-uninstall-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const targets = ["codex", "claude", "agy", "pi", "dsh", "workbuddy"];
+  const targets = ["codex", "agy", "workbuddy", "claude", "pi", "dsh"];
   const clientHomes = Object.fromEntries(targets.map(id => [id, join(root, id)]));
   const check = async (expected: boolean) => {
     const status = decodeIntegrationsStatus(await getIntegrationsStatus({ clientHomes, homeDir: root }));

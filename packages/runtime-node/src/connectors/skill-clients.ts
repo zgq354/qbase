@@ -12,7 +12,7 @@ import { installSkill, uninstallSkill, SkillTargetLinkedError, skillClientHomes 
 import { LinkedPathError, rejectLinks } from "../pinned-root.js";
 import type { AppConnector, ConnectorProbeContext, ConnectorProbeDetailedResult } from "./types.js";
 
-export const SKILL_CLIENT_TARGETS = ["codex", "claude", "agy", "pi", "dsh", "workbuddy"] as const;
+export const SKILL_CLIENT_TARGETS = ["codex", "agy", "workbuddy", "claude", "pi", "dsh"] as const;
 export const MAX_SKILL_FILE_BYTES = 256 * 1024; // 256 KiB
 
 export const CLIENT_LABELS: Record<SkillClientTarget, string> = {
@@ -330,10 +330,3 @@ export function createSkillClientConnector(
     },
   };
 }
-
-export const skillClientConnectors: readonly AppConnector[] = [
-  createSkillClientConnector("claude"),
-  createSkillClientConnector("agy"),
-  createSkillClientConnector("pi"),
-  createSkillClientConnector("dsh"),
-];

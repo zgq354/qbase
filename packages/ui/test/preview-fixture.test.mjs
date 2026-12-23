@@ -99,6 +99,9 @@ test("macOS active-workspace MockClient supports snapshot, backup, skill install
   assert.equal(check.report.ok, true);
 
   const integrationsBefore = await client.read("integrations/status", decodeIntegrationsStatus, signal);
+  const expectedOrder = ["codex", "agy", "workbuddy", "claude", "pi", "dsh"];
+  assert.deepEqual(integrationsBefore.clients.map(c => c.target), expectedOrder);
+  assert.deepEqual(integrationsBefore.connectors.map(c => c.id), ["folder", "obsidian", ...expectedOrder]);
   assert.equal(integrationsBefore.codexApp.installed, true);
   const macCodex = integrationsBefore.connectors?.find((c) => c.id === "codex");
   assert.equal(macCodex?.capabilities.includes("open_vault"), true);

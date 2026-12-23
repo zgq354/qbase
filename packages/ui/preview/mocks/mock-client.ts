@@ -463,6 +463,25 @@ function buildInitialIntegrations(platform: PreviewPlatform): IntegrationsStatus
       installCommand: "qbase skill install --target codex",
     },
     {
+      target: "agy",
+      label: "Antigravity",
+      detected: true,
+      skillInstalled: false,
+      expectedVersion: "0.2.0",
+      outdated: false,
+      installCommand: "qbase skill install --target agy",
+    },
+    {
+      target: "workbuddy",
+      label: "WorkBuddy",
+      detected: platform === "macos" || platform === "windows",
+      skillInstalled: platform === "macos" || platform === "windows",
+      ...(platform === "macos" || platform === "windows" ? { installedVersion: "0.2.0" } : {}),
+      expectedVersion: "0.2.0",
+      outdated: false,
+      installCommand: "qbase skill install --target workbuddy",
+    },
+    {
       target: "claude",
       label: "Claude Code",
       detected: true,
@@ -471,15 +490,6 @@ function buildInitialIntegrations(platform: PreviewPlatform): IntegrationsStatus
       expectedVersion: "0.2.0",
       outdated: true,
       installCommand: "qbase skill install --target claude",
-    },
-    {
-      target: "agy",
-      label: "Antigravity",
-      detected: true,
-      skillInstalled: false,
-      expectedVersion: "0.2.0",
-      outdated: false,
-      installCommand: "qbase skill install --target agy",
     },
     {
       target: "pi",
@@ -498,16 +508,6 @@ function buildInitialIntegrations(platform: PreviewPlatform): IntegrationsStatus
       expectedVersion: "0.2.0",
       outdated: false,
       installCommand: "qbase skill install --target dsh",
-    },
-    {
-      target: "workbuddy",
-      label: "WorkBuddy",
-      detected: platform === "macos" || platform === "windows",
-      skillInstalled: platform === "macos" || platform === "windows",
-      ...(platform === "macos" || platform === "windows" ? { installedVersion: "0.2.0" } : {}),
-      expectedVersion: "0.2.0",
-      outdated: false,
-      installCommand: "qbase skill install --target workbuddy",
     },
   ];
   const obsidian = { installed: true, vaultCount: 3 };
