@@ -2,7 +2,7 @@
 
 - **Status**: Active（2026-12-22 拆出独立维护）
 - **Applies To**: `packages/core/src/daemon-protocol.ts`、`packages/runtime-node/**`
-- **Related**: [protocol-v0.md](protocol-v0.md)（协议总览与仓库数据面）、[desktop-shell.md](desktop-shell.md)（桌面托盘壳）、[distribution-and-update.md](distribution-and-update.md)（分发、目录所有权与自更新）、[ui-principles.md](ui-principles.md)（UI 原则）
+- **Related**: [能力协商与跨版本兼容](capability-and-compatibility.md)（跨层演进规则）、[protocol-v0.md](protocol-v0.md)（协议总览与仓库数据面）、[desktop-shell.md](desktop-shell.md)（桌面托盘壳）、[distribution-and-update.md](distribution-and-update.md)（分发、目录所有权与自更新）、[ui-principles.md](ui-principles.md)（UI 原则）
 
 本规范定义 `qbase` 本机运行态（无常驻 CLI 与单实例多仓本地服务）、私有 IPC、按需 Loopback HTTP/SSE、浏览器工作台会话安全、知识库零命令行引导及可插拔外部应用 `AppConnector` 的权威契约。
 

@@ -21,6 +21,12 @@ export const errorStatus = {
 } as const;
 export type ErrorCode = keyof typeof errorStatus;
 export type Reply = { ok: true; exitCode: 0 | 1; data: unknown } | { ok: false; code: ErrorCode; error: string };
+type Extensible<T extends string> = T | (string & {});
+
+function extensionName(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 64;
+}
+
 const types = [
   "ready",
   "vault.dirty",
@@ -31,7 +37,7 @@ const types = [
 ] as const;
 export type DaemonEvent = {
   v: 1;
-  type: (typeof types)[number];
+  type: Extensible<(typeof types)[number]>;
   ts: number;
   vaultKey?: string;
   payload: Record<string, unknown>;
@@ -55,7 +61,7 @@ export function decodeEvent(source: string): DaemonEvent {
   const e = JSON.parse(source);
   if (
     e?.v !== 1 ||
-    !types.includes(e.type) ||
+    !extensionName(e.type) ||
     !Number.isSafeInteger(e.ts) ||
     !e.payload ||
     typeof e.payload !== "object" ||
@@ -131,7 +137,7 @@ export type OnboardingContext = {
 export type VaultProbeKind = "empty_new" | "existing_qbase" | "plain_or_obsidian" | "code_repo_warning";
 export type CloudSyncProvider = "icloud" | "onedrive" | "dropbox" | "google_drive" | "desktop_documents";
 export type CloudSyncWarning = {
-  provider: CloudSyncProvider;
+  provider: Extensible<CloudSyncProvider>;
   message: string;
 };
 export type VaultProbeResult = {
@@ -177,11 +183,11 @@ export type ExternalAppConnectorGuidance = {
 };
 export type ExternalAppConnectorStatus = {
   id: string;
-  kind: ExternalAppConnectorKind;
+  kind: Extensible<ExternalAppConnectorKind>;
   label: string;
   detected: boolean;
-  state: ExternalAppConnectorState;
-  capabilities: ExternalAppConnectorCapability[];
+  state: Extensible<ExternalAppConnectorState>;
+  capabilities: Extensible<ExternalAppConnectorCapability>[];
   supportsNewChat?: boolean;
   supportsUninstallSkill?: boolean;
   guidance?: ExternalAppConnectorGuidance;
@@ -284,6 +290,22 @@ function checked<T>(x: unknown, valid: boolean): T {
   if (!valid) throw Error("Invalid business data");
   return x as T;
 }
+export function decodeDaemonHealth(value: unknown): DaemonHealth {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Invalid health payload");
+  const health = value as DaemonHealth;
+  if (health.capabilities !== undefined && !list(health.capabilities, extensionName)) {
+    throw Error("Invalid health capabilities");
+  }
+  return health;
+}
+
+export function hasDaemonCapability(
+  health: Pick<DaemonHealth, "capabilities"> | null | undefined,
+  capability: string,
+): boolean {
+  return health?.capabilities?.includes(capability) ?? false;
+}
+
 export function decodeVaults(x: unknown) {
   return checked<Vault[]>(
     x,
@@ -429,9 +451,7 @@ export function decodeVaultProbe(x: any) {
         (x.cloudSyncWarning !== null &&
           typeof x.cloudSyncWarning === "object" &&
           !Array.isArray(x.cloudSyncWarning) &&
-          ["icloud", "onedrive", "dropbox", "google_drive", "desktop_documents"].includes(
-            x.cloudSyncWarning.provider,
-          ) &&
+          extensionName(x.cloudSyncWarning.provider) &&
           string(x.cloudSyncWarning.message))),
   );
 }
@@ -461,15 +481,6 @@ export function decodeVaultAttach(x: any) {
   );
 }
 const skillTargets = ["codex", "claude", "agy", "pi", "dsh", "workbuddy"];
-const connectorKinds = ["system", "editor", "ai_agent"];
-const connectorStates = [
-  "ready",
-  "installed_unregistered",
-  "not_installed",
-  "skill_outdated",
-  "linked_external",
-  "unknown",
-];
 function validConnectorGuidance(g: any): boolean {
   return (
     g !== null &&
@@ -487,13 +498,13 @@ function validExternalAppConnector(c: any): boolean {
     !Array.isArray(c) &&
     string(c.id) &&
     c.id.length > 0 &&
-    connectorKinds.includes(c.kind) &&
+    extensionName(c.kind) &&
     string(c.label) &&
     c.label.length > 0 &&
     bool(c.detected) &&
-    connectorStates.includes(c.state) &&
+    extensionName(c.state) &&
     // Newer services may advertise capabilities this client does not use.
-    list(c.capabilities, (cap) => string(cap) && cap.length > 0 && cap.length <= 64) &&
+    list(c.capabilities, extensionName) &&
     (c.supportsUninstallSkill === undefined || bool(c.supportsUninstallSkill)) &&
     (c.supportsNewChat === undefined || bool(c.supportsNewChat)) &&
     (c.guidance === undefined || validConnectorGuidance(c.guidance)) &&

@@ -64,7 +64,7 @@ export const DAEMON_CAPABILITIES = [
   "eject",
 ] as const;
 
-export const DAEMON_IPC_CAPABILITIES = ["tray.menu", "tray.action"] as const;
+export const DAEMON_IPC_CAPABILITIES = ["tray.menu", "tray.action", "integrations.skill_uninstall"] as const;
 
 export type DaemonCommandName = (typeof DAEMON_CAPABILITIES)[number];
 

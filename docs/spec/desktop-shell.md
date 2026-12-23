@@ -2,7 +2,7 @@
 
 - **Status**: Active（2026-12-22 拆出独立维护）
 - **Applies To**: `packages/shell-tauri/**`、`packages/ui/**`（宿主能力注入与窗口表面边界）
-- **Related**: [protocol-v0.md](protocol-v0.md)（协议总览）、[runtime-and-ipc.md](runtime-and-ipc.md)（本地运行态与 IPC/HTTP）、[distribution-and-update.md](distribution-and-update.md)（分发、换壳与自更新）、[ui-principles.md](ui-principles.md)（UI 原则）
+- **Related**: [能力协商与跨版本兼容](capability-and-compatibility.md)（跨层演进规则）、[protocol-v0.md](protocol-v0.md)（协议总览）、[runtime-and-ipc.md](runtime-and-ipc.md)（本地运行态与 IPC/HTTP）、[distribution-and-update.md](distribution-and-update.md)（分发、换壳与自更新）、[ui-principles.md](ui-principles.md)（UI 原则）
 
 本规范定义 `qbase` 薄 Tauri v2 桌面托盘壳（`qbase gui (experimental)`）的职责边界、窄 OS 宿主胶水 ACL、窗口与纯内存会话管理、安全退出、跨平台开机自启、后台礼让保活及壳侧偏斜兼容契约。
 

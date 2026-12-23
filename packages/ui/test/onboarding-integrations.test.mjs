@@ -172,23 +172,12 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
       ],
     }),
   );
-  assert.throws(() =>
-    decodeIntegrationsStatus({
-      clients: [],
-      codexApp: { installed: false },
-      obsidian: { installed: false, vaultCount: 0 },
-      connectors: [
-        {
-          id: "codex",
-          kind: "invalid_kind",
-          label: "Codex",
-          detected: true,
-          state: "ready",
-          capabilities: [],
-        },
-      ],
-    }),
-  );
+  const withKind = (kind) => decodeIntegrationsStatus({
+    ...expandedIntegrations,
+    connectors: [{ ...expandedIntegrations.connectors[1], kind }],
+  });
+  assert.equal(withKind("future_kind").connectors[0].kind, "future_kind");
+  assert.throws(() => withKind(42));
   assert.throws(() =>
     decodeIntegrationsStatus({
       clients: [
