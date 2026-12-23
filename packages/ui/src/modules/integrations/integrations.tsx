@@ -29,7 +29,6 @@ import {
 
 export {
   AI_STARTER_PROMPT,
-  aiAssistantPriority,
   buildCodexTerminalCommand,
   hasCopyLaunchCommandCapability,
   hasDetectedAiAgent,
@@ -38,7 +37,6 @@ export {
   PREFERRED_AI_LAUNCHER_STORAGE_KEY,
   readPreferredAiLauncher,
   resolveOverviewAiLaunchers,
-  sortAiAssistantItems,
   statusPillInfo,
   writePreferredAiLauncher,
   type AiAssistantViewItem,
@@ -301,19 +299,25 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
             <button
               type="button"
               className="mini-btn btn-primary"
+              aria-busy={isInstalling || undefined}
               disabled={!writable || busy}
               onClick={() => void handleSkill(clientInfo)}
             >
-              {isInstalling ? "处理中…" : clientInfo.skillInstalled ? "更新 Skill" : "安装 Skill"}
+              {isInstalling && <span className="btn-spinner" aria-hidden="true" />}
+              {isInstalling
+                ? (clientInfo.skillInstalled ? "更新中…" : "安装中…")
+                : (clientInfo.skillInstalled ? "更新 Skill" : "安装 Skill")}
             </button>
           )}
           {canUninstallSkill && clientInfo?.skillInstalled && (
             <button
               type="button"
               className="mini-btn"
+              aria-busy={isUninstalling || undefined}
               disabled={!writable || busy}
               onClick={() => void handleSkill(clientInfo, true)}
             >
+              {isUninstalling && <span className="btn-spinner" aria-hidden="true" />}
               {isUninstalling ? "卸载中…" : "卸载 Skill"}
             </button>
           )}

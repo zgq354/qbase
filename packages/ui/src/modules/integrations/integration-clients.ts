@@ -114,40 +114,19 @@ export function writePreferredAiLauncher(id: string | null): void {
   }
 }
 
-/**
- * Three-tier priority for AI assistant list ordering:
- * - 0: Skill installed / connected (including outdated or linked_external, or connector-only ready)
- * - 1: Client detected on this machine, but Skill not yet installed
- * - 2: Client not detected and Skill not installed
- */
-export function aiAssistantPriority(item: AiAssistantViewItem): 0 | 1 | 2 {
-  const hasInstalledSkill = Boolean(
-    item.client?.skillInstalled ||
-      item.client?.linkedExternal ||
-      item.connector?.state === "skill_outdated" ||
-      item.connector?.state === "linked_external" ||
-      (!item.client && item.connector?.state === "ready"),
-  );
-  if (hasInstalledSkill) return 0;
-  if (item.detected) return 1;
-  return 2;
-}
-
-export function sortAiAssistantItems<T extends AiAssistantViewItem>(items: readonly T[]): T[] {
-  return items
-    .map((item, index) => ({ item, index, priority: aiAssistantPriority(item) }))
-    .sort((a, b) => a.priority - b.priority || a.index - b.index)
-    .map((entry) => entry.item);
-}
-
 export function partitionAiAssistantItems<T extends AiAssistantViewItem>(
   items: readonly T[],
 ): { detectedClients: T[]; otherClients: T[] } {
-  const sorted = sortAiAssistantItems(items);
   const detectedClients: T[] = [];
   const otherClients: T[] = [];
-  for (const item of sorted) {
-    if (aiAssistantPriority(item) < 2) {
+  for (const item of items) {
+    if (
+      item.detected ||
+      item.client?.skillInstalled ||
+      item.client?.linkedExternal ||
+      item.connector?.state === "linked_external" ||
+      (!item.client && item.connector?.state === "ready")
+    ) {
       detectedClients.push(item);
     } else {
       otherClients.push(item);
@@ -168,52 +147,25 @@ export function resolveOverviewAiLaunchers(
     return { primary: null, launchers: [] };
   }
 
-  const clientByTarget = new Map<string, IntegrationClientStatus>();
-  for (const c of status.clients) {
-    clientByTarget.set(c.target, c);
-  }
-
-  let viewItems: AiAssistantViewItem[] = [];
+  const launchers: OverviewAiLauncher[] = [];
   if (status.connectors !== undefined) {
-    viewItems = status.connectors
-      .filter(
-        (c) =>
-          c.kind === "ai_agent" &&
-          c.capabilities.includes("open_vault") &&
-          isSupportedAiOpenTarget(c.id),
-      )
-      .map((c) => {
-        const clientInfo = clientByTarget.get(c.id);
-        return {
-          id: c.id,
-          label: c.label,
-          detected: c.detected,
-          connector: c,
-          ...(clientInfo ? { client: clientInfo } : {}),
-        };
-      });
+    for (const connector of status.connectors) {
+      if (
+        connector.kind === "ai_agent" &&
+        connector.capabilities.includes("open_vault") &&
+        isSupportedAiOpenTarget(connector.id)
+      ) {
+        launchers.push({
+          id: connector.id,
+          label: connector.label,
+          supportsNewChat: Boolean(connector.supportsNewChat),
+        });
+      }
+    }
   } else if (status.codexApp.installed) {
-    const codexClient = clientByTarget.get("codex");
-    viewItems = [
-      {
-        id: "codex",
-        label: codexClient?.label ?? "Codex",
-        detected: true,
-        ...(codexClient ? { client: codexClient } : {}),
-      },
-    ];
+    const codex = status.clients.find(client => client.target === "codex");
+    launchers.push({ id: "codex", label: codex?.label ?? "Codex", supportsNewChat: false });
   }
-
-  const sorted = sortAiAssistantItems(viewItems);
-  const launchers: OverviewAiLauncher[] = sorted
-    .filter((item): item is AiAssistantViewItem & { id: "codex" | "workbuddy" } =>
-      isSupportedAiOpenTarget(item.id),
-    )
-    .map((item) => ({
-      id: item.id,
-      label: item.label,
-      supportsNewChat: Boolean(item.connector?.supportsNewChat),
-    }));
 
   const preferred = preferredId ? launchers.find((l) => l.id === preferredId) ?? null : null;
   const primary = preferred ?? launchers[0] ?? null;

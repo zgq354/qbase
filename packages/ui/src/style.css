@@ -1153,11 +1153,36 @@ h2 {
 
 .mini-btn,
 .btn-primary.mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   height: auto;
   padding: 3px 9px;
   font-size: 12px;
   line-height: 1.4;
   border-radius: 5px;
+}
+
+.btn-spinner {
+  box-sizing: border-box;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: btn-spin 700ms linear infinite;
+}
+
+@keyframes btn-spin {
+  to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner {
+    animation: none;
+  }
 }
 
 .compact-btn {

@@ -893,7 +893,10 @@ export function createMockClient({
     }
   }
 
-  function changeSkill(target: SkillClientTarget, installed: boolean): IntegrationsStatus {
+  async function changeSkill(target: SkillClientTarget, installed: boolean): Promise<IntegrationsStatus> {
+    if (typeof window !== "undefined") {
+      await new Promise(resolve => window.setTimeout(resolve, config.slow ? 700 : 320));
+    }
     requireWritable();
     const item = integrations.clients.find((c) => c.target === target);
     if (!item) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
