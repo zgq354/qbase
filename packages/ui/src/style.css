@@ -2430,16 +2430,26 @@ body.ds-dialog-open {
   padding-top: 4px;
 }
 
-.btn-primary {
+.btn-primary,
+.btn-secondary,
+.btn-destructive {
   height: 32px;
   padding: 0 14px;
-  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--primary);
-  color: var(--primary-foreground);
   font-size: 13px;
   font-weight: 500;
-  cursor: pointer;
+}
+
+.ds-dialog-footer > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-primary {
+  border: 1px solid transparent;
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .btn-primary:hover:enabled {
@@ -2459,15 +2469,9 @@ body.ds-dialog-open {
 }
 
 .btn-destructive {
-  height: 32px;
-  padding: 0 14px;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
   background: var(--err-text);
   color: #ffffff;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
 }
 
 .btn-destructive:hover:enabled {

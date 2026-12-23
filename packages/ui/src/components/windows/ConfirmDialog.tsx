@@ -9,17 +9,26 @@ export type ConfirmDialogOptions = {
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
+  closeOnBackdrop?: boolean;
   size?: DialogSize;
 };
 
 function ConfirmDialog({
-  ctx, title, description, content, confirmLabel, cancelLabel, destructive = false, size = "sm",
+  ctx,
+  title,
+  description,
+  content,
+  confirmLabel,
+  cancelLabel,
+  destructive = false,
+  closeOnBackdrop = true,
+  size = "sm",
 }: ConfirmDialogOptions & { ctx: WindowContext<boolean> }) {
   return (
     <Dialog
       open
       size={size}
-      closeOnBackdrop={!destructive}
+      closeOnBackdrop={closeOnBackdrop}
       closeOnEscape={false}
       onOpenChange={open => !open && ctx.dismiss()}
     >

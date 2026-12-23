@@ -157,7 +157,7 @@ export function DialogFooter({
   return (
     <div className="ds-dialog-footer">
       {onCancel && (
-        <button type="button" className="mini-btn" onClick={onCancel} disabled={loading}>
+        <button type="button" className="btn-secondary" onClick={onCancel} disabled={loading}>
           {cancelLabel}
         </button>
       )}
