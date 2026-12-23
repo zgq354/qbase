@@ -7,12 +7,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
 const source = (path) => readFileSync(new URL("../src/" + path, import.meta.url), "utf8");
-const { outputText } = ts.transpileModule(source("components/ModuleSkeleton.tsx"), {
-  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
-});
-const components = {};
-new Function("require", "exports", outputText)(createRequire(import.meta.url), components);
-const { ModuleSkeleton, DelayedFallback } = components;
+function loadTsx(path, require = createRequire(import.meta.url)) {
+  const { outputText } = ts.transpileModule(source(path), {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
+  });
+  const exports = {};
+  new Function("require", "exports", outputText)(require, exports);
+  return exports;
+}
+const { ModuleSkeleton, DelayedFallback } = loadTsx("components/ModuleSkeleton.tsx");
 
 test("skeleton presets expose a single labelled status only when revealed", () => {
   const render = (props) => renderToStaticMarkup(React.createElement(ModuleSkeleton, props));
@@ -125,13 +128,11 @@ test("slow preview ignores hover but active start shares one 700ms delay with la
   await assert.rejects(retry, /retry/);
 });
 
-test("route start and query prefetch share the overview reveal deadline across boot stages", () => {
+test("route start and query prefetch run in parallel and overview retains its uncached fallback", () => {
   const main = source("surfaces/MainWindowSurface.tsx");
   assert.match(main, /startLazyModule\(loaders\[routeNav\]\)/);
   assert.match(main, /prefetchSectionQueries\(queryClient, client, effectiveVaultKey, routeNav\)/);
   assert.match(main, /startLazyModule\(loaders\[item.key\]\);\s*if \(activeSession\) prefetchSectionQueries\(queryClient, client, key, item.key\)/);
-  assert.equal(main.match(/revealDelayMs=\{remainingBootRevealDelayMs\(\)\}/g)?.length, 2);
-  assert.match(main, /initialSkeletonDelayMs=\{remainingBootRevealDelayMs\(\)\}/);
   const overview = source("modules/overview/overview.tsx");
   assert.match(overview, /if \(active && !feedback && !sum && !summaryError && !s && !statusError\) \{\s*return <ModuleSkeleton preset="overview" label="正在加载概览" revealDelayMs=\{initialSkeletonDelayMs\}/);
   const settings = source("surfaces/SettingsWindowSurface.tsx");
@@ -158,5 +159,112 @@ test("overview starts independent reads immediately and shares in-flight queries
     ]);
   } finally {
     qc.clear();
+  }
+});
+
+test("section prefetch waits for every query even if one rejects", async () => {
+  const { prefetchSectionQueries } = await import("../src/data/queries.ts");
+  const last = Promise.withResolvers();
+  const calls = [];
+  const qc = {
+    prefetchQuery({ queryKey }) {
+      calls.push(queryKey.at(-1));
+      if (queryKey.at(-1) === "status") return Promise.reject(new Error("offline"));
+      if (queryKey.at(-1) === "summary") return last.promise;
+      return Promise.resolve();
+    },
+  };
+  const pending = prefetchSectionQueries(qc, {}, "vk", "overview");
+  assert.ok(pending instanceof Promise);
+  assert.deepEqual(calls.sort(), ["backups", "integrations-status", "snapshots", "status", "summary"]);
+  let settled = false;
+  const result = pending.then(() => { settled = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false);
+  last.resolve();
+  await result;
+  assert.equal(settled, true);
+});
+
+test("cold boot waits for both resources and ignores stale navigation, errors and disconnects", async () => {
+  // 服务端渲染保留真实分支，手动提交布局效果，按指定顺序释放模块和查询。
+  const list = {};
+  const client = { isActive: () => true };
+  const ready = { status: "ready", vaultKey: "vk", name: "Vault" };
+  const chunk = Promise.withResolvers();
+  const queries = Promise.withResolvers();
+  const next = Promise.withResolvers();
+  let layoutEffect;
+  let cleanup;
+  let index;
+  const state = [];
+  const mocks = {
+    react: {
+      ...React,
+      useLayoutEffect(effect) { layoutEffect = effect; },
+      useState(initial) {
+        const slot = index++;
+        if (!(slot in state)) state[slot] = typeof initial === "function" ? initial() : initial;
+        return [state[slot], (value) => { state[slot] = value; }];
+      },
+    },
+    "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
+    "@tanstack/react-query": { useQueryClient: () => ({}) },
+    "@qbase/core/daemon-protocol": { vaultKeyPattern: /^vk$/ },
+    "../store/app-store": { useAppStore: (select) => select({ connection: "已连接" }) },
+    "../platform/runtime": { useHostBridge: () => ({}) },
+    "../platform/module-loader": { loadLazyModule: () => chunk.promise },
+    "../data/queries": {
+      useVaultsQuery: () => list,
+      useVaultWriteMutation: () => ({}),
+      prefetchSectionQueries: (_, __, key, section) => section === "overview" ? queries.promise : next.promise,
+    },
+    "../components/Dialog": { Dialog: () => null },
+    "../components/ModuleSkeleton": { ModuleSkeleton: () => "boot-skeleton" },
+    "../components/KeepAliveTabs": { KeepAliveTabs: () => "tabs-mounted" },
+  };
+  const surface = loadTsx("surfaces/MainWindowSurface.tsx", (id) => mocks[id] ?? {});
+  function render(routeNav = "overview") {
+    index = 0;
+    return renderToStaticMarkup(React.createElement(surface.MainWindowSurface, {
+      client, routeNav, routeVaultKey: "", guiUpdate: {}, desktop: true,
+    })).match(/<main class="content-region">([\s\S]*?)<\/main>/)[1];
+  }
+  function commit(routeNav) {
+    const html = render(routeNav);
+    cleanup?.();
+    cleanup = layoutEffect();
+    return html;
+  }
+
+  const initial = commit();
+  assert.match(initial, /boot-skeleton/);
+  list.data = [ready];
+  assert.equal(commit(), initial);
+  queries.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(render(), initial);
+  assert.equal(commit("versions"), initial);
+  chunk.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(render("versions"), initial);
+  next.reject(new Error("query failed"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(render("versions"), "tabs-mounted");
+  assert.equal(render("backup"), "tabs-mounted");
+
+  for (const disconnected of [false, true]) {
+    state.length = 0;
+    list.data = undefined;
+    list.error = null;
+    client.isActive = () => true;
+    assert.equal(commit(), initial);
+    if (disconnected) client.isActive = () => false;
+    else list.error = new Error("list failed");
+    assert.match(commit(), disconnected ? /已断开连接/ : /读取仓库失败/);
+    client.isActive = () => true;
+    list.error = null;
+    list.data = [ready];
+    assert.equal(render(), "tabs-mounted");
   }
 });

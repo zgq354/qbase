@@ -1,4 +1,4 @@
-import { DEFAULT_SKELETON_REVEAL_DELAY_MS, ModuleSkeleton } from "../components/ModuleSkeleton";
+import { ModuleSkeleton } from "../components/ModuleSkeleton";
 import { loadLazyModule, preloadLazyModule, startLazyModule } from "../platform/module-loader";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -133,19 +133,31 @@ export function MainWindowSurface({
   const vault = list.data?.find((v) => v.vaultKey === routeVaultKey) ?? list.data?.[0];
   const key = vault?.status === "ready" ? vault.vaultKey : "";
 
-  const bootStartedAtRef = useRef(Date.now());
-  const remainingBootRevealDelayMs = useCallback(
-    () => Math.max(0, DEFAULT_SKELETON_REVEAL_DELAY_MS - (Date.now() - bootStartedAtRef.current)),
-    [],
-  );
   const isZeroVaultWelcome = Boolean(list.data && list.data.length === 0 && !list.error);
   const effectiveVaultKey = key || (!list.data && vaultKeyPattern.test(routeVaultKey) ? routeVaultKey : "");
 
-  // 深链接已知知识库时，在列表订阅前启动内容查询。
+  const [bootSettled, setBootSettled] = useState(() => !activeSession || Boolean(vault));
+  const skipBoot = !activeSession || Boolean(list.error) || isZeroVaultWelcome || Boolean(vault && !key);
+  const bootPending = !bootSettled && !skipBoot;
+
+  // 深链接可先预取，但必须等列表确认当前知识库可用后才能结束首次加载。
   useLayoutEffect(() => {
-    if (!activeSession) return;
-    prefetchSectionQueries(queryClient, client, effectiveVaultKey, routeNav);
-  }, [activeSession, queryClient, client, effectiveVaultKey, routeNav]);
+    if (skipBoot) {
+      setBootSettled(true);
+      return;
+    }
+    const queries = prefetchSectionQueries(queryClient, client, effectiveVaultKey, routeNav);
+    if (!bootPending || !key) return;
+
+    let cancelled = false;
+    const chunk = loadLazyModule<unknown>(loaders[routeNav]);
+    void Promise.allSettled([chunk, queries]).then(() => {
+      if (!cancelled) setBootSettled(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [skipBoot, bootPending, key, effectiveVaultKey, routeNav, queryClient, client]);
 
   useEffect(() => {
     if (!activeSession || (!isZeroVaultWelcome && !onboardingDialogOpen)) return;
@@ -310,12 +322,9 @@ export function MainWindowSurface({
     return [
       {
         key: "overview",
-        fallback: (
-          <ModuleSkeleton preset="overview" label="正在加载概览" revealDelayMs={remainingBootRevealDelayMs()} />
-        ),
+        fallback: <ModuleSkeleton preset="overview" label="正在加载概览" />,
         render: () => (
           <OverviewHealthModule
-            initialSkeletonDelayMs={remainingBootRevealDelayMs()}
             client={client}
             vault={vault}
             showHeader={false}
@@ -344,7 +353,7 @@ export function MainWindowSurface({
         render: () => <IntegrationsModule client={client} vault={vault} showHeader={false} />,
       },
     ];
-  }, [vault, key, client, refresh, submit, onNavigate, remainingBootRevealDelayMs, OverviewHealthModule]);
+  }, [vault, key, client, refresh, submit, onNavigate, OverviewHealthModule]);
 
   if (isZeroVaultWelcome) {
     return (
@@ -630,20 +639,22 @@ export function MainWindowSurface({
         )}
 
         <main className="content-region">
-          {!vault ? (
+          {bootPending ? (
             <div className="tab-pane-scroll">
-              {!list.data && !list.error ? (
-                <ModuleSkeleton preset="overview" label="正在读取知识库" revealDelayMs={remainingBootRevealDelayMs()} />
-              ) : (
-                <div className="module-stack">
-                  <section className="card empty-card">
-                    <h2>{list.error ? "读取仓库失败" : "暂无已登记知识库"}</h2>
+              <ModuleSkeleton preset="overview" label="正在读取知识库" />
+            </div>
+          ) : !vault ? (
+            <div className="tab-pane-scroll">
+              <div className="module-stack">
+                <section className="card empty-card">
+                  <h2>{list.error ? "读取仓库失败" : !activeSession ? "已断开连接" : "暂无已登记知识库"}</h2>
+                  {(list.error || activeSession) && (
                     <p className="muted-copy">
                       {list.error ? String(list.error) : "可通过引导窗口或命令行创建与接入本地知识库。"}
                     </p>
-                  </section>
-                </div>
-              )}
+                  )}
+                </section>
+              </div>
             </div>
           ) : !key ? (
             <div className="tab-pane-scroll">

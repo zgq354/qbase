@@ -150,29 +150,27 @@ function integrationsStatusOptions(client: Client) {
   });
 }
 
-export function prefetchSectionQueries(
+export async function prefetchSectionQueries(
   queryClient: QueryClient,
   client: Client,
   vaultKey: string,
   section: "overview" | "assets" | "versions" | "backup" | "integrations" | "settings" | "onboarding",
-): void {
+): Promise<void> {
+  const pending: Promise<void>[] = [];
   if (section === "overview" || section === "integrations") {
-    void queryClient.prefetchQuery(integrationsStatusOptions(client));
+    pending.push(queryClient.prefetchQuery(integrationsStatusOptions(client)));
+    if (vaultKey) pending.push(queryClient.prefetchQuery(summaryOptions(client, vaultKey)));
   }
-  if (section === "settings") void queryClient.prefetchQuery(healthOptions(client));
-  if (section === "onboarding") void queryClient.prefetchQuery(onboardingContextOptions(client));
-  if (!vaultKey) return;
-
-  if (section === "overview" || section === "integrations") {
-    void queryClient.prefetchQuery(summaryOptions(client, vaultKey));
+  if (section === "settings") pending.push(queryClient.prefetchQuery(healthOptions(client)));
+  if (section === "onboarding") pending.push(queryClient.prefetchQuery(onboardingContextOptions(client)));
+  if (vaultKey && (section === "overview" || section === "backup")) {
+    pending.push(queryClient.prefetchQuery(statusOptions(client, vaultKey)));
+    pending.push(queryClient.prefetchQuery(backupsOptions(client, vaultKey)));
   }
-  if (section === "overview" || section === "backup") {
-    void queryClient.prefetchQuery(statusOptions(client, vaultKey));
-    void queryClient.prefetchQuery(backupsOptions(client, vaultKey));
+  if (vaultKey && (section === "overview" || section === "versions")) {
+    pending.push(queryClient.prefetchQuery(snapshotsOptions(client, vaultKey)));
   }
-  if (section === "overview" || section === "versions") {
-    void queryClient.prefetchQuery(snapshotsOptions(client, vaultKey));
-  }
+  await Promise.allSettled(pending);
 }
 
 export function useVaultStatusQuery(client: Client, vaultKey: string, active: boolean): UseQueryResult<Status, Error> {
