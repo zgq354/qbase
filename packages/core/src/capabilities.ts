@@ -1,0 +1,47 @@
+// AUTO-GENERATED from docs/spec/capabilities.json by pnpm spec:sync
+export const CAPABILITIES = {
+  TRAY_MENU: "tray.menu",
+  TRAY_ACTION: "tray.action",
+  INTEGRATIONS_SKILL_UNINSTALL: "integrations.skill_uninstall",
+  HOST_AUTOSTART: "host.autostart",
+  HOST_DIRECTORY_PICKER: "host.directory_picker",
+  OPEN_VAULT: "open_vault",
+  INSTALL_SKILL: "install_skill",
+  COPY_LAUNCH_COMMAND: "copy_launch_command",
+  COPY_STARTER_PROMPT: "copy_starter_prompt",
+} as const;
+
+export const DAEMON_FEATURE_CAPABILITIES = [
+  CAPABILITIES.TRAY_MENU,
+  CAPABILITIES.TRAY_ACTION,
+  CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL,
+] as const;
+export type DaemonFeatureCapability = (typeof DAEMON_FEATURE_CAPABILITIES)[number];
+
+export const HOST_CAPABILITIES = [
+  CAPABILITIES.HOST_AUTOSTART,
+  CAPABILITIES.HOST_DIRECTORY_PICKER,
+] as const;
+export type HostCapability = (typeof HOST_CAPABILITIES)[number];
+
+export const CONNECTOR_CAPABILITIES = [
+  CAPABILITIES.OPEN_VAULT,
+  CAPABILITIES.INSTALL_SKILL,
+  CAPABILITIES.COPY_LAUNCH_COMMAND,
+  CAPABILITIES.COPY_STARTER_PROMPT,
+] as const;
+export type ConnectorCapability = (typeof CONNECTOR_CAPABILITIES)[number];
+
+export type CapabilityId = DaemonFeatureCapability | HostCapability | ConnectorCapability;
+
+export const CAPABILITY_CATALOG = [
+  {"id":"tray.menu","scope":"daemon","consumers":["shell"]},
+  {"id":"tray.action","scope":"daemon","consumers":["shell"]},
+  {"id":"integrations.skill_uninstall","scope":"daemon","consumers":["ui"]},
+  {"id":"host.autostart","scope":"host","consumers":["ui"],"surface":"settings"},
+  {"id":"host.directory_picker","scope":"host","consumers":["ui"],"surface":"main"},
+  {"id":"open_vault","scope":"connector","consumers":["ui"]},
+  {"id":"install_skill","scope":"connector","consumers":["ui"]},
+  {"id":"copy_launch_command","scope":"connector","consumers":["ui"]},
+  {"id":"copy_starter_prompt","scope":"connector","consumers":["ui"]},
+] as const;

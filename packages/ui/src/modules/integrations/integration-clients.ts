@@ -1,3 +1,4 @@
+import { CAPABILITIES } from "@qbase/core/capabilities";
 import type {
   ExternalAppConnectorStatus,
   IntegrationClientStatus,
@@ -71,7 +72,7 @@ export function hasDetectedAiAgent(status: IntegrationsStatus | undefined): bool
   if (status.connectors !== undefined) {
     return (
       status.connectors.some(
-        (c) => c.kind === "ai_agent" && (c.detected || c.capabilities.includes("open_vault")),
+        (c) => c.kind === "ai_agent" && (c.detected || c.capabilities.includes(CAPABILITIES.OPEN_VAULT)),
       ) || hasActiveClient
     );
   }
@@ -82,7 +83,7 @@ export function hasCopyLaunchCommandCapability(status: IntegrationsStatus | unde
   if (!status) return false;
   if (status.connectors !== undefined) {
     return status.connectors.some(
-      (c) => c.kind === "ai_agent" && c.detected && c.capabilities.includes("copy_launch_command"),
+      (c) => c.kind === "ai_agent" && c.detected && c.capabilities.includes(CAPABILITIES.COPY_LAUNCH_COMMAND),
     );
   }
   return (
@@ -152,7 +153,7 @@ export function resolveOverviewAiLaunchers(
     for (const connector of status.connectors) {
       if (
         connector.kind === "ai_agent" &&
-        connector.capabilities.includes("open_vault") &&
+        connector.capabilities.includes(CAPABILITIES.OPEN_VAULT) &&
         isSupportedAiOpenTarget(connector.id)
       ) {
         launchers.push({
@@ -172,12 +173,17 @@ export function resolveOverviewAiLaunchers(
   return { primary, launchers };
 }
 
+export function isUnknownConnectorState(connector?: ExternalAppConnectorStatus): boolean {
+  return connector !== undefined &&
+    !["ready", "installed_unregistered", "not_installed", "skill_outdated", "linked_external"].includes(connector.state);
+}
+
 export function statusPillInfo(item: AiAssistantViewItem): StatusPillInfo {
+  if (isUnknownConnectorState(item.connector)) {
+    return { label: "状态未知", className: "status-pill status-pill-muted" };
+  }
   if (item.connector?.state === "linked_external" || item.client?.linkedExternal) {
     return { label: "由其他目录管理", className: "status-pill status-pill-warn" };
-  }
-  if (item.connector?.state === "unknown") {
-    return { label: "状态未知", className: "status-pill status-pill-muted" };
   }
   if (item.connector) {
     if (item.connector.state === "skill_outdated") {

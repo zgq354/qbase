@@ -1,6 +1,8 @@
 import {
+  decodeDaemonHealth,
   decodeReply,
   decodeEvent,
+  isKnownDaemonEventType,
   decodeOutcome,
   decodeUpdateCheck,
   decodeVaultProbe,
@@ -284,24 +286,6 @@ async function identity(signal?: AbortSignal) {
   return id;
 }
 
-function decodeHealth(value: unknown): DaemonHealth {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Invalid health payload");
-  const obj = value as Record<string, unknown>;
-  if (
-    obj.capabilities !== undefined &&
-    (!Array.isArray(obj.capabilities) || !obj.capabilities.every((item) => typeof item === "string"))
-  ) {
-    throw Error("Invalid health capabilities");
-  }
-  return value as DaemonHealth;
-}
-
-export function hasCapability(health: DaemonHealth | undefined, capability: string): boolean {
-  // Legacy Daemons that omit `capabilities` fall back to assuming baseline v1 capabilities.
-  if (!health || health.capabilities === undefined) return true;
-  return health.capabilities.includes(capability);
-}
-
 export async function connect(stop: () => void) {
   const instance = await identity(AbortSignal.timeout(5000));
   let grant: Grant | undefined = typeof injected === "string" ? { token: injected, scope: "read" } : injected;
@@ -429,7 +413,7 @@ export async function connect(stop: () => void) {
         await (await request("health", AbortSignal.any([signal, AbortSignal.timeout(15000)]))).text(),
       );
       if (!reply.ok) throw Error(reply.code);
-      return decodeHealth(reply.data);
+      return decodeDaemonHealth(reply.data);
     },
     async checkUpdates(signal: AbortSignal): Promise<UpdateCheckReport> {
       const reply = decodeReply(
@@ -559,6 +543,7 @@ export async function connect(stop: () => void) {
                 const data = frame.split("\n").find((l) => l.startsWith("data: "));
                 if (!data) continue;
                 const e = decodeEvent(data.slice(6));
+                if (!isKnownDaemonEventType(e.type)) continue;
                 if (e.type === "daemon.draining" || (e.type === "ready" && e.payload.instance_id !== instance)) {
                   end();
                   return;

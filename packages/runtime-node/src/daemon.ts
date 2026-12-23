@@ -1,3 +1,4 @@
+import { DAEMON_FEATURE_CAPABILITIES } from "@qbase/core/capabilities";
 import {verifiedEntry, businessCode, targets} from "./http-business.js";
 import {StaticUi} from "./static-ui.js";
 import { checkSocketDirectory,windowsAcl } from "./ipc-security.js";
@@ -38,7 +39,7 @@ import { withVaultWriteLock } from "./vault-lock.js";
 
 export const IPC_PROTOCOL_VERSION = 1;
 
-export const DAEMON_CAPABILITIES = [
+export const DAEMON_EXEC_COMMANDS = [
   "snapshot.status",
   "snapshot.save",
   "snapshot.log",
@@ -56,17 +57,15 @@ export const DAEMON_CAPABILITIES = [
   "backup.sync",
   "vault.summary",
   "vault.open",
-  "vault.onboarding",
-  "integrations.manage",
   "workspace.init",
   "workspace.list",
   "workspace.archive",
   "eject",
 ] as const;
 
-export const DAEMON_IPC_CAPABILITIES = ["tray.menu", "tray.action"] as const;
+export const LEGACY_FEATURE_ADVERTISEMENTS = ["vault.onboarding", "integrations.manage"] as const;
 
-export type DaemonCommandName = (typeof DAEMON_CAPABILITIES)[number];
+export type DaemonCommandName = (typeof DAEMON_EXEC_COMMANDS)[number];
 
 export interface DaemonInfo {
   pid: number;
@@ -469,6 +468,7 @@ async function executeVaultCommandInDaemon(
         data = await runEject(cwd, String(args.outDir ?? ""));
         break;
       default:
+        command satisfies never;
         throw new Error(`Unsupported daemon command: ${String(command)}`);
     }
 
@@ -565,7 +565,7 @@ export async function startDaemonServer(options?: {
       channel: identity.channel,
       daemon_version: CLI_VERSION,
       ipc_protocol_version: IPC_PROTOCOL_VERSION,
-      capabilities: [...DAEMON_CAPABILITIES, ...DAEMON_IPC_CAPABILITIES],
+      capabilities: [...DAEMON_EXEC_COMMANDS, ...LEGACY_FEATURE_ADVERTISEMENTS, ...DAEMON_FEATURE_CAPABILITIES],
       ipc_path: paths.ipcPath,
       token: randomBytes(32).toString("hex"),
       started_at: new Date().toISOString(),
@@ -774,7 +774,7 @@ export async function startDaemonServer(options?: {
               req.op === "http.issue_ticket" ||
               req.op === "registry.changed"
             ) {
-              const p = req.payload as Partial<DaemonInfo> & { scope?: Scope;api_compat?:number };
+              const p = req.payload as Partial<DaemonInfo> & { scope?: Scope; api_compat?: unknown };
               const scope = p?.scope ?? "read";
               if (
                 draining ||
@@ -785,11 +785,19 @@ export async function startDaemonServer(options?: {
                 writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE" });
                 return;
               }
+              if (
+                (req.op === "http.issue_session" || req.op === "http.issue_ticket") &&
+                p.api_compat !== undefined &&
+                (typeof p.api_compat !== "number" || !Number.isSafeInteger(p.api_compat) || p.api_compat < 1)
+              ) {
+                writeResponse(socket, { id: req.id, ok: false, code: "BAD_REQUEST", error: "Invalid api_compat" });
+                return;
+              }
               try {
                 const data =
                   req.op === "registry.changed"
                     ? (trayMenu.invalidate({ integrations: true }), (await http.events.registryChanged()) ?? {})
-                    : await http.issue(req.op, scope,p.api_compat===1);
+                    : await http.issue(req.op, scope, p.api_compat === 1);
                 writeResponse(socket, { id: req.id, ok: true, data: { ...data, instance_id: info.instance_id } });
               } catch {
                 writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE" });
@@ -911,7 +919,7 @@ export async function startDaemonServer(options?: {
                 !payload || payload.requestId !== req.id || !payload.args ||
                 typeof payload.args !== "object" || Array.isArray(payload.args) ||
                 typeof payload.cwd !== "string" || typeof payload.vaultRoot !== "string" ||
-                typeof payload.isWrite !== "boolean" || !DAEMON_CAPABILITIES.includes(payload.command)
+                typeof payload.isWrite !== "boolean" || !DAEMON_EXEC_COMMANDS.includes(payload.command)
               ) {
                 writeResponse(socket, { id: req.id, ok: false, code: "BAD_REQUEST", error: "Invalid exec payload" });
                 return;

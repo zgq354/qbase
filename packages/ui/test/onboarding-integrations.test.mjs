@@ -172,23 +172,12 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
       ],
     }),
   );
-  assert.throws(() =>
-    decodeIntegrationsStatus({
-      clients: [],
-      codexApp: { installed: false },
-      obsidian: { installed: false, vaultCount: 0 },
-      connectors: [
-        {
-          id: "codex",
-          kind: "invalid_kind",
-          label: "Codex",
-          detected: true,
-          state: "ready",
-          capabilities: [],
-        },
-      ],
-    }),
-  );
+  const withKind = (kind) => decodeIntegrationsStatus({
+    ...expandedIntegrations,
+    connectors: [{ ...expandedIntegrations.connectors[1], kind }],
+  });
+  assert.equal(withKind("future_kind").connectors[0].kind, "future_kind");
+  assert.throws(() => withKind(42));
   assert.throws(() =>
     decodeIntegrationsStatus({
       clients: [
@@ -276,7 +265,7 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   assert.doesNotMatch(integrationsSrc, /外部软链|外部符号链接/);
   assert.match(integrationsHelpersSrc, /由其他目录管理/);
   assert.match(integrationsSrc, /status\.data\?\.connectors !== undefined/);
-  assert.match(integrationsSrc, /capabilities\.includes\(\s*["']open_vault["']\s*\)/);
+  assert.match(integrationsSrc, /capabilities\.includes\(\s*CAPABILITIES\.OPEN_VAULT\s*\)/);
   assert.match(integrationsSrc, /status\.data\?\.codexApp\.installed/);
 
   // Verify .status-pill never wraps and .card-head left container stays shrinkable.
@@ -754,4 +743,16 @@ test("Obsidian status pill uses concise symmetric 3-char labels", () => {
     label: "未安装",
     className: "status-pill status-pill-muted",
   });
+});
+
+test("unrecognized connector states take precedence over installation hints", () => {
+  for (const state of ["disabled", "future_state", "unknown"]) {
+    const connector = { id: "app", label: "App", kind: "ai_agent", detected: true, state, capabilities: [] };
+    for (const client of [undefined, { skillInstalled: false }, { skillInstalled: true }]) {
+      assert.deepEqual(statusPillInfo({ ...connector, connector, client }), {
+        label: "状态未知",
+        className: "status-pill status-pill-muted",
+      });
+    }
+  }
 });

@@ -1,3 +1,4 @@
+import { CAPABILITIES } from "@qbase/core/capabilities";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type {
@@ -21,6 +22,7 @@ import {
 import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
 import { useAppStore } from "../../store/app-store";
 import {
+  isUnknownConnectorState,
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
   statusPillInfo,
@@ -167,7 +169,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   const obsidianInstalled = hasConnectors
     ? Boolean(obsidianConnector?.detected)
     : Boolean(status.data?.obsidian.installed);
-  const canOpenObsidian = hasConnectors ? Boolean(obsidianConnector?.capabilities.includes("open_vault")) : true;
+  const canOpenObsidian = hasConnectors ? Boolean(obsidianConnector?.capabilities.includes(CAPABILITIES.OPEN_VAULT)) : true;
 
   const canonicalVaultPath = summary.data?.canonicalPath ?? "";
   const vaultDisplayPath = summary.data?.displayPath ?? "";
@@ -233,13 +235,13 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     const connector = item.connector;
     const pill = statusPillInfo(item);
     const isLinkedExternal = connector?.state === "linked_external" || Boolean(clientInfo?.linkedExternal);
-    const isUnknown = connector?.state === "unknown";
+    const isUnknown = isUnknownConnectorState(connector);
     const isClientAvailable = item.detected || Boolean(clientInfo?.skillInstalled);
     const canInstallSkill =
       !isLinkedExternal &&
       isClientAvailable &&
       (!clientInfo?.skillInstalled || clientInfo.outdated) &&
-      (!hasConnectors || connector?.capabilities.includes("install_skill"));
+      (!hasConnectors || connector?.capabilities.includes(CAPABILITIES.INSTALL_SKILL));
     const canUninstallSkill = Boolean(
       !isLinkedExternal && hasConnectors && connector?.supportsUninstallSkill && clientInfo,
     );
@@ -247,7 +249,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     const canOpenItem = Boolean(
       openTarget &&
         (hasConnectors
-          ? connector?.capabilities.includes("open_vault")
+          ? connector?.capabilities.includes(CAPABILITIES.OPEN_VAULT)
           : item.id === "codex" && status.data?.codexApp.installed),
     );
     const canNewChatItem = Boolean(openTarget && hasConnectors && connector?.supportsNewChat);
@@ -263,7 +265,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
             <span className={pill.className}>{pill.label}</span>
           </div>
           <span className="muted-copy integration-row-meta">
-            {isLinkedExternal
+            {isLinkedExternal && !isUnknown
               ? (connector?.guidance?.summary ?? LINKED_EXTERNAL_FALLBACK_COPY)
               : isUnknown
                 ? (connector?.detail ?? "暂时无法读取此工具状态，请稍后重试")

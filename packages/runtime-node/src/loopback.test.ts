@@ -22,7 +22,7 @@ import test from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { decodeEvent, decodeReply } from "@qbase/core/daemon-protocol";
-import { getDaemonStatus, stopDaemon, requestHttp, startDaemonServer } from "./daemon.js";
+import { sendIpcRequest, getDaemonStatus, stopDaemon, requestHttp, startDaemonServer } from "./daemon.js";
 import { Loopback } from "./loopback-http.js";
 
 const home = await mkdtemp(join(tmpdir(), "qbase-http-"));
@@ -572,6 +572,18 @@ test("managed bundle, negotiated capability, closed raw targets and live revocat
   const uiReleaseDir = await stageUi(home);
   const daemon = await startDaemonServer({ uiReleaseDir });
   t.after(() => daemon.close());
+  const { ipc_path, token, instance_id, install_id, release_id, channel } = daemon.info;
+  for (const op of ["http.issue_session", "http.issue_ticket"] as const) {
+    for (const api_compat of ["1", null, false, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const { response } = await sendIpcRequest(ipc_path, {
+        id: "invalid-version", token, op,
+        payload: { instance_id, install_id, release_id, channel, scope: "read_write", api_compat },
+      });
+      assert.equal(response.ok, false);
+      assert.equal(response.code, "BAD_REQUEST");
+      assert.equal(response.data, undefined);
+    }
+  }
   const legacy = await requestHttp("http.issue_session", "read_write");
   assert.equal(legacy.scope, "read");
   assert.equal((await requestHttp("http.issue_session", "read_write", 2)).scope, "read");
