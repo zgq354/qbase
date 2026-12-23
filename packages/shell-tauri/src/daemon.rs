@@ -4,6 +4,67 @@ use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 use std::{fs, thread::sleep, time::Duration};
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum IpcError {
+    UpgradeRequired {
+        target: Option<String>,
+        message: String,
+    },
+    ProtocolIncompatible(String),
+    Unavailable(String),
+    Other {
+        code: String,
+        message: String,
+    },
+}
+
+impl std::fmt::Display for IpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UpgradeRequired { message, .. }
+            | Self::ProtocolIncompatible(message)
+            | Self::Unavailable(message)
+            | Self::Other { message, .. } => f.write_str(message),
+        }
+    }
+}
+impl std::error::Error for IpcError {}
+
+pub fn requires_upgrade(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<IpcError>(),
+        Some(IpcError::UpgradeRequired { .. } | IpcError::ProtocolIncompatible(_))
+    )
+}
+
+pub(crate) fn decode_response(mut response: Value) -> Result<Value> {
+    ensure!(response["id"] == "tray" && response["ok"].is_boolean());
+    if response["ok"] == true {
+        return Ok(response["data"].take());
+    }
+    let code = response["code"].as_str().unwrap_or("IPC_FAILED");
+    let message = response["error"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(code)
+        .to_owned();
+    Err(match code {
+        "UPGRADE_REQUIRED" => IpcError::UpgradeRequired {
+            target: response["target"].as_str().map(str::to_owned),
+            message,
+        },
+        "PROTOCOL_INCOMPATIBLE" | "DAEMON_INCOMPATIBLE" | "IPC_PROTOCOL_INCOMPATIBLE" => {
+            IpcError::ProtocolIncompatible(message)
+        }
+        "DAEMON_UNAVAILABLE" => IpcError::Unavailable(message),
+        _ => IpcError::Other {
+            code: code.to_owned(),
+            message,
+        },
+    }
+    .into())
+}
+
 pub const MIN_IPC_PROTOCOL_VERSION: u64 = 1;
 pub const MAX_IPC_PROTOCOL_VERSION: u64 = 1;
 
@@ -116,37 +177,46 @@ fn discover() -> Result<State> {
     if owner.as_deref() != Some(id) {
         return Ok(State::Unknown(Unknown::Foreign));
     }
+    check_discovery(info, |info| {
+        for key in ["instance_id", "release_id", "daemon_version"] {
+            ensure!(info[key].as_str().is_some_and(|s| !s.is_empty()));
+        }
+        ensure!(matches!(
+            info["channel"].as_str(),
+            Some("preview" | "stable" | "canary")
+        ));
+        ensure!(info["token"].as_str().is_some_and(secret));
+        let pid = info["pid"].as_u64().unwrap_or(0);
+        ensure!((1..=i32::MAX as u64).contains(&pid));
+        if transport::dead(pid as u32) {
+            let _guard = lock()?;
+            ensure!(bytes == transport::record(&file)? && transport::dead(pid as u32));
+            return Ok(State::ConfirmedDead);
+        }
+        active(&info)?;
+        let mut daemon = Daemon(info);
+        let health = daemon.call("health", json!({}))?;
+        if let Err(reason) = negotiate_ipc_protocol(health["ipc_protocol_version"].as_u64()) {
+            return Ok(State::Unknown(reason));
+        }
+        if health["draining"] == true {
+            return Ok(State::Unknown(Unknown::Draining));
+        }
+        ensure!(matches_health(&daemon.0, &health));
+        capability(&health)?;
+        daemon.0["health"] = health;
+        Ok(State::Running(daemon))
+    })
+}
+
+pub(crate) fn check_discovery(
+    info: Value,
+    verify_peer: impl FnOnce(Value) -> Result<State>,
+) -> Result<State> {
     if let Err(reason) = negotiate_ipc_protocol(info["ipc_protocol_version"].as_u64()) {
         return Ok(State::Unknown(reason));
     }
-    for key in ["instance_id", "release_id", "daemon_version"] {
-        ensure!(info[key].as_str().is_some_and(|s| !s.is_empty()));
-    }
-    ensure!(matches!(
-        info["channel"].as_str(),
-        Some("preview" | "stable" | "canary")
-    ));
-    ensure!(info["token"].as_str().is_some_and(secret));
-    let pid = info["pid"].as_u64().unwrap_or(0);
-    ensure!((1..=i32::MAX as u64).contains(&pid));
-    if transport::dead(pid as u32) {
-        let _guard = lock()?;
-        ensure!(bytes == transport::record(&file)? && transport::dead(pid as u32));
-        return Ok(State::ConfirmedDead);
-    }
-    active(&info)?;
-    let mut daemon = Daemon(info);
-    let health = daemon.call("health", json!({}))?;
-    if let Err(reason) = negotiate_ipc_protocol(health["ipc_protocol_version"].as_u64()) {
-        return Ok(State::Unknown(reason));
-    }
-    if health["draining"] == true {
-        return Ok(State::Unknown(Unknown::Draining));
-    }
-    ensure!(matches_health(&daemon.0, &health));
-    capability(&health)?;
-    daemon.0["health"] = health;
-    Ok(State::Running(daemon))
+    verify_peer(info)
 }
 fn http() -> ureq::Agent {
     ureq::AgentBuilder::new()
@@ -246,12 +316,11 @@ impl Daemon {
             &json!({"id":"tray","token":self.0["token"],"op":op,"payload":payload}),
         )?;
         input.push(b'\n');
-        let mut response: Value = serde_json::from_slice(&transport::exchange(
-            self.0["ipc_path"].as_str().unwrap(),
-            &input,
-        )?)?;
-        ensure!(response["id"] == "tray" && response["ok"] == true);
-        Ok(response["data"].take())
+        let response = serde_json::from_slice(
+            &transport::exchange(self.0["ipc_path"].as_str().unwrap(), &input)
+                .map_err(|err| IpcError::Unavailable(err.to_string()))?,
+        )?;
+        decode_response(response)
     }
     pub fn current(&self, s: &Session) -> bool {
         self.0["instance_id"] == s.instance
@@ -297,12 +366,19 @@ impl Daemon {
             scope: data["scope"].as_str().unwrap_or("").into(),
             modern,
         };
+        let current = probe();
+        if matches!(
+            current,
+            State::Unknown(Unknown::IncompatibleProtocol { .. })
+        ) {
+            return Err(IpcError::ProtocolIncompatible("IPC version changed".into()).into());
+        }
         let valid = (session.scope == "read" || session.scope == scope)
             && (browser
                 || (capability(&data).ok() == Some((modern, writable))
                     && data["ui_mode"] == self.0["health"]["ui_mode"]
                     && data["ui_version"] == self.0["health"]["ui_version"]))
-            && matches!(probe(), State::Running(d) if d.0["instance_id"] == session.instance
+            && matches!(current, State::Running(d) if d.0["instance_id"] == session.instance
                 && d.0["http_origin"] == session.origin && d.0["token"] == self.0["token"]
                 && d.0["health"]["ui_mode"] == self.0["health"]["ui_mode"]
                 && d.0["pid"] == self.0["pid"]);
@@ -328,9 +404,18 @@ impl Daemon {
     }
 }
 pub fn quit() -> bool {
-    match probe() {
-        State::Running(d) => d.shutdown().is_ok(),
-        State::Unknown(reason) => matches!(reason, Unknown::Foreign),
+    quit_state(probe())
+}
+fn quit_state(state: State) -> bool {
+    match state {
+        State::Running(d) => match d.shutdown() {
+            Ok(()) => true,
+            Err(e) => requires_upgrade(&e),
+        },
+        State::Unknown(reason) => matches!(
+            reason,
+            Unknown::Foreign | Unknown::IncompatibleProtocol { .. }
+        ),
         _ => true,
     }
 }
@@ -338,6 +423,14 @@ pub fn quit() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn incompatible_quit_never_requires_shutdown() {
+        assert!(quit_state(State::Unknown(
+            negotiate_ipc_protocol(Some(2)).unwrap_err()
+        )));
+        assert!(!quit_state(State::Unknown(Unknown::Unverified)));
+    }
+
     #[test]
     fn strict_origin() {
         assert!(valid_origin("http://127.0.0.1:3333"));
@@ -448,7 +541,11 @@ mod tests {
         let (exit, wait) = std::sync::mpsc::channel();
         crate::control::start(
             move |quit, reply| {
-                let _ = reply.send((true, !quit || client.revoke()));
+                let _ = reply.send(crate::control::Response {
+                    window: true,
+                    revoked: !quit || client.revoke(),
+                    upgrading: false,
+                });
             },
             move || {
                 let _ = exit.send(());

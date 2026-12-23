@@ -19,6 +19,7 @@ pub fn should_show_wait_window(
 pub fn aux_window_size(page: &str) -> (f64, f64) {
     match page {
         "install.html" => (560.0, 440.0),
+        "upgrade.html" => (600.0, 500.0),
         _ => (520.0, 340.0),
     }
 }

@@ -12,7 +12,12 @@ use std::{
     time::Duration,
 };
 
-pub type Reply = std::sync::mpsc::Sender<(bool, bool)>;
+pub struct Response {
+    pub window: bool,
+    pub revoked: bool,
+    pub upgrading: bool,
+}
+pub type Reply = std::sync::mpsc::Sender<Response>;
 fn canonical() -> Result<PathBuf> {
     #[cfg(all(target_os = "macos", not(test)))]
     {
@@ -58,7 +63,11 @@ fn serve(
     }
     let (tx, rx) = std::sync::mpsc::channel();
     request(quit, tx);
-    let (window, revoked) = rx.recv_timeout(Duration::from_secs(20))?;
+    let Response {
+        window,
+        revoked,
+        upgrading,
+    } = rx.recv_timeout(Duration::from_secs(20))?;
     let data = if quit {
         json!({"had_window":window,"session_revoked":revoked})
     } else {
@@ -67,7 +76,7 @@ fn serve(
             status.as_object_mut().unwrap().remove(field);
         }
         status["has_window"] = json!(window);
-        status["daemon_instance_id"] = daemon_id();
+        status["daemon_instance_id"] = if upgrading { Value::Null } else { daemon_id() };
         status
     };
     writeln!(stream, "{}", json!({"ok":true,"data":data,"id":req["id"]}))?;

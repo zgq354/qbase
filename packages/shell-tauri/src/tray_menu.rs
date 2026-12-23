@@ -8,6 +8,21 @@ pub const MAX_LABEL_CHARS: usize = 120;
 pub const MAX_ACTION_ID_BYTES: usize = 64;
 pub const DYNAMIC_ID_PREFIX: &str = "dyn:";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MenuMode {
+    #[default]
+    Normal,
+    UpgradeRequired,
+}
+
+pub const ID_UPGRADE: &str = "upgrade";
+pub const ID_EXIT_DESKTOP: &str = "exit-desktop";
+pub const UPGRADE_ITEMS: [(&str, &str, bool); 3] = [
+    (ID_STATUS, "版本不兼容，需升级", false),
+    (ID_UPGRADE, "查看升级指引", true),
+    (ID_EXIT_DESKTOP, "仅退出桌面端", true),
+];
+
 pub const ID_OPEN: &str = "open";
 pub const ID_SETTINGS: &str = "settings";
 pub const ID_BROWSER: &str = "browser";
@@ -336,13 +351,26 @@ fn append_nodes<C: MenuContainer>(
 #[cfg(feature = "desktop")]
 pub fn build_tray_menu(
     app: &tauri::AppHandle,
+    mode: MenuMode,
     dynamic: Option<&[SanitizedNode]>,
     status_text: &str,
     dev_mode: bool,
-) -> tauri::Result<(tauri::menu::Menu<tauri::Wry>, tauri::menu::MenuItem<tauri::Wry>)> {
+) -> tauri::Result<(
+    tauri::menu::Menu<tauri::Wry>,
+    tauri::menu::MenuItem<tauri::Wry>,
+)> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 
     let menu = Menu::new(app)?;
+    if mode == MenuMode::UpgradeRequired {
+        let [status, guide, quit] = UPGRADE_ITEMS
+            .map(|(id, text, enabled)| MenuItem::with_id(app, id, text, enabled, None::<&str>));
+        let status = status?;
+        menu.append(&status)?;
+        menu.append(&guide?)?;
+        menu.append(&quit?)?;
+        return Ok((menu, status));
+    }
     if let Some(nodes) = dynamic {
         if !nodes.is_empty() {
             let mut next_aux_id = 0usize;

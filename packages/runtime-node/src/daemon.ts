@@ -148,10 +148,18 @@ interface IpcEnvelopeRequest {
 interface IpcEnvelopeResponse {
   id: string;
   ok: boolean;
+  target?: string;
   code?: string | undefined;
   error?: string | undefined;
   data?: unknown;
   exitCode?: number | undefined;
+}
+
+function ipcFailure(response: IpcEnvelopeResponse) {
+  const message = response.error?.trim() || response.code || "Daemon refused request";
+  if (!response.code || response.code === "DAEMON_UNAVAILABLE") return new DaemonUnavailableError(message);
+  if (response.code === "DAEMON_INCOMPATIBLE") return new DaemonIncompatibleError(message);
+  return Object.assign(new Error(message), { code: response.code, target: typeof response.target === "string" ? response.target : undefined });
 }
 
 function tokenEquals(expected: string, actual: string): boolean {
@@ -315,8 +323,12 @@ export async function sendIpcRequest(
           const response = JSON.parse(line) as IpcEnvelopeResponse;
           if (response?.id !== req.id || typeof response.ok !== "boolean" ||
               (req.op === "exec" && response.ok && (!("data" in response) || !Number.isInteger(response.exitCode))) ||
-              (!response.ok && typeof response.error !== "string")) {
+              (response.code !== undefined && typeof response.code !== "string") ||
+              (!response.ok && typeof response.error !== "string" && !response.code)) {
             throw new Error("Invalid or mismatched IPC response");
+          }
+          if (!response.ok && (typeof response.error !== "string" || !response.error.trim())) {
+            response.error = response.code || "Daemon refused request";
           }
           settled = true;
           clearTimeout(timer);
@@ -701,6 +713,10 @@ export async function startDaemonServer(options?: {
 
     const writeResponse = (socket: Socket, resp: IpcEnvelopeResponse): void => {
       if (!socket.destroyed && socket.writable) {
+        if (!resp.ok) {
+          resp.code = resp.code?.trim() || "IPC_FAILED";
+          resp.error = resp.error?.trim() || resp.code;
+        }
         socket.write(JSON.stringify(resp) + "\n", "utf8", (err) => {
           if (err && !socket.destroyed) {
             socket.destroy();
@@ -754,7 +770,7 @@ export async function startDaemonServer(options?: {
             if(req.op==="http.revoke_session"){
               const p=req.payload as {expectedInstanceId?:string;session_token?:string};
               if(p?.expectedInstanceId!==info.instance_id||typeof p.session_token!=="string")
-                writeResponse(socket,{id:req.id,ok:false,code:"BAD_REQUEST"});
+                writeResponse(socket,{id:req.id,ok:false,code:"BAD_REQUEST",error:"Invalid session revocation"});
               else writeResponse(socket,{id:req.id,ok:true,data:{revoked:http.revoke(p.session_token)}});
               return;
             }
@@ -782,7 +798,7 @@ export async function startDaemonServer(options?: {
                 !["read", "read_write"].includes(scope) ||
                 !(["instance_id", "install_id", "release_id", "channel"] as const).every((k) => p[k] === info[k])
               ) {
-                writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE" });
+                writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE", error: "Daemon unavailable" });
                 return;
               }
               if (
@@ -800,7 +816,7 @@ export async function startDaemonServer(options?: {
                     : await http.issue(req.op, scope, p.api_compat === 1);
                 writeResponse(socket, { id: req.id, ok: true, data: { ...data, instance_id: info.instance_id } });
               } catch {
-                writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE" });
+                writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE", error: "Daemon unavailable" });
               }
               return;
             }
@@ -886,7 +902,7 @@ export async function startDaemonServer(options?: {
             if (req.op === "shutdown") {
               const payload = req.payload as { drainTimeoutMs?: unknown; expectedInstanceId?: string } | undefined;
               if (payload?.expectedInstanceId !== undefined && payload.expectedInstanceId !== info.instance_id) {
-                writeResponse(socket, { id: req.id, ok: false, error: "Daemon instance changed" });
+                writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE", error: "Daemon instance changed" });
                 return;
               }
               const rawDrain =
@@ -1068,7 +1084,7 @@ export async function stopDaemon(
       transportTimeoutMs,
     );
     if (!response.ok) {
-      throw new Error(response.error ?? "Daemon refused shutdown");
+      throw ipcFailure(response);
     }
     const respData = response.data as { drained?: unknown } | undefined;
     if (typeof respData?.drained !== "boolean") throw new Error("Invalid daemon shutdown response");
@@ -1251,14 +1267,7 @@ async function forwardToInstance(
       timeoutMs,
     );
 
-    if (!response.ok) {
-      if (response.code === "DAEMON_UNAVAILABLE") {
-        throw new DaemonUnavailableError(response.error ?? "qbase daemon is temporarily unavailable");
-      }
-      const err = new Error(response.error ?? `Daemon failed to execute ${req.command}`) as Error & { code?: string };
-      if (response.code) err.code = response.code;
-      throw err;
-    }
+    if (!response.ok) throw ipcFailure(response);
 
     return {
       forwarded: true,
@@ -1299,8 +1308,8 @@ export async function requestHttp(op: HttpOp, scope: Scope = "read", api_compat?
     payload: { instance_id, install_id, release_id, channel, scope,api_compat },
   });
   const data = response.data as { instance_id: string; origin: string; scope?:Scope; ticket?: string; session_token?: string };
+  if (!response.ok) throw ipcFailure(response);
   if (
-    !response.ok ||
     response.id !== id ||
     data?.instance_id !== instance_id ||
     (op !== "registry.changed" && !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(data.origin))

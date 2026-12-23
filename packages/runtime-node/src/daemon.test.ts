@@ -16,6 +16,7 @@ import {
   DaemonIncompatibleError,
   DaemonOutcomeUnknownError,
   getDaemonStatus,
+  requestHttp,
   startDaemonBackground,
   startDaemonServer,
   stopDaemon,
@@ -556,14 +557,51 @@ test("bad envelopes and null exec payloads cannot terminate the shared daemon", 
   const handle = await startDaemonServer();
   const socket = createConnection(paths.ipcPath);
   try {
-    socket.end("null\n" + JSON.stringify({ id: "bad", token: handle.info.token, op: "exec", payload: null }) + "\n");
+    const requests = ["http.issue_session", "http.issue_ticket", "http.revoke_session", "shutdown"].map(op =>
+      JSON.stringify({ id: op, token: handle.info.token, op, payload: { expectedInstanceId: "wrong" } })
+    );
+    requests.push("null", JSON.stringify({ id: "bad", token: handle.info.token, op: "exec", payload: null }));
+    // Inspect actual frames before the tolerant reader can synthesize a legacy message.
+    socket.end(requests.join("\n") + "\n");
     let replies = "";
     for await (const chunk of socket) replies += chunk;
-    assert.deepEqual(replies.trim().split("\n").map((line) => JSON.parse(line).code), ["BAD_REQUEST", "BAD_REQUEST"]);
+    const frames = replies.trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(frames.map(frame => frame.code), [
+      "DAEMON_UNAVAILABLE", "DAEMON_UNAVAILABLE", "BAD_REQUEST", "DAEMON_UNAVAILABLE", "BAD_REQUEST", "BAD_REQUEST",
+    ]);
+    for (const frame of frames) {
+      assert.equal(frame.ok, false);
+      assert.ok(typeof frame.error === "string" && frame.error.trim());
+    }
     assert.equal((await getDaemonStatus()).running, true);
   } finally {
     socket.destroy();
     await handle.close();
+  }
+});
+
+test("HTTP session requests retain structured upgrade errors from IPC", async (t) => {
+  const { paths } = await isolatedScope(t);
+  const handle = await startDaemonServer();
+  await handle.close();
+  await writeFile(paths.daemonJsonPath, JSON.stringify(handle.info));
+  const fake = createServer(socket => {
+    socket.once("data", bytes => {
+      const { id, op } = JSON.parse(bytes.toString());
+      const reply = op === "health"
+        ? { id, ok: true, data: { ...handle.info, draining: false } }
+        : { id, ok: false, code: "UPGRADE_REQUIRED", target: "shell", error: "Update desktop" };
+      socket.end(JSON.stringify(reply) + "\n");
+    });
+  });
+  fake.listen(paths.ipcPath);
+  await once(fake, "listening");
+  try {
+    await assert.rejects(requestHttp("http.issue_session"), {
+      code: "UPGRADE_REQUIRED", target: "shell", message: "Update desktop",
+    });
+  } finally {
+    await new Promise<void>(resolve => fake.close(() => resolve()));
   }
 });
 

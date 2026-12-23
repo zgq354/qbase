@@ -1,3 +1,4 @@
+use crate::tray_menu::MenuMode;
 use crate::{
     daemon::{self, Session, State},
     keepalive::{
@@ -162,7 +163,10 @@ enum WindowTarget {
 
 enum Event {
     Boot,
-    Remote(bool, crate::control::Reply),
+    Guide,
+    Retry,
+    ExitDesktop,
+    QuitForUpdate(crate::control::Reply),
     Open(Surface),
     Browser,
     TrayAction(String),
@@ -174,12 +178,81 @@ enum Event {
 #[derive(Clone)]
 struct Control {
     gate: Gate,
+    menu_apply_seq: Arc<AtomicU64>,
+    tray_actions: Arc<Mutex<tray_menu::ActionRegistry>>,
+    has_window: Arc<AtomicBool>,
+    upgrading: Arc<AtomicBool>,
     tx: Sender<(u64, Event)>,
 }
 
 impl Control {
+    fn channel() -> (Self, Receiver<(u64, Event)>) {
+        let (tx, rx) = mpsc::channel();
+        let control = Self {
+            gate: Gate::default(),
+            tray_actions: Arc::default(),
+            menu_apply_seq: Arc::default(),
+            has_window: Arc::default(),
+            upgrading: Arc::default(),
+            tx,
+        };
+        (control, rx)
+    }
+
+    fn allows_connection(&self) -> bool {
+        self.mode() == MenuMode::Normal
+    }
+
+    fn exit_desktop_only(&self, event: &Event) -> bool {
+        matches!(event, Event::ExitDesktop)
+            || (matches!(event, Event::Quit) && !self.allows_connection())
+    }
+
+    fn mode(&self) -> MenuMode {
+        if self.upgrading.load(Ordering::SeqCst) {
+            MenuMode::UpgradeRequired
+        } else {
+            MenuMode::Normal
+        }
+    }
+
+    fn remote(&self, quit: bool, reply: crate::control::Reply) {
+        if quit {
+            self.send(Event::QuitForUpdate(reply));
+        } else {
+            // Status must not queue behind a connection attempt.
+            let _ = reply.send(crate::control::Response {
+                window: self.has_window.load(Ordering::SeqCst),
+                revoked: true,
+                upgrading: self.upgrading.load(Ordering::SeqCst),
+            });
+        }
+    }
+    // Called on the worker, after any in-flight transition has retired its windows.
+    fn quit_for_update(
+        &self,
+        reply: crate::control::Reply,
+        revoke: impl FnOnce() -> bool,
+        close: impl FnOnce(),
+    ) -> bool {
+        let window = self.has_window.load(Ordering::SeqCst);
+        let upgrading = !self.allows_connection();
+        let revoked = upgrading || revoke();
+        if revoked {
+            close();
+        }
+        let _ = reply.send(crate::control::Response {
+            window,
+            revoked,
+            upgrading,
+        });
+        revoked
+    }
     fn send(&self, event: Event) {
-        if matches!(event, Event::Close(_) | Event::Quit | Event::Remote(true, _)) {
+        if matches!(
+            event,
+            Event::Close(_) | Event::Quit | Event::ExitDesktop | Event::QuitForUpdate(_)
+        ) {
             self.gate.cancel()
         }
         let _ = self.tx.send((self.gate.generation(), event));
@@ -224,10 +297,8 @@ struct Shell {
     control: Control,
     status: Arc<Mutex<MenuItem<tauri::Wry>>>,
     status_text: Arc<Mutex<String>>,
-    tray_actions: Arc<Mutex<tray_menu::ActionRegistry>>,
-    installed_revision: Arc<Mutex<Option<String>>>,
-    tray_menu_last_dispatched: Option<String>,
-    menu_apply_seq: Arc<AtomicU64>,
+    installed_revision: Arc<Mutex<(MenuMode, Option<String>)>>,
+    tray_menu_last_dispatched: (MenuMode, Option<String>),
     last_tray_menu_refresh: Instant,
     dev_mode: bool,
     main: WindowSlot,
@@ -244,6 +315,81 @@ struct Shell {
     windows_light_tray: bool,
 }
 
+// The worker owns the transition. Only native window and menu operations
+// need a Tauri runtime, so the same transition can run in headless tests.
+trait UpgradeHost {
+    fn control(&self) -> &Control;
+    fn suspend_keepalive(&mut self);
+    fn install_menu(&mut self);
+    fn retire(&mut self, surface: Surface);
+    fn show_page(&mut self, page: &str);
+
+    fn require_upgrade(&mut self, foreground: bool) {
+        let control = self.control();
+        let show = foreground || control.has_window.load(Ordering::SeqCst);
+        control.upgrading.store(true, Ordering::SeqCst);
+        control.gate.cancel();
+        control.menu_apply_seq.fetch_add(1, Ordering::SeqCst);
+        control.tray_actions.lock().unwrap().clear();
+        self.suspend_keepalive();
+        self.install_menu();
+        for surface in [Surface::Main, Surface::Settings] {
+            self.retire(surface);
+        }
+        if show {
+            self.show_page("upgrade.html");
+        }
+    }
+
+    fn accept_probe(&mut self, state: State, foreground: bool) -> Option<State> {
+        if matches!(
+            state,
+            State::Unknown(daemon::Unknown::IncompatibleProtocol { .. })
+        ) {
+            self.require_upgrade(foreground);
+            return None;
+        }
+        Some(state)
+    }
+
+    fn accept_ipc<T>(
+        &mut self,
+        result: anyhow::Result<T>,
+        foreground: bool,
+    ) -> Option<anyhow::Result<T>> {
+        if result
+            .as_ref()
+            .is_err_and(|err| daemon::requires_upgrade(err))
+        {
+            self.require_upgrade(foreground);
+            return None;
+        }
+        Some(result)
+    }
+}
+
+impl UpgradeHost for Shell {
+    fn control(&self) -> &Control {
+        &self.control
+    }
+    fn suspend_keepalive(&mut self) {
+        self.keepalive
+            .evaluate(Instant::now(), KeepaliveProbe::Incompatible, false);
+        self.keepalive_starting = None;
+    }
+    fn install_menu(&mut self) {
+        self.apply_tray_menu(None);
+    }
+    fn retire(&mut self, surface: Surface) {
+        // Never send credentials back to an incompatible peer.
+        self.slot_mut(surface).session = None;
+        self.destroy_surface(surface);
+    }
+    fn show_page(&mut self, page: &str) {
+        self.show_aux(self.control.gate.generation(), page);
+    }
+}
+
 impl Shell {
     fn status(&self, text: &str) {
         *self.status_text.lock().unwrap() = text.to_string();
@@ -255,25 +401,26 @@ impl Shell {
         });
     }
     fn current_installed_revision(&self) -> Option<String> {
-        self.installed_revision.lock().unwrap().clone()
+        self.installed_revision.lock().unwrap().1.clone()
     }
     fn apply_tray_menu(&mut self, parsed: Option<tray_menu::ParsedTrayMenu>) {
-        let next_revision = parsed.as_ref().map(|p| p.revision.clone());
-        if self.current_installed_revision() == next_revision
+        let mode = self.control.mode();
+        let next_revision = (mode, parsed.as_ref().map(|p| p.revision.clone()));
+        if *self.installed_revision.lock().unwrap() == next_revision
             && self.tray_menu_last_dispatched == next_revision
         {
             return;
         }
-        let seq = self.menu_apply_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let seq = self.control.menu_apply_seq.fetch_add(1, Ordering::SeqCst) + 1;
         self.tray_menu_last_dispatched = next_revision.clone();
         let dynamic_items = parsed.as_ref().map(|p| p.items.clone());
         let next_actions = parsed.map(|p| p.actions).unwrap_or_default();
         let app = self.app.clone();
         let status_handle = self.status.clone();
         let status_text_handle = self.status_text.clone();
-        let actions_handle = self.tray_actions.clone();
+        let actions_handle = self.control.tray_actions.clone();
         let installed_rev_handle = self.installed_revision.clone();
-        let seq_handle = self.menu_apply_seq.clone();
+        let seq_handle = self.control.menu_apply_seq.clone();
         let dev_mode = self.dev_mode;
         let _ = self.app.run_on_main_thread(move || {
             if seq_handle.load(Ordering::SeqCst) != seq {
@@ -282,6 +429,7 @@ impl Shell {
             let current_status = status_text_handle.lock().unwrap().clone();
             if let Ok((menu, new_status)) = tray_menu::build_tray_menu(
                 &app,
+                mode,
                 dynamic_items.as_deref(),
                 &current_status,
                 dev_mode,
@@ -290,18 +438,30 @@ impl Shell {
                     return;
                 }
                 if let Some(tray) = app.tray_by_id("main") {
-                    if tray.set_menu(Some(menu)).is_ok()
-                        && seq_handle.load(Ordering::SeqCst) == seq
+                    if tray.set_menu(Some(menu)).is_ok() && seq_handle.load(Ordering::SeqCst) == seq
                     {
                         *status_handle.lock().unwrap() = new_status;
-                        actions_handle.lock().unwrap().replace(next_actions);
+                        let mut actions = actions_handle.lock().unwrap();
+                        if seq_handle.load(Ordering::SeqCst) != seq {
+                            return;
+                        }
+                        actions.replace(next_actions);
                         *installed_rev_handle.lock().unwrap() = next_revision;
                     }
                 }
             }
         });
     }
+    fn probe(&mut self, foreground: bool) -> Option<State> {
+        if !self.control.allows_connection() {
+            return None;
+        }
+        self.accept_probe(daemon::probe(), foreground)
+    }
     fn refresh_tray_menu_from(&mut self, daemon: &daemon::Daemon) {
+        if !self.control.allows_connection() {
+            return;
+        }
         // Mandatory Yield #1: centralized update guard before any IPC call.
         if is_update_in_progress(&paths::preview()) {
             return;
@@ -311,12 +471,9 @@ impl Shell {
             self.apply_tray_menu(None);
             return;
         }
-        if let Ok(raw) = daemon.tray_menu() {
-            let gen = self.menu_apply_seq.load(Ordering::SeqCst) + 1;
-            match tray_menu::parse_tray_menu(&raw, gen) {
-                Ok(parsed) => self.apply_tray_menu(Some(parsed)),
-                Err(_) => self.apply_tray_menu(None),
-            }
+        if let Some(Ok(raw)) = self.accept_ipc(daemon.tray_menu(), false) {
+            let gen = self.control.menu_apply_seq.load(Ordering::SeqCst) + 1;
+            self.apply_tray_menu(tray_menu::parse_tray_menu(&raw, gen).ok());
         }
     }
     fn refresh_tray_menu_if_running(&mut self) {
@@ -330,11 +487,14 @@ impl Shell {
             return;
         }
         self.last_tray_menu_refresh = Instant::now();
-        match daemon::probe() {
+        let Some(state) = self.probe(false) else {
+            return;
+        };
+        match state {
             State::Running(d) => self.refresh_tray_menu_from(&d),
-            State::Absent
-            | State::ConfirmedDead
-            | State::Unknown(daemon::Unknown::Draining) => self.apply_tray_menu(None),
+            State::Absent | State::ConfirmedDead | State::Unknown(daemon::Unknown::Draining) => {
+                self.apply_tray_menu(None)
+            }
             _ => {}
         }
     }
@@ -343,16 +503,22 @@ impl Shell {
             self.status("服务正在更新，请稍后重试");
             return;
         }
-        match daemon::probe() {
-            State::Running(d) if d.supports_tray_menu() => match d.tray_action(action_id) {
-                Ok(()) => {
-                    self.status("运行中");
-                    self.refresh_tray_menu_from(&d);
+        let Some(state) = self.probe(false) else {
+            return;
+        };
+        match state {
+            State::Running(d) if d.supports_tray_menu() => {
+                match self.accept_ipc(d.tray_action(action_id), true) {
+                    Some(Ok(())) => {
+                        self.status("运行中");
+                        self.refresh_tray_menu_from(&d);
+                    }
+                    None => {}
+                    Some(Err(_)) => {
+                        self.status("打开失败，请确认应用已就绪");
+                    }
                 }
-                Err(_) => {
-                    self.status("打开失败，请确认应用已就绪");
-                }
-            },
+            }
             _ => {
                 self.status("打开失败，请确认应用已就绪");
             }
@@ -377,6 +543,9 @@ impl Shell {
         self.main.window.is_some() || self.settings.window.is_some() || self.aux.is_some()
     }
     fn sync_activation_policy(&self) {
+        self.control
+            .has_window
+            .store(self.has_any_window(), Ordering::SeqCst);
         #[cfg(target_os = "macos")]
         {
             let policy = if self.has_any_window() {
@@ -455,21 +624,33 @@ impl Shell {
             format!("aux-{}", self.serial)
         };
         let path = format!("/{page}");
+        let retry = (page == "upgrade.html").then(|| self.control.clone());
         let (width, height) = aux_window_size(page);
-        let builder = WebviewWindowBuilder::new(&self.app, label.clone(), WebviewUrl::App(page.into()))
-            .title("qbase")
-            .inner_size(width, height)
-            .center()
-            .background_color(tauri::webview::Color(245, 247, 250, 255))
-            .visible(false)
-            .on_new_window(|_, _| NewWindowResponse::Deny)
-            .on_navigation(move |url| {
-                matches!(url.host_str(), Some("localhost" | "tauri.localhost"))
-                    && url.path() == path
-            });
+        let builder =
+            WebviewWindowBuilder::new(&self.app, label.clone(), WebviewUrl::App(page.into()))
+                .title("qbase")
+                .inner_size(width, height)
+                .center()
+                .background_color(tauri::webview::Color(245, 247, 250, 255))
+                .visible(false)
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .on_navigation(move |url| {
+                    if !matches!(url.host_str(), Some("localhost" | "tauri.localhost")) {
+                        return false;
+                    }
+                    if let Some(control) = &retry {
+                        if url.path() == "/retry.html" {
+                            control.send(Event::Retry);
+                            return false;
+                        }
+                    }
+                    url.path() == path
+                });
         let Ok(w) = builder.build() else {
             self.retire_aux(old_aux);
-            self.status("建窗失败，请重试");
+            if self.control.allows_connection() {
+                self.status("建窗失败，请重试");
+            }
             return;
         };
         if !self.active(id) {
@@ -534,8 +715,12 @@ impl Shell {
             self.retire_aux(old_aux);
             return;
         }
+        let Some(state) = self.probe(true) else {
+            self.retire_aux(old_aux);
+            return;
+        };
         if let Some(s) = &self.slot(surface).session {
-            if !matches!(daemon::probe(), State::Running(d) if d.current(s)) {
+            if !matches!(state, State::Running(d) if d.current(s)) {
                 self.destroy_surface(surface);
                 self.retire_aux(old_aux);
                 if self.active(id) {
@@ -587,7 +772,9 @@ impl Shell {
         let Ok(w) = builder.build() else {
             self.destroy_surface(surface);
             self.retire_aux(old_aux);
-            self.status("建窗失败，请重试");
+            if self.control.allows_connection() {
+                self.status("建窗失败，请重试");
+            }
             return;
         };
         if !self.active(id) {
@@ -667,6 +854,9 @@ impl Shell {
         }
     }
     fn connect(&mut self, id: u64, event: Event) {
+        if !self.control.allows_connection() {
+            return;
+        }
         let boot = matches!(event, Event::Boot);
         let browser = matches!(event, Event::Browser);
         let (target_surface, reconnect) = match event {
@@ -682,8 +872,12 @@ impl Shell {
 
         if let Some(surface) = target_surface {
             if !reconnect {
-                if let Some(s) = self.slot(surface).session.as_ref() {
-                    if matches!(daemon::probe(), State::Running(d) if d.current(s)) {
+                if self.slot(surface).session.is_some() {
+                    let Some(state) = self.probe(true) else {
+                        return;
+                    };
+                    if matches!(state, State::Running(d) if self.slot(surface).session.as_ref().is_some_and(|s| d.current(s)))
+                    {
                         if let Some(w) = &self.slot(surface).window {
                             let _ = w.unminimize();
                             let _ = w.set_focus();
@@ -695,6 +889,9 @@ impl Shell {
         }
 
         if paths::launcher().is_err() && !reconnect {
+            if !is_update_in_progress(&paths::preview()) && self.probe(!boot).is_none() {
+                return;
+            }
             self.status("请安装本地服务");
             if !browser && !boot {
                 self.show_aux(id, "install.html")
@@ -724,7 +921,9 @@ impl Shell {
                 }
                 return;
             }
-            let state = daemon::probe();
+            let Some(state) = self.probe(!boot) else {
+                return;
+            };
             if !self.active(id) {
                 return;
             }
@@ -764,13 +963,6 @@ impl Shell {
             if matches!(state, State::Unknown(daemon::Unknown::Foreign)) {
                 break;
             }
-            if matches!(
-                state,
-                State::Unknown(daemon::Unknown::IncompatibleProtocol { .. })
-            ) {
-                self.status("协议版本不兼容，请更新核心或桌面壳");
-                return;
-            }
             if matches!(state, State::Unknown(daemon::Unknown::Draining)) && (boot || reconnect) {
                 if boot {
                     self.keepalive.request_background_boot();
@@ -790,7 +982,11 @@ impl Shell {
                     self.refresh_tray_menu_from(&d);
                     return;
                 }
-                if let Ok(s) = d.issue(browser) {
+                let issued = d.issue(browser);
+                let Some(issued) = self.accept_ipc(issued, self.active(id)) else {
+                    return;
+                };
+                if let Ok(s) = issued {
                     if !self.active(id) {
                         if !browser {
                             s.logout()
@@ -849,50 +1045,91 @@ impl Shell {
                     if should_process_attempt(
                         self.control.gate.generation(),
                         id,
-                        matches!(event, Event::Close(_) | Event::Quit | Event::Remote(_, _)),
+                        matches!(
+                            event,
+                            Event::Close(_)
+                                | Event::Quit
+                                | Event::ExitDesktop
+                                | Event::QuitForUpdate(_)
+                        ),
                     ) =>
                 {
                     match event {
-                    Event::Remote(quit, reply) => {
-                        let had = self.has_any_window();
-                        let main_ok = !quit || self.main.session.as_ref().is_none_or(|s| s.revoke());
-                        let settings_ok =
-                            !quit || self.settings.session.as_ref().is_none_or(|s| s.revoke());
-                        let revoked = main_ok && settings_ok;
-                        if quit && revoked {
-                            self.main.session = None;
-                            self.settings.session = None;
+                        Event::Guide | Event::Open(_) if !self.control.allows_connection() => {
+                            self.show_aux(id, "upgrade.html");
+                        }
+                        Event::Retry if !self.control.allows_connection() => {
+                            self.control.upgrading.store(false, Ordering::SeqCst);
+                            self.destroy_aux();
+                            self.apply_tray_menu(None);
+                            self.connect(id, Event::Open(Surface::Main));
+                        }
+                        ref event if self.control.exit_desktop_only(event) => {
                             self.destroy_all();
-                        }
-                        let _ = reply.send((had, revoked));
-                        if quit && revoked {
-                            return;
-                        }
-                    }
-                    Event::Close(WindowTarget::Surface(surface, label)) => {
-                        self.destroy_surface_matching(surface, &label);
-                        self.refresh_tray_menu_if_running();
-                    }
-                    Event::Close(WindowTarget::Aux(label)) => self.destroy_aux_matching(&label),
-                    Event::TrayAction(action_id) => self.handle_tray_action(&action_id),
-                    Event::Quit => {
-                        self.destroy_all();
-                        // A just-spawned launcher may not have published daemon.json yet.
-                        if let Some(child) = self.starting.as_mut() {
-                            if !matches!(child.try_wait(), Ok(Some(_))) {
-                                self.status("服务正在启动，请稍后重试退出");
-                                continue;
-                            }
-                            self.starting = None;
-                        }
-                        if daemon::quit() {
                             self.app.exit(0);
                             return;
                         }
-                        self.status("服务忙或身份未确认，请稍后重试退出");
+                        Event::Guide | Event::Retry => {}
+                        Event::QuitForUpdate(reply) => {
+                            let main = self.main.session.take();
+                            let settings = self.settings.session.take();
+                            if self.control.clone().quit_for_update(
+                                reply,
+                                || {
+                                    let main_ok = main.as_ref().is_none_or(|s| s.revoke());
+                                    let settings_ok = settings.as_ref().is_none_or(|s| s.revoke());
+                                    main_ok && settings_ok
+                                },
+                                || self.destroy_all(),
+                            ) {
+                                return;
+                            }
+                            self.main.session = main;
+                            self.settings.session = settings;
+                        }
+                        Event::Close(WindowTarget::Surface(surface, label)) => {
+                            self.destroy_surface_matching(surface, &label);
+                            self.refresh_tray_menu_if_running();
+                        }
+                        Event::Close(WindowTarget::Aux(label)) => self.destroy_aux_matching(&label),
+                        Event::TrayAction(action_id) if self.control.allows_connection() => {
+                            self.handle_tray_action(&action_id)
+                        }
+                        Event::Quit => {
+                            // A protocol change may precede the next monitor tick.
+                            if (self.starting.is_some()
+                                || self.main.session.is_some()
+                                || self.settings.session.is_some())
+                                && !is_update_in_progress(&paths::preview())
+                                && matches!(
+                                    daemon::probe(),
+                                    State::Unknown(daemon::Unknown::IncompatibleProtocol { .. })
+                                )
+                            {
+                                self.main.session = None;
+                                self.settings.session = None;
+                                self.destroy_all();
+                                self.app.exit(0);
+                                return;
+                            }
+                            self.destroy_all();
+                            // A just-spawned launcher may not have published daemon.json yet.
+                            if let Some(child) = self.starting.as_mut() {
+                                if !matches!(child.try_wait(), Ok(Some(_))) {
+                                    self.status("服务正在启动，请稍后重试退出");
+                                    continue;
+                                }
+                                self.starting = None;
+                            }
+                            if daemon::quit() {
+                                self.app.exit(0);
+                                return;
+                            }
+                            self.status("服务忙或身份未确认，请稍后重试退出");
+                        }
+                        event if self.control.allows_connection() => self.connect(id, event),
+                        _ => {}
                     }
-                    event => self.connect(id, event),
-                }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     #[cfg(target_os = "windows")]
@@ -911,6 +1148,10 @@ impl Shell {
                         }
                     }
                     self.reap_starting();
+                    if !self.control.allows_connection() {
+                        self.apply_tray_menu(None);
+                        continue;
+                    }
                     // Mandatory Yield #1: check update activity BEFORE any daemon::probe()
                     // so we never contend on daemon.lock.sqlite during qbase update.
                     if is_update_in_progress(&paths::preview()) {
@@ -923,7 +1164,9 @@ impl Shell {
                         self.main.session.is_some() || self.settings.session.is_some();
                     if has_sessions {
                         let now = Instant::now();
-                        let state = daemon::probe();
+                        let Some(state) = self.probe(false) else {
+                            continue;
+                        };
                         let probe = Self::probe_to_keepalive(&state);
                         if matches!(state, State::Unknown(daemon::Unknown::Draining)) {
                             self.main_trust.0.lock().unwrap().revoke();
@@ -1005,7 +1248,9 @@ impl Shell {
             return;
         }
         if let Some(started_at) = self.keepalive_starting {
-            let state = daemon::probe();
+            let Some(state) = self.probe(false) else {
+                return;
+            };
             if let State::Running(d) = state {
                 let _ = crate::control::connected(d.instance());
                 self.keepalive.observe_running(now);
@@ -1050,7 +1295,10 @@ impl Shell {
             self.apply_tray_menu(None);
             KeepaliveProbe::NoLauncher
         } else {
-            match daemon::probe() {
+            let Some(state) = self.probe(false) else {
+                return;
+            };
+            match state {
                 State::Running(d) => {
                     let _ = crate::control::connected(d.instance());
                     if self.current_installed_revision().is_none()
@@ -1074,12 +1322,14 @@ impl Shell {
                 }
                 State::Unknown(daemon::Unknown::Foreign) => KeepaliveProbe::Foreign,
                 State::Unknown(daemon::Unknown::IncompatibleProtocol { .. }) => {
-                    self.status("协议版本不兼容，请更新核心或桌面壳");
-                    KeepaliveProbe::Incompatible
+                    unreachable!("handled by probe")
                 }
                 State::Unknown(daemon::Unknown::Unverified) => KeepaliveProbe::Unverified,
             }
         };
+        if !self.control.allows_connection() {
+            return;
+        }
         match self.keepalive.evaluate(now, probe, false) {
             KeepaliveAction::Idle => {}
             KeepaliveAction::Yield => {
@@ -1156,11 +1406,7 @@ pub fn run() {
     if !crate::control::launch_allowed().unwrap_or(false) {
         return;
     }
-    let (tx, rx) = mpsc::channel();
-    let control = Control {
-        gate: Gate::default(),
-        tx,
-    };
+    let (control, rx) = Control::channel();
     let second = control.clone();
     #[cfg(target_os = "macos")]
     let reopen = control.clone();
@@ -1192,11 +1438,10 @@ pub fn run() {
             let dev_mode =
                 cfg!(debug_assertions) || std::env::var("QBASE_DEV").as_deref() == Ok("1");
             let (menu, status_item) =
-                tray_menu::build_tray_menu(app.handle(), None, "", dev_mode)?;
+                tray_menu::build_tray_menu(app.handle(), MenuMode::Normal, None, "", dev_mode)?;
             let status = Arc::new(Mutex::new(status_item));
             let status_text = Arc::new(Mutex::new(String::new()));
-            let tray_actions = Arc::new(Mutex::new(tray_menu::ActionRegistry::default()));
-            let tray_actions_for_events = tray_actions.clone();
+            let tray_actions_for_events = control.tray_actions.clone();
             let clicks = control.clone();
             let mut tray = TrayIconBuilder::with_id("main");
             #[cfg(target_os = "macos")]
@@ -1224,6 +1469,8 @@ pub fn run() {
             }
             tray.menu(&menu)
                 .on_menu_event(move |_, event| match event.id.as_ref() {
+                    tray_menu::ID_UPGRADE => clicks.send(Event::Guide),
+                    tray_menu::ID_EXIT_DESKTOP => clicks.send(Event::ExitDesktop),
                     tray_menu::ID_OPEN => clicks.send(Event::Open(Surface::Main)),
                     tray_menu::ID_SETTINGS => clicks.send(Event::Open(Surface::Settings)),
                     tray_menu::ID_BROWSER => clicks.send(Event::Browser),
@@ -1240,7 +1487,7 @@ pub fn run() {
             let remote = control.clone();
             let handle = app.handle().clone();
             crate::control::start(
-                move |quit, tx| remote.send(Event::Remote(quit, tx)),
+                move |quit, tx| remote.remote(quit, tx),
                 move || handle.exit(0),
             )?;
             crate::bootstrap::refresh();
@@ -1254,10 +1501,8 @@ pub fn run() {
                 control,
                 status,
                 status_text,
-                tray_actions,
-                installed_revision: Arc::new(Mutex::new(None)),
-                tray_menu_last_dispatched: None,
-                menu_apply_seq: Arc::new(AtomicU64::new(0)),
+                installed_revision: Arc::default(),
+                tray_menu_last_dispatched: (MenuMode::Normal, None),
                 last_tray_menu_refresh: Instant::now(),
                 dev_mode,
                 main: WindowSlot::default(),
@@ -1290,4 +1535,139 @@ pub fn run() {
                 api.prevent_exit()
             }
         });
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use serde_json::json;
+
+    struct Host {
+        control: Control,
+        policy: KeepalivePolicy,
+        menu: MenuMode,
+        page: Option<String>,
+        retired: Vec<Surface>,
+    }
+
+    impl UpgradeHost for Host {
+        fn control(&self) -> &Control {
+            &self.control
+        }
+        fn suspend_keepalive(&mut self) {
+            self.policy
+                .evaluate(Instant::now(), KeepaliveProbe::Incompatible, false);
+        }
+        fn install_menu(&mut self) {
+            self.menu = self.control.mode();
+        }
+        fn retire(&mut self, surface: Surface) {
+            self.retired.push(surface);
+        }
+        fn show_page(&mut self, page: &str) {
+            self.page = Some(page.into());
+        }
+    }
+
+    fn host() -> Host {
+        Host {
+            control: Control::channel().0,
+            policy: KeepalivePolicy::default(),
+            menu: MenuMode::Normal,
+            page: None,
+            retired: vec![],
+        }
+    }
+
+    fn rejected() -> anyhow::Result<serde_json::Value> {
+        daemon::decode_response(json!({
+            "id":"tray", "ok":false, "code":"UPGRADE_REQUIRED",
+            "target":"shell", "error":"Update desktop"
+        }))
+    }
+
+    #[test]
+    fn discovery_replaces_wait_before_health_and_background_stays_silent() {
+        for waiting in [true, false] {
+            let mut shell = host();
+            shell.page = waiting.then(|| "wait.html".into());
+            shell.control.has_window.store(waiting, Ordering::SeqCst);
+            let state = daemon::check_discovery(json!({"ipc_protocol_version": 2}), |_| {
+                panic!("health must not run")
+            })
+            .unwrap();
+            assert!(shell.accept_probe(state, false).is_none());
+            assert_eq!(shell.menu, MenuMode::UpgradeRequired);
+            assert_eq!(shell.page.as_deref(), waiting.then_some("upgrade.html"));
+        }
+    }
+
+    #[test]
+    fn issue_session_rejection_cancels_attempt_and_prevents_monitor_reconnect() {
+        let mut shell = host();
+        let attempt = shell.control.gate.generation();
+        shell.policy.record_start_failure(Instant::now());
+        let error = rejected().unwrap_err();
+        assert_eq!(
+            error.downcast_ref(),
+            Some(&daemon::IpcError::UpgradeRequired {
+                target: Some("shell".into()),
+                message: "Update desktop".into()
+            })
+        );
+        assert!(shell.accept_ipc(rejected(), true).is_none());
+        assert_ne!(shell.control.gate.generation(), attempt);
+        assert!(!shell.control.allows_connection());
+        assert_eq!(shell.retired, [Surface::Main, Surface::Settings]);
+        assert_eq!(shell.policy.next_wakeup(Instant::now()), None);
+        assert_eq!(shell.page.as_deref(), Some("upgrade.html"));
+        assert!(shell.control.exit_desktop_only(&Event::Quit));
+    }
+
+    #[test]
+    fn tray_menu_rejection_invalidates_pending_install_and_both_generations() {
+        let mut shell = host();
+        let seq = shell.control.menu_apply_seq.load(Ordering::SeqCst);
+        for id in ["old", "new"] {
+            shell
+                .control
+                .tray_actions
+                .lock()
+                .unwrap()
+                .replace([(id.into(), "action".into())].into());
+        }
+        assert!(shell.accept_ipc(rejected(), false).is_none());
+        assert!(shell.control.menu_apply_seq.load(Ordering::SeqCst) > seq);
+        let actions = shell.control.tray_actions.lock().unwrap();
+        assert!(actions.resolve("old").is_none() && actions.resolve("new").is_none());
+        assert_eq!(shell.menu, MenuMode::UpgradeRequired);
+        assert_eq!(
+            tray_menu::UPGRADE_ITEMS.map(|(_, text, enabled)| (text, enabled)),
+            [
+                ("版本不兼容，需升级", false),
+                ("查看升级指引", true),
+                ("仅退出桌面端", true)
+            ]
+        );
+    }
+
+    #[test]
+    fn status_bypasses_worker_and_quit_for_update_cancels_active_attempt() {
+        let (control, rx) = Control::channel();
+        let mut shell = host();
+        shell.control = control.clone();
+        shell.require_upgrade(false);
+        let (tx, replies) = mpsc::channel();
+        control.remote(false, tx.clone());
+        assert!(replies.try_recv().unwrap().upgrading);
+        let attempt = control.gate.generation();
+        control.remote(true, tx);
+        assert_ne!(control.gate.generation(), attempt);
+        let (_, Event::QuitForUpdate(reply)) = rx.try_recv().unwrap() else {
+            panic!("quit must be delivered immediately");
+        };
+        let mut closed = false;
+        assert!(control.quit_for_update(reply, || panic!("no peer IPC"), || closed = true));
+        assert!(closed && replies.try_recv().unwrap().revoked);
+    }
 }

@@ -110,6 +110,10 @@ impl KeepalivePolicy {
         probe: KeepaliveProbe,
         update_busy: bool,
     ) -> KeepaliveAction {
+        if probe == KeepaliveProbe::Incompatible {
+            self.next_attempt_at = None;
+            self.pending_boot = false;
+        }
         // Mandatory Yield #1: update lock / non-terminal update state / draining daemon.
         // Never increment failure count, never trip breaker, and preserve pending_boot.
         if update_busy || probe == KeepaliveProbe::Draining {
@@ -280,6 +284,17 @@ pub fn is_update_in_progress(preview_root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incompatible_consumes_expired_retry() {
+        let mut policy = KeepalivePolicy::default();
+        let now = Instant::now();
+        policy.record_start_failure(now);
+        let due = now + KEEPALIVE_BACKOFF_STEPS[0];
+        assert_eq!(policy.next_wakeup(due), Some(Duration::ZERO));
+        policy.evaluate(due, KeepaliveProbe::Incompatible, false);
+        assert_eq!(policy.next_wakeup(due), None);
+    }
 
     #[test]
     fn crash_revive_exercises_5s_15s_45s_backoff_before_tripping_breaker() {
