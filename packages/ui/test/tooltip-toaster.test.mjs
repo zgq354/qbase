@@ -50,8 +50,8 @@ test("all user-facing native title attributes in UI modules are replaced by Tool
 
 test("toast vs persistent banner layering boundary and same-op dismissal are preserved", () => {
   const mainSurface = readFileSync(resolve(uiRoot, "src/surfaces/MainWindowSurface.tsx"), "utf8");
-  const overview = readFileSync(resolve(uiRoot, "src/modules/OverviewHealthModule.tsx"), "utf8");
-  const backup = readFileSync(resolve(uiRoot, "src/modules/BackupSyncModule.tsx"), "utf8");
+  const overview = readFileSync(resolve(uiRoot, "src/modules/overview/OverviewHealthModule.tsx"), "utf8");
+  const backup = readFileSync(resolve(uiRoot, "src/modules/backup-sync/BackupSyncModule.tsx"), "utf8");
 
   // Succeeded write operations only clear prior persistent banner for the same op.
   assert.match(mainSurface, /if\s*\(outcome\.outcome\s*===\s*"succeeded"\)/);

@@ -1,7 +1,10 @@
 import { Activity, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
+import { ModuleSkeleton } from "./ModuleSkeleton";
+
 export type KeepAliveTab<K extends string> = {
   key: K;
+  fallback?: ReactNode;
   render: () => ReactNode;
 };
 
@@ -58,7 +61,7 @@ export function KeepAliveTabs<K extends string>({ activeKey, tabs, fallback }: K
 
   const tabMap = new Map(tabs.map((tab) => [tab.key, tab]));
   const renderedKeys = visited.includes(activeKey) ? visited : [...visited, activeKey];
-  const resolvedFallback = fallback ?? <div className="module-loading">正在加载模块…</div>;
+  const resolvedFallback = fallback ?? <ModuleSkeleton preset="cards" />;
 
   return (
     <div className="keep-alive-host">
@@ -68,7 +71,7 @@ export function KeepAliveTabs<K extends string>({ activeKey, tabs, fallback }: K
         const isActive = key === activeKey;
         return (
           <Activity key={key} mode={isActive ? "visible" : "hidden"}>
-            <KeepAlivePane isActive={isActive} fallback={resolvedFallback}>
+            <KeepAlivePane isActive={isActive} fallback={tab.fallback ?? resolvedFallback}>
               {tab.render()}
             </KeepAlivePane>
           </Activity>

@@ -1,10 +1,10 @@
 import type { Outcome, Vault } from "@qbase/core/daemon-protocol";
-import type { Client } from "../client";
-import { toast } from "../components/Toaster";
-import { Tooltip } from "../components/Tooltip";
-import { useOpenBackupDirMutation, useVaultBackupsQuery, useVaultStatusQuery } from "../data/queries";
-import { compactPath, formatBytes, formatRelativeTime } from "../format";
-import { useAppStore } from "../store/app-store";
+import type { Client } from "../../client";
+import { toast } from "../../components/Toaster";
+import { Tooltip } from "../../components/Tooltip";
+import { useOpenBackupDirMutation, useVaultBackupsQuery, useVaultStatusQuery } from "../../data/queries";
+import { compactPath, formatBytes, formatRelativeTime } from "../../format";
+import { useAppStore } from "../../store/app-store";
 
 export type BackupSyncProps = {
   client: Client;

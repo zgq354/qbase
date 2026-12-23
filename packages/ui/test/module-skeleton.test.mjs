@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+
+const source = (path) => readFileSync(new URL("../src/" + path, import.meta.url), "utf8");
+const { outputText } = ts.transpileModule(source("components/ModuleSkeleton.tsx"), {
+  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
+});
+const components = {};
+new Function("require", "exports", outputText)(createRequire(import.meta.url), components);
+const { ModuleSkeleton, DelayedFallback } = components;
+
+test("skeleton presets expose a single labelled status only when revealed", () => {
+  const render = (props) => renderToStaticMarkup(React.createElement(ModuleSkeleton, props));
+  assert.equal(render({}), "");
+  for (const preset of ["overview", "cards", "settings", "onboarding"]) {
+    const html = render({ preset, revealDelayMs: 0, label: "读取中" });
+    assert.match(html, /role="status" aria-busy="true" aria-label="读取中"/);
+    assert.match(html, preset === "onboarding" ? /onboarding-mode-grid/ : /card-head/);
+    assert.equal(html.includes("accumulation-card"), preset === "overview");
+  }
+  assert.match(render({ revealDelayMs: -1 }), /正在加载页面内容/);
+  assert.match(source("style.css"), /@media \(prefers-reduced-motion: reduce\)\s*{[^}]*\.skeleton-bar[^}]*animation: none/);
+});
+
+test("fallback reveals after 120ms and cleans up on early unmount", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reveal = t.mock.fn();
+  let cleanup;
+  t.mock.method(React, "useState", () => [false, reveal]);
+  t.mock.method(React, "useEffect", (effect) => { cleanup = effect(); });
+  assert.equal(DelayedFallback({ children: "pending" }), null);
+  t.mock.timers.tick(119);
+  assert.equal(reveal.mock.callCount(), 0);
+  cleanup();
+  DelayedFallback({ children: "pending" });
+  t.mock.timers.tick(1);
+  assert.equal(reveal.mock.callCount(), 0);
+  t.mock.timers.tick(119);
+  assert.deepEqual(reveal.mock.calls[0].arguments, [true]);
+  cleanup();
+});
+
+test("navigation preloads on hover and focus and all surfaces use skeletons", () => {
+  const main = source("surfaces/MainWindowSurface.tsx");
+  for (const target of ["loaders[item.key]", "loaders.settings"]) {
+    for (const event of ["onMouseEnter", "onFocus"]) {
+      assert.ok(main.includes(`${event}={() => preloadLazyModule(${target})}`));
+    }
+  }
+  for (const file of ["surfaces/MainWindowSurface.tsx", "surfaces/SettingsWindowSurface.tsx", "components/KeepAliveTabs.tsx"]) {
+    assert.match(source(file), /<ModuleSkeleton/);
+    assert.doesNotMatch(source(file), /正在加载(模块|设置|引导页)…|正在读取知识库…|请稍候…/);
+  }
+});

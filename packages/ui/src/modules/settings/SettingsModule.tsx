@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
-import { useHostBridge, type AutostartStatus, type Client } from "../platform/runtime";
-import { StableCopyLabel } from "../components/StableCopyLabel";
-import { toast } from "../components/Toaster";
-import { Tooltip } from "../components/Tooltip";
-import { useDaemonHealthQuery, useUpdateCheckQuery } from "../data/queries";
-import type { ThemeMode } from "../hooks";
+import { useHostBridge, type AutostartStatus, type Client } from "../../platform/runtime";
+import { StableCopyLabel } from "../../components/StableCopyLabel";
+import { toast } from "../../components/Toaster";
+import { Tooltip } from "../../components/Tooltip";
+import { useDaemonHealthQuery, useUpdateCheckQuery } from "../../data/queries";
+import type { ThemeMode } from "../../hooks";
 
 export type SettingsProps = {
   client: Client;

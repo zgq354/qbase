@@ -1,3 +1,5 @@
+import { ModuleSkeleton } from "../components/ModuleSkeleton";
+import { loadLazyModule } from "../platform/module-loader";
 import { Suspense, lazy } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
@@ -5,7 +7,7 @@ import { CopyCommandButton } from "../components/CopyCommandButton";
 import type { ThemeMode } from "../hooks";
 import { useAppStore } from "../store/app-store";
 
-const SettingsModule = lazy(() => import("../modules/SettingsModule"));
+const SettingsModule = lazy(() => loadLazyModule(() => import("../modules/settings")));
 
 export type SettingsWindowSurfaceProps = {
   client: Client;
@@ -57,7 +59,7 @@ export function SettingsWindowSurface({
       )}
       <main className="content-scroll">
         <div className="settings-content">
-          <Suspense fallback={<div className="module-loading">正在加载设置…</div>}>
+          <Suspense fallback={<ModuleSkeleton preset="settings" label="正在加载设置" />}>
             <SettingsModule
               client={client}
               active={!sessionExpired}

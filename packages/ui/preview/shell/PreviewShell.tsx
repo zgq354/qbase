@@ -92,6 +92,7 @@ export function PreviewShell() {
       scenario: config.scenario,
       disconnectMode: config.disconnectMode,
       channelSkewMode: config.channelSkewMode,
+      slow: config.slow,
       nonce: config.nonce,
     }),
     [
@@ -101,6 +102,7 @@ export function PreviewShell() {
       config.scenario,
       config.disconnectMode,
       config.channelSkewMode,
+      config.slow,
       config.nonce,
     ],
   );
@@ -391,6 +393,15 @@ export function PreviewShell() {
               onChange={(e) => setConfig((prev) => ({ ...prev, frame: e.target.checked }))}
             />
             <span>显示窗口框</span>
+          </label>
+
+          <label className="preview-toggle-label">
+            <input
+              type="checkbox"
+              checked={config.slow}
+              onChange={(e) => setConfig((prev) => ({ ...prev, slow: e.target.checked }))}
+            />
+            <span>慢加载模拟</span>
           </label>
 
           <div className="preview-toolbar-actions">

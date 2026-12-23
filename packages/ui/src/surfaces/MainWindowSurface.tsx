@@ -1,3 +1,5 @@
+import { ModuleSkeleton } from "../components/ModuleSkeleton";
+import { loadLazyModule, preloadLazyModule } from "../platform/module-loader";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { decodeOnboardingContext, type GuiUpdate, type Outcome } from "@qbase/core/daemon-protocol";
@@ -18,13 +20,22 @@ import {
 import { classifySucceededToast, describe } from "../result";
 import { useAppStore } from "../store/app-store";
 
-const OverviewHealthModule = lazy(() => import("../modules/OverviewHealthModule"));
-const SnapshotsModule = lazy(() => import("../modules/SnapshotsModule"));
-const BackupSyncModule = lazy(() => import("../modules/BackupSyncModule"));
-const AssetsPlaceholderModule = lazy(() => import("../modules/AssetsPlaceholderModule"));
-const IntegrationsModule = lazy(() => import("../modules/IntegrationsModule"));
-const loadOnboardingPanel = () => import("../modules/OnboardingPanel");
-const OnboardingPanel = lazy(loadOnboardingPanel);
+const loaders = {
+  overview: () => import("../modules/overview"),
+  assets: () => import("../modules/assets"),
+  versions: () => import("../modules/snapshots"),
+  backup: () => import("../modules/backup-sync"),
+  integrations: () => import("../modules/integrations"),
+  settings: () => import("../modules/settings"),
+  onboarding: () => import("../modules/onboarding"),
+};
+
+const OverviewHealthModule = lazy(() => loadLazyModule(loaders.overview));
+const AssetsPlaceholderModule = lazy(() => loadLazyModule(loaders.assets));
+const SnapshotsModule = lazy(() => loadLazyModule(loaders.versions));
+const BackupSyncModule = lazy(() => loadLazyModule(loaders.backup));
+const IntegrationsModule = lazy(() => loadLazyModule(loaders.integrations));
+const OnboardingPanel = lazy(() => loadLazyModule(loaders.onboarding));
 
 export type NavKey = "overview" | "assets" | "versions" | "backup" | "integrations";
 
@@ -137,7 +148,7 @@ export function MainWindowSurface({
   }, [drawerOpen]);
 
   const prefetchOnboarding = useCallback(() => {
-    void loadOnboardingPanel();
+    preloadLazyModule(loaders.onboarding);
     if (!useAppStore.getState().sessionExpired && client.isActive()) {
       void queryClient.prefetchQuery({
         queryKey: qbaseKeys.onboardingContext,
@@ -270,6 +281,7 @@ export function MainWindowSurface({
     return [
       {
         key: "overview",
+        fallback: <ModuleSkeleton preset="overview" label="正在加载概览" />,
         render: () => (
           <OverviewHealthModule
             client={client}
@@ -340,7 +352,7 @@ export function MainWindowSurface({
           </div>
         )}
         <main className="welcome-main">
-          <Suspense fallback={<div className="module-loading">正在加载引导页…</div>}>
+          <Suspense fallback={<ModuleSkeleton preset="onboarding" label="正在加载引导页" />}>
             <OnboardingPanel client={client} mode="welcome" onCompleted={handleOnboardingCompleted} />
           </Suspense>
         </main>
@@ -454,6 +466,8 @@ export function MainWindowSurface({
             <button
               key={item.key}
               type="button"
+              onMouseEnter={() => preloadLazyModule(loaders[item.key])}
+              onFocus={() => preloadLazyModule(loaders[item.key])}
               aria-current={routeNav === item.key ? "page" : undefined}
               className={routeNav === item.key ? "nav-item active" : "nav-item"}
               onClick={() => {
@@ -469,6 +483,8 @@ export function MainWindowSurface({
         <div className="sidebar-footer">
           <button
             type="button"
+            onMouseEnter={() => preloadLazyModule(loaders.settings)}
+            onFocus={() => preloadLazyModule(loaders.settings)}
             className="nav-item"
             onClick={() => {
               useAppStore.getState().setDrawerOpen(false);
@@ -582,14 +598,18 @@ export function MainWindowSurface({
         <main className="content-region">
           {!vault ? (
             <div className="tab-pane-scroll">
-              <div className="module-stack">
-                <section className="card empty-card">
-                  <h2>{list.error ? "读取仓库失败" : list.data ? "暂无已登记知识库" : "正在读取知识库…"}</h2>
-                  <p className="muted-copy">
-                    {list.error ? String(list.error) : list.data ? "可通过引导窗口或命令行创建与接入本地知识库。" : "请稍候…"}
-                  </p>
-                </section>
-              </div>
+              {!list.data && !list.error ? (
+                <ModuleSkeleton preset="overview" label="正在读取知识库" />
+              ) : (
+                <div className="module-stack">
+                  <section className="card empty-card">
+                    <h2>{list.error ? "读取仓库失败" : "暂无已登记知识库"}</h2>
+                    <p className="muted-copy">
+                      {list.error ? String(list.error) : "可通过引导窗口或命令行创建与接入本地知识库。"}
+                    </p>
+                  </section>
+                </div>
+              )}
             </div>
           ) : !key ? (
             <div className="tab-pane-scroll">
@@ -618,17 +638,7 @@ export function MainWindowSurface({
         />
         <DialogBody>
           <Suspense
-            fallback={
-              <div className="onboarding-dialog-skeleton" aria-busy="true" aria-label="正在准备知识库引导">
-                <div className="onboarding-mode-grid">
-                  <div className="skeleton-card" />
-                  <div className="skeleton-card" />
-                </div>
-                <div className="skeleton-bar wide" />
-                <div className="skeleton-bar wide" />
-                <div className="skeleton-bar narrow" />
-              </div>
-            }
+            fallback={<ModuleSkeleton preset="onboarding" mode="dialog" label="正在准备知识库引导" />}
           >
             <OnboardingPanel
               client={client}

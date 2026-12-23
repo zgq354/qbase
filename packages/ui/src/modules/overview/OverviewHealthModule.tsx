@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Outcome, Vault, VaultOpenMode, VaultSummary } from "@qbase/core/daemon-protocol";
-import type { Client } from "../client";
-import { StableCopyLabel } from "../components/StableCopyLabel";
-import { toast } from "../components/Toaster";
-import { Tooltip } from "../components/Tooltip";
+import type { Client } from "../../client";
+import { StableCopyLabel } from "../../components/StableCopyLabel";
+import { toast } from "../../components/Toaster";
+import { Tooltip } from "../../components/Tooltip";
 import {
   useIntegrationsStatusQuery,
   useOpenVaultMutation,
@@ -12,16 +12,16 @@ import {
   useVaultSnapshotsQuery,
   useVaultStatusQuery,
   useVaultSummaryQuery,
-} from "../data/queries";
-import { computeAccumulationDays, formatBytes, formatRelativeTime } from "../format";
-import { isVaultHandoffPending, useAppStore, type WriteFeedback } from "../store/app-store";
+} from "../../data/queries";
+import { computeAccumulationDays, formatBytes, formatRelativeTime } from "../../format";
+import { isVaultHandoffPending, useAppStore, type WriteFeedback } from "../../store/app-store";
 import {
   AI_STARTER_PROMPT,
   buildCodexTerminalCommand,
   hasCopyLaunchCommandCapability,
   hasDetectedAiAgent,
   resolveOverviewAiLaunchers,
-} from "./integrations-helpers";
+} from "../integrations/helpers";
 
 export type { WriteFeedback };
 

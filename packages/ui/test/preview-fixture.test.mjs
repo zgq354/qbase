@@ -354,11 +354,13 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
 });
 
 test("production dist contains zero preview/mock contamination and preview copy obeys public guardrails", () => {
-  const assetsDir = fileURLToPath(new URL("../dist/assets", import.meta.url));
+  const assetsDir = fileURLToPath(new URL("../dist/", import.meta.url));
   const forbiddenInProd =
-    /qbase 预览|qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|qbase-preview:|preview-chrome-macos|preview-chrome-windows|preview-chrome-browser/;
-  for (const name of readdirSync(assetsDir)) {
-    const content = readFileSync(join(assetsDir, name), "utf8");
+    /qbase 预览|qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|qbase-preview:|preview-chrome-macos|preview-chrome-windows|preview-chrome-browser|preview-module-loader|慢加载模拟|slow=1|["']slow["']/;
+  for (const entry of readdirSync(assetsDir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const name = join(entry.parentPath, entry.name);
+    const content = readFileSync(name, "utf8");
     assert.doesNotMatch(content, forbiddenInProd, `Preview/mock code leaked into production asset ${name}`);
   }
 
@@ -403,8 +405,8 @@ test("production dist contains zero preview/mock contamination and preview copy 
 
   // Ensure business modules consume HostBridge instead of client.ts host globals or __TAURI_INTERNALS__
   const modulesDir = fileURLToPath(new URL("../src/modules", import.meta.url));
-  for (const entry of readdirSync(modulesDir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith(".tsx")) continue;
+  for (const entry of readdirSync(modulesDir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !/\.tsx?$/.test(entry.name)) continue;
     const content = readFileSync(join(entry.parentPath, entry.name), "utf8");
     assert.doesNotMatch(
       content,
@@ -422,4 +424,18 @@ test("production dist contains zero preview/mock contamination and preview copy 
   assert.match(dialogSrc, /onPointerDownOutside=\{guardOutside\}/);
   assert.match(dialogSrc, /onFocusOutside=\{guardOutside\}/);
   assert.match(dialogSrc, /onInteractOutside=\{guardOutside\}/);
+});
+
+test("slow preview survives sharing and cancels pending vault reads", async () => {
+  assert.equal(parsePreviewConfig("").slow, false);
+  assert.doesNotMatch(serializePreviewConfig(DEFAULT_PREVIEW_CONFIG), /slow=/);
+  const config = parsePreviewConfig("?slow=1");
+  assert.equal(config.slow, true);
+  assert.match(serializePreviewConfig(config), /slow=1/);
+  assert.deepEqual(parsePreviewConfig(serializePreviewConfig(config)), config);
+  const client = createMockClient({ config, now: FIXED_NOW, onNativeAction() {} });
+  const controller = new AbortController();
+  const result = client.read("vaults", decodeVaults, controller.signal);
+  controller.abort();
+  await assert.rejects(result, { name: "AbortError" });
 });

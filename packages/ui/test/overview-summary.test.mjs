@@ -93,7 +93,7 @@ test("decodeVaultSummary validates valid and malformed payloads strictly", () =>
 });
 
 test("OverviewHealthModule respects copy redlines, deduplicated top actions, AI split button, and controlled open boundaries", () => {
-  const src = readFileSync(resolve(uiRoot, "src/modules/OverviewHealthModule.tsx"), "utf8");
+  const src = readFileSync(resolve(uiRoot, "src/modules/overview/OverviewHealthModule.tsx"), "utf8");
 
   assert.match(src, /已持续沉淀/);
   assert.match(src, /尚未保存首个版本/);
@@ -135,8 +135,8 @@ test("OverviewHealthModule respects copy redlines, deduplicated top actions, AI 
   assert.doesNotMatch(src, /\bD[1-4][a-d]?\b|Option B|形态 A/);
 
   // Integrations and placeholder pages must also remain free of internal milestone codes.
-  const integrationsSrc = readFileSync(resolve(uiRoot, "src/modules/IntegrationsModule.tsx"), "utf8");
-  const assetsSrc = readFileSync(resolve(uiRoot, "src/modules/AssetsPlaceholderModule.tsx"), "utf8");
+  const integrationsSrc = readFileSync(resolve(uiRoot, "src/modules/integrations/IntegrationsModule.tsx"), "utf8");
+  const assetsSrc = readFileSync(resolve(uiRoot, "src/modules/assets/AssetsPlaceholderModule.tsx"), "utf8");
   assert.doesNotMatch(integrationsSrc, /\bD[1-4][a-d]?\b/);
   assert.match(integrationsSrc, /qbase-vault/);
   assert.doesNotMatch(assetsSrc, /\bD[1-4][a-d]?\b/);
@@ -153,9 +153,9 @@ test("StableCopyLabel enforces zero-layout-shift grid stack and aria-hidden sema
   assert.match(labelSrc, /aria-hidden=\{copied \|\| undefined\}/);
   assert.match(labelSrc, /aria-hidden=\{!copied \|\| undefined\}/);
 
-  const overviewSrc = readFileSync(resolve(uiRoot, "src/modules/OverviewHealthModule.tsx"), "utf8");
-  const snapshotsSrc = readFileSync(resolve(uiRoot, "src/modules/SnapshotsModule.tsx"), "utf8");
-  const settingsSrc = readFileSync(resolve(uiRoot, "src/modules/SettingsModule.tsx"), "utf8");
+  const overviewSrc = readFileSync(resolve(uiRoot, "src/modules/overview/OverviewHealthModule.tsx"), "utf8");
+  const snapshotsSrc = readFileSync(resolve(uiRoot, "src/modules/snapshots/SnapshotsModule.tsx"), "utf8");
+  const settingsSrc = readFileSync(resolve(uiRoot, "src/modules/settings/SettingsModule.tsx"), "utf8");
 
   assert.equal((overviewSrc.match(/<StableCopyLabel\b/g) ?? []).length, 2);
   assert.equal((snapshotsSrc.match(/<StableCopyLabel\b/g) ?? []).length, 1);
