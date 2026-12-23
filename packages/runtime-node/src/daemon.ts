@@ -155,6 +155,25 @@ interface IpcEnvelopeResponse {
   exitCode?: number | undefined;
 }
 
+function isUpgradeRequired(value: unknown): value is { code: "UPGRADE_REQUIRED"; target?: unknown; message?: unknown; error?: unknown } {
+  return typeof value === "object" && value !== null && "code" in value && value.code === "UPGRADE_REQUIRED";
+}
+
+// Handle both rejected calls and explicit failure results before projecting success fields.
+function ipcResult<T>(value: T): T {
+  if (isUpgradeRequired(value)) throw value;
+  return value;
+}
+
+function ipcErrorResponse(id: string, err: unknown, code: string, error: string): IpcEnvelopeResponse {
+  if (!isUpgradeRequired(err)) return { id, ok: false, code, error };
+  const message = [err.error, err.message].find((v): v is string => typeof v === "string" && !!v.trim());
+  return {
+    id, ok: false, code: err.code, error: message ?? "Upgrade required",
+    ...(typeof err.target === "string" && err.target.trim() ? { target: err.target } : {}),
+  };
+}
+
 function ipcFailure(response: IpcEnvelopeResponse) {
   const message = response.error?.trim() || response.code || "Daemon refused request";
   if (!response.code || response.code === "DAEMON_UNAVAILABLE") return new DaemonUnavailableError(message);
@@ -562,7 +581,8 @@ export async function startDaemonServer(options?: {
   const sockets = new Set<Socket>();
   let server: Server | undefined;
   const tmpPath = `${paths.daemonJsonPath}.${randomUUID()}.tmp`;
-  const recentResults = new Map<string, { ok: boolean; data?: unknown; exitCode?: number; error?: string }>();
+  type RecentResult = Omit<IpcEnvelopeResponse, "id">;
+  const recentResults = new Map<string, RecentResult>();
   const MAX_RECENT = 128;
 
   try {
@@ -585,7 +605,7 @@ export async function startDaemonServer(options?: {
 
     const recordRecent = (
       requestId: string,
-      entry: { ok: boolean; data?: unknown; exitCode?: number; error?: string;code?:string },
+      entry: RecentResult,
     ): void => {
       recentResults.set(requestId, entry);
       if (recentResults.size > MAX_RECENT) {
@@ -617,12 +637,21 @@ export async function startDaemonServer(options?: {
               return executeVaultCommandInDaemon(req, options?.onBeforeExec, expectedFingerprint);
             })
           : await executeVaultCommandInDaemon(req, options?.onBeforeExec);
+        if (!owner) {
+          ipcResult(result);
+          ipcResult(result.data);
+        }
         if (isWrite) recordRecent(key, { ok: true, ...result });
         return result;
       } catch (err) {
         if (isWrite) {
-          const code = owner ? businessCode(err) : "EXEC_FAILED";
-          recordRecent(key, { ok: false, error: code, ...(owner ? {code} : {}) });
+          if (!owner && isUpgradeRequired(err)) {
+            const { id: _id, ...failure } = ipcErrorResponse(requestId, err, err.code, "Upgrade required");
+            recordRecent(key, failure);
+          } else {
+            const code = owner ? businessCode(err) : "EXEC_FAILED";
+            recordRecent(key, { ok: false, error: code, ...(owner ? { code } : {}) });
+          }
         }
         throw err;
       } finally {
@@ -775,12 +804,12 @@ export async function startDaemonServer(options?: {
               return;
             }
             if (req.op === "health") {
-              http.checkUi();
-              writeResponse(socket, {
-                id: req.id,
-                ok: true,
-                data: health(),
-              });
+              try {
+                ipcResult(http.checkUi());
+                writeResponse(socket, { id: req.id, ok: true, data: health() });
+              } catch (err) {
+                writeResponse(socket, ipcErrorResponse(req.id, err, "DAEMON_UNAVAILABLE", "Daemon unavailable"));
+              }
               return;
             }
 
@@ -814,9 +843,9 @@ export async function startDaemonServer(options?: {
                   req.op === "registry.changed"
                     ? (trayMenu.invalidate({ integrations: true }), (await http.events.registryChanged()) ?? {})
                     : await http.issue(req.op, scope, p.api_compat === 1);
-                writeResponse(socket, { id: req.id, ok: true, data: { ...data, instance_id: info.instance_id } });
-              } catch {
-                writeResponse(socket, { id: req.id, ok: false, code: "DAEMON_UNAVAILABLE", error: "Daemon unavailable" });
+                writeResponse(socket, { id: req.id, ok: true, data: { ...ipcResult(data), instance_id: info.instance_id } });
+              } catch (err) {
+                writeResponse(socket, ipcErrorResponse(req.id, err, "DAEMON_UNAVAILABLE", "Daemon unavailable"));
               }
               return;
             }
@@ -838,52 +867,31 @@ export async function startDaemonServer(options?: {
               }
               if (req.op === "tray.menu") {
                 try {
-                  const snapshot = await trayMenu.getSnapshot();
+                  const snapshot = ipcResult(await trayMenu.getSnapshot());
                   writeResponse(socket, {
                     id: req.id,
                     ok: true,
                     data: { ...snapshot, instance_id: info.instance_id },
                   });
-                } catch {
-                  writeResponse(socket, {
-                    id: req.id,
-                    ok: false,
-                    code: "EXEC_FAILED",
-                    error: "Failed to build tray menu",
-                  });
+                } catch (err) {
+                  writeResponse(socket, ipcErrorResponse(req.id, err, "EXEC_FAILED", "Failed to build tray menu"));
                 }
                 return;
               }
               try {
-                const res = await trackWrite(() => trayMenu.executeAction(p.action_id));
+                const res = ipcResult(await trackWrite(() => trayMenu.executeAction(p.action_id)));
                 writeResponse(socket, {
                   id: req.id,
                   ok: true,
                   data: { opened: res.opened, instance_id: info.instance_id },
                 });
               } catch (err) {
-                if (err instanceof DaemonUnavailableError) {
-                  writeResponse(socket, {
-                    id: req.id,
-                    ok: false,
-                    code: "DAEMON_UNAVAILABLE",
-                    error: "Daemon unavailable",
-                  });
-                } else if (err instanceof TrayActionError) {
-                  writeResponse(socket, {
-                    id: req.id,
-                    ok: false,
-                    code: err.code,
-                    error: err.message,
-                  });
-                } else {
-                  writeResponse(socket, {
-                    id: req.id,
-                    ok: false,
-                    code: "EXEC_FAILED",
-                    error: "Failed to execute tray action",
-                  });
-                }
+                const failure = err instanceof DaemonUnavailableError
+                  ? ipcErrorResponse(req.id, err, err.code, "Daemon unavailable")
+                  : err instanceof TrayActionError
+                    ? ipcErrorResponse(req.id, err, err.code, err.message)
+                    : ipcErrorResponse(req.id, err, "EXEC_FAILED", "Failed to execute tray action");
+                writeResponse(socket, failure);
               }
               return;
             }
@@ -954,8 +962,7 @@ export async function startDaemonServer(options?: {
                   err && typeof err === "object" && "code" in err && typeof (err as { code?: unknown }).code === "string"
                     ? (err as { code: string }).code
                     : "EXEC_FAILED";
-                writeResponse(socket, { id: req.id, ok: false, code, error: message });
-
+                writeResponse(socket, ipcErrorResponse(req.id, err, code, message));
               }
               return;
             }
@@ -1042,12 +1049,14 @@ async function discoverDaemon(expectedChildPid?: number): Promise<Discovery> {
     if (!info.release_id || !info.channel || info.install_id === "unknown" ||
         info.ipc_protocol_version !== IPC_PROTOCOL_VERSION) return unknown;
     const { response } = await sendIpcRequest(info.ipc_path, { id: randomUUID(), token: info.token, op: "health" }, 1500);
+    if (!response.ok && isUpgradeRequired(response)) throw ipcFailure(response);
     const health = response.data as Partial<DaemonInfo> & { draining?: boolean };
     const keys = ["pid", "instance_id", "install_id", "release_id", "channel", "daemon_version", "ipc_protocol_version"] as const;
     if (response.ok && health?.draining === false && keys.every(key => health[key] === info[key])) {
       return { state: "running", running: true, info };
     }
-  } catch {
+  } catch (err) {
+    if (isUpgradeRequired(err)) throw err;
     // Lock contention, unreadable metadata and IPC failures cannot prove absence.
   }
   return unknown;

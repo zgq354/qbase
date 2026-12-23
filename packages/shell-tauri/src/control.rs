@@ -76,7 +76,10 @@ fn serve(
             status.as_object_mut().unwrap().remove(field);
         }
         status["has_window"] = json!(window);
-        status["daemon_instance_id"] = if upgrading { Value::Null } else { daemon_id() };
+        // The worker publishes the identity only after a verified health reply.
+        if upgrading {
+            status["daemon_instance_id"] = Value::Null;
+        }
         status
     };
     writeln!(stream, "{}", json!({"ok":true,"data":data,"id":req["id"]}))?;
@@ -274,6 +277,46 @@ pub fn connected(instance: Value) -> Result<()> {
         next["daemon_instance_id"] = instance;
         publish(&next)?;
         *current = next;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn status_uses_cached_identity_without_discovery() -> Result<()> {
+    use std::os::unix::net::UnixStream;
+    let record = json!({"token":"test","daemon_instance_id":"verified-instance"});
+    for upgrading in [false, true] {
+        let (mut client, server) = UnixStream::pair()?;
+        writeln!(
+            client,
+            "{}",
+            json!({"token":"test","op":"status","id":"status"})
+        )?;
+        serve(
+            server,
+            &record,
+            &|quit, reply| {
+                assert!(!quit);
+                reply
+                    .send(Response {
+                        window: false,
+                        revoked: true,
+                        upgrading,
+                    })
+                    .unwrap();
+            },
+            &|| panic!("status must never quit"),
+        )?;
+        let response: Value = serde_json::from_reader(client)?;
+        assert_eq!(
+            response["data"]["daemon_instance_id"],
+            if upgrading {
+                Value::Null
+            } else {
+                json!("verified-instance")
+            }
+        );
     }
     Ok(())
 }

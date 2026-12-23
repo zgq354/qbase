@@ -182,6 +182,7 @@ struct Control {
     tray_actions: Arc<Mutex<tray_menu::ActionRegistry>>,
     has_window: Arc<AtomicBool>,
     upgrading: Arc<AtomicBool>,
+    unconfirmed_sessions: Arc<AtomicU64>,
     tx: Sender<(u64, Event)>,
 }
 
@@ -194,6 +195,7 @@ impl Control {
             menu_apply_seq: Arc::default(),
             has_window: Arc::default(),
             upgrading: Arc::default(),
+            unconfirmed_sessions: Arc::default(),
             tx,
         };
         (control, rx)
@@ -228,6 +230,37 @@ impl Control {
             });
         }
     }
+    fn process_event(&self, id: u64, event: &Event) -> bool {
+        let urgent = matches!(
+            event,
+            Event::Close(_) | Event::Quit | Event::ExitDesktop | Event::QuitForUpdate(_)
+        );
+        let foreground =
+            !self.allows_connection() && matches!(event, Event::Open(_) | Event::Guide);
+        should_process_attempt(self.gate.generation(), id, urgent || foreground)
+    }
+
+    // Count failed and pending revocations across explicit reconnects. Only a
+    // verified receipt clears a session. Slow issuers must not block the worker.
+    fn retire_session(
+        &self,
+        reverify: bool,
+        revoke: impl FnOnce() -> bool + Send + 'static,
+    ) -> Option<thread::JoinHandle<()>> {
+        let pending = self.unconfirmed_sessions.clone();
+        pending.fetch_add(1, Ordering::SeqCst);
+        if !reverify {
+            return None;
+        }
+        thread::Builder::new()
+            .spawn(move || {
+                if revoke() {
+                    pending.fetch_sub(1, Ordering::SeqCst);
+                }
+            })
+            .ok()
+    }
+
     // Called on the worker, after any in-flight transition has retired its windows.
     fn quit_for_update(
         &self,
@@ -237,16 +270,19 @@ impl Control {
     ) -> bool {
         let window = self.has_window.load(Ordering::SeqCst);
         let upgrading = !self.allows_connection();
-        let revoked = upgrading || revoke();
+        let revoked =
+            self.unconfirmed_sessions.load(Ordering::SeqCst) == 0 && (upgrading || revoke());
         if revoked {
             close();
         }
-        let _ = reply.send(crate::control::Response {
-            window,
-            revoked,
-            upgrading,
-        });
-        revoked
+        let delivered = reply
+            .send(crate::control::Response {
+                window,
+                revoked,
+                upgrading,
+            })
+            .is_ok();
+        revoked && delivered
     }
     fn send(&self, event: Event) {
         if matches!(
@@ -290,6 +326,7 @@ impl WindowSlot {
 struct AuxWindow {
     window: WebviewWindow,
     retiring: Arc<AtomicBool>,
+    waiting: bool,
 }
 
 struct Shell {
@@ -321,10 +358,10 @@ trait UpgradeHost {
     fn control(&self) -> &Control;
     fn suspend_keepalive(&mut self);
     fn install_menu(&mut self);
-    fn retire(&mut self, surface: Surface);
+    fn retire(&mut self, surface: Surface, reverify: bool);
     fn show_page(&mut self, page: &str);
 
-    fn require_upgrade(&mut self, foreground: bool) {
+    fn require_upgrade(&mut self, foreground: bool, reverify: bool) {
         let control = self.control();
         let show = foreground || control.has_window.load(Ordering::SeqCst);
         control.upgrading.store(true, Ordering::SeqCst);
@@ -334,7 +371,7 @@ trait UpgradeHost {
         self.suspend_keepalive();
         self.install_menu();
         for surface in [Surface::Main, Surface::Settings] {
-            self.retire(surface);
+            self.retire(surface, reverify);
         }
         if show {
             self.show_page("upgrade.html");
@@ -342,11 +379,8 @@ trait UpgradeHost {
     }
 
     fn accept_probe(&mut self, state: State, foreground: bool) -> Option<State> {
-        if matches!(
-            state,
-            State::Unknown(daemon::Unknown::IncompatibleProtocol { .. })
-        ) {
-            self.require_upgrade(foreground);
+        if state.incompatible() {
+            self.require_upgrade(foreground, false);
             return None;
         }
         Some(state)
@@ -357,14 +391,20 @@ trait UpgradeHost {
         result: anyhow::Result<T>,
         foreground: bool,
     ) -> Option<anyhow::Result<T>> {
-        if result
+        match result
             .as_ref()
-            .is_err_and(|err| daemon::requires_upgrade(err))
+            .err()
+            .and_then(|err| err.downcast_ref::<daemon::IpcError>())
         {
-            self.require_upgrade(foreground);
-            return None;
+            Some(daemon::IpcError::UpgradeRequired { .. }) => {
+                self.require_upgrade(foreground, true)
+            }
+            Some(daemon::IpcError::ProtocolIncompatible(_)) => {
+                self.require_upgrade(foreground, false)
+            }
+            _ => return Some(result),
         }
-        Some(result)
+        None
     }
 }
 
@@ -380,9 +420,12 @@ impl UpgradeHost for Shell {
     fn install_menu(&mut self) {
         self.apply_tray_menu(None);
     }
-    fn retire(&mut self, surface: Surface) {
-        // Never send credentials back to an incompatible peer.
-        self.slot_mut(surface).session = None;
+    fn retire(&mut self, surface: Surface, reverify: bool) {
+        if let Some(session) = self.slot_mut(surface).session.take() {
+            let _ = self
+                .control
+                .retire_session(reverify, move || session.revoke());
+        }
         self.destroy_surface(surface);
     }
     fn show_page(&mut self, page: &str) {
@@ -679,6 +722,7 @@ impl Shell {
         self.aux = Some(AuxWindow {
             window: w.clone(),
             retiring,
+            waiting: page == "wait.html",
         });
         self.sync_activation_policy();
         let gate = self.control.gate.clone();
@@ -847,13 +891,22 @@ impl Shell {
             State::ConfirmedDead => KeepaliveProbe::ConfirmedDead,
             State::Unknown(daemon::Unknown::Draining) => KeepaliveProbe::Draining,
             State::Unknown(daemon::Unknown::Foreign) => KeepaliveProbe::Foreign,
-            State::Unknown(daemon::Unknown::IncompatibleProtocol { .. }) => {
-                KeepaliveProbe::Incompatible
-            }
+            State::Unknown(
+                daemon::Unknown::IncompatibleProtocol { .. } | daemon::Unknown::Incompatible(_),
+            ) => KeepaliveProbe::Incompatible,
             State::Unknown(daemon::Unknown::Unverified) => KeepaliveProbe::Unverified,
         }
     }
     fn connect(&mut self, id: u64, event: Event) {
+        self.connect_attempt(id, event);
+        // All exits, including update yields and control publication failures.
+        // Successful handoffs already took the wait window or replaced it.
+        if self.aux.as_ref().is_some_and(|aux| aux.waiting) {
+            self.destroy_aux();
+        }
+    }
+
+    fn connect_attempt(&mut self, id: u64, event: Event) {
         if !self.control.allows_connection() {
             return;
         }
@@ -982,7 +1035,9 @@ impl Shell {
                     self.refresh_tray_menu_from(&d);
                     return;
                 }
-                let issued = d.issue(browser);
+                let issued = d.issue(browser, || {
+                    self.control.unconfirmed_sessions.fetch_add(1, Ordering::SeqCst);
+                });
                 let Some(issued) = self.accept_ipc(issued, self.active(id)) else {
                     return;
                 };
@@ -1041,22 +1096,10 @@ impl Shell {
                 .map(|d| d.min(Duration::from_secs(2)))
                 .unwrap_or(Duration::from_secs(2));
             match rx.recv_timeout(timeout) {
-                Ok((id, event))
-                    if should_process_attempt(
-                        self.control.gate.generation(),
-                        id,
-                        matches!(
-                            event,
-                            Event::Close(_)
-                                | Event::Quit
-                                | Event::ExitDesktop
-                                | Event::QuitForUpdate(_)
-                        ),
-                    ) =>
-                {
+                Ok((id, event)) if self.control.process_event(id, &event) => {
                     match event {
                         Event::Guide | Event::Open(_) if !self.control.allows_connection() => {
-                            self.show_aux(id, "upgrade.html");
+                            self.show_page("upgrade.html");
                         }
                         Event::Retry if !self.control.allows_connection() => {
                             self.control.upgrading.store(false, Ordering::SeqCst);
@@ -1071,6 +1114,7 @@ impl Shell {
                         }
                         Event::Guide | Event::Retry => {}
                         Event::QuitForUpdate(reply) => {
+                            let mut closed = false;
                             let main = self.main.session.take();
                             let settings = self.settings.session.take();
                             if self.control.clone().quit_for_update(
@@ -1080,12 +1124,17 @@ impl Shell {
                                     let settings_ok = settings.as_ref().is_none_or(|s| s.revoke());
                                     main_ok && settings_ok
                                 },
-                                || self.destroy_all(),
+                                || {
+                                    closed = true;
+                                    self.destroy_all();
+                                },
                             ) {
                                 return;
                             }
-                            self.main.session = main;
-                            self.settings.session = settings;
+                            if !closed {
+                                self.main.session = main;
+                                self.settings.session = settings;
+                            }
                         }
                         Event::Close(WindowTarget::Surface(surface, label)) => {
                             self.destroy_surface_matching(surface, &label);
@@ -1101,10 +1150,7 @@ impl Shell {
                                 || self.main.session.is_some()
                                 || self.settings.session.is_some())
                                 && !is_update_in_progress(&paths::preview())
-                                && matches!(
-                                    daemon::probe(),
-                                    State::Unknown(daemon::Unknown::IncompatibleProtocol { .. })
-                                )
+                                && daemon::probe().incompatible()
                             {
                                 self.main.session = None;
                                 self.settings.session = None;
@@ -1132,6 +1178,7 @@ impl Shell {
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let due_for_retry = self.keepalive.consume_expired(Instant::now());
                     #[cfg(target_os = "windows")]
                     if let Some(light) = windows_taskbar_uses_light_theme() {
                         if light != self.windows_light_tray {
@@ -1226,7 +1273,7 @@ impl Shell {
                             }
                         }
                     }
-                    self.poll_keepalive();
+                    self.poll_keepalive(due_for_retry);
                     if !is_update_in_progress(&paths::preview())
                         && !self.keepalive.is_user_stopped()
                         && self.last_tray_menu_refresh.elapsed() >= TRAY_MENU_REFRESH_INTERVAL
@@ -1239,7 +1286,7 @@ impl Shell {
             }
         }
     }
-    fn poll_keepalive(&mut self) {
+    fn poll_keepalive(&mut self, due_for_retry: bool) {
         let now = Instant::now();
         self.reap_starting();
         // Mandatory Yield #1: never call daemon::probe() or count failures while update is active.
@@ -1277,10 +1324,6 @@ impl Shell {
             }
             return;
         }
-        let due_for_retry = self
-            .keepalive
-            .next_wakeup(now)
-            .is_some_and(|d| d.is_zero());
         if !due_for_retry
             && !self.keepalive.has_pending_boot()
             && self.last_keepalive_check.elapsed() < KEEPALIVE_POLL_INTERVAL
@@ -1321,7 +1364,9 @@ impl Shell {
                     KeepaliveProbe::Draining
                 }
                 State::Unknown(daemon::Unknown::Foreign) => KeepaliveProbe::Foreign,
-                State::Unknown(daemon::Unknown::IncompatibleProtocol { .. }) => {
+                State::Unknown(
+                    daemon::Unknown::IncompatibleProtocol { .. } | daemon::Unknown::Incompatible(_),
+                ) => {
                     unreachable!("handled by probe")
                 }
                 State::Unknown(daemon::Unknown::Unverified) => KeepaliveProbe::Unverified,
@@ -1548,6 +1593,7 @@ mod recovery_tests {
         menu: MenuMode,
         page: Option<String>,
         retired: Vec<Surface>,
+        reverify: Vec<bool>,
     }
 
     impl UpgradeHost for Host {
@@ -1561,8 +1607,9 @@ mod recovery_tests {
         fn install_menu(&mut self) {
             self.menu = self.control.mode();
         }
-        fn retire(&mut self, surface: Surface) {
+        fn retire(&mut self, surface: Surface, reverify: bool) {
             self.retired.push(surface);
+            self.reverify.push(reverify);
         }
         fn show_page(&mut self, page: &str) {
             self.page = Some(page.into());
@@ -1576,6 +1623,7 @@ mod recovery_tests {
             menu: MenuMode::Normal,
             page: None,
             retired: vec![],
+            reverify: vec![],
         }
     }
 
@@ -1599,6 +1647,7 @@ mod recovery_tests {
             assert!(shell.accept_probe(state, false).is_none());
             assert_eq!(shell.menu, MenuMode::UpgradeRequired);
             assert_eq!(shell.page.as_deref(), waiting.then_some("upgrade.html"));
+            assert_eq!(shell.reverify, [false, false]);
         }
     }
 
@@ -1652,11 +1701,72 @@ mod recovery_tests {
     }
 
     #[test]
+    fn queued_open_survives_background_discovery_but_reconnect_does_not() {
+        let (control, rx) = Control::channel();
+        let mut shell = host();
+        shell.control = control.clone();
+        control.send(Event::Open(Surface::Main));
+        control.send(Event::Reconnect(Surface::Main));
+        let reason = daemon::negotiate_ipc_protocol(Some(2)).unwrap_err();
+        assert!(shell.accept_probe(State::Unknown(reason), false).is_none());
+        assert!(shell.page.is_none());
+        let (id, open) = rx.try_recv().unwrap();
+        assert_ne!(id, control.gate.generation());
+        assert!(control.process_event(id, &open));
+        let (id, reconnect) = rx.try_recv().unwrap();
+        assert!(!control.process_event(id, &reconnect));
+    }
+
+    fn update_receipt(control: &Control) -> bool {
+        let (tx, rx) = mpsc::channel();
+        let mut closed = false;
+        let exit =
+            control.quit_for_update(tx, || panic!("no new IPC during upgrade"), || closed = true);
+        let receipt = rx.try_recv().unwrap();
+        assert_eq!(exit, receipt.revoked);
+        assert_eq!(closed, receipt.revoked);
+        receipt.revoked
+    }
+
+    #[test]
+    fn business_refusal_attempts_revocation_and_reports_only_confirmed_receipts() {
+        for success in [true, false] {
+            let mut shell = host();
+            assert!(shell.accept_ipc(rejected(), false).is_none());
+            assert_eq!(shell.reverify, [true, true]);
+            let (tx, rx) = mpsc::channel();
+            let job = shell
+                .control
+                .retire_session(shell.reverify[0], move || rx.recv().unwrap())
+                .unwrap();
+            assert!(!update_receipt(&shell.control));
+            tx.send(success).unwrap();
+            job.join().unwrap();
+            assert_eq!(update_receipt(&shell.control), success);
+        }
+        let mut shell = host();
+        shell.require_upgrade(false, false);
+        assert!(shell
+            .control
+            .retire_session(false, || panic!("unverified issuer"))
+            .is_none());
+        assert!(!update_receipt(&shell.control));
+    }
+
+    #[test]
+    fn dropped_update_receiver_keeps_worker_alive() {
+        let (control, _) = Control::channel();
+        let (tx, rx) = mpsc::channel();
+        drop(rx);
+        assert!(!control.quit_for_update(tx, || true, || {}));
+    }
+
+    #[test]
     fn status_bypasses_worker_and_quit_for_update_cancels_active_attempt() {
         let (control, rx) = Control::channel();
         let mut shell = host();
         shell.control = control.clone();
-        shell.require_upgrade(false);
+        shell.require_upgrade(false, false);
         let (tx, replies) = mpsc::channel();
         control.remote(false, tx.clone());
         assert!(replies.try_recv().unwrap().upgrading);
