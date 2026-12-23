@@ -409,14 +409,16 @@ export function MainWindowSurface({
           <div className="sidebar-top">
           <div className={hideSidebarBrand ? "brand-row brand-row-drawer-only" : "brand-row"}>
             {!hideSidebarBrand && <Brand />}
-            <button
-              type="button"
-              className="drawer-close icon-btn"
-              aria-label="关闭导航栏"
-              onClick={() => useAppStore.getState().setDrawerOpen(false)}
-            >
-              ×
-            </button>
+            <span className="drawer-control">
+              <button
+                type="button"
+                className="drawer-close icon-btn"
+                aria-label="关闭导航栏"
+                onClick={() => useAppStore.getState().setDrawerOpen(false)}
+              >
+                ×
+              </button>
+            </span>
           </div>
 
           <div className="sidebar-switcher-slot">
@@ -539,15 +541,17 @@ export function MainWindowSurface({
       <div className="workspace-pane">
         <header className="topbar">
           <div className="topbar-left">
-            <button
-              type="button"
-              className="drawer-toggle mini-btn"
-              aria-label="打开导航栏"
-              aria-expanded={drawerOpen}
-              onClick={() => useAppStore.getState().setDrawerOpen(true)}
-            >
-              ☰
-            </button>
+            <span className="drawer-control">
+              <button
+                type="button"
+                className="drawer-toggle mini-btn"
+                aria-label="打开导航栏"
+                aria-expanded={drawerOpen}
+                onClick={() => useAppStore.getState().setDrawerOpen(true)}
+              >
+                ☰
+              </button>
+            </span>
             <h1 className="topbar-title">{activeTitle}</h1>
             {guiUpdate.state === "available" && (
               <span className="update-hint" role="status">

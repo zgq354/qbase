@@ -140,6 +140,20 @@ test("base button hover is zero-specificity (:where) and primary buttons / switc
   );
 });
 
+test("drawer controls override shared button display rules only at the narrow breakpoint", () => {
+  const css = readFileSync(resolve(uiRoot, "src/style.css"), "utf8");
+  const surface = readFileSync(resolve(uiRoot, "src/surfaces/MainWindowSurface.tsx"), "utf8");
+  const [desktop, narrow] = css.split("@media (max-width: 720px)");
+  assert.ok(narrow);
+  for (const classes of ["drawer-toggle mini-btn", "drawer-close icon-btn"]) {
+    assert.ok(surface.includes(`className="${classes}"`));
+    // Two classes outrank a later single-class display declaration.
+    const selector = "\\." + classes.replace(" ", "\\.");
+    assert.match(desktop, new RegExp(selector + "[^{}]*\\{[^}]*display:\\s*none;"));
+    assert.match(narrow, new RegExp(selector + "[^{}]*\\{[^}]*display:\\s*inline-flex;"));
+  }
+});
+
 test("Windows compact-top sidebar aligns vault switcher with 52px topbar and resets in narrow drawer", () => {
   const mainTsx = readFileSync(resolve(uiRoot, "src/surfaces/MainWindowSurface.tsx"), "utf8");
   const css = readFileSync(resolve(uiRoot, "src/style.css"), "utf8");
