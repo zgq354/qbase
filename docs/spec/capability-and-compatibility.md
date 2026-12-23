@@ -65,7 +65,7 @@
 | `integrations.skill_uninstall` | daemon | ui | — |
 | `host.autostart` | host | ui | settings |
 | `host.directory_picker` | host | ui | main |
-| `open_vault` | connector | ui, shell | — |
+| `open_vault` | connector | ui | — |
 | `install_skill` | connector | ui | — |
 | `copy_launch_command` | connector | ui | — |
 | `copy_starter_prompt` | connector | ui | — |

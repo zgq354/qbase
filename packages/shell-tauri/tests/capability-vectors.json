@@ -1,4 +1,10 @@
 [
+  { "health": {}, "valid": true },
+  { "health": null, "valid": false },
+  { "health": [], "valid": false },
+  { "health": 1, "valid": false },
+  { "health": false, "valid": false },
+  { "health": "tray.menu", "valid": false },
   { "entries": [], "valid": true },
   { "entries": ["0", "Aa9._:-", "future.extension"], "valid": true },
   { "entries": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], "valid": true },

@@ -540,10 +540,11 @@ mod tests {
                 Some(n) => Value::Array(vec![v["entries"][0].clone(); n as usize]),
                 None => v["entries"].clone(),
             };
-            let health = json!({"capabilities": entries});
+            let envelope = json!({"capabilities": entries});
+            let health = v.get("health").unwrap_or(&envelope);
             let valid = v["valid"].as_bool().unwrap();
-            assert_eq!(capability(&health).is_ok(), valid, "{v}");
-            assert_eq!(parse_capabilities(&health).is_some(), valid, "{v}");
+            assert_eq!(capability(health).is_ok(), valid, "{v}");
+            assert_eq!(parse_capabilities(health).is_some(), valid, "{v}");
         }
     }
 

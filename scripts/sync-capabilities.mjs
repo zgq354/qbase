@@ -57,7 +57,8 @@ pub fn is_valid_capability_id(s: &str) -> bool {
 }
 
 pub fn parse_capabilities(health: &Value) -> Option<Vec<String>> {
-    let Some(value) = health.get("capabilities") else {
+    let object = health.as_object()?;
+    let Some(value) = object.get("capabilities") else {
         return Some(Vec::new());
     };
     let entries = value.as_array()?;

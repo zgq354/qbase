@@ -14,11 +14,11 @@ import { stageUi } from "./ui-fixture.js";
 
 test("shared shell and TypeScript capability decoder vectors", async () => {
   const path = new URL("../../shell-tauri/tests/capability-vectors.json", import.meta.url);
-  for (const { entries, repeat, valid } of JSON.parse(await readFile(path, "utf8"))) {
+  for (const { health, entries, repeat, valid } of JSON.parse(await readFile(path, "utf8"))) {
     const capabilities = repeat ? Array(repeat).fill(entries[0]) : entries;
-    const decode = () => current.decodeDaemonHealth({ capabilities });
+    const decode = () => current.decodeDaemonHealth(health === undefined ? { capabilities } : health);
     if (valid) assert.deepEqual(decode().capabilities, capabilities);
-    else assert.throws(decode, /Invalid health capabilities/);
+    else assert.throws(decode, health === undefined ? /Invalid health capabilities/ : /Invalid health payload/);
   }
 });
 
