@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { Dialog, DialogBody, DialogFooter, DialogHeader, type DialogSize } from "../components/Dialog";
-import { useWindows, type WindowContext, type WindowHandle } from "../platform/windows/WindowProvider";
+import { Dialog, DialogBody, DialogFooter, DialogHeader, type DialogSize } from "../Dialog";
+import { useWindows, type WindowContext, type WindowHandle } from "../../platform/windows/WindowProvider";
 
 export type ConfirmDialogOptions = {
   title: string;

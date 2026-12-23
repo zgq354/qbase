@@ -18,7 +18,7 @@ import {
   useOpenVaultMutation,
   useVaultSummaryQuery,
 } from "../../data/queries";
-import { useConfirmDialog } from "../../windows/ConfirmDialog";
+import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
 import { useAppStore } from "../../store/app-store";
 import {
   obsidianStatusPillInfo,

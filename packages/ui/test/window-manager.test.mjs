@@ -105,7 +105,7 @@ test("the root mounts one platform slot and a shell-independent window provider"
 });
 
 test("Skill uninstall requires an affirmative destructive confirmation", () => {
-  const dialog = source("windows/ConfirmDialog.tsx");
+  const dialog = source("components/windows/ConfirmDialog.tsx");
   assert.match(dialog, /closeOnBackdrop=\{!destructive\}/);
   assert.match(dialog, /closeOnEscape=\{false\}/);
   assert.match(dialog, /showClose=\{!destructive\}/);
