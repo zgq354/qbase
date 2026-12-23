@@ -28,19 +28,33 @@ fn powershell(key: &str, value: &str, input: &[u8]) -> Result<Vec<u8>> {
             Stdio::null()
         })
         .spawn()?;
-    child.stdin.take().unwrap().write_all(input)?;
+    let mut stdout = child.stdout.take().unwrap();
+    let reader = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        stdout.by_ref().take(1024 * 1024).read_to_end(&mut buf)?;
+        Ok(buf)
+    });
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(input)?;
+    }
     let deadline = Instant::now() + Duration::from_secs(9);
     while child.try_wait()?.is_none() {
         if Instant::now() > deadline {
             let _ = child.kill();
             let _ = child.wait();
+            let _ = reader.join();
             anyhow::bail!("pipe timeout")
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    let result = child.wait_with_output()?;
-    ensure!(result.status.success());
-    Ok(result.stdout)
+    let status = child.wait()?;
+    let out = reader
+        .join()
+        .map_err(|_| anyhow::anyhow!("pipe stdout reader panicked"))??;
+    ensure!(status.success());
+    Ok(out)
 }
 
 pub fn record(path: &Path) -> Result<Vec<u8>> {
@@ -66,7 +80,7 @@ pub fn exchange(path: &str, input: &[u8]) -> Result<Vec<u8>> {
         stream.set_read_timeout(Some(Duration::from_secs(7)))?;
         stream.write_all(input)?;
         let mut out = vec![];
-        BufReader::new(stream.take(65536)).read_until(b'\n', &mut out)?;
+        BufReader::new(stream.take(262144)).read_until(b'\n', &mut out)?;
         ensure!(out.ends_with(b"\n"));
         Ok(out)
     }
