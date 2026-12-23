@@ -1,13 +1,16 @@
 import { ModuleSkeleton } from "../components/ModuleSkeleton";
-import { loadLazyModule } from "../platform/module-loader";
-import { Suspense, lazy } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { prefetchSectionQueries } from "../data/queries";
+import { loadLazyModule, startLazyModule } from "../platform/module-loader";
+import { Suspense, lazy, useEffect } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { CopyCommandButton } from "../components/CopyCommandButton";
 import type { ThemeMode } from "../hooks";
 import { useAppStore } from "../store/app-store";
 
-const SettingsModule = lazy(() => loadLazyModule(() => import("../modules/settings/settings")));
+export const loadSettingsModule = () => import("../modules/settings/settings");
+const SettingsModule = lazy(() => loadLazyModule(loadSettingsModule));
 
 export type SettingsWindowSurfaceProps = {
   client: Client;
@@ -29,6 +32,12 @@ export function SettingsWindowSurface({
   onBackToMain,
 }: SettingsWindowSurfaceProps) {
   const sessionExpired = useAppStore((s) => s.sessionExpired);
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (sessionExpired || !client.isActive()) return;
+    startLazyModule(loadSettingsModule);
+    prefetchSectionQueries(queryClient, client, "", "settings");
+  }, [sessionExpired, client, queryClient]);
 
   return (
     <div className="settings-shell">

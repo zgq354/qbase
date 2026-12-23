@@ -1,8 +1,8 @@
-import { ModuleSkeleton } from "../components/ModuleSkeleton";
-import { loadLazyModule, preloadLazyModule } from "../platform/module-loader";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DEFAULT_SKELETON_REVEAL_DELAY_MS, ModuleSkeleton } from "../components/ModuleSkeleton";
+import { loadLazyModule, preloadLazyModule, startLazyModule } from "../platform/module-loader";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { decodeOnboardingContext, type GuiUpdate, type Outcome } from "@qbase/core/daemon-protocol";
+import { vaultKeyPattern, type GuiUpdate, type Outcome } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { useHostBridge } from "../platform/runtime";
 import { CopyCommandButton } from "../components/CopyCommandButton";
@@ -13,12 +13,14 @@ import {
   invalidateAllOperational,
   invalidateForDaemonEvent,
   invalidateVaultOperational,
+  prefetchSectionQueries,
   qbaseKeys,
   useVaultWriteMutation,
   useVaultsQuery,
 } from "../data/queries";
 import { classifySucceededToast, describe } from "../result";
 import { useAppStore } from "../store/app-store";
+import { loadSettingsModule } from "./SettingsWindowSurface";
 
 const loaders = {
   overview: () => import("../modules/overview/overview"),
@@ -26,11 +28,11 @@ const loaders = {
   versions: () => import("../modules/snapshots/snapshots"),
   backup: () => import("../modules/backup-sync/backup-sync"),
   integrations: () => import("../modules/integrations/integrations"),
-  settings: () => import("../modules/settings/settings"),
+  settings: loadSettingsModule,
   onboarding: () => import("../modules/onboarding/onboarding"),
 };
 
-const OverviewHealthModule = lazy(() => loadLazyModule(loaders.overview));
+const LazyOverview = lazy(() => loadLazyModule(loaders.overview));
 const AssetsPlaceholderModule = lazy(() => loadLazyModule(loaders.assets));
 const SnapshotsModule = lazy(() => loadLazyModule(loaders.versions));
 const BackupSyncModule = lazy(() => loadLazyModule(loaders.backup));
@@ -113,11 +115,43 @@ export function MainWindowSurface({
   const [pendingNavigateVaultKey, setPendingNavigateVaultKey] = useState<string | null>(null);
 
   const activeSession = !sessionExpired && client.isActive();
+  const [overviewModule, setOverviewModule] = useState<Awaited<ReturnType<typeof loaders.overview>>>();
+  const OverviewHealthModule = overviewModule?.default ?? LazyOverview;
+
+  useEffect(() => {
+    startLazyModule(loaders[routeNav]);
+    if (routeNav === "overview") {
+      // 首次渲染 React.lazy 即使命中已完成的 Promise 也会挂起。模块先到时直接渲染，
+      // 加载失败则仍由 React.lazy 在渲染时处理。
+      void loadLazyModule(loaders.overview).then(setOverviewModule, () => {});
+    }
+  }, [routeNav]);
+
   const list = useVaultsQuery(client, activeSession);
   const writeMutation = useVaultWriteMutation(client);
 
   const vault = list.data?.find((v) => v.vaultKey === routeVaultKey) ?? list.data?.[0];
   const key = vault?.status === "ready" ? vault.vaultKey : "";
+
+  const bootStartedAtRef = useRef(Date.now());
+  const remainingBootRevealDelayMs = useCallback(
+    () => Math.max(0, DEFAULT_SKELETON_REVEAL_DELAY_MS - (Date.now() - bootStartedAtRef.current)),
+    [],
+  );
+  const isZeroVaultWelcome = Boolean(list.data && list.data.length === 0 && !list.error);
+  const effectiveVaultKey = key || (!list.data && vaultKeyPattern.test(routeVaultKey) ? routeVaultKey : "");
+
+  // 深链接已知知识库时，在列表订阅前启动内容查询。
+  useLayoutEffect(() => {
+    if (!activeSession) return;
+    prefetchSectionQueries(queryClient, client, effectiveVaultKey, routeNav);
+  }, [activeSession, queryClient, client, effectiveVaultKey, routeNav]);
+
+  useEffect(() => {
+    if (!activeSession || (!isZeroVaultWelcome && !onboardingDialogOpen)) return;
+    startLazyModule(loaders.onboarding);
+    prefetchSectionQueries(queryClient, client, "", "onboarding");
+  }, [activeSession, queryClient, client, isZeroVaultWelcome, onboardingDialogOpen]);
 
   useEffect(() => {
     if (pendingNavigateVaultKey && list.data?.some((v) => v.vaultKey === pendingNavigateVaultKey)) {
@@ -150,11 +184,7 @@ export function MainWindowSurface({
   const prefetchOnboarding = useCallback(() => {
     preloadLazyModule(loaders.onboarding);
     if (!useAppStore.getState().sessionExpired && client.isActive()) {
-      void queryClient.prefetchQuery({
-        queryKey: qbaseKeys.onboardingContext,
-        queryFn: ({ signal }) => client.read("onboarding/context", decodeOnboardingContext, signal),
-        staleTime: 15_000,
-      });
+      prefetchSectionQueries(queryClient, client, "", "onboarding");
     }
   }, [client, queryClient]);
 
@@ -274,16 +304,18 @@ export function MainWindowSurface({
   const activeTitle = navItems.find((n) => n.key === routeNav)?.label ?? "概览";
   const effectiveConnection: ConnectionDisplayState = sessionExpired ? "已断开" : sseLimited ? "手动刷新" : connection;
   const connectionLabel = formatConnectionPillLabel(effectiveConnection);
-  const isZeroVaultWelcome = Boolean(list.data && list.data.length === 0 && !list.error);
 
   const tabs = useMemo<ReadonlyArray<KeepAliveTab<NavKey>>>(() => {
     if (!vault || !key) return [];
     return [
       {
         key: "overview",
-        fallback: <ModuleSkeleton preset="overview" label="正在加载概览" />,
+        fallback: (
+          <ModuleSkeleton preset="overview" label="正在加载概览" revealDelayMs={remainingBootRevealDelayMs()} />
+        ),
         render: () => (
           <OverviewHealthModule
+            initialSkeletonDelayMs={remainingBootRevealDelayMs()}
             client={client}
             vault={vault}
             showHeader={false}
@@ -312,7 +344,7 @@ export function MainWindowSurface({
         render: () => <IntegrationsModule client={client} vault={vault} showHeader={false} />,
       },
     ];
-  }, [vault, key, client, refresh, submit, onNavigate]);
+  }, [vault, key, client, refresh, submit, onNavigate, remainingBootRevealDelayMs, OverviewHealthModule]);
 
   if (isZeroVaultWelcome) {
     return (
@@ -471,6 +503,8 @@ export function MainWindowSurface({
               aria-current={routeNav === item.key ? "page" : undefined}
               className={routeNav === item.key ? "nav-item active" : "nav-item"}
               onClick={() => {
+                startLazyModule(loaders[item.key]);
+                if (activeSession) prefetchSectionQueries(queryClient, client, key, item.key);
                 onNavigate(vault?.vaultKey ?? "", item.key);
                 useAppStore.getState().setDrawerOpen(false);
               }}
@@ -599,7 +633,7 @@ export function MainWindowSurface({
           {!vault ? (
             <div className="tab-pane-scroll">
               {!list.data && !list.error ? (
-                <ModuleSkeleton preset="overview" label="正在读取知识库" />
+                <ModuleSkeleton preset="overview" label="正在读取知识库" revealDelayMs={remainingBootRevealDelayMs()} />
               ) : (
                 <div className="module-stack">
                   <section className="card empty-card">

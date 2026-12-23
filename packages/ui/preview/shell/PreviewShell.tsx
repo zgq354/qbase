@@ -129,7 +129,9 @@ export function PreviewShell() {
       viewport: liveRefs.current.viewport,
       frame: liveRefs.current.frame,
     };
-    return `./app.html?${serializePreviewConfig(full, true)}`;
+    const hash = window.location.hash;
+    const route = /^#\/(vault|v)\//.test(hash) ? hash : "";
+    return `./app.html?${serializePreviewConfig(full, true)}${route}`;
   }, [iframeKeyConfig]);
 
   const handlePlatformChange = (platform: PreviewPlatform) => {

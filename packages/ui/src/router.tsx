@@ -115,13 +115,19 @@ const settingsRoute = createRoute({
   component: () => null,
 });
 
+const vaultOverviewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/vault/$vaultKey",
+  component: () => null,
+});
+
 const vaultSectionRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/v/$vaultKey/$section",
   component: () => null,
 });
 
-const routeTree = rootRoute.addChildren([indexRoute, settingsRoute, vaultSectionRoute]);
+const routeTree = rootRoute.addChildren([indexRoute, settingsRoute, vaultOverviewRoute, vaultSectionRoute]);
 
 export function createAppRouter() {
   return createRouter({

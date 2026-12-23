@@ -81,3 +81,82 @@ test("modules use explicit same-name entries without index barrels", () => {
     assert.ok(statSync(new URL(path, root)).isFile(), path);
   }
 });
+
+test("active start, hover and lazy render share a promise and allow retry after rejection", async () => {
+  const { loadLazyModule, startLazyModule, preloadLazyModule } = await import("../src/platform/module-loader.ts");
+  let attempts = 0;
+  const loader = async () => {
+    if (++attempts === 1) throw new Error("chunk unavailable");
+    return "ready";
+  };
+  startLazyModule(loader);
+  const first = loadLazyModule(loader);
+  assert.equal(first, loadLazyModule(loader));
+  await assert.rejects(first, /chunk unavailable/);
+  preloadLazyModule(loader);
+  const second = loadLazyModule(loader);
+  assert.equal(await second, "ready");
+  assert.equal(loadLazyModule(loader), second);
+  assert.equal(attempts, 2);
+});
+
+test("slow preview ignores hover but active start shares one 700ms delay with lazy render", async (t) => {
+  globalThis.window = { location: { search: "?slow=1" } };
+  t.after(() => { delete globalThis.window; });
+  const { startLazyModule, preloadLazyModule, loadLazyModule } = await import("../preview/mocks/preview-module-loader.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const loader = t.mock.fn(async () => "ready");
+  preloadLazyModule(loader);
+  assert.equal(loader.mock.callCount(), 0);
+  startLazyModule(loader);
+  await Promise.resolve();
+  t.mock.timers.tick(699);
+  const pending = loadLazyModule(loader);
+  assert.equal(pending, loadLazyModule(loader));
+  assert.equal(await Promise.race([pending, Promise.resolve("waiting")]), "waiting");
+  t.mock.timers.tick(1);
+  assert.equal(await pending, "ready");
+  assert.equal(loader.mock.callCount(), 1);
+  const failed = () => Promise.reject(new Error("retry"));
+  const first = loadLazyModule(failed);
+  await assert.rejects(first, /retry/);
+  const retry = loadLazyModule(failed);
+  assert.notEqual(retry, first);
+  await assert.rejects(retry, /retry/);
+});
+
+test("route start and query prefetch share the overview reveal deadline across boot stages", () => {
+  const main = source("surfaces/MainWindowSurface.tsx");
+  assert.match(main, /startLazyModule\(loaders\[routeNav\]\)/);
+  assert.match(main, /prefetchSectionQueries\(queryClient, client, effectiveVaultKey, routeNav\)/);
+  assert.match(main, /startLazyModule\(loaders\[item.key\]\);\s*if \(activeSession\) prefetchSectionQueries\(queryClient, client, key, item.key\)/);
+  assert.equal(main.match(/revealDelayMs=\{remainingBootRevealDelayMs\(\)\}/g)?.length, 2);
+  assert.match(main, /initialSkeletonDelayMs=\{remainingBootRevealDelayMs\(\)\}/);
+  const overview = source("modules/overview/overview.tsx");
+  assert.match(overview, /if \(active && !feedback && !sum && !summaryError && !s && !statusError\) \{\s*return <ModuleSkeleton preset="overview" label="正在加载概览" revealDelayMs=\{initialSkeletonDelayMs\}/);
+  const settings = source("surfaces/SettingsWindowSurface.tsx");
+  assert.match(settings, /startLazyModule\(loadSettingsModule\);\s*prefetchSectionQueries\(queryClient, client, "", "settings"\)/);
+});
+
+test("overview starts independent reads immediately and shares in-flight queries across navigation", async () => {
+  const { createDaemonQueryClient, prefetchSectionQueries } = await import("../src/data/queries.ts");
+  const qc = createDaemonQueryClient();
+  const paths = [];
+  const client = {
+    read(path) { paths.push(path); return new Promise(() => {}); },
+    readHealth() { return this.read("health"); },
+  };
+  try {
+    prefetchSectionQueries(qc, client, "", "overview");
+    assert.deepEqual(paths, ["integrations/status"]);
+    for (const section of ["overview", "versions", "backup", "integrations", "settings", "onboarding"]) {
+      prefetchSectionQueries(qc, client, "vk", section);
+    }
+    assert.deepEqual(paths.sort(), [
+      "health", "integrations/status", "onboarding/context", "vaults/vk/backups",
+      "vaults/vk/snapshots?limit=50", "vaults/vk/status", "vaults/vk/summary",
+    ]);
+  } finally {
+    qc.clear();
+  }
+});
