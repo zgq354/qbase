@@ -47,6 +47,7 @@
 
 ### 版本不兼容终态 `UpgradeRequired`
 
+- 仅现代授权的主窗口（`main`）可将 `http.issue_session` 返回的 `shell_hint` 注入 `window.qbaseSession`。仅接受 `welcome`（预载引导模块）和 `workspace`（预载当前路由模块）。缺失、未知值、设置窗口和旧版字符串授权均省略该字段。实际界面由认证读取结果决定。
 - 先核验 `daemon.json` 的端点和安装归属。若 `ipc_protocol_version` 超出支持区间，立即停止，不发送 `health`。健康检查发现版本不符，或 `health`、`http.issue_session`、`http.issue_ticket`、`tray.menu`、`tray.action` 返回 `UPGRADE_REQUIRED` 时也进入此终态。失败帧同时携带 `code` 与非空字符串 `error`，接收方按错误码判断。
 - 工作线程立即取消连接尝试，清除保活重试时限，撤销窗口授权并销毁 `main` 和 `settings`。业务请求遭拒时，后台复核会话签发实例，仅在核验通过后发送注销请求。发现阶段协议不兼容时不向对端发送会话凭据。终态暂停业务 IPC、监视重连与自动拉起。仅在用户主动选择「重新连接」时退出终态并重新核验。
 - 清空两代动态动作，使尚未提交的菜单刷新失效。菜单按模式和修订号共同去重。升级菜单仅含禁用状态行「版本不兼容，需升级」、「查看升级指引」和「仅退出桌面端」。

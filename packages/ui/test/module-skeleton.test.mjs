@@ -310,3 +310,16 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
     assert.match(render(), /tabs-mounted/);
   }
 });
+
+test("desktop hint starts the welcome or requested workspace module synchronously", () => {
+  const started = [];
+  const surface = loadTsx("surfaces/MainWindowSurface.tsx", id => ({
+    react: React,
+    "../platform/module-loader": { startLazyModule: loader => started.push(loader) },
+  })[id] ?? {});
+  surface.preloadMain("welcome", "versions");
+  surface.preloadMain("workspace", "versions");
+  assert.match(String(started[0]), /onboarding/);
+  assert.match(String(started[1]), /snapshots/);
+  assert.ok(source("main.tsx").indexOf("preloadMain(shellHint") < source("main.tsx").indexOf("connect(onExpired"));
+});

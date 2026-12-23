@@ -16,7 +16,7 @@ export type SnapshotsProps = {
 
 export default function SnapshotsModule({ client, vault, showHeader = true }: SnapshotsProps) {
   const sessionExpired = useAppStore((s) => s.sessionExpired);
-  const history = useVaultSnapshotsQuery(client, vault.vaultKey, !sessionExpired && client.isActive());
+  const history = useVaultSnapshotsQuery(client, vault.vaultKey, !sessionExpired && client.isActive(), true);
   const [copiedCommit, setCopiedCommit] = useState("");
 
   function handleCopyCommit(commit: string) {

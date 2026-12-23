@@ -195,9 +195,12 @@ export function useVaultSnapshotsQuery(
   client: Client,
   vaultKey: string,
   active: boolean,
+  fullHistory = false,
 ): UseQueryResult<HistoryEntry[], Error> {
   return useQuery({
     ...snapshotsOptions(client, vaultKey),
+    // 预注最多包含十条。版本页首次展示时补齐原接口的五十条。
+    refetchOnMount: (query) => fullHistory && query.state.data?.length === 10 ? "always" : true,
     enabled: Boolean(vaultKey) && active && client.isActive(),
   });
 }

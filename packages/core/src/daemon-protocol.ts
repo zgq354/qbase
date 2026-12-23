@@ -648,3 +648,49 @@ export function decodeOutcome(
   }
 }
 export * from "./capabilities.js";
+
+export const BOOTSTRAP_VERSION = 1;
+export type ShellHint = "welcome" | "workspace";
+
+export type BootstrapActiveVault = {
+  summary?: VaultSummary;
+  status?: Status;
+  snapshots?: Snapshot[];
+  backups?: BackupTarget[];
+};
+
+export type BootstrapPayload = {
+  bootstrap_version: typeof BOOTSTRAP_VERSION;
+  vaults: Vault[];
+  activeVaultKey?: string;
+  activeVault?: BootstrapActiveVault;
+  integrations?: IntegrationsStatus;
+  onboardingContext?: OnboardingContext;
+};
+
+export function decodeBootstrap(x: unknown): BootstrapPayload {
+  const raw = checked<Record<string, unknown>>(x, !!x && typeof x === "object" && !Array.isArray(x));
+  const payload: BootstrapPayload = {
+    bootstrap_version: checked(raw.bootstrap_version, raw.bootstrap_version === BOOTSTRAP_VERSION),
+    vaults: decodeVaults(raw.vaults),
+  };
+  if ("activeVaultKey" in raw) {
+    payload.activeVaultKey = checked<string>(raw.activeVaultKey,
+      typeof raw.activeVaultKey === "string" && vaultKeyPattern.test(raw.activeVaultKey) &&
+      payload.vaults.some(v => v.vaultKey === raw.activeVaultKey && v.status === "ready"));
+  }
+  if ("activeVault" in raw) {
+    const value = raw.activeVault;
+    const data = checked<Record<string, unknown>>(value,
+      !!payload.activeVaultKey && !!value && typeof value === "object" && !Array.isArray(value));
+    const active: BootstrapActiveVault = {};
+    if ("summary" in data) active.summary = decodeVaultSummary(data.summary);
+    if ("status" in data) active.status = decodeStatus(data.status);
+    if ("snapshots" in data) active.snapshots = decodeHistory(data.snapshots);
+    if ("backups" in data) active.backups = decodeBackups(data.backups);
+    payload.activeVault = active;
+  }
+  if ("integrations" in raw) payload.integrations = decodeIntegrationsStatus(raw.integrations);
+  if ("onboardingContext" in raw) payload.onboardingContext = decodeOnboardingContext(raw.onboardingContext);
+  return payload;
+}

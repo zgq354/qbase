@@ -1,6 +1,8 @@
 import { createRoot } from "react-dom/client";
 import { AppRoot } from "./AppRoot";
-import { connect } from "./client";
+import { isNavKey, preloadMain } from "./surfaces/MainWindowSurface";
+import { hydrateBootstrap } from "./data/bootstrap";
+import { connect, shellHint } from "./client";
 import { createDaemonQueryClient, qbaseKeys } from "./data/queries";
 import { createProductionHost } from "./platform/production-host";
 import { createAppRouter } from "./router";
@@ -9,6 +11,10 @@ import { useAppStore } from "./store/app-store";
 const queryClient = createDaemonQueryClient();
 const router = createAppRouter();
 const host = createProductionHost();
+const [,, vaultKey = "", section = ""] = router.history.location.pathname.split("/");
+if (host.initialSurface === "main") {
+  preloadMain(shellHint, isNavKey(section) ? section : "overview");
+}
 
 const root = createRoot(document.getElementById("app")!);
 let mounted = false;
@@ -25,8 +31,11 @@ const onExpired = () => {
 connect(onExpired, (upgradeRequired) => {
   useAppStore.setState({ upgradeRequired, sessionExpired: false });
   void queryClient.cancelQueries();
+}, async (reader, health, signal) => {
+  if (host.initialSurface === "main") await hydrateBootstrap(queryClient, reader, health, vaultKey, signal);
 })
   .then((client) => {
+    if (!client.isActive()) return;
     queryClient.setQueryData(qbaseKeys.health, client.initialHealth);
     mounted = true;
     root.render(

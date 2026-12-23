@@ -4,6 +4,7 @@ export const CAPABILITIES = {
   TRAY_ACTION: "tray.action",
   INTEGRATIONS_SKILL_UNINSTALL: "integrations.skill_uninstall",
   VAULTS_UNREGISTER: "vaults.unregister",
+  HTTP_BOOTSTRAP_V1: "http.bootstrap.v1",
   HOST_AUTOSTART: "host.autostart",
   HOST_DIRECTORY_PICKER: "host.directory_picker",
   OPEN_VAULT: "open_vault",
@@ -17,6 +18,7 @@ export const DAEMON_FEATURE_CAPABILITIES = [
   CAPABILITIES.TRAY_ACTION,
   CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL,
   CAPABILITIES.VAULTS_UNREGISTER,
+  CAPABILITIES.HTTP_BOOTSTRAP_V1,
 ] as const;
 export type DaemonFeatureCapability = (typeof DAEMON_FEATURE_CAPABILITIES)[number];
 
@@ -41,6 +43,7 @@ export const CAPABILITY_CATALOG = [
   {"id":"tray.action","scope":"daemon","consumers":["shell"]},
   {"id":"integrations.skill_uninstall","scope":"daemon","consumers":["ui"]},
   {"id":"vaults.unregister","scope":"daemon","consumers":["ui"]},
+  {"id":"http.bootstrap.v1","scope":"daemon","consumers":["ui"]},
   {"id":"host.autostart","scope":"host","consumers":["ui"],"surface":"settings"},
   {"id":"host.directory_picker","scope":"host","consumers":["ui"],"surface":"main"},
   {"id":"open_vault","scope":"connector","consumers":["ui"]},

@@ -33,7 +33,7 @@ import {
   runWorkspaceList,
 } from "./extended-commands.js";
 import { pinnedRoot } from "./pinned-root.js";
-import { computeVaultKey, resolveRuntimePaths, tryTouchVaultRegistry, type RuntimePaths } from "./runtime-registry.js";
+import { registryEntries, computeVaultKey, resolveRuntimePaths, tryTouchVaultRegistry, type RuntimePaths } from "./runtime-registry.js";
 import { TrayActionError, TrayMenuController, type TrayMenuControllerOptions } from "./tray-menu.js";
 import { withVaultWriteLock } from "./vault-lock.js";
 
@@ -839,11 +839,14 @@ export async function startDaemonServer(options?: {
                 return;
               }
               try {
+                const hint = req.op === "http.issue_session"
+                  ? { shell_hint: (await registryEntries()).length ? "workspace" : "welcome" }
+                  : {};
                 const data =
                   req.op === "registry.changed"
                     ? (trayMenu.invalidate({ integrations: true }), (await http.events.registryChanged()) ?? {})
                     : await http.issue(req.op, scope, p.api_compat === 1);
-                writeResponse(socket, { id: req.id, ok: true, data: { ...ipcResult(data), instance_id: info.instance_id } });
+                writeResponse(socket, { id: req.id, ok: true, data: { ...ipcResult(data), ...hint, instance_id: info.instance_id } });
               } catch (err) {
                 writeResponse(socket, ipcErrorResponse(req.id, err, "DAEMON_UNAVAILABLE", "Daemon unavailable"));
               }
@@ -1316,7 +1319,7 @@ export async function requestHttp(op: HttpOp, scope: Scope = "read", api_compat?
     op,
     payload: { instance_id, install_id, release_id, channel, scope,api_compat },
   });
-  const data = response.data as { instance_id: string; origin: string; scope?:Scope; ticket?: string; session_token?: string };
+  const data = response.data as { instance_id: string; origin: string; scope?:Scope; ticket?: string; session_token?: string; shell_hint?: "welcome" | "workspace" };
   if (!response.ok) throw ipcFailure(response);
   if (
     response.id !== id ||

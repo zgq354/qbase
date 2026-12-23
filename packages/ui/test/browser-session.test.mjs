@@ -481,7 +481,7 @@ test("unknown SSE without vaultKey skips full refresh and preserves the next eve
   qc.clear();
 });
 
-for (const route of ["events", "vaults/demo/snapshot", "health", "vaults"]) {
+for (const route of ["events", "vaults/demo/snapshot", "health", "vaults", "bootstrap"]) {
   test("upgrade refusal halts " + route + " without retry, receipt lookup or credential loss", async (t) => {
     const env = setupBrowserEnv(t, { hash: "#/settings" });
     const stored = JSON.stringify({
@@ -514,6 +514,8 @@ for (const route of ["events", "vaults/demo/snapshot", "health", "vaults"]) {
       const signal = AbortSignal.timeout(2000);
       if (route === "events") {
         await client.events("", signal, () => {}, () => retries++);
+      } else if (route === "bootstrap") {
+        await assert.rejects(client.readBootstrap(undefined, signal), { name: "UpgradeRefusal" });
       } else if (route === "vaults") {
         await assert.rejects(client.read(route, x => x, signal));
       } else {
@@ -613,5 +615,46 @@ for (const reason of ["upgrade", "expired"]) {
     assert.equal(signal.aborted, true);
     assert.equal(caller.aborted, false);
     await checked;
+  });
+}
+
+for (const status of [200, 404, 409, 503]) {
+  test("cold main performs one request after authenticated health, bootstrap " + status, async (t) => {
+    setupBrowserEnv(t, { desktopSession: {
+      token: VALID_TOKEN, scope: "read", surface: "main", shell_hint: "welcome",
+    } });
+    const { connect, shellHint } = await import("../src/client.ts?cold=" + status);
+    const { hydrateBootstrap } = await import("../src/data/bootstrap.ts");
+    const { createDaemonQueryClient, qbaseKeys } = await import("../src/data/queries.ts");
+    const cache = createDaemonQueryClient();
+    t.after(() => cache.clear());
+    assert.equal(shellHint, "welcome");
+    const calls = [];
+    const key = "vk_1234567890abcdef";
+    globalThis.fetch = async (url, init) => {
+      const auth = init.headers?.Authorization;
+      calls.push([url, !!auth]);
+      if (url === "/v1/health") return Response.json({
+        ok: true, exitCode: 0, data: { instance_id: "same", capabilities: ["http.bootstrap.v1"] },
+      });
+      assert.equal(auth, "Bearer " + VALID_TOKEN);
+      assert.equal(init.headers["X-Qbase-Api-Rev"], "1");
+      if (status === 200) return Response.json({ ok: true, exitCode: 0, data: { bootstrap_version: 1, vaults: [] } });
+      const code = status === 409 ? "UPGRADE_REQUIRED" : status === 404 ? "NOT_FOUND" : "DRAINING";
+      return Response.json({ ok: false, code, error: code }, { status });
+    };
+    let upgrade;
+    const connecting = connect(() => assert.fail("unexpected disconnect"), state => { upgrade = state; },
+      (reader, health, signal) => hydrateBootstrap(cache, reader, health, key, signal));
+    if (status === 409) {
+      await assert.rejects(connecting, { name: "UpgradeRefusal" });
+      assert.equal(upgrade.message, "UPGRADE_REQUIRED");
+    } else {
+      assert.ok((await connecting).isActive());
+    }
+    assert.deepEqual(cache.getQueryData(qbaseKeys.vaults), status === 200 ? [] : undefined);
+    assert.deepEqual(calls.slice(calls.findIndex(([, auth]) => auth)), [
+      ["/v1/health", true], ["/v1/bootstrap?vaultKey=" + key, true],
+    ]);
   });
 }

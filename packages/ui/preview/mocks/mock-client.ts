@@ -1,6 +1,7 @@
 import type { UpgradeRequired } from "../../src/store/app-store";
 import { CAPABILITIES } from "@qbase/core/capabilities";
 import {
+  decodeBootstrap,
   decodeIntegrationsStatus,
   decodeUpdateCheck,
   decodeVaultAttach,
@@ -950,7 +951,7 @@ export function createMockClient({
     ipc_protocol_version: 1,
     capabilities: [
       "vaults", "snapshots", "backups", "onboarding", "integrations",
-      CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
+      CAPABILITIES.HTTP_BOOTSTRAP_V1, CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
       CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.VAULTS_UNREGISTER,
     ],
     ui_mode: config.host === "desktop" ? "desktop" : "browser",
@@ -960,8 +961,99 @@ export function createMockClient({
     in_flight: 0,
   };
 
+  function resourceData(path: string) {
+    const [pathname] = path.split("?");
+
+    if (pathname === "vaults") {
+      return Array.from(vaultsMap.values(), (v) => ({ ...v.vault }));
+    }
+    if (pathname === "onboarding/context") {
+      const ctx: OnboardingContext = {
+        defaultRoot: paths.defaultRoot,
+        sessionKind: config.host === "desktop" ? "desktop" : "browser",
+        obsidianInstalled: true,
+        obsidianVaults: obsidianVaults.map((v) => ({ ...v })),
+      };
+      return ctx;
+    }
+    if (pathname === "integrations/status") {
+      return {
+        clients: integrations.clients.map((c) => ({ ...c })),
+        codexApp: { ...integrations.codexApp },
+        obsidian: { ...integrations.obsidian },
+        connectors: buildConnectorsFromIntegrations(
+          config.platform,
+          integrations.clients,
+          integrations.obsidian,
+        ),
+      };
+    }
+
+    const vaultMatch = /^vaults\/(vk_[0-9a-f]{16})\/(status|summary|snapshots|backups|check)$/.exec(pathname ?? "");
+    if (vaultMatch) {
+      const vaultKey = vaultMatch[1]!;
+      const resource = vaultMatch[2]!;
+      const state = vaultsMap.get(vaultKey);
+      if (!state) throw new Error("NOT_FOUND");
+      if (resource === "status") {
+        return {
+          ...state.status,
+          entries: state.status.entries.map((e) => ({ ...e })),
+        };
+      }
+      if (resource === "summary") {
+        return {
+          ...state.summary,
+          obsidian: { ...state.summary.obsidian },
+          skills: installedClientsSummary(),
+        };
+      }
+      if (resource === "snapshots") {
+        return state.snapshots.map((s) => ({ ...s }));
+      }
+      if (resource === "backups") {
+        return (
+          state.backups.map((b) => ({
+            ...b,
+            ...(b.stats ? { stats: { ...b.stats } } : {}),
+          }))
+        );
+      }
+      if (resource === "check") {
+        return {
+          ...state.check,
+          report: { ...state.check.report },
+        };
+      }
+    }
+
+    throw new Error(`NOT_FOUND: ${path}`);
+  }
+
   const client: Client = {
     initialHealth,
+    shellHint: config.host === "desktop" && config.surface === "main" ? (vaultsMap.size ? "workspace" : "welcome") : undefined,
+    async readBootstrap(vaultKey, signal = new AbortController().signal) {
+      if (config.slow) await delayRead(signal);
+      requireActive();
+      const target = vaultsMap.get(vaultKey ?? "") ?? vaultsMap.values().next().value;
+      const key = target?.vault.vaultKey;
+      return decodeBootstrap({
+        bootstrap_version: 1,
+        vaults: resourceData("vaults"),
+        integrations: resourceData("integrations/status"),
+        ...(!target && { onboardingContext: resourceData("onboarding/context") }),
+        ...(target?.vault.status === "ready" && {
+          activeVaultKey: key,
+          activeVault: {
+            status: resourceData(`vaults/${key}/status`),
+            summary: resourceData(`vaults/${key}/summary`),
+            snapshots: target.snapshots.slice(0, 10),
+            backups: resourceData(`vaults/${key}/backups`),
+          },
+        }),
+      });
+    },
     scope,
     isActive,
     async disconnect(): Promise<void> {
@@ -971,72 +1063,7 @@ export function createMockClient({
     async read<T>(path: string, decode: (value: unknown) => T, signal: AbortSignal): Promise<T> {
       if (config.slow) await delayRead(signal);
       requireActive();
-      const [pathname] = path.split("?");
-
-      if (pathname === "vaults") {
-        return decode(Array.from(vaultsMap.values(), (v) => ({ ...v.vault })));
-      }
-      if (pathname === "onboarding/context") {
-        const ctx: OnboardingContext = {
-          defaultRoot: paths.defaultRoot,
-          sessionKind: config.host === "desktop" ? "desktop" : "browser",
-          obsidianInstalled: true,
-          obsidianVaults: obsidianVaults.map((v) => ({ ...v })),
-        };
-        return decode(ctx);
-      }
-      if (pathname === "integrations/status") {
-        return decode({
-          clients: integrations.clients.map((c) => ({ ...c })),
-          codexApp: { ...integrations.codexApp },
-          obsidian: { ...integrations.obsidian },
-          connectors: buildConnectorsFromIntegrations(
-            config.platform,
-            integrations.clients,
-            integrations.obsidian,
-          ),
-        });
-      }
-
-      const vaultMatch = /^vaults\/(vk_[0-9a-f]{16})\/(status|summary|snapshots|backups|check)$/.exec(pathname ?? "");
-      if (vaultMatch) {
-        const vaultKey = vaultMatch[1]!;
-        const resource = vaultMatch[2]!;
-        const state = vaultsMap.get(vaultKey);
-        if (!state) throw new Error("NOT_FOUND");
-        if (resource === "status") {
-          return decode({
-            ...state.status,
-            entries: state.status.entries.map((e) => ({ ...e })),
-          });
-        }
-        if (resource === "summary") {
-          return decode({
-            ...state.summary,
-            obsidian: { ...state.summary.obsidian },
-            skills: installedClientsSummary(),
-          });
-        }
-        if (resource === "snapshots") {
-          return decode(state.snapshots.map((s) => ({ ...s })));
-        }
-        if (resource === "backups") {
-          return decode(
-            state.backups.map((b) => ({
-              ...b,
-              ...(b.stats ? { stats: { ...b.stats } } : {}),
-            })),
-          );
-        }
-        if (resource === "check") {
-          return decode({
-            ...state.check,
-            report: { ...state.check.report },
-          });
-        }
-      }
-
-      throw new Error(`NOT_FOUND: ${path}`);
+      return decode(resourceData(path));
     },
     async readHealth(_signal: AbortSignal): Promise<DaemonHealth> {
       requireActive();
