@@ -430,3 +430,36 @@ test("desktop mode never touches localStorage or attaches storage listeners", as
   await client.disconnect();
   assert.deepEqual(env.storage.calls, []);
 });
+
+test("unknown SSE without vaultKey skips full refresh and preserves the next event", async (t) => {
+  const env = setupBrowserEnv(t, { hash: "" });
+  env.storage.store.set(STORAGE_KEY, JSON.stringify({
+    instanceId: "inst-events", token: VALID_TOKEN, scope: "read", expiresAt: Date.now() + 60_000,
+  }));
+  const key = "vk_0123456789abcdef";
+  const frames = [{ type: "future.notice" }, { type: "vault.dirty", vaultKey: key }]
+    .map(event => "data: " + JSON.stringify({ v: 1, ts: 1, payload: {}, ...event }) + "\n\n");
+  globalThis.fetch = async url => {
+    if (url === "/v1/health") return Response.json({ ok: true, data: { instance_id: "inst-events" } });
+    if (url === "/v1/events") return new Response(frames.join(""));
+    throw Error("Unexpected fetch: " + url);
+  };
+  const { connect } = await import("../src/client.ts?sse-future=" + Date.now());
+  const { createDaemonQueryClient, invalidateAllOperational, invalidateForDaemonEvent, qbaseKeys } =
+    await import("../src/data/queries.ts");
+  const qc = createDaemonQueryClient();
+  qc.setQueryData(qbaseKeys.vaults, []);
+  qc.setQueryData(qbaseKeys.status(key), { clean: true });
+  const client = await connect(() => {});
+  const ac = new AbortController();
+  await client.events("", ac.signal, event => {
+    if (!event.vaultKey) invalidateAllOperational(qc, key);
+    else {
+      invalidateForDaemonEvent(qc, event, key);
+      ac.abort();
+    }
+  }, () => assert.fail("unexpected reconnect"));
+  assert.equal(qc.getQueryState(qbaseKeys.vaults).isInvalidated, false);
+  assert.equal(qc.getQueryState(qbaseKeys.status(key)).isInvalidated, true);
+  qc.clear();
+});

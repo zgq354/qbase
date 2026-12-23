@@ -613,7 +613,7 @@ const indexMd = `# qbase — 本地优先、AI 友好的个人知识库框架
 |---|---|---|
 | 了解全站 Markdown 索引 | [\`/index.md\`](${baseUrl}/index.md) · [\`/llms.txt\`](${baseUrl}/llms.txt) | 首页纯文本版（本页）与全站 LLMs 索引 |
 | 帮用户安装与初始化 qbase | [\`/onboarding.md\`](${baseUrl}/onboarding.md) · [\`/docs/quickstart.md\`](${baseUrl}/docs/quickstart.md) | 交互式引导脚本（首选）或快速上手原文（默认 \`preview\` 轨） |
-| 查已安装命令、Skill 与协议 | [\`/docs/skill.md\`](${baseUrl}/docs/skill.md) · [\`/skills/qbase-vault/SKILL.md\`](${baseUrl}/skills/qbase-vault/SKILL.md) · [\`/spec/protocol-v0.md\`](${baseUrl}/spec/protocol-v0.md) | 完整 CLI 命令、标准 Skill 正文与 \`qbase/v0\` 协议总览（含运行态、桌面壳、分发与 UI 子规范路由） |
+| 查已安装命令、Skill 与协议 | [\`/docs/skill.md\`](${baseUrl}/docs/skill.md) · [\`/skills/qbase-vault/SKILL.md\`](${baseUrl}/skills/qbase-vault/SKILL.md) · [\`/spec/protocol-v0.md\`](${baseUrl}/spec/protocol-v0.md) | 完整 CLI 命令、标准 Skill 正文与 \`qbase/v0\` 协议总览（含运行态、桌面壳、分发、UI 与跨版本兼容子规范路由） |
 | 查设计方法论与版本更新 | [\`/docs/methodology.md\`](${baseUrl}/docs/methodology.md) · [\`/manifest.json\`](${baseUrl}/manifest.json) · [\`/changelog.md\`](${baseUrl}/changelog.md) | 核心方法论、SHA-256 更新清单与演进日志 |
 
 ---
@@ -675,7 +675,7 @@ Quickstart:  ${baseUrl}/docs/quickstart.md
 CLI & Skill: ${baseUrl}/docs/skill.md
 Skill:       ${baseUrl}/skills/qbase-vault/SKILL.md
 Protocol:    ${baseUrl}/spec/protocol-v0.md
-Spec Index:  ${baseUrl}/spec/runtime-and-ipc.md | ${baseUrl}/spec/desktop-shell.md | ${baseUrl}/spec/distribution-and-update.md | ${baseUrl}/spec/ui-principles.md
+Spec Index:  ${specModules.filter(m => m.id !== "protocol-v0").map(m => m.url).join(" | ")}
 Manifest:    ${baseUrl}/manifest.json
 \`\`\`
 
@@ -705,6 +705,7 @@ const llmsTxt = `# qbase
 - [本地运行态、IPC 与 HTTP/SSE 规范](${baseUrl}/spec/runtime-and-ipc.md): CLI 与单实例多仓本地服务、私有 IPC、按需 Loopback HTTP/SSE、浏览器会话安全、知识库引导与外部应用 Connector。
 - [薄桌面托盘壳规范](${baseUrl}/spec/desktop-shell.md): Tauri v2 薄托盘壳边界、窄 OS 宿主 ACL、命名窗口与纯内存会话、开机自启、礼让保活与跨通道偏斜兼容。
 - [多通道分发与原子自更新规范](${baseUrl}/spec/distribution-and-update.md): 双清单发布、安装身份与收据、内部受管入口、原子自更新事务与崩溃恢复、目录所有权与卸载守卫。
+- [能力协商与跨版本兼容](${baseUrl}/spec/capability-and-compatibility.md): 四层能力交换、通道兼容边界与契约测试。
 - [Web UI 架构与体验原则](${baseUrl}/spec/ui-principles.md): 滚动容器与布局边界、单入口无环分包预算、本地优先离线可用、页面保活与非破坏性降级。
 
 ## Machine-Readable & Install

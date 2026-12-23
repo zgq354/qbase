@@ -2,7 +2,7 @@
 
 - **Status**: Active（2026-12-22 拆出独立维护）
 - **Applies To**: `scripts/preview/**`、`site/install.sh`、`site/install.ps1`、`packages/runtime-node/src/{distribution,gui}.ts`
-- **Related**: [protocol-v0.md](protocol-v0.md)（协议总览）、[runtime-and-ipc.md](runtime-and-ipc.md)（本地运行态与 IPC/HTTP）、[desktop-shell.md](desktop-shell.md)（桌面托盘壳）、[ui-principles.md](ui-principles.md)（UI 原则）
+- **Related**: [能力协商与跨版本兼容](capability-and-compatibility.md)（跨层演进规则）、[protocol-v0.md](protocol-v0.md)（协议总览）、[runtime-and-ipc.md](runtime-and-ipc.md)（本地运行态与 IPC/HTTP）、[desktop-shell.md](desktop-shell.md)（桌面托盘壳）、[ui-principles.md](ui-principles.md)（UI 原则）
 
 本规范定义 `qbase` 多通道发布清单、安装身份与收据、静态 UI 托管校验、内部受管入口与跨安装器锁、桌面壳更新与通道偏斜判定、原子自更新事务与崩溃恢复、本机目录所有权分层及首装/卸载守卫。
 

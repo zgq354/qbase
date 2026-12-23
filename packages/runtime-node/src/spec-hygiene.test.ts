@@ -160,7 +160,7 @@ test("spec-hygiene: forbidden code regex and markdown classifier handle edge cas
 
 test("spec-hygiene: top-level docs/spec/*.md non-table/non-code lines stay within 600 chars", () => {
   const files = listMarkdownFiles(specDir);
-  assert.ok(files.length >= 5, `expected at least 5 top-level spec files, found ${files.length}`);
+  assert.ok(files.length >= 6, `expected at least 6 top-level spec files, found ${files.length}`);
 
   const violations: string[] = [];
   for (const file of files) {
@@ -200,6 +200,7 @@ test("spec-hygiene: top-level docs/spec/*.md contain zero internal milestone or 
 
 test("spec-hygiene: docs/spec/*.md, site/spec/*.md, and site/manifest.json spec.modules stay bidirectionally synced", () => {
   const docFiles = listMarkdownFiles(specDir);
+  assert.ok(docFiles.includes("capability-and-compatibility.md"));
   const siteFiles = listMarkdownFiles(siteSpecDir);
   assert.deepEqual(siteFiles, docFiles, "site/spec/*.md file set must exactly match docs/spec/*.md");
 

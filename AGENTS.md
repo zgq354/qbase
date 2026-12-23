@@ -10,13 +10,19 @@
 
 ## 2. 目录归属
 
-- `docs/` — 文档与协议真源：面向用户的单源 Markdown（`methodology.md`、`quickstart.md`、`skill.md`、`onboarding.md`）、对外演进路线 [`roadmap.md`](docs/roadmap.md)，以及 `docs/spec/`（协议主入口 [`protocol-v0.md`](docs/spec/protocol-v0.md)、子规范 [`runtime-and-ipc.md`](docs/spec/runtime-and-ipc.md) / [`desktop-shell.md`](docs/spec/desktop-shell.md) / [`distribution-and-update.md`](docs/spec/distribution-and-update.md) / [`ui-principles.md`](docs/spec/ui-principles.md)、标准模板 `templates/` 与轻量 Delta 变更记录 `changes/`）。
+- `docs/` — 文档与协议真源：面向用户的单源 Markdown（`methodology.md`、`quickstart.md`、`skill.md`、`onboarding.md`）、对外演进路线 [`roadmap.md`](docs/roadmap.md)，以及 `docs/spec/`（协议主入口 [`protocol-v0.md`](docs/spec/protocol-v0.md)、子规范 [`runtime-and-ipc.md`](docs/spec/runtime-and-ipc.md) / [`desktop-shell.md`](docs/spec/desktop-shell.md) / [`distribution-and-update.md`](docs/spec/distribution-and-update.md) / [`ui-principles.md`](docs/spec/ui-principles.md) / [`capability-and-compatibility.md`](docs/spec/capability-and-compatibility.md)、标准模板 `templates/` 与轻量 Delta 变更记录 `changes/`）。
 - `skills/qbase-vault/` — 对外分发的标准 `SKILL.md` Agent Skill 包。
 - `packages/` — 开源源码包：包含 `core`（纯 TS 协议内核）、`runtime-node`（Node 24 CLI / Daemon 与私有 Git 封装）、`ui`（纯静态 Web UI）与 `shell-tauri`（瘦身 Tauri v2 托盘壳）；后续预留 `plugins/obsidian`。
 - `examples/minimal-vault/` — 最小可跑示例仓，须保证在 Obsidian 与普通编辑器中开箱可读。
 - `site/` — 公开官网与 Skill 分发站产物（`qbase.zgq.me`），由 `scripts/sync-site.mjs` 单源同步生成；修改 `docs/`、`skills/` 或 `CHANGELOG.md` 后须运行 `pnpm site:sync`。
 - `scripts/` — `sync-site.mjs`（Cloudflare Pages 构建入口，路径保持不变）与 `preview/`（多通道运行时与 CLI/UI 打包、校验、发布脚本）。
 - `.github/workflows/` — CI 与发布工作流：`ci.yml`（PR 必填 `verify`、迁移回归与站点漂移检查）、`release-canary.yml`（合入 `main` 后自动发布 `canary` CLI/UI）、`release-preview.yml`（仅手动 `workflow_dispatch` 发布与回滚 `preview` CLI/UI）、`release-macos-native.yml` / `release-macos-shell.yml`（受保护 `macos-signing` 环境下的 macOS 原生组件与桌面壳签名公证；桌面壳命中 `packages/shell-tauri/**` 等路径合入 `main` 后自动串行发布至 `canary`，亦支持手动 `workflow_dispatch` 选 `canary` / `preview` 发布）与 `release-windows-shell.yml`（手动构建 Windows 桌面壳）。
+
+### `packages/ui` 源码组织约定
+
+- 功能模块以 `modules/<module>/<module>.tsx` 为同名入口，使用 kebab-case，不建 `index.ts(x)` 聚合导出。共享的非 React 逻辑按语义放在同级文件，如 `integrations/integration-clients.ts`，避免 `helpers.ts`、`common.ts`。
+- 通用单文件组件平铺在 `components/`。由窗口系统命令式管理的复用组件放在 `components/windows/`，如 `ConfirmDialog.tsx`。多文件复杂组件或成组基础组件按需在 `components/` 下建并列分类目录，不预建空目录。
+- `platform/` 封装宿主与平台服务（`HostBridge`、`layers/`、`windows/`、`module-loader.ts`），不承载业务规则。`data/` 集中管理 API 与 Query 契约，`store/` 只存 UI 交互状态，`surfaces/` 组装窗口。`preview/` 与生产 `dist/` 严格隔离。
 
 ## 3. 分支保护、Trunk-Based 协作与发布兼容原则
 
@@ -53,7 +59,7 @@
 
 1. **真源分层**：
    - `docs/spec/protocol-v0.md` 持有 Layer-1 仓库文件协议、核心方法论、表达契约与子规范路由表；
-   - `docs/spec/runtime-and-ipc.md`、`docs/spec/desktop-shell.md`、`docs/spec/distribution-and-update.md` 与 `docs/spec/ui-principles.md` 分别持有本地运行态与 IPC/HTTP、薄桌面托盘壳、多通道分发与自更新以及 UI 架构体验的权威契约；
+   - `docs/spec/runtime-and-ipc.md`、`docs/spec/desktop-shell.md`、`docs/spec/distribution-and-update.md`、`docs/spec/ui-principles.md` 与 `docs/spec/capability-and-compatibility.md` 分别持有本地运行态与 IPC/HTTP、薄桌面托盘壳、多通道分发与自更新、UI 架构体验以及跨层能力协商与兼容的权威契约；
    - `docs/spec/changes/<slug>.md` 持有单次非平凡变更的轻量 Delta（包含 `Status`、`Target Spec`、`ADDED / MODIFIED / REMOVED` 与可测的 `Verification Scenarios`）。
 2. **四步闭环**：
    - **起草 Delta**：涉及协议字段、数据面边界、CLI 契约或同步/存储语义的非平凡改动，先在 `docs/spec/changes/<slug>.md` 明确范围、非目标与验收场景；

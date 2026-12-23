@@ -149,7 +149,7 @@ class Credentials {
 }
 
 export interface DaemonRequestContext {
-  health(): Record<string, unknown>;
+  health(): Record<string, unknown> & { capabilities?: string[] };
   execute(req: DaemonExecRequest, owner: string, expectedFingerprint?: string): Promise<DaemonExecResult>;
   outcome(key: string): unknown;
   trackWrite?: <T>(fn: () => Promise<T>) => Promise<T>;

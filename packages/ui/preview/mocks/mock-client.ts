@@ -1020,7 +1020,7 @@ export function createMockClient({
         channel: "preview",
         daemon_version: isChannelSkew ? "0.2.0-preview.3" : "0.2.0-preview.5",
         ipc_protocol_version: 1,
-        capabilities: ["vaults", "snapshots", "backups", "onboarding", "integrations"],
+        capabilities: ["vaults", "snapshots", "backups", "onboarding", "integrations", "tray.menu", "tray.action", "integrations.skill_uninstall"],
         ui_mode: config.host === "desktop" ? "desktop" : "browser",
         ui_version: "0.2.0-preview.5",
         max_scope: scope,

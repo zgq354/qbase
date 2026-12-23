@@ -2,7 +2,7 @@
 
 - **Status**: Active（2026-12-22 拆出独立维护）
 - **Applies To**: `packages/core/src/daemon-protocol.ts`、`packages/runtime-node/**`
-- **Related**: [protocol-v0.md](protocol-v0.md)（协议总览与仓库数据面）、[desktop-shell.md](desktop-shell.md)（桌面托盘壳）、[distribution-and-update.md](distribution-and-update.md)（分发、目录所有权与自更新）、[ui-principles.md](ui-principles.md)（UI 原则）
+- **Related**: [能力协商与跨版本兼容](capability-and-compatibility.md)（跨层演进规则）、[protocol-v0.md](protocol-v0.md)（协议总览与仓库数据面）、[desktop-shell.md](desktop-shell.md)（桌面托盘壳）、[distribution-and-update.md](distribution-and-update.md)（分发、目录所有权与自更新）、[ui-principles.md](ui-principles.md)（UI 原则）
 
 本规范定义 `qbase` 本机运行态（无常驻 CLI 与单实例多仓本地服务）、私有 IPC、按需 Loopback HTTP/SSE、浏览器工作台会话安全、知识库零命令行引导及可插拔外部应用 `AppConnector` 的权威契约。
 
@@ -194,7 +194,7 @@
   - `GET /v1/integrations/status`（零网络只读）遵循先扩后收契约：保留既有 `clients`、`codexApp`、`obsidian` 字段 100% 向后兼容，增量提供可选 `connectors?: ExternalAppConnectorStatus[]`（含 `id`、`kind`、`label`、`detected`、`state`、`capabilities` 及可选 `supportsNewChat` / `supportsUninstallSkill` / `guidance` / `detail`）；仅当客户端已检测到或已安装 Skill 且未命中外部软链时声明 `install_skill`；
   - 注册表 `probeAllDetailed()` 单次探测并对单个 connector 异常与超时（默认 **3000 ms**）独立隔离降级为 `state: "unknown"`，前端优先按 `capabilities` 驱动渲染并在连接旧版服务时平滑回退；
   - `POST /v1/integrations/skill/install`（`read_write`，纳入排空追踪）采用严格枚举白名单（仅允许 `codex | claude | agy | pi | dsh | workbuddy`），按三阶段守卫执行：安装前校验目标路径链无软链逃逸 → `distribution.ts` 写入前二次复验（`mkdir` 前与 `replaceFile` 前）→ 安装完成后重探最新状态返回。
-  - 为兼容已发布的客户端，`api_compat: 1` 响应中的 `capabilities` 仅发送 `open_vault`、`install_skill`、`copy_launch_command`、`copy_starter_prompt`。新版解码器接受长度为 1 至 64 的未知能力字符串。
+  - 为兼容已发布的客户端，`api_compat: 1` 响应中的 `capabilities` 仅发送 `open_vault`、`install_skill`、`copy_launch_command`、`copy_starter_prompt`。新版解码器按[能力协商规范](capability-and-compatibility.md)校验扩展标识与列表长度。
   - 连接器通过可选字段 `supportsUninstallSkill?: boolean` 声明卸载支持。仅已安装 Skill 且路径无软链时返回 `true`，其他情况省略。字段缺失或为 `false` 时隐藏卸载按钮。`POST /v1/integrations/skill/uninstall` 使用安装接口相同的目标白名单，成功后刷新托盘缓存并返回最新接入状态。遇到软链返回 `400 BAD_REQUEST`。缺少安装凭据或文件内容已变更时，`SkillLocalChangesError` 映射为 `409 CONFLICT`（按会话兼容级别降级）。
   - `qbase skill uninstall [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>] [--force]` 删除指定目录下的 `qbase-vault/SKILL.md` 和安装凭据，仅清理空目录。文件不存在时仍清理残留凭据。仅 CLI 允许通过 `--force` 跳过内容校验，仍拒绝软链。
 
