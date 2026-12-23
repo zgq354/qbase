@@ -243,6 +243,12 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   const integrationsSrc = readFileSync(new URL("../src/modules/integrations/integrations.tsx", import.meta.url), "utf8");
   const integrationsHelpersSrc = readFileSync(new URL("../src/modules/integrations/integration-clients.ts", import.meta.url), "utf8");
   assert.match(integrationsSrc, /canonicalPath/);
+  assert.match(integrationsSrc, /idleLabel="复制目录路径"/);
+  assert.doesNotMatch(integrationsSrc, /重新校验|复制命令|同步更新|"其他目录管理"|copyCommand/);
+  assert.match(integrationsSrc, /!isLinkedExternal &&\s+isClientAvailable &&\s+\(!clientInfo\?\.skillInstalled \|\| clientInfo\.outdated\)/);
+  assert.match(integrationsSrc, /canInstallSkill && clientInfo &&[\s\S]*className="btn-primary btn-sm"[\s\S]*clientInfo\.skillInstalled \? "更新 Skill" : "安装 Skill"/);
+  assert.match(integrationsSrc, /integration-row-meta[\s\S]*skillVersionSubtitle\(clientInfo\)/);
+  assert.match(integrationsSrc, /client\.installedVersion === client\.expectedVersion[\s\S]*· 已是最新/);
   assert.match(integrationsSrc, /invalidateQueries\(\{ queryKey: qbaseKeys\.updateCheck \}\)/);
   assert.match(integrationsSrc, /hasConnectors && connector\?\.supportsUninstallSkill/);
   assert.match(integrationsSrc, /canUninstallSkill && clientInfo\?\.skillInstalled[\s\S]*disabled=\{!writable \|\| busy\}[\s\S]*卸载中….*卸载 Skill/);
@@ -251,7 +257,7 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   assert.doesNotMatch(integrationsHelpersSrc, /cd \/d/);
 
   // Verify IntegrationsModule provides generic inline open actions for open_vault/supportsNewChat AI connectors,
-  // removes the bottom terminal/starter-prompt sub-card, and hides install/copy buttons for undetected clients.
+  // removes the bottom terminal/starter-prompt sub-card, and hides install buttons for undetected clients.
   assert.doesNotMatch(integrationsSrc, /在 Codex 中打开此知识库/);
   assert.doesNotMatch(integrationsSrc, /终端与开场提示词/);
   assert.doesNotMatch(integrationsSrc, /codex-quick-card/);
