@@ -4,7 +4,7 @@ import { useHostBridge, type AutostartStatus, type Client } from "../../platform
 import { StableCopyLabel } from "../../components/StableCopyLabel";
 import { toast } from "../../components/Toaster";
 import { Tooltip } from "../../components/Tooltip";
-import { useUnregisterVault } from "../../hooks/useUnregisterVault";
+import { useUnregisterVault } from "../../data/useUnregisterVault";
 import { useVaultsQuery, useDaemonHealthQuery, useUpdateCheckQuery } from "../../data/queries";
 import type { ThemeMode } from "../../hooks";
 
@@ -132,7 +132,13 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
 
       <section className="card">
         <div className="card-head"><h2>已跟踪的知识库</h2></div>
-        {vaults.error && <p className="muted-copy">无法读取知识库列表</p>}
+        {vaults.error && (
+          <div className="setting-row">
+            <span className="muted-copy">无法读取知识库列表</span>
+            <button type="button" className="mini-btn" disabled={!active || vaults.isFetching}
+              onClick={() => void vaults.refetch()}>重试</button>
+          </div>
+        )}
         {vaults.data?.length === 0 && <p className="muted-copy">暂无已跟踪的知识库</p>}
         {vaults.data?.map(vault => (
           <div key={vault.vaultKey} className="setting-row">

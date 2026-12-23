@@ -43,3 +43,18 @@ test("useAppStore isolates multi-vault feedback, records SSE state, and marks se
   useAppStore.getState().resetForTest();
   assert.equal(useAppStore.getState().skillGuideDismissed, false);
 });
+
+test("a retired write token cannot release a new write after the same vault is reattached", () => {
+  const { beginWrite, clearVault, finishWrite } = useAppStore.getState();
+  const old = beginWrite("v1");
+  assert.ok(old);
+  assert.equal(beginWrite("v1"), undefined);
+  clearVault("v1");
+  const current = beginWrite("v1");
+  assert.ok(current);
+  assert.notEqual(current, old);
+  finishWrite("v1", old);
+  assert.equal(useAppStore.getState().pendingWrites.v1, current);
+  finishWrite("v1", current);
+  assert.equal(useAppStore.getState().pendingWrites.v1, undefined);
+});

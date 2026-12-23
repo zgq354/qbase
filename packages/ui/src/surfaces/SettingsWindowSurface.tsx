@@ -1,6 +1,6 @@
 import { ModuleSkeleton } from "../components/ModuleSkeleton";
 import { useQueryClient } from "@tanstack/react-query";
-import { prefetchSectionQueries } from "../data/queries";
+import { prefetchSectionQueries, qbaseKeys } from "../data/queries";
 import { loadLazyModule, startLazyModule } from "../platform/module-loader";
 import { Suspense, lazy, useEffect } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
@@ -33,11 +33,27 @@ export function SettingsWindowSurface({
 }: SettingsWindowSurfaceProps) {
   const sessionExpired = useAppStore((s) => s.sessionExpired);
   const queryClient = useQueryClient();
+  const active = !sessionExpired && client.isActive();
   useEffect(() => {
-    if (sessionExpired || !client.isActive()) return;
+    if (!active) return;
     startLazyModule(loadSettingsModule);
     prefetchSectionQueries(queryClient, client, "", "settings");
-  }, [sessionExpired, client, queryClient]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const refresh = () => {
+      if (!signal.aborted && client.isActive()) {
+        void queryClient.invalidateQueries({ queryKey: qbaseKeys.vaults });
+      }
+    };
+    window.addEventListener("focus", refresh);
+    void client.events("", signal, event => {
+      if (event.type === "ready" || event.type === "vaults.changed") refresh();
+    }, () => {});
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", refresh);
+    };
+  }, [active, client, queryClient]);
 
   return (
     <div className="settings-shell">
@@ -71,7 +87,7 @@ export function SettingsWindowSurface({
           <Suspense fallback={<ModuleSkeleton preset="settings" label="正在加载设置" />}>
             <SettingsModule
               client={client}
-              active={!sessionExpired}
+              active={active}
               theme={theme}
               onThemeChange={onThemeChange}
               guiUpdate={guiUpdate}

@@ -1147,7 +1147,7 @@ export function createMockClient({
     },
     async unregisterVault(vaultKey: string) {
       requireWritable();
-      if (!vaultsMap.delete(vaultKey)) throw new Error("NOT_FOUND");
+      if (!vaultsMap.delete(vaultKey)) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
       for (const emit of listeners) emit({ v: 1, type: "vaults.changed", ts: Date.now(), payload: {} });
       return { vaultKey, removed: true };
     },

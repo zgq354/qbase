@@ -1,4 +1,4 @@
-import { useUnregisterVault } from "../hooks/useUnregisterVault";
+import { useUnregisterVault } from "../data/useUnregisterVault";
 import { Brand } from "../components/Brand";
 import { BootScreen, ModuleSkeleton } from "../components/ModuleSkeleton";
 import { loadLazyModule, preloadLazyModule, startLazyModule } from "../platform/module-loader";
@@ -117,7 +117,6 @@ export function MainWindowSurface({
   const switcherOpen = useAppStore((s) => s.switcherOpen);
   const onboardingDialogOpen = useAppStore((s) => s.onboardingDialogOpen);
 
-  const busy = useRef(false);
   const switcherRef = useRef<HTMLDivElement>(null);
   const switcherTriggerRef = useRef<HTMLButtonElement>(null);
   const [pendingNavigateVaultKey, setPendingNavigateVaultKey] = useState<string | null>(null);
@@ -133,6 +132,16 @@ export function MainWindowSurface({
     startLazyModule(loaders[routeNav]);
   }, [routeNav]);
   const key = vault?.status === "ready" ? vault.vaultKey : "";
+
+  const previousVault = useRef(vault);
+  useEffect(() => {
+    const previous = previousVault.current;
+    previousVault.current = vault;
+    if (vault && previous?.vaultKey === vault.vaultKey &&
+        (previous.status !== vault.status || previous.vaultFingerprint !== vault.vaultFingerprint)) {
+      invalidateVaultOperational(queryClient, vault.vaultKey);
+    }
+  }, [queryClient, vault]);
 
   const isZeroVaultWelcome = Boolean(list.data && list.data.length === 0 && !list.error);
   const effectiveVaultKey = key || (!list.data && vaultKeyPattern.test(routeVaultKey) ? routeVaultKey : "");
@@ -276,11 +285,13 @@ export function MainWindowSurface({
 
   const submit = useCallback(
     async (op: "snapshot" | "backup/sync", fingerprint: string, options: object): Promise<Outcome | undefined> => {
-      if (useAppStore.getState().sessionExpired || !client.isActive() || busy.current || !key) return undefined;
-      busy.current = true;
-      useAppStore.getState().setPendingVault(key);
+      if (useAppStore.getState().sessionExpired || !client.isActive() || !key) return undefined;
+      const token = useAppStore.getState().beginWrite(key);
+      if (!token) return undefined;
       try {
         const outcome = await writeMutation.mutateAsync({ vaultKey: key, op, fingerprint, options });
+        // Removing a vault retires its token, even if the same key has since been reattached.
+        if (useAppStore.getState().pendingWrites[key] !== token) return undefined;
         const message = describe(outcome);
         if (outcome.outcome === "succeeded") {
           const existing = useAppStore.getState().feedbacksByVault[key];
@@ -294,10 +305,10 @@ export function MainWindowSurface({
         }
         return outcome;
       } finally {
-        busy.current = false;
-        useAppStore.getState().setPendingVault("");
-        if (!useAppStore.getState().sessionExpired && client.isActive()) {
-          invalidateVaultOperational(queryClient, key);
+        const state = useAppStore.getState();
+        if (state.pendingWrites[key] === token) {
+          state.finishWrite(key, token);
+          if (!state.sessionExpired && client.isActive()) invalidateVaultOperational(queryClient, key);
         }
       }
     },

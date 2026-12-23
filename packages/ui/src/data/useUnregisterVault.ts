@@ -4,7 +4,7 @@ import type { Vault } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { toast } from "../components/Toaster";
 import { useConfirmDialog } from "../components/windows/ConfirmDialog";
-import { forgetVault, useUnregisterVaultMutation } from "../data/queries";
+import { forgetVault, qbaseKeys, useUnregisterVaultMutation } from "./queries";
 import { useAppStore } from "../store/app-store";
 
 function showRemoved(vaultName: string) {
@@ -28,11 +28,11 @@ export function useUnregisterVault(client: Client, active: boolean, vaults: Vaul
     const keys = new Set(vaults.map(v => v.vaultKey));
     for (const v of previous.current ?? []) {
       if (keys.has(v.vaultKey)) continue;
+      forgetVault(qc, v.vaultKey, clear);
       if (localKey.current === v.vaultKey) {
         localKey.current = "";
         continue;
       }
-      forgetVault(qc, v.vaultKey, clear);
       if (v.vaultKey === routeKey) showRemoved(v.name);
     }
     previous.current = vaults;
@@ -52,8 +52,12 @@ export function useUnregisterVault(client: Client, active: boolean, vaults: Vaul
       localKey.current = vault.vaultKey;
       await mutation.mutateAsync(vault);
       showRemoved(vault.name);
-    } catch {
+    } catch (error) {
       localKey.current = "";
+      if (error && typeof error === "object" && "code" in error && error.code === "NOT_FOUND") {
+        await qc.invalidateQueries({ queryKey: qbaseKeys.vaults });
+        return;
+      }
       toast.error("取消跟踪失败，请刷新知识库列表后重试。");
     }
   }

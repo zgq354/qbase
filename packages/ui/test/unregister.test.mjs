@@ -46,6 +46,7 @@ const button = label => [...document.querySelectorAll("button")].find(b => b.tex
 const click = async label => (await until(() => button(label))).click();
 
 async function mount(t, host = "browser-rw", surface = "main", missing = false) {
+  mod.exports.useAppStore.getState().resetForTest();
   const config = { ...DEFAULT_PREVIEW_CONFIG, host, surface };
   const client = createMockClient({ config });
   const read = client.read.bind(client);
@@ -138,4 +139,128 @@ test("browser settings keeps the remaining vault and clears only removed vault s
   const visible = mod.exports.useAppStore.getState().checkVisibleByVault;
   assert.equal(visible[a.vaultKey], undefined);
   assert.equal(visible[b.vaultKey], true);
+});
+
+test("standalone settings observes external removal and retries a failed focus refresh", async t => {
+  const { client, list } = await mount(t, "desktop", "settings");
+  await until(() => button("取消跟踪"));
+  const [a, b] = list();
+  await client.unregisterVault(a.vaultKey);
+  await until(() => list().length === 1 && document.querySelectorAll(".setting-row .pill").length === 1);
+  const read = client.read;
+  client.read = async (path, ...args) => {
+    if (path === "vaults") throw new Error("offline");
+    return read(path, ...args);
+  };
+  window.dispatchEvent(new Event("focus"));
+  await until(() => button("重试"));
+  client.read = read;
+  await click("重试");
+  await until(() => !button("重试") && document.body.textContent.includes(b.name));
+});
+
+test("browser settings reconciles NOT_FOUND even without an event", async t => {
+  const { client, router, list } = await mount(t);
+  await router.navigate({ to: "/settings" });
+  await click("取消跟踪");
+  const read = client.read;
+  client.unregisterVault = async key => {
+    client.read = async (path, ...args) => {
+      const data = await read(path, ...args);
+      return path === "vaults" ? data.filter(v => v.vaultKey !== key) : data;
+    };
+    throw Object.assign(new Error("Vault not registered"), { code: "NOT_FOUND" });
+  };
+  await click("确认取消跟踪");
+  await until(() => list().length === 1);
+  assert.doesNotMatch(document.body.textContent, /取消跟踪失败/);
+});
+
+test("an event before a lost unregister response still clears the removed vault", async t => {
+  const { client, list, queryClient } = await mount(t);
+  const [a] = list();
+  const store = mod.exports.useAppStore;
+  const response = Promise.withResolvers();
+  const unregister = client.unregisterVault;
+  client.unregisterVault = async key => {
+    await unregister(key);
+    return response.promise;
+  };
+  queryClient.setQueryData(qbaseKeys.snapshots(a.vaultKey), []);
+  store.getState().setCheckVisible(a.vaultKey, true);
+  (await until(() => document.querySelector(".switcher-trigger"))).click();
+  await click("取消跟踪当前知识库");
+  await click("确认取消跟踪");
+  await until(() => list().length === 1);
+  await delay(50);
+  response.reject(new Error("connection closed"));
+  await until(() => !queryClient.isMutating());
+  assert.equal(store.getState().checkVisibleByVault[a.vaultKey], undefined);
+  assert.equal(queryClient.getQueryData(qbaseKeys.snapshots(a.vaultKey)), undefined);
+});
+
+test("a removed vault's late write cannot block or overwrite a surviving vault's write", async t => {
+  const { client, list, queryClient } = await mount(t);
+  const [a, b] = list();
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const calls = [];
+  client.write = async key => {
+    calls.push(key);
+    return key === a.vaultKey ? first.promise : second.promise;
+  };
+  const read = client.read;
+  client.read = async (path, ...args) => {
+    const data = await read(path, ...args);
+    return path.endsWith("/status") ? { ...data, clean: false, entries: [{ path: "note.md", status: "M" }] } : data;
+  };
+  await click("保存版本");
+  await until(() => calls.length === 1);
+  await client.unregisterVault(a.vaultKey);
+  await until(() => document.querySelector(".switcher-name")?.textContent === b.name);
+  await click("保存版本");
+  await until(() => calls.length === 2);
+  assert.deepEqual(calls, [a.vaultKey, b.vaultKey]);
+  first.resolve({ outcome: "failed", code: "NOT_FOUND" });
+  await until(() => queryClient.isMutating() === 1);
+  assert.ok(button("保存中…"));
+  assert.equal(mod.exports.useAppStore.getState().feedbacksByVault[a.vaultKey], undefined);
+  second.resolve({ outcome: "failed", code: "FORBIDDEN" });
+  await until(() => mod.exports.useAppStore.getState().feedbacksByVault[b.vaultKey]);
+});
+
+test("registry refresh invalidates operational data for a changed surviving identity", async t => {
+  const { client, list, queryClient } = await mount(t);
+  const [a, b] = list();
+  await until(() => button("保存版本"));
+  await delay(300);
+  const read = client.read;
+  client.read = async (path, ...args) => {
+    const data = await read(path, ...args);
+    if (path === "vaults") data[0].vaultFingerprint = b.vaultFingerprint;
+    return data;
+  };
+  const status = qbaseKeys.status(a.vaultKey);
+  const before = queryClient.getQueryState(status).dataUpdateCount;
+  await client.unregisterVault(b.vaultKey);
+  await until(() => list()[0].vaultFingerprint === b.vaultFingerprint);
+  await until(() => queryClient.getQueryState(status).dataUpdateCount > before);
+});
+
+test("a status-only change marks cached operations stale when the vault becomes unavailable", async t => {
+  const { client, list, queryClient } = await mount(t);
+  const [a, b] = list();
+  await until(() => button("保存版本"));
+  await delay(300);
+  const read = client.read;
+  client.read = async (path, ...args) => {
+    const data = await read(path, ...args);
+    if (path === "vaults") data[0].status = "unavailable";
+    return data;
+  };
+  const status = qbaseKeys.status(a.vaultKey);
+  assert.equal(queryClient.getQueryState(status).isInvalidated, false);
+  await client.unregisterVault(b.vaultKey);
+  await until(() => button("取消跟踪此知识库"));
+  await until(() => queryClient.getQueryState(status)?.isInvalidated);
 });
