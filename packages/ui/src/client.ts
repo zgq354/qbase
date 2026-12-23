@@ -286,7 +286,7 @@ export const expired = desktop ? "会话失效，等待桌面端重新连接" : 
 class UpgradeRefusal extends Error {}
 
 export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequired) => void) {
-  const streams = new AbortController();
+  const terminal = new AbortController();
   let token = "";
   let unsubscribeStorage: (() => void) | undefined;
   let verifiedInstance: string | undefined;
@@ -295,11 +295,16 @@ export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequi
   function upgrade(target: UpgradeRequired["target"], message: string, minUiRev?: number): never {
     if (!halted) {
       halted = true;
+      const stored = target === "ui" && verifiedInstance ? readBrowserSession() : null;
+      const canReload = stored !== null && stored.instanceId === verifiedInstance &&
+        stored.token === token && stored.expiresAt > Date.now();
       token = "";
       unsubscribeStorage?.();
-      streams.abort();
+      terminal.abort();
       onUpgrade?.({
-        target, message,
+        ...(target && { target }),
+        message,
+        canReload,
         ...(minUiRev !== undefined && { minUiRev }),
         ...(verifiedInstance && { instanceId: verifiedInstance }),
       });
@@ -312,7 +317,7 @@ export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequi
     if (response.status === 409) {
       const reply = decodeReply(await response.clone().text());
       if (!reply.ok && reply.code === "UPGRADE_REQUIRED") {
-        upgrade(reply.target ?? "ui", reply.error, reply.min_ui_rev);
+        upgrade(reply.target, reply.error, reply.min_ui_rev);
       }
     }
     return response;
@@ -375,6 +380,7 @@ export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequi
     const activeToken = token;
     if (!activeToken) return;
     token = "";
+    terminal.abort();
     if (!desktop && opts?.clearStorage !== false) {
       clearBrowserSession(instance, activeToken);
     }
@@ -400,6 +406,8 @@ export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequi
       end();
       throw Error(expired);
     }
+    // Manual checks outlive their tab, but no read may outlive the connection.
+    if (!body || path === "vaults/probe") signal = AbortSignal.any([signal, terminal.signal]);
     if ((await identity(signal)) !== instance) {
       end();
       throw Error(expired);
@@ -426,7 +434,7 @@ export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequi
     const reply = decodeReply(await res.text());
     if (!res.ok || !reply.ok || reply.exitCode !== 0 || !token) throw Error("Invalid handshake");
     const health = decodeDaemonHealth(reply.data);
-    if (health.instance_id !== undefined && health.instance_id !== instance) {
+    if (health.instance_id !== instance) {
       end();
       throw Error(expired);
     }
@@ -585,7 +593,6 @@ export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequi
       reconnect: () => void,
       onLimit?: () => void,
     ) {
-      signal = AbortSignal.any([signal, streams.signal]);
       while (token && !signal.aborted) {
         try {
           const res = await request("events" + (key ? "?vaultKey=" + key : ""), signal);

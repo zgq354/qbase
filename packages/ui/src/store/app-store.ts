@@ -15,7 +15,8 @@ export type VaultEventSummary = {
 };
 
 export type UpgradeRequired = {
-  target: "ui" | "service" | "shell";
+  target?: "ui" | "service" | "shell";
+  canReload?: boolean;
   message: string;
   minUiRev?: number;
   instanceId?: string;

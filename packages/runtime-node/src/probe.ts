@@ -72,6 +72,9 @@ pre {white-space:pre-wrap;overflow-wrap:anywhere;border-top:2px solid #2bcac5;pa
     if (!health.ok) return stop();
     const info = (await health.json()).data;
     if (info.instance_id!==instance) return stop();
+    const validRevision = v => v===undefined || (Number.isSafeInteger(v) && v>=1 && v<=0xffffffff);
+    if (!validRevision(info.api_rev) || !validRevision(info.min_ui_rev) ||
+        (info.api_rev!==undefined && info.min_ui_rev!==undefined && info.min_ui_rev>info.api_rev)) return stop();
     if (info.min_ui_rev>1) {incompatible=true;return stop()}
     await refresh();
     if (!token) return;

@@ -246,7 +246,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
           !health.error ? <p className="muted-copy">正在读取服务信息…</p> : null
         ) : (
           <dl className="kv-grid">
-            <dt>Daemon 版本</dt>
+            <dt>本地服务版本</dt>
             <dd>{info.daemon_version ?? "—"}</dd>
             <dt>UI 版本</dt>
             <dd>{info.ui_version ?? "—"}</dd>

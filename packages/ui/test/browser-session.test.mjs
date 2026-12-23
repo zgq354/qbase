@@ -526,11 +526,92 @@ for (const route of ["events", "vaults/demo/snapshot", "health", "vaults"]) {
     }
     assert.equal(upgrade.instanceId, "same");
     assert.equal(upgrade.target, "ui");
+    assert.equal(upgrade.canReload, true);
     assert.equal(upgrade.minUiRev, 2);
     assert.equal(expired, 0);
     assert.equal(retries, 0);
     assert.deepEqual(calls, route === "health" ? ["/v1/health"] : ["/v1/health", "/v1/" + route]);
     assert.deepEqual(headers, calls.map(() => "1"));
     assert.equal(env.storage.store.get(STORAGE_KEY), stored);
+  });
+}
+
+for (const hash of ["", "#/settings"]) {
+  test("authenticated health must confirm the instance before mounting " + (hash || "main"), async (t) => {
+    const env = setupBrowserEnv(t, { hash });
+    const { connect } = await import("../src/client.ts?missing-instance=" + Math.random());
+    for (const data of [{}, { instance_id: "" }, { instance_id: "other" }]) {
+      env.storage.store.set(STORAGE_KEY, JSON.stringify({
+        instanceId: "same", token: VALID_TOKEN, scope: "read", expiresAt: Date.now() + 60000,
+      }));
+      let authenticated = 0;
+      globalThis.fetch = async (_url, init) => {
+        if (!init.headers?.Authorization) return Response.json({ data: { instance_id: "same" } });
+        authenticated++;
+        return Response.json({ ok: true, exitCode: 0, data });
+      };
+      await assert.rejects(connect(() => {}), /会话失效/);
+      assert.equal(authenticated, 1);
+    }
+  });
+}
+
+test("ticket exchange with failed persistence cannot offer reload", async (t) => {
+  const env = setupBrowserEnv(t, { hash: "#ticket=" + "c".repeat(64) });
+  let attempts = 0;
+  env.storage.api.setItem = () => {
+    attempts++;
+    throw new DOMException("full", "QuotaExceededError");
+  };
+  globalThis.fetch = async (url, init) => {
+    if (url === "/v1/auth/exchange") return Response.json({
+      data: { session_token: VALID_TOKEN, scope: "read", expires_at: Date.now() + 60000 },
+    });
+    const data = { instance_id: "same" };
+    if (init.headers?.Authorization) Object.assign(data, { api_rev: 2, min_ui_rev: 2 });
+    return Response.json({ ok: true, exitCode: 0, data });
+  };
+  const { connect } = await import("../src/client.ts?quota");
+  let upgrade;
+  await assert.rejects(connect(() => {}, state => { upgrade = state; }));
+  assert.equal(attempts, 1);
+  assert.equal(upgrade.target, "ui");
+  assert.equal(upgrade.canReload, false);
+});
+
+for (const reason of ["upgrade", "expired"]) {
+  test("manual vault check aborts on " + reason, async (t) => {
+    const env = setupBrowserEnv(t);
+    env.storage.store.set(STORAGE_KEY, JSON.stringify({
+      instanceId: "same", token: VALID_TOKEN, scope: "read", expiresAt: Date.now() + 60000,
+    }));
+    const started = Promise.withResolvers();
+    globalThis.fetch = async (url, init) => {
+      if (url === "/v1/health") return Response.json({ ok: true, exitCode: 0, data: { instance_id: "same" } });
+      if (url === "/v1/vaults/demo/check") {
+        started.resolve(init.signal);
+        return new Promise((_, reject) => {
+          init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+        });
+      }
+      return Response.json({ ok: false, code: "UPGRADE_REQUIRED", error: "upgrade" }, { status: 409 });
+    };
+    const { connect } = await import("../src/client.ts?manual-check=" + reason);
+    let upgrade;
+    const client = await connect(() => {}, state => { upgrade = state; });
+    const caller = AbortSignal.timeout(30000);
+    const checked = assert.rejects(client.read("vaults/demo/check", x => x, caller), { name: "AbortError" });
+    const signal = await started.promise;
+    assert.equal(signal.aborted, false);
+    if (reason === "upgrade") {
+      await assert.rejects(client.read("vaults", x => x, caller));
+      assert.equal(upgrade.target, undefined);
+      assert.equal(upgrade.canReload, false);
+    } else {
+      env.dispatchStorage({ key: STORAGE_KEY, newValue: null });
+    }
+    assert.equal(signal.aborted, true);
+    assert.equal(caller.aborted, false);
+    await checked;
   });
 }

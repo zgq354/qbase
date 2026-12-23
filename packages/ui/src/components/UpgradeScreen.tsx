@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { UpgradeRequired } from "../store/app-store";
 
 function reloadKey(desktop: boolean, state: UpgradeRequired) {
-  if (desktop || state.target !== "ui" || !state.instanceId) return null;
+  if (desktop || !state.canReload || state.target !== "ui" || !state.instanceId) return null;
   const key = "qbase:upgrade-reload:" + state.instanceId;
   try {
     return sessionStorage.getItem(key) === null ? key : null;

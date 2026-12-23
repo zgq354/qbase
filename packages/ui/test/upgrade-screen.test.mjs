@@ -19,13 +19,19 @@ test("desktop has no reload action and browser grants one reload per verified in
     delete globalThis.sessionStorage;
     window.close();
   });
-  const screen = (desktop, instanceId, target = "ui") =>
-    createElement(UpgradeScreen, { desktop, state: { target, instanceId, message: "internal" } });
+  const screen = (desktop, instanceId, target = "ui", canReload = true) =>
+    createElement(UpgradeScreen, { desktop, state: { target, instanceId, canReload, message: "internal" } });
   const desktop = renderToStaticMarkup(screen(true, "a"));
   assert.match(desktop, /系统托盘/);
   assert.doesNotMatch(desktop, /button|重新加载|qbase ui|internal|Daemon|style=/);
   assert.doesNotMatch(renderToStaticMarkup(screen(false)), /button/);
   assert.doesNotMatch(renderToStaticMarkup(screen(false, "a", "service")), /button/);
+  const unspecified = renderToStaticMarkup(createElement(UpgradeScreen, {
+    desktop: false, state: { instanceId: "a", canReload: true, message: "upgrade" },
+  }));
+  assert.match(unspecified, /重启/);
+  assert.doesNotMatch(unspecified, /button/);
+  assert.doesNotMatch(renderToStaticMarkup(screen(false, "a", "ui", false)), /button/);
   const { createRoot } = await import("react-dom/client");
   const { flushSync } = await import("react-dom");
   const root = createRoot(document.body);
