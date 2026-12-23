@@ -4,6 +4,9 @@ import {
   UI_API_REV,
   MIN_DAEMON_API_REV,
   decodeDaemonHealth,
+  decodeBootstrap,
+  type ShellHint,
+  type BootstrapPayload,
   decodeReply,
   decodeEvent,
   isKnownDaemonEventType,
@@ -49,6 +52,7 @@ type Grant = {
   token: string;
   scope: Scope;
   expiresAt?: number;
+  shell_hint?: ShellHint;
   gui_update?: GuiUpdate;
   surface?: Surface;
   host_capabilities?: HostCapabilities;
@@ -199,6 +203,8 @@ function parseAutostartStatus(raw: unknown): AutostartStatus {
 let injected = window.qbaseSession;
 delete window.qbaseSession;
 
+const hint = typeof injected === "object" && injected?.surface === "main" ? injected.shell_hint : undefined;
+export const shellHint: ShellHint | undefined = hint === "welcome" || hint === "workspace" ? hint : undefined;
 export const desktop = !!injected;
 export const guiUpdate: GuiUpdate =
   typeof injected === "object" ? parseGuiUpdate(injected?.gui_update) : { state: "unavailable" };
@@ -283,9 +289,31 @@ export function openSurface(surface: Surface): void {
 
 export const expired = desktop ? "会话失效，等待桌面端重新连接" : "会话失效，请重新运行 qbase ui";
 
-class UpgradeRefusal extends Error {}
+export class UpgradeRefusal extends Error { override name = "UpgradeRefusal"; }
 
-export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequired) => void) {
+export type BootstrapReader = {
+  requireSession?: () => void;
+  readBootstrap(vaultKey?: string, signal?: AbortSignal): Promise<BootstrapPayload>;
+};
+
+function waitForRetry(delay: number, signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal.aborted) return resolve();
+    const timer = setTimeout(finish, delay);
+    function finish() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    }
+    signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
+export async function connect(
+  stop: () => void,
+  onUpgrade?: (state: UpgradeRequired) => void,
+  onHealth?: (reader: BootstrapReader, health: DaemonHealth, signal: AbortSignal) => Promise<void>,
+) {
   const terminal = new AbortController();
   let token = "";
   let unsubscribeStorage: (() => void) | undefined;
@@ -400,19 +428,28 @@ export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequi
     window.addEventListener("storage", onStorage);
     unsubscribeStorage = () => window.removeEventListener("storage", onStorage);
   }
-  async function request(path: string, signal: AbortSignal, body?: unknown) {
+  function requireSession() {
     if (!token) throw Error(expired);
     if (expiresAt !== undefined && Date.now() >= expiresAt) {
       end();
       throw Error(expired);
     }
+  }
+
+  let startingBootstrap = false;
+  async function request(path: string, signal: AbortSignal, body?: unknown) {
+    requireSession();
     // Manual checks outlive their tab, but no read may outlive the connection.
     if (!body || path === "vaults/probe") signal = AbortSignal.any([signal, terminal.signal]);
-    if ((await identity(signal)) !== instance) {
+    const bootstrap = path === "bootstrap" || path.startsWith("bootstrap?");
+    // 仅同步紧跟认证健康检查的首次预注可复用刚核验的实例，后续请求仍逐次核验。
+    const verified = bootstrap && startingBootstrap;
+    startingBootstrap = false;
+    if (!verified && (await identity(signal)) !== instance) {
       end();
       throw Error(expired);
     }
-    if (!token) throw Error(expired);
+    requireSession();
     const res = await send("/v1/" + path, {
       signal,
       redirect: "error",
@@ -423,16 +460,28 @@ export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequi
       },
       ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
     });
-    if (res.status === 401 || res.status === 503) {
+    requireSession();
+    if (res.status === 401 || (res.status === 503 && !bootstrap)) {
       end();
       throw Error(expired);
     }
     return res;
   }
+
+  async function readSessionReply(response: Response) {
+    let body: string;
+    try {
+      body = await response.text();
+    } finally {
+      requireSession();
+    }
+    return decodeReply(body);
+  }
+
   async function readHealth(signal: AbortSignal): Promise<DaemonHealth> {
     const res = await request("health", AbortSignal.any([signal, AbortSignal.timeout(15000)]));
-    const reply = decodeReply(await res.text());
-    if (!res.ok || !reply.ok || reply.exitCode !== 0 || !token) throw Error("Invalid handshake");
+    const reply = await readSessionReply(res);
+    if (!res.ok || !reply.ok || reply.exitCode !== 0) throw Error("Invalid handshake");
     const health = decodeDaemonHealth(reply.data);
     if (health.instance_id !== instance) {
       end();
@@ -446,15 +495,34 @@ export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequi
     return health;
   }
 
+  async function readBootstrap(vaultKey?: string, signal = new AbortController().signal) {
+    const path = "bootstrap" + (vaultKey ? "?vaultKey=" + encodeURIComponent(vaultKey) : "");
+    const res = await request(path, AbortSignal.any([signal, AbortSignal.timeout(15000)]));
+    const reply = await readSessionReply(res);
+    if (!reply.ok) throw Error(reply.code);
+    const data = decodeBootstrap(reply.data);
+    requireSession();
+    return data;
+  }
+
   let initialHealth: DaemonHealth;
   try {
     initialHealth = await readHealth(AbortSignal.timeout(5000));
+    if (onHealth) {
+      startingBootstrap = true;
+      const hydration = onHealth({ readBootstrap, requireSession }, initialHealth, terminal.signal);
+      startingBootstrap = false;
+      await hydration;
+    }
+    requireSession();
   } catch (error) {
     unsubscribeStorage?.();
     throw error;
   }
   return {
     initialHealth,
+    shellHint,
+    readBootstrap,
     scope: grant.scope,
     isActive: () => Boolean(token),
     async disconnect(): Promise<void> {
@@ -477,9 +545,8 @@ export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequi
       } catch {}
     },
     async read<T>(path: string, decode: (value: unknown) => T, signal: AbortSignal) {
-      const reply = decodeReply(
-        await (await request(path, AbortSignal.any([signal, AbortSignal.timeout(15000)]))).text(),
-      );
+      const res = await request(path, AbortSignal.any([signal, AbortSignal.timeout(15000)]));
+      const reply = await readSessionReply(res);
       if (!reply.ok) throw Error(reply.code);
       return decode(reply.data);
     },
@@ -593,9 +660,24 @@ export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequi
       reconnect: () => void,
       onLimit?: () => void,
     ) {
+      const retrySignal = AbortSignal.any([signal, terminal.signal]);
+      const conflictDelays = [100, 200, 400];
+      let conflicts = 0;
       while (token && !signal.aborted) {
         try {
-          const res = await request("events" + (key ? "?vaultKey=" + key : ""), signal);
+          const watchKey = conflicts > conflictDelays.length ? "" : key;
+          const res = await request("events" + (watchKey ? "?vaultKey=" + watchKey : ""), signal);
+          if (watchKey && res.status === 409) {
+            // send() has already handled UPGRADE_REQUIRED. A stale watch needs a fresh vault list.
+            const reply = decodeReply(await res.text());
+            if (!reply.ok && reply.code === "CONFLICT" && token && !signal.aborted) {
+              if (!conflicts) onEvent({ v: 1, type: "vaults.changed", ts: Date.now(), payload: {} });
+              // A changed selection aborts this watch. The same key may become ready again.
+              const delay = conflictDelays[conflicts++];
+              if (delay !== undefined) await waitForRetry(delay, retrySignal);
+              continue;
+            }
+          }
           if (res.status === 429) {
             onLimit?.();
             return;
@@ -619,6 +701,7 @@ export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequi
                   end();
                   return;
                 }
+                if (e.type === "ready") conflicts = 0;
                 if (!signal.aborted) onEvent(e);
               }
             }
@@ -628,7 +711,7 @@ export async function connect(stop: () => void, onUpgrade?: (state: UpgradeRequi
         } catch {}
         if (!signal.aborted && token) {
           reconnect();
-          await new Promise((resolve) => setTimeout(resolve, 1500));
+          await waitForRetry(1500, retrySignal);
         }
       }
     },

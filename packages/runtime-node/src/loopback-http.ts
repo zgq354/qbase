@@ -25,7 +25,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { decodeDaemonHealth, UI_API_REV, fingerprintPattern, errorStatus, type ErrorCode, type Scope } from "@qbase/core/daemon-protocol";
+import { BOOTSTRAP_VERSION, decodeDaemonHealth, UI_API_REV, fingerprintPattern, errorStatus, type ErrorCode, type Scope } from "@qbase/core/daemon-protocol";
 import type { DaemonExecRequest, DaemonExecResult } from "./daemon.js";
 
 export type HttpOp = "http.ensure" | "http.issue_ticket" | "http.issue_session" | "registry.changed";
@@ -210,7 +210,7 @@ export async function application(
   const { pathname: path, search, origin } = new URL(request.url);
   const { credentials } = context;
   const post = request.method === "POST";
-  if (search && path !== "/v1/events" && !/^\/v1\/vaults\/vk_[a-f0-9]{16}\/snapshots$/.test(path))
+  if (search && path !== "/v1/bootstrap" && path !== "/v1/events" && !/^\/v1\/vaults\/vk_[a-f0-9]{16}\/snapshots$/.test(path))
     return fail("BAD_REQUEST");
   if (!post && request.method !== "GET") return fail("METHOD");
   if (!post && path === "/") return probe(String(context.health().instance_id));
@@ -277,6 +277,70 @@ export async function application(
     } catch {
       return fail("EXEC_FAILED");
     }
+  }
+  function executeVault(
+    entry: Awaited<ReturnType<typeof verifiedEntry>>,
+    owner: string,
+    command: DaemonExecRequest["command"],
+    args: DaemonExecRequest["args"],
+    post = false,
+    requestId?: unknown,
+  ) {
+    return context.execute(
+      {
+        command,
+        args,
+        requestId: typeof requestId === "string" ? requestId : randomUUID(),
+        cwd: entry.path,
+        vaultRoot: entry.path,
+        cliVersion: "v1",
+        isWrite: post && command !== "backup.open" && command !== "vault.open",
+      },
+      owner,
+      entry.vaultFingerprint,
+    );
+  }
+
+  if (path === "/v1/bootstrap") {
+    if (post) return fail("METHOD");
+    const match = /^\?vaultKey=(vk_[a-f0-9]{16})$/.exec(search);
+    if (search && !match) return fail("BAD_REQUEST");
+    credentials.touch(session);
+    const list = await vaults(session.scope === "read_write");
+    const target = list.find(v => v.vaultKey === match?.[1]) ?? list[0];
+    const data = { bootstrap_version: BOOTSTRAP_VERSION, vaults: list };
+    if (!target) {
+      const [onboarding, integrations] = await Promise.allSettled([
+        getOnboardingContext(session.kind), getIntegrationsStatus(),
+      ]);
+      if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
+      return success({
+        ...data,
+        ...(onboarding.status === "fulfilled" && { onboardingContext: onboarding.value }),
+        ...(integrations.status === "fulfilled" && { integrations: integrations.value }),
+      });
+    }
+    const resources = ["summary", "status", "snapshots", "backups"] as const;
+    const ready = target.status === "ready";
+    if (ready) context.onVaultAccessed?.(target.vaultKey);
+    const reads = ready ? resources.map(async name => {
+      const entry = await verifiedEntry(target.vaultKey, target.vaultFingerprint ?? undefined);
+      if (credentials.authenticate(token) !== session) throw Error("UNAUTHORIZED");
+      request.signal.throwIfAborted();
+      const args = name === "snapshots" ? { limit: 10 } : {};
+      const result = await executeVault(entry, session.id, routes[name], args);
+      return [name, result.data] as const;
+    }) : [];
+    const [integrations, ...results] = await Promise.allSettled([getIntegrationsStatus(), ...reads] as const);
+    if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
+    return success({
+      ...data,
+      ...(integrations.status === "fulfilled" && { integrations: integrations.value }),
+      ...(ready && {
+        activeVaultKey: target.vaultKey,
+        activeVault: Object.fromEntries(results.flatMap(r => r.status === "fulfilled" ? [r.value] : [])),
+      }),
+    });
   }
   if (path === "/v1/vaults") {
     if (post) return fail("METHOD");
@@ -501,19 +565,7 @@ export async function application(
     request.signal.throwIfAborted();
     credentials.touch(session);
     context.onVaultAccessed?.(match[1]!);
-    const result = await context.execute(
-      {
-        command,
-        args,
-        requestId: typeof requestId === "string" ? requestId : randomUUID(),
-        cwd: entry.path,
-        vaultRoot: entry.path,
-        cliVersion: "v1",
-        isWrite: post && command !== "backup.open" && command !== "vault.open",
-      },
-      session.id,
-      entry.vaultFingerprint,
-    );
+    const result = await executeVault(entry, session.id, command, args, post, requestId);
     return success(result.data, result.exitCode);
   } catch (err) {
     if (context.health().draining) return fail("DRAINING");

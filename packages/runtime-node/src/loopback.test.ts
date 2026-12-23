@@ -22,7 +22,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { decodeEvent, decodeReply } from "@qbase/core/daemon-protocol";
+import { decodeBootstrap, decodeEvent, decodeReply } from "@qbase/core/daemon-protocol";
 import { sendIpcRequest, getDaemonStatus, stopDaemon, requestHttp, startDaemonServer } from "./daemon.js";
 import { Loopback } from "./loopback-http.js";
 
@@ -100,7 +100,8 @@ async function vault(name: string) {
 }
 
 test("raw headers, CLI bootstrap, scope and strict fields", async (t) => {
-  const daemon = await startDaemonServer({ uiReleaseDir: await stageUi(home) });
+  const uiReleaseDir = await stageUi(home);
+  const daemon = await startDaemonServer({ uiReleaseDir });
   t.after(() => daemon.close());
   const { stdout } = await promisify(execFile)(process.execPath, [
     join(import.meta.dirname, "cli.js"),
@@ -136,7 +137,40 @@ test("raw headers, CLI bootstrap, scope and strict fields", async (t) => {
   assert.deepEqual(grants.map((r) => r.status).sort(), [200, 401]);
   const { data } = await grants.find((r) => r.ok)!.json();
   const read = client(origin, data.session_token);
+  const welcome = await requestHttp("http.issue_session", "read", 1);
+  assert.equal(welcome.shell_hint, "welcome");
+  const bootstrap = "/v1/bootstrap";
+  assert.equal((await anon(bootstrap)).status, 401);
+  assert.equal((await read(bootstrap, {})).status, 405);
+  for (const query of ["?vaultKey=bad", "?x=1", "?vaultKey=vk_0000000000000000&x=1"]) {
+    const invalid = await read(bootstrap + query);
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).code, "BAD_REQUEST");
+  }
+  const empty = decodeBootstrap((await (await read(bootstrap)).json()).data);
+  assert.deepEqual(empty.vaults, []);
+  assert.ok(empty.onboardingContext && empty.integrations && !empty.activeVault);
   const { vaultKey } = await vault("中文 仓");
+  const workspace = await requestHttp("http.issue_session", "read", 1);
+  assert.equal(workspace.shell_hint, "workspace");
+  assert.doesNotMatch(JSON.stringify(workspace), /中文 仓|vaultKey|vaultCount/);
+  assert.ok(!JSON.stringify(workspace).includes(home));
+  const other = await vault("private-other");
+  const first = decodeBootstrap((await (await read(bootstrap)).json()).data);
+  assert.equal(first.activeVaultKey, first.vaults[0]!.vaultKey);
+  const key = first.activeVaultKey === vaultKey ? other.vaultKey : vaultKey;
+  const selected = decodeBootstrap((await (await read(bootstrap + "?vaultKey=" + key)).json()).data);
+  assert.equal(selected.activeVaultKey, key);
+  assert.ok(selected.integrations && !selected.onboardingContext);
+  assert.deepEqual(Object.keys(selected.activeVault!).sort(), ["backups", "snapshots", "status", "summary"]);
+  const html = await (await anon("/")).text();
+  assert.doesNotMatch(html, /中文 仓|private-other|vaultCount|onboardingContext|shell_hint/);
+  assert.ok(!html.includes(home));
+  assert.equal(html, await readFile(join(uiReleaseDir, "ui/index.html"), "utf8"));
+  const asset = html.match(/\.(\/assets\/[a-f0-9]+\.js)/)![1]!;
+  assert.deepEqual(Buffer.from(await (await anon(asset)).arrayBuffer()), await readFile(join(uiReleaseDir, "ui", asset)));
+  assert.deepEqual((await (await anon("/v1/health")).json()).data, { instance_id: daemon.info.instance_id });
+  await unregisterVault(other.vaultKey);
   const base = "/v1/vaults/" + vaultKey;
   for (const path of ["/v1/vaults", ...["status", "check", "backups", "snapshots"].map((op) => base + "/" + op)]) {
     assert.equal((await anon(path)).status, 401);
@@ -157,6 +191,42 @@ test("raw headers, CLI bootstrap, scope and strict fields", async (t) => {
   assert.equal((await write("/v1/requests/r")).status, 200);
   assert.equal((await read("/v1/auth/logout", {})).status, 200);
   assert.equal((await read("/v1/vaults")).status, 401);
+});
+
+test("bootstrap isolates a failed sub-read and pins all executions to the selected vault", async (t) => {
+  const entry = await vault("bootstrap-partial");
+  t.after(() => unregisterVault(entry.vaultKey));
+  const expected = await fingerprint(entry.path);
+  const status = { clean: true, entries: [], staged: 0, untracked: 0, vaultFingerprint: expected };
+  const calls: string[] = [];
+  const accessed: string[] = [];
+  const http = new Loopback({
+    health: () => ({}),
+    outcome: () => null,
+    onVaultAccessed: key => accessed.push(key),
+    async execute(req, _owner, pin) {
+      assert.equal(req.vaultRoot, entry.path);
+      assert.equal(req.cwd, entry.path);
+      assert.equal(pin, expected);
+      assert.equal(req.isWrite, false);
+      if (req.command === "snapshot.log") assert.deepEqual(req.args, { limit: 10 });
+      calls.push(req.command);
+      if (req.command === "vault.summary") throw Error("unavailable");
+      return { exitCode: 0, data: req.command === "snapshot.status" ? status : [] };
+    },
+  }, () => {});
+  t.after(() => {
+    http.drain();
+    return http.finish();
+  });
+  const grant = await http.issue("http.issue_session", "read", true);
+  assert.ok("session_token" in grant && typeof grant.session_token === "string");
+  const read = client(grant.origin, grant.session_token);
+  const { data } = await (await read("/v1/bootstrap?vaultKey=" + entry.vaultKey)).json();
+  assert.deepEqual(accessed, [entry.vaultKey]);
+  assert.deepEqual(calls.sort(), ["backup.list", "snapshot.log", "snapshot.status", "vault.summary"]);
+  assert.deepEqual(decodeBootstrap(data).activeVault, { status, snapshots: [], backups: [] });
+  assert.ok(data.integrations);
 });
 
 test("strict identity survives automatic touch, offline, unregister and traversal", async () => {
@@ -601,6 +671,7 @@ test("managed bundle, negotiated capability, closed raw targets and live revocat
     "origin",
     "scope",
     "session_token",
+    "shell_hint",
     "ui_mode",
     "ui_version",
   ]);
@@ -1105,7 +1176,7 @@ test("raised HTTP floor preserves recovery and rejects old clients before writes
     assert.equal(invalid.status, 401);
     assert.equal((await invalid.json()).code, "UNAUTHORIZED");
     for (const [path, body] of [
-      ["/v1/events"], ["/v1/vaults"], ["/v1/update/check"], [base + "/snapshot", snapshot],
+      ["/v1/events"], ["/v1/bootstrap"], ["/v1/vaults"], ["/v1/update/check"], [base + "/snapshot", snapshot],
       [base + "/unregister", {}], ["/v1/integrations/skill/install", { target: "claude" }],
     ] as const) {
       const response = await write(path, body, headers);

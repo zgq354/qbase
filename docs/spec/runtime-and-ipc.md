@@ -44,6 +44,7 @@
 ## 2. 私有 IPC 与按需 Loopback HTTP
 
 - **两类私有 IPC 校验契约**：
+  - `http.issue_session` 可附带 `shell_hint`。仅按登记簿是否为空返回 `welcome` 或 `workspace`，不读取仓库内容，不传名称、路径、数量或集成状态。浏览器票据与匿名响应均不含该提示。
   - `http.ensure`、`http.issue_ticket`、`http.issue_session`、`registry.changed`、`tray.menu` 与 `tray.action` 均校验 IPC `token` 及完整四元组身份（`instance_id`、`install_id`、`release_id`、`channel`）；处于 `unknown` 或 `draining` 的实例拒绝响应；
   - `http.revoke_session` 校验 IPC `token`、`expectedInstanceId` 与 `session_token`（桌面壳侧的额外实例健康复核见 [desktop-shell.md](desktop-shell.md) §3）。
 - **声明式托盘快捷菜单（`tray.menu` 与 `tray.action`）**：
@@ -110,6 +111,7 @@
 | 路由 | 能力标识 | 认证 / Scope | 仓写锁 | 排空追踪 | 结果查询（`/v1/requests/:id`） | 核心约束与语义 |
 |---|---|---|---|---|---|---|
 | `GET /`、`/assets/<file>` | — | 匿名 | 否 | 否 | 否 | 仅允许清单白名单资源；根页面与错误响应 `no-store` |
+| `GET /v1/bootstrap[?vaultKey=<vk>]` | `http.bootstrap.v1` | `read` / `read_write` | 否 | 否 | 否 | 首屏预注，要求 Bearer 会话并执行最低修订检查 |
 | `GET /v1/health` | — | 匿名最小 / Bearer 完整 | 否 | 否 | 否 | 匿名数据仅含 `instance_id`，认证数据另含 `api_rev` 与 `min_ui_rev` |
 | `POST /v1/auth/exchange` | — | 一次性 `ticket` + 必填同源 `Origin` | 否 | 否 | 否 | 原子核销票据，返回 `{ session_token, scope, expires_at }` |
 | `POST /v1/auth/logout` | — | 任意有效 Bearer | 否 | 否 | 否 | 注销当前会话并立即关闭其全部 SSE 流 |
@@ -150,7 +152,8 @@
 ## 6. 响应契约、薄失效 SSE 与监听预算
 
 - **协议层与错误收敛**：`@qbase/core/daemon-protocol` 定义 v1 响应、错误码与事件（保持零宿主依赖）。成功响应保留 `exitCode: 0 | 1`；业务异常仅返回白名单错误码，底层安装失败诊断信息应持续收敛，避免向前端透传本机绝对路径或原始堆栈。
-- **薄失效事件流**：`GET /v1/events[?vaultKey=<vk>]` 以 `ready` 事件起始并靠心跳保活，仅发送失效与生命周期通知，不提供历史重放。客户端重连前须匿名核对 `instance_id`，并在首次连接、重连、窗口聚焦及关键写操作前重新查询权威状态；实例变化后须重新认证。
+- **首屏预注**：仅在认证健康检查声明 `http.bootstrap.v1` 后请求。仅接受一个可选的 `vaultKey`（`^vk_[a-f0-9]{16}$`），非法、重复或未知参数返回 `400 BAD_REQUEST`。返回 `bootstrap_version: 1` 及按会话权限生成的 `vaults`。并行读取 `integrations`，空列表另读 `onboardingContext`。非空时选请求命中的仓库或列表首项，仅就绪时返回 `activeVaultKey` 与 `activeVault`，其 `summary`、`status`、`snapshots`（最近 10 条）、`backups` 沿用逐项接口的身份校验和固定根目录执行。可选项失败时独立省略。客户端只填充已验证的缓存项，缺项、旧服务或未知版本回退逐项读取，升级拒绝仍立即终止。首页和静态资源始终与用户数据无关，匿名健康响应只返回实例标识。
+- **薄失效事件流**：`GET /v1/events[?vaultKey=<vk>]` 以 `ready` 事件起始并靠心跳保活，仅发送失效与生命周期通知，不提供历史重放。客户端重连前须匿名核对 `instance_id`，首次连接可复用同次启动的首屏预注，未预注时及重连、窗口聚焦、关键写操作前须重新查询权威状态；实例变化后须重新认证。
 - **语义变更过滤**：`vaults.changed` 仅在真实成员、身份、名称、路径或监听状态变更时广播，排除单独的 `lastSeenAt` 更新。
 - **跨平台监听预算**：按物理仓库共享最多 **2** 个递归监听器（`maxWatchedVaults = 2`）。容量满时先回收处于 **5 秒**无订阅宽限期的仓库，再抢占最久未激活的仓库；被抢占或降级（`watch.degraded`）的连接仍保持打开以接收全局与业务通知。
 - **写回声合并**：写入完成后立即发送 `vault.mutated`；若 **400 ms** 回声窗内观测到文件系统变动，则补发一次 `vault.dirty`，避免吞掉并发外部编辑。

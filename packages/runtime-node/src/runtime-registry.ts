@@ -1,7 +1,7 @@
 import { vaultKeyPattern } from "@qbase/core/daemon-protocol";
 import { verifyRoot, checkDerived } from "./pinned-root.js";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -312,10 +312,12 @@ export async function unregisterVault(
   });
 }
 
-async function pathExists(p: string): Promise<boolean> {
+async function hasVaultConfig(root: string): Promise<boolean> {
   try {
-    await stat(p);
-    return true;
+    if (!(await lstat(root)).isDirectory()) return false;
+    const metadata = join(root, ".qbase");
+    if (!(await lstat(metadata)).isDirectory()) return false;
+    return (await lstat(join(metadata, "config.yaml"))).isFile();
   } catch {
     return false;
   }
@@ -330,7 +332,7 @@ export async function listRegisteredVaults(): Promise<ListedVaultEntry[]> {
   const backupTargetOwners = new Map<string, string[]>();
 
   for (const v of doc.vaults) {
-    const ok = await pathExists(join(v.path, ".qbase/config.yaml"));
+    const ok = await hasVaultConfig(v.path);
     existsMap.set(v.vaultKey, ok);
     if (ok && v.vaultId) {
       const owners = vaultIdOwners.get(v.vaultId) ?? [];
@@ -339,6 +341,8 @@ export async function listRegisteredVaults(): Promise<ListedVaultEntry[]> {
     }
     if (ok) {
       try {
+        // verifyRoot checks every component of .qbase/local/backup.yaml before enumeration reads it.
+        await verifyRoot(v.path);
         const bcfg = await loadBackupConfig(v.path);
         for (const t of bcfg.targets) {
           const canonTarget = await canonicalizePath(t.path);

@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { writeFileSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { runBackupAdd } from "./backup.js";
+import { QBASE_BACKUP_CONFIG_REL, runBackupAdd } from "./backup.js";
+import { vaults } from "./http-business.js";
 import { Loopback } from "./loopback-http.js";
 import { TrayMenuController } from "./tray-menu.js";
 import { runInit } from "./commands.js";
@@ -492,6 +494,88 @@ async function isolatedScope(t: test.TestContext) {
     request: { command: "snapshot.save", args: { skipBackup: true }, isWrite: true, cwd: vault, vaultRoot: vault } as const,
   };
 }
+
+test("session issuance omits the optional hint when registry YAML is malformed", async (t) => {
+  const { paths } = await isolatedScope(t);
+  const handle = await startDaemonServer();
+  try {
+    await writeFile(paths.registryPath, "vaults: [");
+    const grant = await requestHttp("http.issue_session", "read", 1);
+    assert.ok(!("shell_hint" in grant));
+    assert.ok(grant.session_token);
+    const response = await fetch(grant.origin + "/v1/health", {
+      headers: { Authorization: "Bearer " + grant.session_token },
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).data.instance_id, handle.info.instance_id);
+  } finally {
+    await handle.close();
+  }
+});
+
+test("registry treats a linked vault config as missing regardless of external target existence", async (t) => {
+  const { request } = await isolatedScope(t);
+  const root = await realpath(request.vaultRoot);
+  const config = join(root, ".qbase", "config.yaml");
+  const external = root + "-external.yaml";
+  await registerVault(root, { explicit: true });
+  assert.equal((await vaults(false))[0]?.status, "ready");
+  await rename(config, external);
+  const missing = await vaults(false);
+  assert.equal(missing[0]?.status, "missing");
+  try {
+    await symlink(external, config);
+  } catch (err) {
+    if (process.platform !== "win32" || (err as NodeJS.ErrnoException).code !== "EPERM") throw err;
+    return t.skip("Creating a file symlink requires Windows developer mode or elevated privileges");
+  }
+  const stats = t.mock.method(fs, "stat");
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(await vaults(false), missing);
+    await rm(external);
+    assert.deepEqual(await vaults(false), missing);
+    assert.ok(!stats.mock.calls.some(call => call.arguments[0] === config));
+  } finally {
+    stats.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("registry enumeration never reads a linked backup config or reports its shared target", async (t) => {
+  const { request } = await isolatedScope(t);
+  const first = await realpath(request.vaultRoot);
+  const second = first + "-copy";
+  await runBackupAdd(first, first + "-backup", { name: "shared" });
+  await cp(first, second, { recursive: true });
+  await registerVault(first, { explicit: true });
+  await registerVault(second, { explicit: true });
+  const hasShared = (entry: { warnings: string[] }) => entry.warnings.some(w => w.startsWith("shared_backup_target"));
+  assert.equal((await listRegisteredVaults()).filter(hasShared).length, 2);
+
+  const linked = join(second, QBASE_BACKUP_CONFIG_REL);
+  const external = first + "-external.yaml";
+  await rename(linked, external);
+  try {
+    await symlink(external, linked);
+  } catch (err) {
+    if (process.platform !== "win32" || (err as NodeJS.ErrnoException).code !== "EPERM") throw err;
+    return t.skip("Creating a file symlink requires Windows developer mode or elevated privileges");
+  }
+  const reads = t.mock.method(fs, "readFile");
+  syncBuiltinESMExports();
+  try {
+    const entries = await listRegisteredVaults();
+    assert.equal(entries.length, 2);
+    assert.equal(entries.some(hasShared), false);
+    const files = reads.mock.calls.map(call => String(call.arguments[0]));
+    assert.ok(files.includes(join(first, QBASE_BACKUP_CONFIG_REL)));
+    assert.ok(!files.includes(linked) && !files.includes(external));
+  } finally {
+    reads.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
 
 test("stale discovery cannot delete or bypass the lock owner and retries against newly published metadata", async (t) => {
   const { paths, request } = await isolatedScope(t);

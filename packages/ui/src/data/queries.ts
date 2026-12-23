@@ -64,17 +64,29 @@ export function createDaemonQueryClient(): QueryClient {
   });
 }
 
+function invalidateOperationalQuery(client: QueryClient, queryKey: readonly string[]): void {
+  const query = client.getQueryCache().find({ queryKey, exact: true });
+  if (query?.state.fetchStatus === "fetching" && query.state.data === undefined) {
+    // v5 reuses an initial fetch on invalidation, even with cancelRefetch. Replace it
+    // immediately so an unmounted fallback prefetch also waits for post-event data.
+    void client.cancelQueries({ queryKey, exact: true }, { silent: true });
+    void client.prefetchQuery({ ...query.options, queryKey });
+    return;
+  }
+  void client.invalidateQueries({ queryKey, exact: true });
+}
+
 export function invalidateVaultOperational(queryClient: QueryClient, vaultKey: string): void {
   if (!vaultKey) return;
-  void queryClient.invalidateQueries({ queryKey: qbaseKeys.status(vaultKey) });
-  void queryClient.invalidateQueries({ queryKey: qbaseKeys.summary(vaultKey) });
-  void queryClient.invalidateQueries({ queryKey: qbaseKeys.snapshots(vaultKey) });
-  void queryClient.invalidateQueries({ queryKey: qbaseKeys.backups(vaultKey) });
+  invalidateOperationalQuery(queryClient, qbaseKeys.status(vaultKey));
+  invalidateOperationalQuery(queryClient, qbaseKeys.summary(vaultKey));
+  invalidateOperationalQuery(queryClient, qbaseKeys.snapshots(vaultKey));
+  invalidateOperationalQuery(queryClient, qbaseKeys.backups(vaultKey));
 }
 
 export function invalidateAllOperational(queryClient: QueryClient, activeVaultKey: string): void {
-  void queryClient.invalidateQueries({ queryKey: qbaseKeys.vaults });
-  void queryClient.invalidateQueries({ queryKey: qbaseKeys.integrationsStatus });
+  invalidateOperationalQuery(queryClient, qbaseKeys.vaults);
+  invalidateOperationalQuery(queryClient, qbaseKeys.integrationsStatus);
   if (activeVaultKey) invalidateVaultOperational(queryClient, activeVaultKey);
 }
 
@@ -195,9 +207,12 @@ export function useVaultSnapshotsQuery(
   client: Client,
   vaultKey: string,
   active: boolean,
+  fullHistory = false,
 ): UseQueryResult<HistoryEntry[], Error> {
   return useQuery({
     ...snapshotsOptions(client, vaultKey),
+    // 预注最多包含十条。版本页首次展示时补齐原接口的五十条。
+    refetchOnMount: (query) => fullHistory && query.state.data?.length === 10 ? "always" : true,
     enabled: Boolean(vaultKey) && active && client.isActive(),
   });
 }

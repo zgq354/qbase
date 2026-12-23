@@ -256,8 +256,17 @@ pub struct Session {
     pub instance: String,
     pub scope: String,
     pub modern: bool,
+    pub shell_hint: Option<&'static str>,
     owner: Daemon,
 }
+fn shell_hint(data: &serde_json::Value) -> Option<&'static str> {
+    match data["shell_hint"].as_str()? {
+        "welcome" => Some("welcome"),
+        "workspace" => Some("workspace"),
+        _ => None,
+    }
+}
+
 impl Session {
     pub fn reachable(&self) -> bool {
         self.health(false)
@@ -386,6 +395,7 @@ impl Daemon {
             owner: Daemon(self.0.clone()),
             scope: data["scope"].as_str().unwrap_or("").into(),
             modern,
+            shell_hint: shell_hint(&data),
         };
         let current = probe();
         if current.incompatible() {
@@ -448,6 +458,16 @@ fn quit_state(state: State) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_hint_allowlist() {
+        assert_eq!(shell_hint(&json!({})), None);
+        assert_eq!(shell_hint(&json!({"shell_hint": "other"})), None);
+        assert_eq!(shell_hint(&json!({"shell_hint": 1})), None);
+        for hint in ["welcome", "workspace"] {
+            assert_eq!(shell_hint(&json!({"shell_hint": hint})), Some(hint));
+        }
+    }
     #[test]
     fn health_upgrade_preserves_details_and_allows_desktop_exit() {
         let state = classify_discovery(check_discovery(json!({"ipc_protocol_version": 1}), |_| {
@@ -743,6 +763,7 @@ mod tests {
             token: "session".into(),
             instance: "issuer".into(),
             scope: "read".into(),
+            shell_hint: None,
             modern: true,
             owner: Daemon(info.clone()),
         };
@@ -789,6 +810,7 @@ mod tests {
             token: "a".repeat(64),
             instance: "test".into(),
             scope: "read".into(),
+            shell_hint: None,
             modern: false,
             owner: Daemon(json!({"ipc_path":r"\\.\pipe\qbase-absent-test"})),
         }

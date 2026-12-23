@@ -35,6 +35,11 @@ const loaders = {
   onboarding: () => import("../modules/onboarding/onboarding"),
 };
 
+export function preloadMain(hint: Client["shellHint"], routeNav: NavKey) {
+  if (hint === "welcome") startLazyModule(loaders.onboarding);
+  else startLazyModule(loaders[routeNav]);
+}
+
 const lazyModules = {
   overview: lazy(() => loadLazyModule(loaders.overview)),
   assets: lazy(() => loadLazyModule(loaders.assets)),
@@ -149,10 +154,11 @@ export function MainWindowSurface({
   const vault = list.data?.find((v) => v.vaultKey === routeVaultKey) ?? list.data?.[0];
   const health = useDaemonHealthQuery(client, activeSession && client.scope === "read_write");
   const unregister = useUnregisterVault(client, activeSession, list.data, health.data, routeVaultKey);
+  const isZeroVaultWelcome = Boolean(list.data && list.data.length === 0 && !list.error);
   const routeNav = routeVaultKey && list.data && routeVaultKey !== vault?.vaultKey ? "overview" : requestedNav;
   useEffect(() => {
-    startLazyModule(loaders[routeNav]);
-  }, [routeNav]);
+    if (!isZeroVaultWelcome) startLazyModule(loaders[routeNav]);
+  }, [routeNav, isZeroVaultWelcome]);
   const key = vault?.status === "ready" ? vault.vaultKey : "";
 
   const previousVault = useRef(vault);
@@ -165,11 +171,10 @@ export function MainWindowSurface({
     }
   }, [queryClient, vault]);
 
-  const isZeroVaultWelcome = Boolean(list.data && list.data.length === 0 && !list.error);
   const effectiveVaultKey = key || (!list.data && vaultKeyPattern.test(routeVaultKey) ? routeVaultKey : "");
 
   // 首屏直接使用已就绪的组件，避免首次渲染 React.lazy 时再次挂起。
-  const [bootModules, setBootModules] = useState<Modules | null>(() => activeSession && !vault ? null : lazyModules);
+  const [bootModules, setBootModules] = useState<Modules | null>(() => activeSession ? null : lazyModules);
   const modules = bootModules ?? lazyModules;
   const skipBoot = !activeSession || Boolean(list.error) || Boolean(vault && !key);
   const bootPending = !bootModules && !skipBoot;
@@ -287,11 +292,11 @@ export function MainWindowSurface({
         if (!isKnownDaemonEventType(e.type)) return;
         useAppStore.getState().recordDaemonEvent(e, key);
         if (e.type === "vaults.changed") {
-          // Resolve membership before issuing any more reads against the old key.
           void queryClient.invalidateQueries({ queryKey: qbaseKeys.vaults });
           return;
         }
         if (e.type === "ready") {
+          // SSE has no replay. Even the first watch can miss changes after bootstrap.
           queue();
           return;
         }

@@ -796,7 +796,14 @@ impl Shell {
             .title(surface.title())
             .background_color(tauri::webview::Color(245, 247, 250, 255))
             .visible(false)
-            .initialization_script(script(&s.origin, &s.token, &s.scope, surface.as_str(), s.modern))
+            .initialization_script(script(
+                &s.origin,
+                &s.token,
+                &s.scope,
+                surface.as_str(),
+                s.modern,
+                s.shell_hint,
+            ))
             .on_new_window(move |req_url, _| {
                 if surface == Surface::Main && req_url.as_str() == settings_trigger.as_str() {
                     nav_control.send(Event::Open(Surface::Settings));

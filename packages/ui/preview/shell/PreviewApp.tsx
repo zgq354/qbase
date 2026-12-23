@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppRoot } from "../../src/AppRoot";
 import { toast } from "../../src/components/Toaster";
-import { createDaemonQueryClient } from "../../src/data/queries";
+import { BootScreen } from "../../src/components/ModuleSkeleton";
+import { preloadMain, isNavKey } from "../../src/surfaces/MainWindowSurface";
+import { hydrateBootstrap } from "../../src/data/bootstrap";
+import { createDaemonQueryClient, qbaseKeys } from "../../src/data/queries";
 import { useTheme, type ThemeMode } from "../../src/hooks";
 import { createAppRouter } from "../../src/router";
 import { useAppStore } from "../../src/store/app-store";
@@ -75,6 +78,19 @@ export function PreviewApp({ config }: PreviewAppProps) {
     [config, queryClient],
   );
 
+  const [hydrated, setHydrated] = useState(config.surface !== "main");
+  useEffect(() => {
+    queryClient.setQueryData(qbaseKeys.health, client.initialHealth);
+    if (config.surface !== "main") return;
+    const [,, key = "", section = ""] = router.history.location.pathname.split("/");
+    preloadMain(client.shellHint, isNavKey(section) ? section : "overview");
+    const controller = new AbortController();
+    void hydrateBootstrap(queryClient, client, client.initialHealth, key, controller.signal).then(() => {
+      if (!controller.signal.aborted) setHydrated(true);
+    });
+    return () => controller.abort();
+  }, [client, config.surface, queryClient, router]);
+
   const runtime = useMemo(
     () => ({
       client,
@@ -132,6 +148,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
     resolve?.(picked);
   }, []);
 
+  if (!hydrated) return <BootScreen />;
   return (
     <AppRoot
       runtime={runtime}

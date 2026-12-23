@@ -34,7 +34,7 @@
 | `ipc_protocol_version` | 停止发送不兼容的 IPC 命令，升级桌面壳或本地服务后重连 |
 | `api_compat` | 仅数值 1 可协商写入，仍须满足授权与完整 UI 条件。更新本地服务并重新加载配套页面后重试 |
 | `manifest.schema_version` | 停止解析和应用更新，先升级安装器或更新程序 |
-| `bootstrap_version` | 预留字段（将在 HTTP 首屏预注引入时启用），当前不参与协商 |
+| `bootstrap_version` | 当前为 `1`。认证健康检查声明 `http.bootstrap.v1` 时可读取首屏数据，未知版本回退逐项查询 |
 
 `http.issue_session` 和 `http.issue_ticket` 兼容旧调用方。省略 `api_compat` 或提供不支持的正安全整数（如 2）时仅签发只读凭据。显式传入 `null`、字符串、非整数或非正数等非法值时返回 `BAD_REQUEST`，不签发凭据。
 
@@ -79,6 +79,7 @@
 | `tray.action` | daemon | shell | — |
 | `integrations.skill_uninstall` | daemon | ui | — |
 | `vaults.unregister` | daemon | ui | — |
+| `http.bootstrap.v1` | daemon | ui | — |
 | `host.autostart` | host | ui | settings |
 | `host.directory_picker` | host | ui | main |
 | `open_vault` | connector | ui | — |

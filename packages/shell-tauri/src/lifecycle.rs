@@ -69,8 +69,15 @@ fn host_capabilities(surface: &str, picker: bool, autostart: bool) -> serde_json
     })
 }
 
-pub fn script(origin: &str, token: &str, scope: &str, surface: &str, modern: bool) -> String {
-    let grant = if modern {
+pub fn script(
+    origin: &str,
+    token: &str,
+    scope: &str,
+    surface: &str,
+    modern: bool,
+    shell_hint: Option<&str>,
+) -> String {
+    let mut grant = if modern {
         serde_json::json!({
             "token": token,
             "scope": scope,
@@ -85,6 +92,11 @@ pub fn script(origin: &str, token: &str, scope: &str, surface: &str, modern: boo
     } else {
         serde_json::json!(token)
     };
+    if modern && surface == "main" {
+        if let Some(hint @ ("welcome" | "workspace")) = shell_hint {
+            grant["shell_hint"] = serde_json::json!(hint);
+        }
+    }
     format!(
         r#"if(window===window.top && location.href==="{origin}/" && performance.getEntriesByType("navigation")[0]?.type!=="reload"){{window.qbaseSession={grant}}}"#
     )
@@ -110,7 +122,19 @@ mod tests {
     fn injection_is_scoped_and_legacy_safe() {
         for modern in [false, true] {
             for surface in ["main", "settings"] {
-                let js = script("http://127.0.0.1:1", "secret", "read", surface, modern);
+                let js = script(
+                    "http://127.0.0.1:1",
+                    "secret",
+                    "read",
+                    surface,
+                    modern,
+                    Some("welcome"),
+                );
+                assert_eq!(js.contains("shell_hint"), modern && surface == "main");
+                for hint in [None, Some("unknown")] {
+                    let grant = script("origin", "secret", "read", surface, modern, hint);
+                    assert!(!grant.contains("shell_hint"));
+                }
                 assert!(js.contains("window===window.top"));
                 assert!(js.contains(r#"location.href==="http://127.0.0.1:1/""#));
                 assert!(js.contains(r#"type!=="reload""#));
