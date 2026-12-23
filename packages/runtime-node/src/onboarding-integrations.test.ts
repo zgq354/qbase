@@ -573,6 +573,13 @@ test("integrations status, Codex bundle validation, symlinked skill rejection, a
     });
     assert.equal(installRes.status, 200);
     const updated = decodeIntegrationsStatus(installRes.json.data);
+    const refreshed = await api(server.origin, server.desktopToken, "/v1/integrations/status");
+    assert.equal(refreshed.status, 200);
+    const legacy = ["open_vault", "install_skill", "copy_launch_command", "copy_starter_prompt"];
+    for (const response of [updated, decodeIntegrationsStatus(refreshed.json.data)]) {
+      assert.equal(response.connectors?.find(c => c.id === "claude")?.supportsUninstallSkill, true);
+      assert.ok(response.connectors?.every(c => c.capabilities.every(cap => legacy.includes(cap))));
+    }
     assert.deepEqual(installedTargets, ["claude"]);
     const updatedClaude = updated.clients.find((c) => c.target === "claude")!;
     assert.equal(updatedClaude.skillInstalled, true);
@@ -612,7 +619,9 @@ test("integrations status, Codex bundle validation, symlinked skill rejection, a
     const removed = await remove(target);
     assert.equal(removed.status, 200);
     assert.equal(server.changes(), 2);
-    assert.equal(decodeIntegrationsStatus(removed.json.data).clients.find(c => c.target === "claude")?.skillInstalled, false);
+    const afterRemoval = decodeIntegrationsStatus(removed.json.data);
+    assert.equal(afterRemoval.clients.find(c => c.target === "claude")?.skillInstalled, false);
+    assert.equal(afterRemoval.connectors?.find(c => c.id === "claude")?.supportsUninstallSkill, undefined);
 
     // Vault open with target: "codex"
     await runVaultOpen(vaultDir, "codex");

@@ -124,10 +124,10 @@ test("macOS active-workspace MockClient supports snapshot, backup, skill install
   assert.equal(piAfter.detected, true);
   assert.equal(piAfter.skillInstalled, true);
   assert.equal(piAfter.outdated, false);
-  const canUninstall = (status) => status.connectors.find((c) => c.id === "pi").capabilities.includes("uninstall_skill");
+  const canUninstall = (status) => status.connectors.find((c) => c.id === "pi").supportsUninstallSkill;
   assert.equal(canUninstall(integrationsAfter), true);
   const removed = await client.uninstallIntegrationSkill("pi");
-  assert.equal(canUninstall(removed), false);
+  assert.equal(canUninstall(removed), undefined);
   assert.equal(removed.clients.find((c) => c.target === "pi").skillInstalled, false);
   assert.equal(canUninstall(await client.installIntegrationSkill("pi")), true);
 

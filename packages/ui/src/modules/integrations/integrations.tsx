@@ -220,7 +220,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
           : !isLinkedExternal && clientInfo),
     );
     const canUninstallSkill = Boolean(
-      hasConnectors && connector?.capabilities.includes("uninstall_skill") && clientInfo,
+      hasConnectors && connector?.supportsUninstallSkill && clientInfo,
     );
     const openTarget = item.id === "codex" || item.id === "workbuddy" ? item.id : null;
     const canOpenItem = Boolean(

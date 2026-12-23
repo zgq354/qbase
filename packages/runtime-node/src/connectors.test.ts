@@ -1757,7 +1757,11 @@ test("all six Skill connectors gate uninstall on an installed, unlinked file", a
   const check = async (expected: boolean) => {
     const status = decodeIntegrationsStatus(await getIntegrationsStatus({ clientHomes, homeDir: root }));
     for (const id of targets) {
-      assert.equal(status.connectors?.find(c => c.id === id)?.capabilities.includes("uninstall_skill"), expected, id);
+      const connector = status.connectors?.find(c => c.id === id);
+      assert.ok(connector, id);
+      assert.equal(connector.supportsUninstallSkill, expected ? true : undefined, id);
+      const legacy = ["open_vault", "install_skill", "copy_launch_command", "copy_starter_prompt"];
+      assert.ok(connector.capabilities.every(cap => legacy.includes(cap)), id);
     }
   };
   for (const home of Object.values(clientHomes)) await mkdir(join(home, "skills", "qbase-vault"), { recursive: true });

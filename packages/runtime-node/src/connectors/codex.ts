@@ -449,7 +449,6 @@ async function probeCodexDetailed(ctx: ConnectorProbeContext): Promise<Connector
   const capabilities: ExternalAppConnectorCapability[] = [
     ...(canOpenVault ? (["open_vault"] as const) : []),
     ...(canInstallSkill ? (["install_skill"] as const) : []),
-    ...(skill.skillInstalled && !skill.linkedExternal ? (["uninstall_skill"] as const) : []),
     "copy_launch_command",
     "copy_starter_prompt",
   ];
@@ -473,6 +472,7 @@ async function probeCodexDetailed(ctx: ConnectorProbeContext): Promise<Connector
     detected,
     state,
     capabilities,
+    ...(skill.skillInstalled && !skill.linkedExternal ? { supportsUninstallSkill: true } : {}),
     ...(canOpenVault ? { supportsNewChat: true } : {}),
     ...(skill.linkedExternal
       ? {

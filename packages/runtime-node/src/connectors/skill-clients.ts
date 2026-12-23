@@ -299,10 +299,8 @@ export function createSkillClientConnector(
       label,
       detected: client.detected,
       state,
-      capabilities: [
-        ...(canInstallSkill ? (["install_skill"] as const) : []),
-        ...(client.skillInstalled && !client.linkedExternal ? (["uninstall_skill"] as const) : []),
-      ],
+      capabilities: canInstallSkill ? ["install_skill"] : [],
+      ...(client.skillInstalled && !client.linkedExternal ? { supportsUninstallSkill: true } : {}),
       ...(client.linkedExternal
         ? {
             guidance: {

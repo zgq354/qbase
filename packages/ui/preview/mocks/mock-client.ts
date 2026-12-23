@@ -402,10 +402,10 @@ function buildConnectorsFromIntegrations(
         capabilities: [
           ...(isMac ? (["open_vault"] as const) : []),
           ...(canInstallSkill ? (["install_skill"] as const) : []),
-          ...(c.skillInstalled && !c.linkedExternal ? (["uninstall_skill"] as const) : []),
           "copy_launch_command",
           "copy_starter_prompt",
         ],
+        ...(c.skillInstalled && !c.linkedExternal ? { supportsUninstallSkill: true } : {}),
         ...(isMac ? { supportsNewChat: true } : {}),
         ...(c.linkedExternal
           ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
@@ -425,8 +425,8 @@ function buildConnectorsFromIntegrations(
         capabilities: [
           ...(canOpen ? (["open_vault", "copy_starter_prompt"] as const) : []),
           ...(canInstallSkill ? (["install_skill"] as const) : []),
-          ...(c.skillInstalled && !c.linkedExternal ? (["uninstall_skill"] as const) : []),
         ],
+        ...(c.skillInstalled && !c.linkedExternal ? { supportsUninstallSkill: true } : {}),
         ...(canOpen ? { supportsNewChat: true } : {}),
         ...(c.linkedExternal
           ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
@@ -440,10 +440,8 @@ function buildConnectorsFromIntegrations(
       label: c.label,
       detected: c.detected,
       state,
-      capabilities: [
-        ...(canInstallSkill ? (["install_skill"] as const) : []),
-        ...(c.skillInstalled && !c.linkedExternal ? (["uninstall_skill"] as const) : []),
-      ],
+      capabilities: canInstallSkill ? ["install_skill"] : [],
+      ...(c.skillInstalled && !c.linkedExternal ? { supportsUninstallSkill: true } : {}),
       ...(c.linkedExternal
         ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
         : {}),

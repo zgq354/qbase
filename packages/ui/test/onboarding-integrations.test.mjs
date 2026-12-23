@@ -114,6 +114,7 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
         state: "ready",
         capabilities: ["open_vault", "copy_starter_prompt", "install_skill"],
         supportsNewChat: true,
+        supportsUninstallSkill: true,
       },
     ],
   });
@@ -122,8 +123,12 @@ test("daemon-protocol onboarding and integrations decoders validate shapes stric
   assert.equal(expandedIntegrations.connectors?.[1]?.supportsNewChat, true);
   assert.equal(expandedIntegrations.clients[0].linkedExternal, true);
 
-  // P1-5 cross-version regression: frozen legacy `main` decoder (strictly 4 capabilities, ignores optional supportsNewChat)
-  // must accept new server responses carrying supportsNewChat: true.
+  // Shipped v1 clients ignore optional fields but reject any new capability string.
+  assert.equal(expandedIntegrations.connectors[1].supportsUninstallSkill, true);
+  assert.throws(() => decodeIntegrationsStatus({
+    ...expandedIntegrations,
+    connectors: [{ ...expandedIntegrations.connectors[1], supportsUninstallSkill: "yes" }],
+  }));
   const legacyCapabilities = ["open_vault", "install_skill", "copy_launch_command", "copy_starter_prompt"];
   const legacyDecodeConnector = (c) =>
     c !== null &&
@@ -239,7 +244,7 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   const integrationsHelpersSrc = readFileSync(new URL("../src/modules/integrations/integration-clients.ts", import.meta.url), "utf8");
   assert.match(integrationsSrc, /canonicalPath/);
   assert.match(integrationsSrc, /invalidateQueries\(\{ queryKey: qbaseKeys\.updateCheck \}\)/);
-  assert.match(integrationsSrc, /hasConnectors && connector\?\.capabilities.includes\("uninstall_skill"\)/);
+  assert.match(integrationsSrc, /hasConnectors && connector\?\.supportsUninstallSkill/);
   assert.match(integrationsSrc, /canUninstallSkill && clientInfo\?\.skillInstalled[\s\S]*disabled=\{!writable \|\| busy\}[\s\S]*卸载中….*卸载 Skill/);
   assert.doesNotMatch(integrationsSrc, /cd "\$\{codexDisplayPath\}"/);
   assert.match(integrationsHelpersSrc, /Set-Location -LiteralPath/);

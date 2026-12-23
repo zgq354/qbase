@@ -159,7 +159,6 @@ export type ExternalAppConnectorKind = "system" | "editor" | "ai_agent";
 export type ExternalAppConnectorCapability =
   | "open_vault"
   | "install_skill"
-  | "uninstall_skill"
   | "copy_launch_command"
   | "copy_starter_prompt";
 export type VaultOpenTarget = "folder" | "obsidian" | "codex" | "workbuddy";
@@ -184,6 +183,7 @@ export type ExternalAppConnectorStatus = {
   state: ExternalAppConnectorState;
   capabilities: ExternalAppConnectorCapability[];
   supportsNewChat?: boolean;
+  supportsUninstallSkill?: boolean;
   guidance?: ExternalAppConnectorGuidance;
   detail?: string;
 };
@@ -494,6 +494,7 @@ function validExternalAppConnector(c: any): boolean {
     connectorStates.includes(c.state) &&
     // Newer services may advertise capabilities this client does not use.
     list(c.capabilities, (cap) => string(cap) && cap.length > 0 && cap.length <= 64) &&
+    (c.supportsUninstallSkill === undefined || bool(c.supportsUninstallSkill)) &&
     (c.supportsNewChat === undefined || bool(c.supportsNewChat)) &&
     (c.guidance === undefined || validConnectorGuidance(c.guidance)) &&
     (c.detail === undefined || string(c.detail))
