@@ -1961,6 +1961,9 @@ code {
 }
 
 .switcher-action {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   width: 100%;
   text-align: left;
   padding: 8px 10px;
@@ -1976,6 +1979,21 @@ code {
 .switcher-action:hover:enabled {
   background: var(--accent);
   color: var(--primary);
+}
+
+.switcher-action-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.switcher-action-subtle {
+  color: var(--muted);
+}
+
+.switcher-action-subtle:hover:enabled {
+  background: color-mix(in srgb, var(--err-bg) 55%, transparent);
+  color: var(--err-text);
 }
 
 /* ---------- DS Modal Dialog ---------- */

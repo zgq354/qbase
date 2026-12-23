@@ -95,6 +95,26 @@ export type MainWindowSurfaceProps = {
   onOpenSettings: () => void;
 };
 
+function SwitcherActionIcon({ kind }: { kind: "plus" | "minus" }) {
+  return (
+    <svg
+      className="switcher-action-icon"
+      width="14"
+      height="14"
+      viewBox="0 0 14 14"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M2 7h10" />
+      {kind === "plus" && <path d="M7 2v10" />}
+    </svg>
+  );
+}
+
 export function MainWindowSurface({
   client,
   guiUpdate,
@@ -498,16 +518,22 @@ export function MainWindowSurface({
                     useAppStore.getState().setOnboardingDialogOpen(true);
                   }}
                 >
-                  + 新建或接入知识库
+                  <SwitcherActionIcon kind="plus" />
+                  <span>新建或接入知识库</span>
                 </button>
                 {vault && unregister.allowed && (
-                  <button type="button" className="switcher-action" disabled={unregister.busy}
+                  <button
+                    type="button"
+                    className="switcher-action switcher-action-subtle"
+                    disabled={unregister.busy}
                     onClick={() => {
                       useAppStore.getState().setSwitcherOpen(false);
                       useAppStore.getState().setDrawerOpen(false);
                       void unregister.request(vault);
-                    }}>
-                    取消跟踪当前知识库
+                    }}
+                  >
+                    <SwitcherActionIcon kind="minus" />
+                    <span>取消跟踪当前知识库</span>
                   </button>
                 )}
               </div>

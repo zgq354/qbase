@@ -78,6 +78,12 @@ test("switcher cancel preserves both vaults, confirm selects overview, external 
   await router.navigate({ to: "/v/$vaultKey/$section", params: { vaultKey: first.vaultKey, section: "versions" } });
   const open = async () => {
     (await until(() => document.querySelector(".switcher-trigger"))).click();
+    await until(() => button("取消跟踪当前知识库"));
+    for (const [label, strokes] of [["新建或接入知识库", 2], ["取消跟踪当前知识库", 1]]) {
+      const icon = button(label).querySelector('svg.switcher-action-icon[aria-hidden="true"]');
+      assert.ok(icon, label);
+      assert.equal(icon.querySelectorAll("path").length, strokes);
+    }
     await click("取消跟踪当前知识库");
   };
   await open();
@@ -115,7 +121,7 @@ test("standalone settings removes a single registration", async t => {
 test("read-only sessions cannot unregister in settings or switcher", async t => {
   const { router } = await mount(t, "browser-ro", "main", true);
   (await until(() => document.querySelector(".switcher-trigger"))).click();
-  await until(() => button("+ 新建或接入知识库"));
+  await until(() => button("新建或接入知识库"));
   assert.ok(!button("取消跟踪当前知识库") && !button("取消跟踪此知识库"));
   await router.navigate({ to: "/settings" });
   await until(() => document.body.textContent.includes("已跟踪的知识库"));
