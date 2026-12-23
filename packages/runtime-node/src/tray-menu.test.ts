@@ -858,3 +858,28 @@ test("tray-menu: refreshing after unregister replaces the active vault and clear
   assert.deepEqual((await controller.getSnapshot()).items, []);
   assert.equal(controller.getLastActiveVaultKey(), null);
 });
+
+test("tray-menu: a transient enumeration failure preserves the active selection", async () => {
+  const active = makeVault(1, "2026-01-01");
+  const newer = makeVault(2, "2026-01-02");
+  let fail = false;
+  const controller = new TrayMenuController({
+    instanceId: "d_test0001",
+    platform: "darwin",
+    listVaults: async () => {
+      if (fail) throw new Error("registry temporarily unavailable");
+      return [newer, active];
+    },
+    getIntegrationsStatus: async () => makeIntegrations(),
+    detectObsidianBatch: async () => new Map(),
+  });
+  controller.setLastActiveVaultKey(active.vaultKey);
+  const before = await controller.getSnapshot();
+  fail = true;
+  controller.invalidate();
+  await controller.getSnapshot();
+  assert.equal(controller.getLastActiveVaultKey(), active.vaultKey);
+  fail = false;
+  controller.invalidate();
+  assert.equal((await controller.getSnapshot()).revision, before.revision);
+});
