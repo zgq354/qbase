@@ -18,6 +18,7 @@ import {
   useOpenVaultMutation,
   useVaultSummaryQuery,
 } from "../../data/queries";
+import { useConfirmDialog } from "../../windows/ConfirmDialog";
 import { useAppStore } from "../../store/app-store";
 import {
   obsidianStatusPillInfo,
@@ -96,6 +97,7 @@ function skillVersionSubtitle(client: IntegrationClientStatus): string {
 
 export default function IntegrationsModule({ client, vault, showHeader = true }: IntegrationsModuleProps) {
   const queryClient = useQueryClient();
+  const confirm = useConfirmDialog();
   const sessionExpired = useAppStore((s) => s.sessionExpired);
   const connection = useAppStore((s) => (s.sessionExpired ? "已断开" : s.connection));
   const setPreferredAiLauncher = useAppStore((s) => s.setPreferredAiLauncher);
@@ -185,9 +187,20 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
 
   const handleSkill = async (item: IntegrationClientStatus, uninstall = false) => {
     const action = uninstall ? "卸载" : item.skillInstalled ? "更新" : "安装";
-    const mutation = uninstall ? uninstallMutation : installMutation;
+    if (uninstall) {
+      const handle = confirm({
+        title: `卸载 ${item.label} 的 qbase-vault Skill？`,
+        description: `将移除 ${item.label} 目录中由 qbase 安装的 Skill 文件，不会影响你的知识库或本地笔记；之后可随时在此页面重新安装。`,
+        confirmLabel: "确认卸载",
+        cancelLabel: "取消",
+        destructive: true,
+      });
+      if (!(await handle.result.catch(() => false))) return;
+    }
     try {
-      const updated = await mutation.mutateAsync(item.target);
+      const updated = uninstall
+        ? await uninstallMutation.mutateAsync(item.target)
+        : await installMutation.mutateAsync(item.target);
       queryClient.setQueryData(qbaseKeys.integrationsStatus, updated);
       void queryClient.invalidateQueries({ queryKey: qbaseKeys.summary(vault.vaultKey) });
       void queryClient.invalidateQueries({ queryKey: qbaseKeys.updateCheck });

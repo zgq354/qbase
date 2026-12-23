@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode, type RefObject } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { useLayer } from "../platform/layers/LayerProvider";
 
 export type DialogSize = "sm" | "md" | "lg";
 
@@ -33,6 +34,7 @@ export function Dialog({
   className,
   children,
 }: DialogProps) {
+  const { container, style } = useLayer("dialog", open);
   // Static CSS body scroll lock (`body.ds-dialog-open { overflow: hidden; }`) avoids
   // runtime stylesheet injection from `react-remove-scroll` under strict `style-src 'self'` CSP.
   useEffect(() => {
@@ -55,9 +57,10 @@ export function Dialog({
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange} modal={false}>
-      <DialogPrimitive.Portal>
+      <DialogPrimitive.Portal container={container ?? undefined}>
         {open && (
           <div
+            style={style}
             className="ds-dialog-overlay"
             data-state="open"
             data-nested-dialog={nested ? "true" : undefined}
@@ -66,6 +69,7 @@ export function Dialog({
           />
         )}
         <DialogPrimitive.Content
+          style={style}
           aria-modal="true"
           data-nested-dialog={nested ? "true" : undefined}
           className={`ds-dialog-content ds-dialog-${size}${className ? ` ${className}` : ""}`}

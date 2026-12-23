@@ -6,6 +6,8 @@ import { AppToaster } from "./components/Toaster";
 import { AppTooltipProvider } from "./components/Tooltip";
 import { createDaemonQueryClient } from "./data/queries";
 import { useResolvedTheme, useTheme, type ThemeMode } from "./hooks";
+import { LayerProvider } from "./platform/layers/LayerProvider";
+import { WindowProvider, WindowSlot } from "./platform/windows/WindowProvider";
 import { AppRuntimeContext, type AppRuntime, type HostBridge } from "./platform/runtime";
 import { AppShellContext, createAppRouter } from "./router";
 import { useAppStore } from "./store/app-store";
@@ -72,28 +74,33 @@ export function AppRoot({
   };
 
   return (
-    <AppTooltipProvider>
-      {runtime ? (
-        <AppRuntimeContext.Provider value={runtime}>
-          <QueryClientProvider client={queryClient}>
-            <AppShellContext.Provider
-              value={{
-                theme,
-                onThemeChange,
-              }}
-            >
-              <RouterProvider router={router} />
-              {children}
-            </AppShellContext.Provider>
-          </QueryClientProvider>
-        </AppRuntimeContext.Provider>
-      ) : (
-        <ExpiredScreen
-          desktop={fallbackHost.desktop}
-          expiredMessage={fallbackHost.expiredMessage}
-        />
-      )}
-      <AppToaster theme={resolvedTheme} />
-    </AppTooltipProvider>
+    <LayerProvider>
+      <WindowProvider>
+        <AppTooltipProvider>
+          {runtime ? (
+            <AppRuntimeContext.Provider value={runtime}>
+              <QueryClientProvider client={queryClient}>
+                <AppShellContext.Provider
+                  value={{
+                    theme,
+                    onThemeChange,
+                  }}
+                >
+                  <RouterProvider router={router} />
+                  {children}
+                </AppShellContext.Provider>
+              </QueryClientProvider>
+            </AppRuntimeContext.Provider>
+          ) : (
+            <ExpiredScreen
+              desktop={fallbackHost.desktop}
+              expiredMessage={fallbackHost.expiredMessage}
+            />
+          )}
+          <WindowSlot />
+          <AppToaster theme={resolvedTheme} />
+        </AppTooltipProvider>
+      </WindowProvider>
+    </LayerProvider>
   );
 }

@@ -2009,6 +2009,12 @@ body.ds-dialog-open {
   overflow: hidden;
 }
 
+/* Keep ordered dialog layers above the app chrome and below global toasts. */
+#layer-container {
+  position: relative;
+  z-index: 100;
+}
+
 .ds-dialog-overlay {
   position: fixed;
   inset: 0;
