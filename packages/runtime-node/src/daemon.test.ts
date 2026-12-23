@@ -10,12 +10,16 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runBackupAdd } from "./backup.js";
+import { Loopback } from "./loopback-http.js";
+import { TrayMenuController } from "./tray-menu.js";
 import { runInit } from "./commands.js";
 import {
   DaemonUnavailableError,
   DaemonIncompatibleError,
   DaemonOutcomeUnknownError,
   getDaemonStatus,
+  requestHttp,
+  sendIpcRequest,
   startDaemonBackground,
   startDaemonServer,
   stopDaemon,
@@ -556,14 +560,92 @@ test("bad envelopes and null exec payloads cannot terminate the shared daemon", 
   const handle = await startDaemonServer();
   const socket = createConnection(paths.ipcPath);
   try {
-    socket.end("null\n" + JSON.stringify({ id: "bad", token: handle.info.token, op: "exec", payload: null }) + "\n");
+    const requests = ["http.issue_session", "http.issue_ticket", "http.revoke_session", "shutdown"].map(op =>
+      JSON.stringify({ id: op, token: handle.info.token, op, payload: { expectedInstanceId: "wrong" } })
+    );
+    requests.push("null", JSON.stringify({ id: "bad", token: handle.info.token, op: "exec", payload: null }));
+    // Inspect actual frames before the tolerant reader can synthesize a legacy message.
+    socket.end(requests.join("\n") + "\n");
     let replies = "";
     for await (const chunk of socket) replies += chunk;
-    assert.deepEqual(replies.trim().split("\n").map((line) => JSON.parse(line).code), ["BAD_REQUEST", "BAD_REQUEST"]);
+    const frames = replies.trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(frames.map(frame => frame.code), [
+      "DAEMON_UNAVAILABLE", "DAEMON_UNAVAILABLE", "BAD_REQUEST", "DAEMON_UNAVAILABLE", "BAD_REQUEST", "BAD_REQUEST",
+    ]);
+    for (const frame of frames) {
+      assert.equal(frame.ok, false);
+      assert.ok(typeof frame.error === "string" && frame.error.trim());
+    }
     assert.equal((await getDaemonStatus()).running, true);
   } finally {
     socket.destroy();
     await handle.close();
+  }
+});
+
+test("health refusal reaches discovery and HTTP callers without an issue attempt", async t => {
+  await isolatedScope(t);
+  const handle = await startDaemonServer();
+  try {
+    const failure = { code: "UPGRADE_REQUIRED", target: "cli", message: "Update client" };
+    t.mock.method(Loopback.prototype, "checkUi", () => { throw failure; });
+    const issue = t.mock.method(Loopback.prototype, "issue");
+    await assert.rejects(getDaemonStatus(), failure);
+    await assert.rejects(requestHttp("http.issue_session"), failure);
+    assert.equal(issue.mock.callCount(), 0);
+  } finally {
+    await handle.close();
+  }
+});
+
+test("real IPC handlers serialize thrown and returned upgrade refusals", async t => {
+  const { paths, request } = await isolatedScope(t);
+  const failure = { code: "UPGRADE_REQUIRED", target: "shell", error: "Update desktop" };
+  const reject = async () => { throw Object.assign(new Error(failure.error), { code: failure.code, target: failure.target }); };
+  const handle = await startDaemonServer({ onBeforeExec: reject });
+  try {
+    t.mock.method(Loopback.prototype, "issue", reject);
+    t.mock.method(TrayMenuController.prototype, "getSnapshot", async () => ({ ok: false, ...failure }));
+    t.mock.method(TrayMenuController.prototype, "executeAction", reject);
+    const { instance_id, install_id, release_id, channel, token, daemon_version } = handle.info;
+    for (const op of ["http.issue_session", "http.issue_ticket", "tray.menu", "tray.action", "exec"] as const) {
+      const payload = op === "exec"
+        ? { ...request, requestId: op, cliVersion: daemon_version }
+        : { instance_id, install_id, release_id, channel, action_id: "open" };
+      const { response } = await sendIpcRequest(paths.ipcPath, { id: op, token, op, payload });
+      assert.deepEqual(response, { id: op, ok: false, ...failure });
+    }
+    const { response } = await sendIpcRequest(paths.ipcPath, {
+      id: "lookup", token, op: "query_request", payload: { requestId: "exec" },
+    });
+    assert.deepEqual(response.data, { ok: false, ...failure });
+  } finally {
+    await handle.close();
+  }
+});
+
+test("HTTP session requests retain structured upgrade errors from IPC", async (t) => {
+  const { paths } = await isolatedScope(t);
+  const handle = await startDaemonServer();
+  await handle.close();
+  await writeFile(paths.daemonJsonPath, JSON.stringify(handle.info));
+  const fake = createServer(socket => {
+    socket.once("data", bytes => {
+      const { id, op } = JSON.parse(bytes.toString());
+      const reply = op === "health"
+        ? { id, ok: true, data: { ...handle.info, draining: false } }
+        : { id, ok: false, code: "UPGRADE_REQUIRED", target: "shell", error: "Update desktop" };
+      socket.end(JSON.stringify(reply) + "\n");
+    });
+  });
+  fake.listen(paths.ipcPath);
+  await once(fake, "listening");
+  try {
+    await assert.rejects(requestHttp("http.issue_session"), {
+      code: "UPGRADE_REQUIRED", target: "shell", message: "Update desktop",
+    });
+  } finally {
+    await new Promise<void>(resolve => fake.close(() => resolve()));
   }
 });
 

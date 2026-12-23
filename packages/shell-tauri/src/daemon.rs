@@ -4,6 +4,67 @@ use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 use std::{fs, thread::sleep, time::Duration};
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum IpcError {
+    UpgradeRequired {
+        target: Option<String>,
+        message: String,
+    },
+    ProtocolIncompatible(String),
+    Unavailable(String),
+    Other {
+        code: String,
+        message: String,
+    },
+}
+
+impl std::fmt::Display for IpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UpgradeRequired { message, .. }
+            | Self::ProtocolIncompatible(message)
+            | Self::Unavailable(message)
+            | Self::Other { message, .. } => f.write_str(message),
+        }
+    }
+}
+impl std::error::Error for IpcError {}
+
+pub fn requires_upgrade(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<IpcError>(),
+        Some(IpcError::UpgradeRequired { .. } | IpcError::ProtocolIncompatible(_))
+    )
+}
+
+pub(crate) fn decode_response(mut response: Value) -> Result<Value> {
+    ensure!(response["id"] == "tray" && response["ok"].is_boolean());
+    if response["ok"] == true {
+        return Ok(response["data"].take());
+    }
+    let code = response["code"].as_str().unwrap_or("IPC_FAILED");
+    let message = response["error"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(code)
+        .to_owned();
+    Err(match code {
+        "UPGRADE_REQUIRED" => IpcError::UpgradeRequired {
+            target: response["target"].as_str().map(str::to_owned),
+            message,
+        },
+        "PROTOCOL_INCOMPATIBLE" | "DAEMON_INCOMPATIBLE" | "IPC_PROTOCOL_INCOMPATIBLE" => {
+            IpcError::ProtocolIncompatible(message)
+        }
+        "DAEMON_UNAVAILABLE" => IpcError::Unavailable(message),
+        _ => IpcError::Other {
+            code: code.to_owned(),
+            message,
+        },
+    }
+    .into())
+}
+
 pub const MIN_IPC_PROTOCOL_VERSION: u64 = 1;
 pub const MAX_IPC_PROTOCOL_VERSION: u64 = 1;
 
@@ -11,7 +72,12 @@ pub const MAX_IPC_PROTOCOL_VERSION: u64 = 1;
 pub enum Unknown {
     Foreign,
     Draining,
-    IncompatibleProtocol { found: Option<u64>, min: u64, max: u64 },
+    Incompatible(IpcError),
+    IncompatibleProtocol {
+        found: Option<u64>,
+        min: u64,
+        max: u64,
+    },
     Unverified,
 }
 pub enum State {
@@ -33,6 +99,13 @@ pub fn negotiate_ipc_protocol(version: Option<u64>) -> std::result::Result<(), U
 }
 
 impl State {
+    pub fn incompatible(&self) -> bool {
+        matches!(
+            self,
+            Self::Unknown(Unknown::Incompatible(_) | Unknown::IncompatibleProtocol { .. })
+        )
+    }
+
     pub fn startable(&self) -> bool {
         matches!(self, Self::Absent | Self::ConfirmedDead)
     }
@@ -86,7 +159,16 @@ fn missing(path: &std::path::Path) -> Result<bool> {
     }
 }
 pub fn probe() -> State {
-    discover().unwrap_or(State::Unknown(Unknown::Unverified))
+    classify_discovery(discover())
+}
+
+fn classify_discovery(result: Result<State>) -> State {
+    result.unwrap_or_else(|err| match err.downcast::<IpcError>() {
+        Ok(error @ (IpcError::UpgradeRequired { .. } | IpcError::ProtocolIncompatible(_))) => {
+            State::Unknown(Unknown::Incompatible(error))
+        }
+        _ => State::Unknown(Unknown::Unverified),
+    })
 }
 fn discover() -> Result<State> {
     let dir = paths::runtime()?;
@@ -116,37 +198,46 @@ fn discover() -> Result<State> {
     if owner.as_deref() != Some(id) {
         return Ok(State::Unknown(Unknown::Foreign));
     }
+    check_discovery(info, |info| {
+        for key in ["instance_id", "release_id", "daemon_version"] {
+            ensure!(info[key].as_str().is_some_and(|s| !s.is_empty()));
+        }
+        ensure!(matches!(
+            info["channel"].as_str(),
+            Some("preview" | "stable" | "canary")
+        ));
+        ensure!(info["token"].as_str().is_some_and(secret));
+        let pid = info["pid"].as_u64().unwrap_or(0);
+        ensure!((1..=i32::MAX as u64).contains(&pid));
+        if transport::dead(pid as u32) {
+            let _guard = lock()?;
+            ensure!(bytes == transport::record(&file)? && transport::dead(pid as u32));
+            return Ok(State::ConfirmedDead);
+        }
+        active(&info)?;
+        let mut daemon = Daemon(info);
+        let health = daemon.call("health", json!({}))?;
+        if let Err(reason) = negotiate_ipc_protocol(health["ipc_protocol_version"].as_u64()) {
+            return Ok(State::Unknown(reason));
+        }
+        if health["draining"] == true {
+            return Ok(State::Unknown(Unknown::Draining));
+        }
+        ensure!(matches_health(&daemon.0, &health));
+        capability(&health)?;
+        daemon.0["health"] = health;
+        Ok(State::Running(daemon))
+    })
+}
+
+pub(crate) fn check_discovery(
+    info: Value,
+    verify_peer: impl FnOnce(Value) -> Result<State>,
+) -> Result<State> {
     if let Err(reason) = negotiate_ipc_protocol(info["ipc_protocol_version"].as_u64()) {
         return Ok(State::Unknown(reason));
     }
-    for key in ["instance_id", "release_id", "daemon_version"] {
-        ensure!(info[key].as_str().is_some_and(|s| !s.is_empty()));
-    }
-    ensure!(matches!(
-        info["channel"].as_str(),
-        Some("preview" | "stable" | "canary")
-    ));
-    ensure!(info["token"].as_str().is_some_and(secret));
-    let pid = info["pid"].as_u64().unwrap_or(0);
-    ensure!((1..=i32::MAX as u64).contains(&pid));
-    if transport::dead(pid as u32) {
-        let _guard = lock()?;
-        ensure!(bytes == transport::record(&file)? && transport::dead(pid as u32));
-        return Ok(State::ConfirmedDead);
-    }
-    active(&info)?;
-    let mut daemon = Daemon(info);
-    let health = daemon.call("health", json!({}))?;
-    if let Err(reason) = negotiate_ipc_protocol(health["ipc_protocol_version"].as_u64()) {
-        return Ok(State::Unknown(reason));
-    }
-    if health["draining"] == true {
-        return Ok(State::Unknown(Unknown::Draining));
-    }
-    ensure!(matches_health(&daemon.0, &health));
-    capability(&health)?;
-    daemon.0["health"] = health;
-    Ok(State::Running(daemon))
+    verify_peer(info)
 }
 fn http() -> ureq::Agent {
     ureq::AgentBuilder::new()
@@ -246,12 +337,11 @@ impl Daemon {
             &json!({"id":"tray","token":self.0["token"],"op":op,"payload":payload}),
         )?;
         input.push(b'\n');
-        let mut response: Value = serde_json::from_slice(&transport::exchange(
-            self.0["ipc_path"].as_str().unwrap(),
-            &input,
-        )?)?;
-        ensure!(response["id"] == "tray" && response["ok"] == true);
-        Ok(response["data"].take())
+        let response = serde_json::from_slice(
+            &transport::exchange(self.0["ipc_path"].as_str().unwrap(), &input)
+                .map_err(|err| IpcError::Unavailable(err.to_string()))?,
+        )?;
+        decode_response(response)
     }
     pub fn current(&self, s: &Session) -> bool {
         self.0["instance_id"] == s.instance
@@ -263,7 +353,7 @@ impl Daemon {
             && s.reachable()
             && s.health(true)
     }
-    pub fn issue(&self, browser: bool) -> Result<Session> {
+    pub fn issue(&self, browser: bool, unconfirmed: impl FnOnce()) -> Result<Session> {
         active(&self.0)?;
         let (modern, writable) = capability(&self.0["health"])?;
         let scope = if writable && !browser {
@@ -297,17 +387,28 @@ impl Daemon {
             scope: data["scope"].as_str().unwrap_or("").into(),
             modern,
         };
+        let current = probe();
+        if current.incompatible() {
+            // The token exists but cannot be sent back to an unverified issuer.
+            if !browser {
+                unconfirmed();
+            }
+            return Err(match current {
+                State::Unknown(Unknown::Incompatible(error)) => error,
+                _ => IpcError::ProtocolIncompatible("IPC version changed".into()),
+            }.into());
+        }
         let valid = (session.scope == "read" || session.scope == scope)
             && (browser
                 || (capability(&data).ok() == Some((modern, writable))
                     && data["ui_mode"] == self.0["health"]["ui_mode"]
                     && data["ui_version"] == self.0["health"]["ui_version"]))
-            && matches!(probe(), State::Running(d) if d.0["instance_id"] == session.instance
+            && matches!(current, State::Running(d) if d.0["instance_id"] == session.instance
                 && d.0["http_origin"] == session.origin && d.0["token"] == self.0["token"]
                 && d.0["health"]["ui_mode"] == self.0["health"]["ui_mode"]
                 && d.0["pid"] == self.0["pid"]);
-        if !valid && !browser {
-            session.logout();
+        if !valid && !browser && !session.revoke() {
+            unconfirmed();
         }
         ensure!(valid);
         Ok(session)
@@ -328,9 +429,18 @@ impl Daemon {
     }
 }
 pub fn quit() -> bool {
-    match probe() {
-        State::Running(d) => d.shutdown().is_ok(),
-        State::Unknown(reason) => matches!(reason, Unknown::Foreign),
+    quit_state(probe())
+}
+fn quit_state(state: State) -> bool {
+    match state {
+        State::Running(d) => match d.shutdown() {
+            Ok(()) => true,
+            Err(e) => requires_upgrade(&e),
+        },
+        State::Unknown(reason) => matches!(
+            reason,
+            Unknown::Foreign | Unknown::Incompatible(_) | Unknown::IncompatibleProtocol { .. }
+        ),
         _ => true,
     }
 }
@@ -338,6 +448,28 @@ pub fn quit() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn health_upgrade_preserves_details_and_allows_desktop_exit() {
+        let state = classify_discovery(check_discovery(json!({"ipc_protocol_version": 1}), |_| {
+            decode_response(json!({"id":"tray", "ok":false, "code":"UPGRADE_REQUIRED",
+                "error":"Update desktop", "target":"shell"}))?;
+            panic!("health was rejected")
+        }));
+        assert!(matches!(&state, State::Unknown(Unknown::Incompatible(
+            IpcError::UpgradeRequired { target: Some(target), message }
+        )) if target == "shell" && message == "Update desktop"));
+        assert!(state.incompatible());
+        assert!(quit_state(state));
+    }
+
+    #[test]
+    fn incompatible_quit_never_requires_shutdown() {
+        assert!(quit_state(State::Unknown(
+            negotiate_ipc_protocol(Some(2)).unwrap_err()
+        )));
+        assert!(!quit_state(State::Unknown(Unknown::Unverified)));
+    }
+
     #[test]
     fn strict_origin() {
         assert!(valid_origin("http://127.0.0.1:3333"));
@@ -393,14 +525,14 @@ mod tests {
             anyhow::bail!("daemon disappeared after tray ipc")
         };
         ensure!(still_zero_port.0.get("http_origin").is_none());
-        let s = d.issue(false)?;
+        let s = d.issue(false, || panic!("unconfirmed session"))?;
         ensure!(s.reachable() && s.modern && s.scope == "read_write");
         let page = http()
             .get(&format!("{}/", s.origin))
             .call()?
             .into_string()?;
         ensure!(page.contains("./assets/"));
-        ensure!(d.issue(true)?.reachable());
+        ensure!(d.issue(true, || unreachable!())?.reachable());
         let get = |path: &str| -> Result<Value> {
             Ok(http()
                 .get(&format!("{}/v1/{path}", s.origin))
@@ -444,11 +576,15 @@ mod tests {
         };
         ensure!(bound.current(&s));
         ensure!(auth().is_ok());
-        let client = d.issue(false)?;
+        let client = d.issue(false, || panic!("unconfirmed session"))?;
         let (exit, wait) = std::sync::mpsc::channel();
         crate::control::start(
             move |quit, reply| {
-                let _ = reply.send((true, !quit || client.revoke()));
+                let _ = reply.send(crate::control::Response {
+                    window: true,
+                    revoked: !quit || client.revoke(),
+                    upgrading: false,
+                });
             },
             move || {
                 let _ = exit.send(());
@@ -485,7 +621,7 @@ mod tests {
         let State::Running(fallback) = probe() else {
             anyhow::bail!("missing probe")
         };
-        let read = fallback.issue(false)?;
+        let read = fallback.issue(false, || panic!("unconfirmed session"))?;
         ensure!(read.scope == "read" && read.modern);
         read.logout();
         let record = paths::runtime()?.join("daemon.json");
@@ -588,6 +724,62 @@ mod tests {
         let modern = Daemon(json!({"health": {"capabilities": [capabilities::TRAY_MENU, capabilities::TRAY_ACTION]}}));
         assert!(modern.supports_tray_menu());
     }
+    #[cfg(unix)]
+    #[test]
+    fn revoke_rechecks_issuer_before_sending_session_token() -> Result<()> {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            os::unix::{fs::DirBuilderExt, net::UnixListener},
+        };
+        let dir = std::path::PathBuf::from(format!("revoke-{}", crate::bootstrap::nonce()?));
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let socket = dir.join("ipc");
+        let listener = UnixListener::bind(&socket)?;
+        let info = json!({"ipc_path": socket, "instance_id":"issuer", "ipc_protocol_version":1,
+            "token":"ipc", "pid":42, "channel":"preview", "release_id":"r",
+            "install_id":"i", "daemon_version":"v", "draining":false});
+        let session = Session {
+            origin: String::new(),
+            token: "session".into(),
+            instance: "issuer".into(),
+            scope: "read".into(),
+            modern: true,
+            owner: Daemon(info.clone()),
+        };
+        let server = std::thread::spawn(move || -> Result<()> {
+            for (op, data) in [
+                ("health", info.clone()),
+                ("http.revoke_session", json!({"revoked":true})),
+                ("health", {
+                    let mut changed = info;
+                    changed["instance_id"] = json!("replacement");
+                    changed
+                }),
+            ] {
+                let (mut stream, _) = listener.accept()?;
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line)?;
+                let req: Value = serde_json::from_str(&line)?;
+                assert_eq!(req["op"], op);
+                if op == "http.revoke_session" {
+                    assert_eq!(
+                        req["payload"],
+                        json!({"session_token":"session","expectedInstanceId":"issuer"})
+                    );
+                } else {
+                    assert_eq!(req["payload"], json!({}));
+                }
+                writeln!(stream, "{}", json!({"id":"tray","ok":true,"data":data}))?;
+            }
+            Ok(())
+        });
+        assert!(session.revoke());
+        assert!(!session.revoke());
+        server.join().unwrap()?;
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
     #[test]
     fn logout_never_contacts_reused_port() -> Result<()> {
         let server = std::net::TcpListener::bind("127.0.0.1:0")?;

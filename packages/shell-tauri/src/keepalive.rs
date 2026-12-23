@@ -103,6 +103,13 @@ impl KeepalivePolicy {
         Some(target.saturating_duration_since(now))
     }
 
+    // A deferred poll must never leave the worker waiting on a past deadline.
+    pub fn consume_expired(&mut self, now: Instant) -> bool {
+        self.next_attempt_at
+            .take_if(|deadline| *deadline <= now)
+            .is_some()
+    }
+
     /// Evaluate the current Daemon state and update/drain yield signals.
     pub fn evaluate(
         &mut self,
@@ -110,6 +117,11 @@ impl KeepalivePolicy {
         probe: KeepaliveProbe,
         update_busy: bool,
     ) -> KeepaliveAction {
+        self.consume_expired(now);
+        if probe == KeepaliveProbe::Incompatible {
+            self.next_attempt_at = None;
+            self.pending_boot = false;
+        }
         // Mandatory Yield #1: update lock / non-terminal update state / draining daemon.
         // Never increment failure count, never trip breaker, and preserve pending_boot.
         if update_busy || probe == KeepaliveProbe::Draining {
@@ -215,6 +227,7 @@ pub fn decide_auto_reconnect(
     probe: KeepaliveProbe,
     update_busy: bool,
 ) -> AutoReconnectDecision {
+    policy.consume_expired(now);
     if update_busy || probe == KeepaliveProbe::Draining {
         return AutoReconnectDecision::WaitForRecovery;
     }
@@ -280,6 +293,42 @@ pub fn is_update_in_progress(preview_root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deferred_probes_consume_due_retries_but_preserve_future_backoff() {
+        for (probe, busy) in [
+            (KeepaliveProbe::Draining, false),
+            (KeepaliveProbe::Foreign, false),
+            (KeepaliveProbe::NoLauncher, false),
+            (KeepaliveProbe::Unverified, false),
+            (KeepaliveProbe::ConfirmedDead, true),
+        ] {
+            let mut policy = KeepalivePolicy::default();
+            let now = Instant::now();
+            policy.record_start_failure(now);
+            policy.evaluate(now, probe, busy);
+            assert_eq!(policy.next_wakeup(now), Some(KEEPALIVE_BACKOFF_STEPS[0]));
+            let due = now + KEEPALIVE_BACKOFF_STEPS[0];
+            policy.evaluate(due, probe, busy);
+            assert_eq!(
+                policy.next_wakeup(due),
+                None,
+                "{probe:?}, update_busy={busy}"
+            );
+            assert_eq!(policy.consecutive_failures(), 1);
+        }
+    }
+
+    #[test]
+    fn incompatible_consumes_expired_retry() {
+        let mut policy = KeepalivePolicy::default();
+        let now = Instant::now();
+        policy.record_start_failure(now);
+        let due = now + KEEPALIVE_BACKOFF_STEPS[0];
+        assert_eq!(policy.next_wakeup(due), Some(Duration::ZERO));
+        policy.evaluate(due, KeepaliveProbe::Incompatible, false);
+        assert_eq!(policy.next_wakeup(due), None);
+    }
 
     #[test]
     fn crash_revive_exercises_5s_15s_45s_backoff_before_tripping_breaker() {
