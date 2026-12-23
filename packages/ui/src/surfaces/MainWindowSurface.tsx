@@ -149,7 +149,6 @@ export function MainWindowSurface({
 
   const activeSession = !sessionExpired && client.isActive();
   const list = useVaultsQuery(client, activeSession);
-  const initialHydration = useRef(Boolean(list.data));
   const writeMutation = useVaultWriteMutation(client);
 
   const vault = list.data?.find((v) => v.vaultKey === routeVaultKey) ?? list.data?.[0];
@@ -292,13 +291,12 @@ export function MainWindowSurface({
       (e) => {
         if (!isKnownDaemonEventType(e.type)) return;
         useAppStore.getState().recordDaemonEvent(e, key);
-        // SSE has no replay. Reconcile changes between bootstrap and watch admission.
-        if (e.type === "vaults.changed" || (e.type === "ready" && initialHydration.current)) {
-          if (e.type === "ready") initialHydration.current = false;
+        if (e.type === "vaults.changed") {
           void queryClient.invalidateQueries({ queryKey: qbaseKeys.vaults });
           return;
         }
         if (e.type === "ready") {
+          // SSE has no replay. Even the first watch can miss changes after bootstrap.
           queue();
           return;
         }
