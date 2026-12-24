@@ -2646,6 +2646,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
+ "time",
  "ureq",
  "whoami",
  "windows-sys 0.61.2",

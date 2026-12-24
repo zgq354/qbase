@@ -995,6 +995,30 @@ test("frame=0 keeps fixed viewport dimensions and switches to fluid without relo
 // Playwright module entry when using an external browser installation.
 if (process.env.QBASE_PREVIEW_URL) {
   for (const engine of ["chromium", "firefox"]) {
+    test(`${engine} keeps install failure visible and keyboard retry focused at 320x420`, { timeout: 30000 }, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 320, height: 420 } });
+      await page.goto(new URL("shell-pages/install.html?shellInstallOutcome=error", process.env.QBASE_PREVIEW_URL).href);
+      const button = page.locator("button");
+      await button.focus();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await page.keyboard.press("Enter");
+        await page.locator("button:disabled").waitFor();
+        await page.locator("output.error").waitFor();
+        assert.equal(await button.evaluate(el => el === document.activeElement), true);
+        assert.equal(await button.evaluate(el => {
+          const output = document.getElementById(el.getAttribute("aria-describedby"));
+          if (!output?.matches("output.error")) return false;
+          return [el, output].every(node => {
+            const r = node.getBoundingClientRect();
+            return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth;
+          });
+        }), true);
+      }
+    });
+
     test(`${engine} scrolls workspace headings with content and restores each tab`, { timeout: 30000 }, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();

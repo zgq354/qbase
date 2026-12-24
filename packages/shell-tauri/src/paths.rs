@@ -169,17 +169,30 @@ fn channel(
         }
     }
 }
+pub(crate) fn shell_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('$', "\\$")
+        .replace('`', "\\`")
+}
+
+pub(crate) fn read_launcher(path: &Path) -> Result<String> {
+    let metadata = plain(path, false)?;
+    ensure!(metadata.len() < 16384);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(metadata.uid() == unsafe { libc::getuid() } && metadata.mode() & 0o7777 == 0o755);
+    }
+    Ok(fs::read_to_string(path)?)
+}
+
 pub(crate) fn matches_launcher(root: &Path, name: &str, text: &str) -> bool {
     if !release(name) {
         return false;
     }
-    let escaped = root
-        .join(name)
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('$', "\\$")
-        .replace('`', "\\`");
+    let escaped = shell_path(&root.join(name));
     let home = format!("$HOME/.local/share/qbase/preview/{name}");
     text == template(name, &escaped, cfg!(windows))
         || (!cfg!(windows) && text == template(name, &home, false))
@@ -208,13 +221,7 @@ pub fn launcher() -> Result<Launcher> {
             }
         }
     };
-    ensure!(plain(&file, false)?.len() < 16384);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        ensure!(fs::metadata(&file)?.permissions().mode() & 0o7777 == 0o755);
-    }
-    let text = fs::read_to_string(&file)?;
+    let text = read_launcher(&file)?;
     for entry in fs::read_dir(&root)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();

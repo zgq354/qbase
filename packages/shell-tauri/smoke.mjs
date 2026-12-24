@@ -35,6 +35,12 @@ const dir = join(root, "release.smoke");
 const launcher = win ? join(root, "bin/qbase.cmd") : join(root, "bin/qbase");
 const cli = join(dir, "cli.mjs");
 try {
+  const repair = spawnSync(binary, ["--exact", "bootstrap::repair_tests::runtime_accepts_repaired_release", "--ignored"], {
+    env,
+    stdio: "inherit",
+    timeout: 60000,
+  });
+  assert.equal(repair.status, 0, "Runtime recovery after desktop repair");
   mkdirSync(join(dir, "bin"), { recursive: true });
   cpSync("../ui/dist", join(dir, "ui"), { recursive: true });
   mkdirSync(join(launcher, ".."), { recursive: true });

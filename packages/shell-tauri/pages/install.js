@@ -10,6 +10,7 @@ form.addEventListener("submit", async event => {
   event.preventDefault();
   if (window !== window.top || button.disabled) return;
   button.disabled = channel.disabled = cli.disabled = true;
+  button.removeAttribute("aria-describedby");
   form.querySelector("details").open = false;
   progress.hidden = false;
   button.textContent = "正在安装…";
@@ -32,6 +33,9 @@ form.addEventListener("submit", async event => {
     statusText.textContent = "安装失败。请检查网络和磁盘空间，确认其他更新已结束后重试。";
     button.textContent = "重新下载并安装";
     button.disabled = channel.disabled = cli.disabled = false;
+    button.setAttribute("aria-describedby", statusText.id);
+    button.focus();
+    statusText.scrollIntoView({ block: "nearest" });
   } finally {
     progress.hidden = true;
   }

@@ -18,6 +18,7 @@ open = { version = "5", optional = true }
 rfd = { version = "0.15", optional = true }
 anyhow = "1"
 semver = "1"
+time = { version = "0.3", features = ["parsing"] }
 getrandom = "0.3"
 flate2 = "1"
 tar = "0.4"

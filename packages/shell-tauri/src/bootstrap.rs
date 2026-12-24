@@ -1,3 +1,7 @@
+mod repair;
+#[cfg(test)]
+mod repair_tests;
+
 use crate::paths;
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
@@ -426,24 +430,21 @@ pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
         paths::plain(&root, true)?;
         let db_path = root.join("update.lock.sqlite");
         regular_if_present(&db_path)?;
-        ensure!(
-            !crate::keepalive::is_update_in_progress(&root),
-            "update busy"
-        );
         let mut db = rusqlite::Connection::open(db_path)?;
         db.busy_timeout(Duration::ZERO)?;
         let _tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        ensure!(
+            !crate::keepalive::state_file_in_progress(&root.join("gui-update-state.json")),
+            "desktop update busy"
+        );
         #[cfg(unix)]
-        let external = std::env::home_dir().unwrap().join(".local/bin/qbase");
+        let external = std::env::home_dir()
+            .context("home directory")?
+            .join(".local/bin/qbase");
         #[cfg(unix)]
-        let create_forwarder = enable_cli && !regular_if_present(&external)?;
-        #[cfg(unix)]
-        if create_forwarder {
-            fs::create_dir_all(external.parent().unwrap())?;
-        } else if enable_cli {
-            ensure!(fs::metadata(&external)?.len() == FORWARDER.len() as u64
-                && fs::read_to_string(&external)? == FORWARDER);
-        }
+        let cli = Some((external.as_path(), enable_cli));
+        #[cfg(windows)]
+        let cli = None;
         let name = format!("release.{id}");
 
         fs::write(stage.join("preview.json"), preview.to_string())?;
@@ -454,6 +455,7 @@ pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
             &stage,
             &name,
             &m["release_plan_id"],
+            cli,
             |dir| {
                 let probe = Command::new(dir.join(if cfg!(windows) {
                     "node.exe"
@@ -474,12 +476,8 @@ pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
                 Ok(())
             },
             || {
+                #[cfg(windows)]
                 if enable_cli {
-                    #[cfg(unix)]
-                    if create_forwarder {
-                        publish(&external, FORWARDER)?;
-                    }
-                    #[cfg(windows)]
                     ensure!(Command::new("powershell.exe").args(["-NoProfile","-Command","$ErrorActionPreference='Stop';$p=[Environment]::GetEnvironmentVariable('Path','User');if (($p -split ';') -notcontains $env:QBASE_BIN){[Environment]::SetEnvironmentVariable('Path',($p+';'+$env:QBASE_BIN),'User')}"]).env("QBASE_BIN",root.join("bin")).status()?.success());
                 }
                 Ok(())
@@ -492,9 +490,6 @@ pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
     }
     result
 }
-#[cfg(unix)]
-const FORWARDER: &str = "#!/bin/sh\n# qbase-preview-forwarder\nexec \"$HOME/.local/share/qbase/preview/bin/qbase\" \"$@\"\n";
-
 fn regular_if_present(path: &Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -511,17 +506,28 @@ fn replace_owned(
     path: &Path,
     text: &str,
     backup: &Path,
-    owned: impl FnOnce(&str) -> bool,
+    validate: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
     if !regular_if_present(path)? {
         return publish(path, text);
     }
-    ensure!(fs::metadata(path)?.len() < 16384 && owned(&fs::read_to_string(path)?));
+    validate(path)?;
     fs::hard_link(path, backup)?;
     let next = backup.with_extension("next");
     publish(&next, text)?;
     fs::rename(next, path)?;
     Ok(())
+}
+
+fn replace_launcher(path: &Path, text: &str, backup: &Path, previous: Option<&str>) -> Result<()> {
+    if let Some(expected) = previous {
+        replace_owned(path, text, backup, |current| {
+            ensure!(paths::read_launcher(current)? == expected);
+            Ok(())
+        })
+    } else {
+        publish(path, text)
+    }
 }
 
 fn restore(path: &Path, backup: &Path) -> io::Result<()> {
@@ -547,6 +553,7 @@ fn commit_release(
     stage: &Path,
     name: &str,
     plan: &Value,
+    cli: Option<(&Path, bool)>,
     verify: impl FnOnce(&Path) -> Result<()>,
     finish: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
@@ -557,6 +564,12 @@ fn commit_release(
     let temp = stage.parent().context("missing staging parent")?;
     let old_launcher = temp.join("launcher.old");
     let old_marker = temp.join("marker.old");
+    let prior = repair::inspect(root, &target, cli)?;
+    let state = root.join("update-state.json");
+    let old_state = temp.join("update-state.old");
+    let old_external = temp.join("external.old");
+    let mut changed_external = None;
+    let mut retired = false;
     let mut created_bin = false;
     let mut created_marker = false;
     let mut created_launcher = false;
@@ -569,20 +582,27 @@ fn commit_release(
             created_bin = true;
         }
         paths::plain(&bin, true)?;
+        // Retire before switching launchers so a new release never sees a
+        // terminal record bound to the previous one.
+        if prior.retire_state {
+            fs::rename(&state, &old_state)?;
+            retired = true;
+        }
         replace_owned(
             &marker,
             &json!({"schema_version":1,"release_plan_id":plan,"release":name}).to_string(),
             &old_marker,
-            |text| {
-                serde_json::from_str::<Value>(text).is_ok_and(|v| {
-                    v["schema_version"] == 1
-                        && v["release_plan_id"].is_string()
-                        && v["release"].as_str().is_some_and(paths::release)
-                })
+            |path| {
+                ensure!(fs::metadata(path)?.len() < 16384);
+                let v: Value = serde_json::from_slice(&fs::read(path)?)?;
+                ensure!(v["schema_version"] == 1
+                    && v["release_plan_id"].is_string()
+                    && v["release"].as_str().is_some_and(paths::release));
+                Ok(())
             },
         )?;
         created_marker = true;
-        replace_owned(
+        replace_launcher(
             &target,
             &paths::template(
                 name,
@@ -590,16 +610,19 @@ fn commit_release(
                 cfg!(windows),
             ),
             &old_launcher,
-            |text| {
-                // The previous release directory may itself be missing.
-                let Some((_, suffix)) = text.rsplit_once("release.") else {
-                    return false;
-                };
-                let id = suffix.split(['"', '\\']).next().unwrap_or_default();
-                paths::matches_launcher(root, &format!("release.{id}"), text)
-            },
+            prior.internal.as_deref(),
         )?;
         created_launcher = true;
+        if let Some((path, _)) = cli.filter(|_| prior.write_forwarder) {
+            fs::create_dir_all(path.parent().context("external bin")?)?;
+            replace_launcher(
+                path,
+                repair::FORWARDER,
+                &old_external,
+                prior.external.as_deref(),
+            )?;
+            changed_external = Some(path);
+        }
         finish()
     })();
     if let Err(error) = result {
@@ -609,11 +632,17 @@ fn commit_release(
                 failures.push(e.to_string());
             }
         };
+        if let Some(path) = changed_external {
+            rollback(restore(path, &old_external));
+        }
         if created_launcher {
             rollback(restore(&target, &old_launcher));
         }
         if created_marker {
             rollback(restore(&marker, &old_marker));
+        }
+        if retired {
+            rollback(fs::rename(&old_state, &state));
         }
         if created_bin {
             rollback(fs::remove_dir(bin));
@@ -661,6 +690,7 @@ mod tests {
                 &stage,
                 "release.test",
                 &json!("plan"),
+                None,
                 |dir| {
                     assert!(dir.join("payload").exists());
                     ensure!(failure != "rename");
@@ -686,6 +716,7 @@ mod tests {
                 &stage,
                 "release.test",
                 &json!("plan"),
+                None,
                 |_| Ok(()),
                 || Ok(()),
             )?;
@@ -714,6 +745,7 @@ mod tests {
                 &stage,
                 &format!("release.{id}"),
                 &json!(id),
+                None,
                 |_| Ok(()),
                 || {
                     ensure!(!fail);
