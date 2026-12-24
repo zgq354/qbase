@@ -1,6 +1,5 @@
 import { CAPABILITIES } from "@qbase/core/capabilities";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
 import type {
   ExternalAppConnectorStatus,
   IntegrationClientStatus,
@@ -9,10 +8,9 @@ import type {
 } from "@qbase/core/daemon-protocol";
 import type { Client } from "../../client";
 import { CopyCommandButton } from "../../components/CopyCommandButton";
-import { StableCopyLabel } from "../../components/StableCopyLabel";
+import { ObsidianGuide } from "./obsidian-guide";
 import { toast } from "../../components/Toaster";
 import {
-  qbaseKeys,
   useInstallSkillMutation,
   useUninstallSkillMutation,
   useIntegrationsStatusQuery,
@@ -53,36 +51,6 @@ export type IntegrationsModuleProps = {
 
 const LINKED_EXTERNAL_FALLBACK_COPY = "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。";
 
-function fallbackCopyText(text: string): boolean {
-  try {
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "");
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    textarea.style.pointerEvents = "none";
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(textarea);
-    return ok;
-  } catch {
-    return false;
-  }
-}
-
-async function copyToClipboard(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-    return fallbackCopyText(text);
-  } catch {
-    return fallbackCopyText(text);
-  }
-}
-
 function skillVersionSubtitle(client: IntegrationClientStatus): string {
   const current = `当前版本 ${client.installedVersion ?? "未知"}`;
   if (client.outdated) {
@@ -96,7 +64,6 @@ function skillVersionSubtitle(client: IntegrationClientStatus): string {
 }
 
 export default function IntegrationsModule({ client, vault, showHeader = true }: IntegrationsModuleProps) {
-  const queryClient = useQueryClient();
   const confirm = useConfirmDialog();
   const sessionExpired = useAppStore((s) => s.sessionExpired);
   const connection = useAppStore((s) => (s.sessionExpired ? "已断开" : s.connection));
@@ -108,18 +75,9 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
 
   const status = useIntegrationsStatusQuery(client, active);
   const summary = useVaultSummaryQuery(client, vault.vaultKey, active);
-  const installMutation = useInstallSkillMutation(client);
-  const uninstallMutation = useUninstallSkillMutation(client);
+  const installMutation = useInstallSkillMutation(client, vault.vaultKey);
+  const uninstallMutation = useUninstallSkillMutation(client, vault.vaultKey);
   const openVaultMutation = useOpenVaultMutation(client, vault.vaultKey);
-
-  const [pathCopied, setPathCopied] = useState(false);
-  const copyTimerRef = useRef<number | undefined>(undefined);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
-    };
-  }, []);
 
   // Strictly distinguish new daemon (`connectors !== undefined`, even if `[]`) from legacy daemon (`connectors === undefined`).
   const hasConnectors = status.data?.connectors !== undefined;
@@ -171,20 +129,6 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     : Boolean(status.data?.obsidian.installed);
   const canOpenObsidian = hasConnectors ? Boolean(obsidianConnector?.capabilities.includes(CAPABILITIES.OPEN_VAULT)) : true;
 
-  const canonicalVaultPath = summary.data?.canonicalPath ?? "";
-  const vaultDisplayPath = summary.data?.displayPath ?? "";
-
-  const copyVaultPath = async () => {
-    if (!(await copyToClipboard(canonicalVaultPath))) {
-      toast.error("复制失败，请手动复制");
-      return;
-    }
-    setPathCopied(true);
-    if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => setPathCopied(false), 1800);
-    toast.success("已复制知识库绝对路径");
-  };
-
   const handleSkill = async (item: IntegrationClientStatus, uninstall = false) => {
     const action = uninstall ? "卸载" : item.skillInstalled ? "更新" : "安装";
     if (uninstall) {
@@ -198,12 +142,8 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
       if (!(await handle.result.catch(() => false))) return;
     }
     try {
-      const updated = uninstall
-        ? await uninstallMutation.mutateAsync(item.target)
-        : await installMutation.mutateAsync(item.target);
-      queryClient.setQueryData(qbaseKeys.integrationsStatus, updated);
-      void queryClient.invalidateQueries({ queryKey: qbaseKeys.summary(vault.vaultKey) });
-      void queryClient.invalidateQueries({ queryKey: qbaseKeys.updateCheck });
+      if (uninstall) await uninstallMutation.mutateAsync(item.target);
+      else await installMutation.mutateAsync(item.target);
       toast.success(`${item.label} Skill 已${action}`);
     } catch (err) {
       toast.error(`${action} ${item.label} Skill 失败`, {
@@ -409,23 +349,11 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
               用 Obsidian 打开当前知识库
             </button>
           </div>
+        ) : obsidianState === "installed_unregistered" && summary.data ? (
+          <ObsidianGuide key={vault.vaultKey} client={client} vaultKey={vault.vaultKey}
+            summary={summary.data} canOpen={canOpenVault} />
         ) : obsidianInstalled ? (
-          <div className="obsidian-guide-inline">
-            <p className="muted-copy">
-              两步将当前知识库添加到 Obsidian：① 打开 Obsidian 选择「打开本地仓库（Open folder as vault）」；② 选中目录{" "}
-              <code>{vaultDisplayPath || "正在读取…"}</code>。
-            </p>
-            <div className="action-row">
-              <button
-                type="button"
-                className="mini-btn"
-                disabled={!canonicalVaultPath}
-                onClick={() => void copyVaultPath()}
-              >
-                <StableCopyLabel copied={pathCopied} idleLabel="复制目录路径" />
-              </button>
-            </div>
-          </div>
+          <p className="muted-copy">请刷新知识库状态后重试。</p>
         ) : (
           <p className="muted-copy">
             如需双链浏览与图形化编辑，可随时安装 Obsidian 并直接打开此本地目录；不装 Obsidian 也不影响日常使用。

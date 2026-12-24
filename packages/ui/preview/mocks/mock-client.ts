@@ -64,6 +64,7 @@ export type MockNativeActionEvent = {
 export type CreateMockClientOptions = {
   config: PreviewConfig;
   now?: () => Date;
+  isObsidianRunning?: () => boolean;
   onVaultChange?: (change: VaultChange) => void;
   onNativeAction?: (event: MockNativeActionEvent) => void;
   onDisconnect?: () => void;
@@ -111,6 +112,10 @@ function toCanonicalPath(platform: PreviewPlatform, rawPath: string): string {
     return "/Users/demo";
   }
   return rawPath;
+}
+
+function pathKey(platform: PreviewPlatform, path: string): string {
+  return toCanonicalPath(platform, path.trim().replaceAll("\\", "/")).replace(/\/+$/, "").toLowerCase();
 }
 
 function toDisplayPath(platform: PreviewPlatform, rawPath: string): string {
@@ -565,15 +570,11 @@ function probePath(
     };
   }
 
-  const alreadyRegistered = registeredCanonicalPaths.has(canonical);
+  const alreadyRegistered = registeredCanonicalPaths.has(pathKey(platform, canonical));
 
-  if (
-    alreadyRegistered ||
-    lower.includes("existing-qbase") ||
-    lower.includes("researchvault") ||
-    lower.endsWith("/my-qbase") ||
-    lower.endsWith("\\my-qbase")
-  ) {
+  // A new child of a preset folder inherits cloud risk, not the parent's contents.
+  const folder = basenameOf(lower);
+  if (alreadyRegistered || folder === "existing-qbase" || folder === "researchvault") {
     return decodeVaultProbe({
       kind: "existing_qbase",
       exists: true,
@@ -583,13 +584,7 @@ function probePath(
     });
   }
 
-  if (
-    lower.includes("/code/") ||
-    lower.includes("\\code\\") ||
-    lower.includes("web-app") ||
-    lower.endsWith("\\app") ||
-    lower.endsWith("/app")
-  ) {
+  if (folder === "web-app" || folder === "app") {
     return decodeVaultProbe({
       kind: "code_repo_warning",
       exists: true,
@@ -600,8 +595,8 @@ function probePath(
     });
   }
 
-  const hasObsidian = lower.includes("obsidian") || lower.includes("readingnotes") || lower.includes("notes");
-  if (hasObsidian || cloudSyncWarning) {
+  const hasObsidian = folder === "readingnotes" || folder === "notes" || folder === "obsidian";
+  if (hasObsidian) {
     return decodeVaultProbe({
       kind: "plain_or_obsidian",
       exists: true,
@@ -616,6 +611,7 @@ function probePath(
     exists: false,
     alreadyRegistered: false,
     hasObsidian: false,
+    ...(cloudSyncWarning ? { cloudSyncWarning } : {}),
   });
 }
 
@@ -624,6 +620,7 @@ type MockClient = Client & { publishVaultSnapshot(): void };
 export function createMockClient({
   config,
   now = () => new Date(),
+  isObsidianRunning,
   onVaultChange,
   onNativeAction,
   onDisconnect,
@@ -816,7 +813,7 @@ export function createMockClient({
   function getRegisteredCanonicalSet(): Set<string> {
     const out = new Set<string>();
     for (const entry of vaultsMap.values()) {
-      if (entry.summary.canonicalPath) out.add(entry.summary.canonicalPath);
+      if (entry.summary.canonicalPath) out.add(pathKey(config.platform, entry.summary.canonicalPath));
     }
     return out;
   }
@@ -958,7 +955,7 @@ export function createMockClient({
     capabilities: [
       "vaults", "snapshots", "backups", "onboarding", "integrations",
       CAPABILITIES.HTTP_BOOTSTRAP_V1, CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
-      CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.VAULTS_UNREGISTER,
+      CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.VAULTS_UNREGISTER, CAPABILITIES.OBSIDIAN_REGISTER,
     ],
     ui_mode: config.host === "desktop" ? "desktop" : "browser",
     ui_version: "0.2.0-preview.5",
@@ -1119,6 +1116,24 @@ export function createMockClient({
         message: `模拟动作：在 ${appName} 打开备份目录 ${targetPath}`,
       });
     },
+    async registerObsidianVault(key, options) {
+      requireWritable();
+      const state = vaultsMap.get(key);
+      if (!state) throw Error("NOT_FOUND");
+      const registered = state.summary.obsidian.state === "registered";
+      if (!registered && isObsidianRunning?.()) return { status: "obsidian_running", opened: false };
+      if (!registered) {
+        state.summary.obsidian = { state: "registered" };
+        integrations.obsidian.vaultCount++;
+        obsidianVaults.push({
+          name: state.vault.name, path: state.summary.canonicalPath ?? state.summary.displayPath,
+          registered: true, isQbase: true,
+        });
+      }
+      const opened = options?.open !== false;
+      if (opened) await client.openVault(key, "obsidian");
+      return { status: registered ? "already_registered" : "registered", opened };
+    },
     async openVault(
       key: string,
       target: "folder" | "obsidian" | "codex" | "workbuddy" = "folder",
@@ -1189,6 +1204,9 @@ export function createMockClient({
         ? toCanonicalPath(config.platform, payload.parentDir)
         : paths.defaultRootCanonical;
       const fullCanonical = joinPlatformPath(config.platform, parentCanonical, name);
+      if (getRegisteredCanonicalSet().has(pathKey(config.platform, fullCanonical))) {
+        throw Object.assign(new Error("目标目录已存在且不为空，请更换名称或切换至「接入已有文件夹」"), { code: "CONFLICT" });
+      }
       const vaultKey = `vk_${(nextVaultSeq++).toString(16).padStart(16, "0")}`;
       const state = createVaultState(vaultKey, name, fullCanonical, false);
       vaultsMap.set(vaultKey, state);
@@ -1216,7 +1234,7 @@ export function createMockClient({
       }
       const canonical = toCanonicalPath(config.platform, payload.path.trim());
       for (const existing of vaultsMap.values()) {
-        if (existing.summary.canonicalPath === canonical) {
+        if (existing.summary.canonicalPath && pathKey(config.platform, existing.summary.canonicalPath) === pathKey(config.platform, canonical)) {
           return decodeVaultAttach({
             vaultKey: existing.vault.vaultKey,
             name: existing.vault.name,

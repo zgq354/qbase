@@ -4,9 +4,9 @@
   "protocol": "qbase/v0",
   "channel": "dev",
   "version": "0.1.0-dev",
-  "revision": "63f7643",
-  "build_id": "0.1.0-dev.63f7643",
-  "updated_at": "2026-12-24T10:11:04.683Z",
+  "revision": "bff94c5",
+  "build_id": "0.1.0-dev.bff94c5",
+  "updated_at": "2026-12-24T14:21:19.578Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -30,12 +30,12 @@
       {
         "id": "capability-and-compatibility",
         "url": "https://qbase.zgq.me/spec/capability-and-compatibility.md",
-        "sha256": "e2faebe59a5819f5555c456f4094f40345d16b325b0228e2527c58cfbf705ac2"
+        "sha256": "4c94e29b2fc3e486448cae3fc641f258001b178dd464a5185338de1c22fdccac"
       },
       {
         "id": "desktop-shell",
         "url": "https://qbase.zgq.me/spec/desktop-shell.md",
-        "sha256": "787fff0bd1349e7443930ec6f4276cb3f5a46b102f25513e6e03c720ba0b19b9"
+        "sha256": "0faa47f110c88683a31a803f3279c512946133adb77186b02ca1ba9b5289bae9"
       },
       {
         "id": "distribution-and-update",
@@ -45,12 +45,12 @@
       {
         "id": "runtime-and-ipc",
         "url": "https://qbase.zgq.me/spec/runtime-and-ipc.md",
-        "sha256": "8ffa7fb59e6d9697ac0675b79959b29e8b95ba3283ad9b16c68b9be83bf71d49"
+        "sha256": "3a49c931fc9ce89a3c58881eed1732601932bff0f9b2538ff331401d29df4e71"
       },
       {
         "id": "ui-principles",
         "url": "https://qbase.zgq.me/spec/ui-principles.md",
-        "sha256": "9f606c14de1191e52249a949965f7472495e86fda45d4d812e2066629da09762"
+        "sha256": "b863e780e1098e8e9d8816d0c33fdac3475dbf26e45e563da3a728d4bab94f2e"
       }
     ]
   },
@@ -58,7 +58,7 @@
     "name": "qbase-vault",
     "channel": "dev",
     "version": "0.1.0-dev",
-    "build_id": "0.1.0-dev.63f7643",
+    "build_id": "0.1.0-dev.bff94c5",
     "url": "https://qbase.zgq.me/skills/qbase-vault/SKILL.md",
     "sha256": "8d75cdc8dbf73b51cc2b2db3336cee3098219817699b8809462dcd4e6c37e4c5"
   },

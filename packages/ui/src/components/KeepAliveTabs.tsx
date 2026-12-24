@@ -4,22 +4,28 @@ import { ModuleSkeleton } from "./ModuleSkeleton";
 
 export type KeepAliveTab<K extends string> = {
   key: K;
+  layout?: "scroll" | "viewport";
   fallback?: ReactNode;
   render: () => ReactNode;
 };
 
 export type KeepAliveTabsProps<K extends string> = {
   activeKey: K;
+  header?: ReactNode;
   tabs: ReadonlyArray<KeepAliveTab<K>>;
   fallback?: ReactNode;
 };
 
 function KeepAlivePane({
   isActive,
+  layout = "scroll",
+  header,
   fallback,
   children,
 }: {
   isActive: boolean;
+  layout: KeepAliveTab<string>["layout"];
+  header: ReactNode;
   fallback: ReactNode;
   children: ReactNode;
 }) {
@@ -29,20 +35,21 @@ function KeepAlivePane({
   // React 19 <Activity mode="hidden"> hides host nodes with display:none, which resets
   // scrollTop on scroll containers in WebKit/Blink. Persist and restore synchronously on show.
   useLayoutEffect(() => {
-    if (isActive && scrollRef.current) {
+    if (layout === "scroll" && isActive && scrollRef.current) {
       scrollRef.current.scrollTop = savedScrollTop.current;
     }
-  }, [isActive]);
+  }, [isActive, layout]);
 
   return (
     <div
       ref={scrollRef}
-      className="tab-pane-scroll"
+      className={layout === "viewport" ? "tab-pane-viewport" : "tab-pane-scroll"}
       aria-hidden={!isActive || undefined}
-      onScroll={(event) => {
+      onScroll={layout === "viewport" ? undefined : (event) => {
         if (isActive) savedScrollTop.current = event.currentTarget.scrollTop;
       }}
     >
+      {isActive && header}
       <Suspense fallback={fallback}>{children}</Suspense>
     </div>
   );
@@ -52,7 +59,7 @@ function KeepAlivePane({
 // - Unvisited tabs remain unmounted until first visit (preserving React.lazy code splitting).
 // - Once visited, each tab's <Activity> boundary stays mounted and only toggles mode ("visible" | "hidden"),
 //   preserving DOM, scroll position, and local UI state while suspending hidden effects.
-export function KeepAliveTabs<K extends string>({ activeKey, tabs, fallback }: KeepAliveTabsProps<K>) {
+export function KeepAliveTabs<K extends string>({ activeKey, tabs, fallback, header }: KeepAliveTabsProps<K>) {
   const [visited, setVisited] = useState<K[]>(() => [activeKey]);
 
   useEffect(() => {
@@ -71,7 +78,12 @@ export function KeepAliveTabs<K extends string>({ activeKey, tabs, fallback }: K
         const isActive = key === activeKey;
         return (
           <Activity key={key} mode={isActive ? "visible" : "hidden"}>
-            <KeepAlivePane isActive={isActive} fallback={tab.fallback ?? resolvedFallback}>
+            <KeepAlivePane
+              isActive={isActive}
+              layout={tab.layout}
+              header={header}
+              fallback={tab.fallback ?? resolvedFallback}
+            >
               {tab.render()}
             </KeepAlivePane>
           </Activity>

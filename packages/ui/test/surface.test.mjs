@@ -154,59 +154,18 @@ test("drawer controls override shared button display rules only at the narrow br
   }
 });
 
-test("Windows compact-top sidebar aligns vault switcher with 52px topbar and resets in narrow drawer", () => {
-  const mainTsx = readFileSync(resolve(uiRoot, "src/surfaces/MainWindowSurface.tsx"), "utf8");
+test("workspace header shares the cards' column without a fixed strip or a Windows spacer", () => {
   const css = readFileSync(resolve(uiRoot, "src/style.css"), "utf8");
-
-  assert.match(mainTsx, /const hideSidebarBrand = host\.desktop && host\.platform === "windows";/);
-  assert.match(
-    mainTsx,
-    /className=\{hideSidebarBrand \? "sidebar-inner sidebar-inner-compact-top" : "sidebar-inner"\}/,
-  );
-  assert.match(
-    mainTsx,
-    /<div className="sidebar-switcher-slot">\s*<div className="vault-switcher" ref=\{switcherRef\}>/,
-  );
-
-  // Desktop wide layout: 52px + 1px transparent border-bottom matches .topbar (52px + 1px border-bottom)
-  assert.match(
-    css,
-    /\.sidebar-inner-compact-top\s*\{\s*padding-top:\s*0;\s*gap:\s*12px;\s*\}/,
-  );
-  assert.match(
-    css,
-    /\.sidebar-inner-compact-top\s+\.sidebar-switcher-slot\s*\{\s*height:\s*52px;\s*display:\s*flex;\s*align-items:\s*center;\s*border-bottom:\s*1px solid transparent;\s*\}/,
-  );
-  assert.match(
-    css,
-    /\.sidebar-switcher-slot\s+\.vault-switcher\s*\{\s*width:\s*100%;\s*\}/,
-  );
-
-  // Narrow drawer breakpoint: reset compact-top overrides alongside .brand-row-drawer-only
-  const mediaMatch = css.match(/@media\s*\(max-width:\s*720px\)\s*\{([\s\S]*?)\n\}/);
-  assert.ok(mediaMatch, "Expected @media (max-width: 720px) rule block");
-  const narrowBlock = mediaMatch[1];
-  assert.match(narrowBlock, /\.brand-row-drawer-only\s*\{[^}]*display:\s*flex;/s);
-  assert.match(
-    narrowBlock,
-    /\.sidebar-inner-compact-top\s*\{\s*padding-top:\s*16px;\s*gap:\s*16px;\s*\}/,
-  );
-  assert.match(
-    narrowBlock,
-    /\.sidebar-inner-compact-top\s+\.sidebar-switcher-slot\s*\{\s*height:\s*auto;\s*display:\s*block;\s*border-bottom:\s*0;\s*\}/,
-  );
-});
-
-test("MainWindowSurface maps internal connection states to concise service display labels", () => {
-  const mainTsx = readFileSync(resolve(uiRoot, "src/surfaces/MainWindowSurface.tsx"), "utf8");
-
-  assert.match(mainTsx, /已连接:\s*"服务已连接"/);
-  assert.match(mainTsx, /连接中:\s*"服务连接中"/);
-  assert.match(mainTsx, /重新连接中:\s*"服务重连中"/);
-  assert.match(mainTsx, /已断开:\s*"服务已断开"/);
-  assert.match(mainTsx, /手动刷新:\s*"手动刷新"/);
-  assert.match(mainTsx, /const connectionLabel = formatConnectionPillLabel\(effectiveConnection\);/);
-
-  const pillMatches = mainTsx.match(/className="conn-pill"[\s\S]*?\{connectionLabel\}/g) ?? [];
-  assert.equal(pillMatches.length, 2, "Both .welcome-topbar and .topbar .conn-pill must render connectionLabel");
+  const html = readFileSync(resolve(uiRoot, "index.html"), "utf8");
+  assert.match(css, /\.page-header,\s*\.module-stack\s*\{[^}]*max-width:[^}]*padding-inline:/);
+  const header = css.match(/\.page-header\s*\{([^}]*)\}/)[1];
+  assert.match(header, /flex-wrap:\s*wrap/);
+  assert.doesNotMatch(header, /height:|border|background/);
+  assert.doesNotMatch(html, /class="topbar"/);
+  assert.doesNotMatch(css, /\.sidebar-switcher-slot\s*\{[^}]*height:/);
+  assert.match(css, /\.sidebar-switcher-slot \.vault-switcher\s*\{\s*width:\s*100%/);
+  const narrow = css.split("@media (max-width: 720px)")[1];
+  assert.match(narrow, /\.brand-row-drawer-only\s*\{[^}]*display:\s*flex/);
+  assert.match(narrow, /\.sidebar\s*\{[^}]*visibility:\s*hidden/);
+  assert.match(narrow, /\.sidebar\.open\s*\{[^}]*visibility:\s*visible/);
 });

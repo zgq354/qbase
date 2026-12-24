@@ -1,3 +1,5 @@
+import { StarterChecklist } from "./starter-checklist";
+import { ObsidianGuide } from "../integrations/obsidian-guide";
 import { DEFAULT_SKELETON_REVEAL_DELAY_MS, ModuleSkeleton } from "../../components/ModuleSkeleton";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Outcome, Vault, VaultOpenMode, VaultSummary } from "@qbase/core/daemon-protocol";
@@ -120,7 +122,7 @@ export default function OverviewHealthModule({
   const feedback = useAppStore((s) => s.feedbacksByVault[vault.vaultKey]);
   const checkVisible = useAppStore((s) => Boolean(s.checkVisibleByVault[vault.vaultKey]));
   const handoffByVault = useAppStore((s) => s.handoffByVault);
-  const handoffPending = isVaultHandoffPending(vault.vaultKey, handoffByVault);
+  const pending = isVaultHandoffPending(vault.vaultKey, handoffByVault);
   const skillGuideDismissed = useAppStore((s) => s.skillGuideDismissed);
   const preferredAiId = useAppStore((s) => s.preferredAiLauncher);
   const setPreferredAiLauncher = useAppStore((s) => s.setPreferredAiLauncher);
@@ -139,6 +141,7 @@ export default function OverviewHealthModule({
   const [showRawReport, setShowRawReport] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const obsidianStep = useRef<HTMLDivElement>(null);
   const [showObsidianGuide, setShowObsidianGuide] = useState(false);
   const [aiMenuOpen, setAiMenuOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
@@ -235,6 +238,11 @@ export default function OverviewHealthModule({
 
   const s = status.data;
   const sum = summary.data;
+  const graduated = (sum?.snapshotCount ?? 0) >= 2;
+  const handoffPending = pending && !graduated;
+  useEffect(() => {
+    if (pending && graduated) useAppStore.getState().dismissVaultHandoff(vault.vaultKey);
+  }, [pending, graduated, vault.vaultKey]);
   const fp = s?.vaultFingerprint;
   const latestVersion = latest.data?.[0];
   const isReadOnlyScope = client.scope !== "read_write";
@@ -384,7 +392,6 @@ export default function OverviewHealthModule({
   const hiddenCount = Math.max(0, entries.length - visibleEntries.length);
 
   const accumulationDays = sum ? computeAccumulationDays(sum.firstSnapshotAt, now) : null;
-  const folderActionLabel = sum?.platform === "darwin" ? "访达打开" : "打开文件夹";
   const folderOpenTooltip = sum
     ? sum.platform === "darwin"
       ? `在访达中打开：${sum.displayPath}`
@@ -393,7 +400,7 @@ export default function OverviewHealthModule({
         : `打开文件夹：${sum.displayPath}`
     : undefined;
   const obsidianState = sum?.obsidian.state ?? "not_installed";
-  const showSkillGuide = Boolean(sum && sum.skills.installedCount === 0 && !skillGuideDismissed);
+  const showSkillGuide = Boolean(sum && sum.skills.installedCount === 0 && !handoffPending && !skillGuideDismissed);
   const { primary: primaryAi, launchers: aiLaunchers } = useMemo(
     () => resolveOverviewAiLaunchers(integrations.data, preferredAiId),
     [integrations.data, preferredAiId],
@@ -619,8 +626,12 @@ export default function OverviewHealthModule({
                 <button
                   type="button"
                   className="compact-btn"
-                  aria-expanded={showObsidianGuide}
-                  onClick={() => setShowObsidianGuide((v) => !v)}
+                  aria-expanded={handoffPending ? undefined : showObsidianGuide}
+                  onClick={() => {
+                    if (handoffPending) {
+                      obsidianStep.current?.querySelector("button")?.focus();
+                    } else setShowObsidianGuide((v) => !v);
+                  }}
                 >
                   Obsidian 打开
                 </button>
@@ -724,7 +735,7 @@ export default function OverviewHealthModule({
           </div>
         )}
 
-        {showObsidianGuide && sum && (
+        {showObsidianGuide && !handoffPending && sum && obsidianState === "installed_unregistered" && (
           <div className="obsidian-guide" role="region" aria-label="Obsidian 接入引导">
             <div className="obsidian-guide-head">
               <strong>在 Obsidian 中打开此知识库</strong>
@@ -737,81 +748,16 @@ export default function OverviewHealthModule({
                 ×
               </button>
             </div>
-            <ol className="plain-list">
-              <li>打开 Obsidian，点击左下角仓库切换器，选择「打开本地文件夹作为仓库」。</li>
-              <li>
-                选择目录 <code>{sum.displayPath}</code>，完成后此处即可一键直达。
-              </li>
-            </ol>
-            <div className="action-row">
-              <button type="button" className="mini-btn" onClick={() => handleCopyPath(sum.displayPath)}>
-                <StableCopyLabel copied={copiedPath} idleLabel="复制路径" copiedLabel="已复制路径" />
-              </button>
-              {canOpenVault && (
-                <button
-                  type="button"
-                  className="mini-btn"
-                  disabled={openVaultMutation.isPending}
-                  onClick={() => void handleOpenVault("folder")}
-                >
-                  {folderActionLabel}
-                </button>
-              )}
-            </div>
+            <ObsidianGuide key={vault.vaultKey} client={client} vaultKey={vault.vaultKey} summary={sum} canOpen={canOpenVault} />
           </div>
         )}
       </section>
 
-      {handoffPending && (
-        <section className="card handoff-bar" role="region" aria-label="下一步引导">
-          <div className="handoff-head">
-            <div>
-              <strong>知识库已就绪，接下来可以</strong>
-              <p className="muted-copy">随时在本地查看文件、用 Obsidian 编辑或连接你的 AI 助手。</p>
-            </div>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="关闭下一步引导"
-              onClick={() => useAppStore.getState().dismissVaultHandoff(vault.vaultKey)}
-            >
-              ×
-            </button>
-          </div>
-          <div className="action-row">
-            {canOpenVault && (
-              <button
-                type="button"
-                className="mini-btn"
-                disabled={openVaultMutation.isPending}
-                onClick={() => void handleOpenVault("folder")}
-              >
-                {folderActionLabel}
-              </button>
-            )}
-            {sum && sum.obsidian.state !== "not_installed" && (
-              <button
-                type="button"
-                className="mini-btn"
-                disabled={openVaultMutation.isPending}
-                onClick={() => {
-                  if (sum.obsidian.state === "registered" && canOpenVault) {
-                    void handleOpenVault("obsidian");
-                  } else {
-                    setShowObsidianGuide(true);
-                  }
-                }}
-              >
-                用 Obsidian 打开
-              </button>
-            )}
-            {onNavigateIntegrations && (
-              <button type="button" className="mini-btn" onClick={onNavigateIntegrations}>
-                连接外部 AI 助手
-              </button>
-            )}
-          </div>
-        </section>
+      {handoffPending && sum && (
+        <StarterChecklist key={vault.vaultKey} client={client} vaultKey={vault.vaultKey}
+          summary={sum} integrations={integrations.data} canOpen={canOpenVault} obsidianStep={obsidianStep}
+          detectionFailed={Boolean(integrations.error)}
+          onNavigateIntegrations={onNavigateIntegrations} />
       )}
 
       <section className="card">

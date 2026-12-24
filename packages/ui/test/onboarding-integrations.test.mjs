@@ -17,6 +17,7 @@ import {
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
   resolveOverviewAiLaunchers,
+  resolveStarterAction,
   statusPillInfo,
 } from "../src/modules/integrations/integration-clients.ts";
 
@@ -229,20 +230,23 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   // Verify Codex terminal command helper uses canonicalPath with safe quoting (PowerShell on win32, POSIX sh elsewhere).
   const integrationsSrc = readFileSync(new URL("../src/modules/integrations/integrations.tsx", import.meta.url), "utf8");
   const integrationsHelpersSrc = readFileSync(new URL("../src/modules/integrations/integration-clients.ts", import.meta.url), "utf8");
-  assert.match(integrationsSrc, /canonicalPath/);
+  const guide = readFileSync(new URL("../src/modules/integrations/obsidian-guide.tsx", import.meta.url), "utf8");
+  assert.match(integrationsSrc, /<ObsidianGuide/);
+  assert.match(guide, /canonicalPath/);
+  assert.match(guide, /打开 Obsidian，点击左下角「仓库切换器 → 管理仓库 → 打开本地仓库」，选择目录/);
   for (const pending of ["isInstalling", "isUninstalling"]) {
     assert.ok(integrationsSrc.includes(`aria-busy={${pending} || undefined}`));
     assert.ok(integrationsSrc.includes(`{${pending} && <span className="btn-spinner" aria-hidden="true" />}`));
   }
   assert.match(integrationsSrc, /clientInfo\.skillInstalled \? "更新中…" : "安装中…"/);
   assert.match(integrationsSrc, /isUninstalling \? "卸载中…"/);
-  assert.match(integrationsSrc, /idleLabel="复制目录路径"/);
+  assert.match(guide, /label="复制路径"/);
   assert.doesNotMatch(integrationsSrc, /重新校验|复制命令|同步更新|"其他目录管理"|copyCommand/);
   assert.match(integrationsSrc, /!isLinkedExternal &&\s+isClientAvailable &&\s+\(!clientInfo\?\.skillInstalled \|\| clientInfo\.outdated\)/);
   assert.match(integrationsSrc, /canInstallSkill && clientInfo &&[\s\S]*className="mini-btn btn-primary"[\s\S]*clientInfo\.skillInstalled \? "更新 Skill" : "安装 Skill"/);
   assert.match(integrationsSrc, /integration-row-meta[\s\S]*skillVersionSubtitle\(clientInfo\)/);
   assert.match(integrationsSrc, /client\.installedVersion === client\.expectedVersion[\s\S]*· 已是最新/);
-  assert.match(integrationsSrc, /invalidateQueries\(\{ queryKey: qbaseKeys\.updateCheck \}\)/);
+  assert.match(readFileSync(new URL("../src/data/queries.ts", import.meta.url), "utf8"), /invalidateQueries\(\{ queryKey: qbaseKeys\.updateCheck \}\)/);
   assert.match(integrationsSrc, /hasConnectors && connector\?\.supportsUninstallSkill/);
   assert.match(integrationsSrc, /canUninstallSkill && clientInfo\?\.skillInstalled[\s\S]*disabled=\{!writable \|\| busy\}[\s\S]*卸载中….*卸载 Skill/);
   assert.doesNotMatch(integrationsSrc, /cd "\$\{codexDisplayPath\}"/);
@@ -755,4 +759,26 @@ test("unrecognized connector states take precedence over installation hints", ()
       });
     }
   }
+});
+
+test("starter actions prioritize direct launchers and switch from install to launch or copy", () => {
+  const cli = { target: "agy", label: "Antigravity", detected: true, skillInstalled: false };
+  const desktop = { target: "workbuddy", label: "WorkBuddy", detected: true, skillInstalled: false };
+  const connector = client => ({
+    id: client.target, label: client.label, detected: true, kind: "ai_agent", capabilities: ["install_skill"],
+  });
+  const status = { clients: [cli, desktop], connectors: [connector(cli), connector(desktop)] };
+  status.connectors[1].capabilities.push("open_vault");
+  assert.deepEqual(resolveStarterAction(status, null), { kind: "install", target: "workbuddy", label: "WorkBuddy" });
+  desktop.skillInstalled = true;
+  assert.equal(resolveStarterAction(status, null).kind, "open");
+  status.clients.pop();
+  status.connectors.pop();
+  assert.equal(resolveStarterAction(status, null).kind, "install");
+  cli.skillInstalled = true;
+  assert.deepEqual(resolveStarterAction(status, null), { kind: "copy", label: "Antigravity" });
+  cli.skillInstalled = false;
+  cli.linkedExternal = true;
+  assert.equal(resolveStarterAction(status, null).kind, "manual");
+  assert.equal(resolveStarterAction({ clients: [], connectors: [] }, null).kind, "none");
 });

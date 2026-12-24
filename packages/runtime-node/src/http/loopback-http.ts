@@ -1,3 +1,7 @@
+import { homedir } from "node:os";
+import { registerObsidianVault } from "../integrations/connectors/obsidian.js";
+import { normalizePlatform, verifyVaultDirectory } from "../integrations/connectors/primitives.js";
+import { pinnedRoot } from "../vault/pinned-root.js";
 import { SkillInstallError } from "../integrations/skill-installation.js";
 import { StaticUi } from "./static-ui.js";
 import { verifiedEntry, vaults, businessCode, compatible } from "./http-business.js";
@@ -165,6 +169,7 @@ export interface DaemonRequestContext {
   outcome(key: string): unknown;
   trackWrite?: <T>(fn: () => Promise<T>) => Promise<T>;
   onVaultAccessed?: (vaultKey: string) => void;
+  registerObsidian?: typeof registerObsidianVault;
   onIntegrationsChanged?: () => void;
   onRegistryChanged?: () => void;
   credentials: Credentials;
@@ -188,11 +193,11 @@ const routes = {
   open: "vault.open",
 } as const;
 
-async function body(request: Request) {
-  if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers.get("content-type") ?? ""))
-    return fail("CONTENT_TYPE");
+async function body(request: Request, { optional = false } = {}) {
+  const json = /^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers.get("content-type") ?? "");
+  if (!json && !optional) return fail("CONTENT_TYPE");
   const reader = request.body?.getReader();
-  if (!reader) return fail("BAD_REQUEST");
+  if (!reader) return optional ? {} : fail("BAD_REQUEST");
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
@@ -203,7 +208,10 @@ async function body(request: Request) {
     chunks.push(value);
   }
   try {
-    const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+    const raw = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+    if (optional && raw.trim() === "") return {};
+    if (!json) return fail("CONTENT_TYPE");
+    const data = JSON.parse(raw);
     if (data && typeof data === "object" && !Array.isArray(data)) return data as Record<string, unknown>;
   } catch {}
   return fail("BAD_REQUEST");
@@ -507,16 +515,49 @@ export async function application(
       return fail("EXEC_FAILED", err instanceof Error ? err.message : undefined);
     }
   }
+  const registration = /^\/v1\/vaults\/(vk_[a-f0-9]{16})\/obsidian\/register$/.exec(path);
+  if (registration) {
+    if (!post) return fail("METHOD");
+    if (session.scope !== "read_write") return fail("FORBIDDEN");
+    const input = await body(request, { optional: true });
+    if (input instanceof Response) return input;
+    if (Object.keys(input).some(key => key !== "open") ||
+        (input.open !== undefined && typeof input.open !== "boolean")) return fail("BAD_REQUEST");
+    const open = input.open !== false;
+    const run = async () => {
+      const entry = await resolveRegisteredVaultStrict(registration[1]!).catch(() => undefined);
+      if (!entry) return fail("CONFLICT");
+      return pinnedRoot.run(entry.path, async () => {
+        const platform = normalizePlatform();
+        const vault = await verifyVaultDirectory(entry.path, platform);
+        if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
+        if (request.signal.aborted || context.health().draining) return fail("DRAINING");
+        credentials.touch(session);
+        const { status, opened } = await (context.registerObsidian ?? registerObsidianVault)(
+          vault, { platform, homeDir: homedir(), env: process.env }, { open },
+        );
+        if (status !== "obsidian_running") context.onIntegrationsChanged?.();
+        return success({ status, opened });
+      });
+    };
+    try {
+      return await (context.trackWrite ? context.trackWrite(run) : run());
+    } catch {
+      return fail(context.health().draining ? "DRAINING" : "EXEC_FAILED");
+    }
+  }
   if (path === "/v1/events") {
     if (post) return fail("METHOD");
     const match = /^\?vaultKey=(vk_[a-f0-9]{16})$/.exec(search);
     if (search && !match) return fail("BAD_REQUEST");
     const entry = match ? await resolveRegisteredVaultStrict(match[1]!).catch(() => undefined) : undefined;
+    if (request.signal.aborted) return fail("DRAINING");
     if (match && !entry) return fail("CONFLICT");
     if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
     const maxStreams = session.kind === "browser" ? 4 : 8;
     if (context.events.size >= 32 || session.close.size >= maxStreams) return fail("LIMIT");
     credentials.touch(session);
+    if (match) context.onVaultAccessed?.(match[1]!);
     return context.events.open(String(context.health().instance_id), request.signal, session.close, entry);
   }
   const match = /^\/v1\/vaults\/(vk_[a-f0-9]{16})\/(.+)$/.exec(path);

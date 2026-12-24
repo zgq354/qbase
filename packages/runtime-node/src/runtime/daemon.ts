@@ -1,7 +1,7 @@
 import type { DaemonInfo, Discovery, StartDaemonBackgroundOptions } from "../distribution/update-host.js";
 export type { DaemonInfo, Discovery, StartDaemonBackgroundOptions } from "../distribution/update-host.js";
 import { VaultEvents } from "./vault-events.js";
-import { DAEMON_FEATURE_CAPABILITIES } from "@qbase/core/capabilities";
+import { DAEMON_FEATURE_CAPABILITIES, HTTP_CAPABILITIES } from "@qbase/core/capabilities";
 import {verifiedEntry, businessCode, targets} from "../http/http-business.js";
 import {StaticUi} from "../http/static-ui.js";
 import { checkSocketDirectory,windowsAcl } from "./ipc-security.js";
@@ -565,7 +565,7 @@ export async function startDaemonServer(options?: {
       channel: identity.channel,
       daemon_version: CLI_VERSION,
       ipc_protocol_version: IPC_PROTOCOL_VERSION,
-      capabilities: [...DAEMON_EXEC_COMMANDS, ...LEGACY_FEATURE_ADVERTISEMENTS, ...DAEMON_FEATURE_CAPABILITIES],
+      capabilities: [...DAEMON_EXEC_COMMANDS, ...LEGACY_FEATURE_ADVERTISEMENTS, ...DAEMON_FEATURE_CAPABILITIES, ...HTTP_CAPABILITIES],
       ipc_path: paths.ipcPath,
       token: randomBytes(32).toString("hex"),
       started_at: new Date().toISOString(),

@@ -10,6 +10,7 @@
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "spec:sync": "node scripts/sync-capabilities.mjs --write",
+    "spec:generate": "pnpm spec:sync",
     "spec:check": "node scripts/sync-capabilities.mjs --check",
     "site:sync": "node scripts/sync-site.mjs",
     "preview:build": "pnpm build && node scripts/preview/build.mjs",

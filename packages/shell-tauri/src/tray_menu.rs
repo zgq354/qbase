@@ -348,6 +348,28 @@ fn append_nodes<C: MenuContainer>(
     Ok(())
 }
 
+#[derive(Debug, PartialEq)]
+enum MenuPart {
+    Fixed(&'static str, &'static str),
+    Separator,
+    Vaults,
+    Status,
+}
+
+fn normal_menu(nodes: &[SanitizedNode], dev_mode: bool) -> Vec<MenuPart> {
+    use MenuPart::*;
+    let mut parts = vec![Fixed(ID_OPEN, LABEL_OPEN)];
+    if !nodes.is_empty() {
+        parts.extend([Separator, Vaults, Separator]);
+    }
+    parts.push(Fixed(ID_SETTINGS, LABEL_SETTINGS));
+    if dev_mode {
+        parts.push(Fixed(ID_BROWSER, LABEL_BROWSER));
+    }
+    parts.extend([Status, Fixed(ID_QUIT, LABEL_QUIT)]);
+    parts
+}
+
 #[cfg(feature = "desktop")]
 pub fn build_tray_menu(
     app: &tauri::AppHandle,
@@ -371,38 +393,7 @@ pub fn build_tray_menu(
         menu.append(&quit?)?;
         return Ok((menu, status));
     }
-    if let Some(nodes) = dynamic {
-        if !nodes.is_empty() {
-            let mut next_aux_id = 0usize;
-            append_nodes(app, &menu, nodes, &mut next_aux_id)?;
-            menu.append(&PredefinedMenuItem::separator(app)?)?;
-        }
-    }
-
-    // Fixed base items are always appended by the Rust shell and can never be hijacked.
-    menu.append(&MenuItem::with_id(
-        app,
-        ID_OPEN,
-        LABEL_OPEN,
-        true,
-        None::<&str>,
-    )?)?;
-    menu.append(&MenuItem::with_id(
-        app,
-        ID_SETTINGS,
-        LABEL_SETTINGS,
-        true,
-        None::<&str>,
-    )?)?;
-    if dev_mode {
-        menu.append(&MenuItem::with_id(
-            app,
-            ID_BROWSER,
-            LABEL_BROWSER,
-            true,
-            None::<&str>,
-        )?)?;
-    }
+    let nodes = dynamic.unwrap_or_default();
     let status = MenuItem::with_id(
         app,
         ID_STATUS,
@@ -410,14 +401,16 @@ pub fn build_tray_menu(
         false,
         None::<&str>,
     )?;
-    menu.append(&status)?;
-    menu.append(&MenuItem::with_id(
-        app,
-        ID_QUIT,
-        LABEL_QUIT,
-        true,
-        None::<&str>,
-    )?)?;
+    for part in normal_menu(nodes, dev_mode) {
+        match part {
+            MenuPart::Fixed(id, text) => {
+                menu.append(&MenuItem::with_id(app, id, text, true, None::<&str>)?)?
+            }
+            MenuPart::Separator => menu.append(&PredefinedMenuItem::separator(app)?)?,
+            MenuPart::Vaults => append_nodes(app, &menu, nodes, &mut 0)?,
+            MenuPart::Status => menu.append(&status)?,
+        }
+    }
     Ok((menu, status))
 }
 
@@ -425,6 +418,22 @@ pub fn build_tray_menu(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn normal_menu_order() {
+        use MenuPart::*;
+        for dev in [false, true] {
+            let mut expected = vec![Fixed(ID_OPEN, "打开 qbase"), Fixed(ID_SETTINGS, "设置…")];
+            if dev {
+                expected.push(Fixed(ID_BROWSER, "在浏览器中打开"));
+            }
+            expected.extend([Status, Fixed(ID_QUIT, "退出")]);
+            assert_eq!(normal_menu(&[], dev), expected);
+            expected.splice(1..1, [Separator, Vaults, Separator]);
+            let vault = SanitizedNode::Header { label: "Vault".into() };
+            assert_eq!(normal_menu(&[vault], dev), expected);
+        }
+    }
 
     fn count_nodes(nodes: &[SanitizedNode]) -> usize {
         nodes
@@ -651,8 +660,14 @@ mod tests {
 
     #[test]
     fn escapes_ampersands_only_on_mnemonic_platforms() {
-        assert_eq!(escape_mnemonic_for_os("R&D Vault & Notes", true), "R&&D Vault && Notes");
-        assert_eq!(escape_mnemonic_for_os("R&D Vault & Notes", false), "R&D Vault & Notes");
+        assert_eq!(
+            escape_mnemonic_for_os("R&D Vault & Notes", true),
+            "R&&D Vault && Notes"
+        );
+        assert_eq!(
+            escape_mnemonic_for_os("R&D Vault & Notes", false),
+            "R&D Vault & Notes"
+        );
     }
 
     #[test]

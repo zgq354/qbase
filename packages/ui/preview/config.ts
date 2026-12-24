@@ -226,7 +226,6 @@ export type ParentToIframeMessage =
 
 export type IframeToParentMessage =
   | DirectoryRequest
-  | { type: "qbase-preview:vaults-changed"; change: VaultChange }
   | { type: "qbase-preview:navigate-surface"; surface: "shell-retry" }
   | { type: "qbase-preview:theme-changed"; theme: ThemeMode }
   | { type: "qbase-preview:open-settings" }

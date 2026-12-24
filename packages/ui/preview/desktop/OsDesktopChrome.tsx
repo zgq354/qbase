@@ -7,6 +7,7 @@ import type { DesktopEntry, DesktopStore } from "./desktop-window-store";
 type Props = {
   config: PreviewConfig;
   vaults: TrayVault[];
+  onActivate: (vaultKey: string) => void;
   store: DesktopStore;
   windows: DesktopEntry[];
   open: (surface: PreviewSurface) => void;
@@ -30,7 +31,7 @@ function Clock({ mac }: { mac: boolean }) {
   );
 }
 
-export function OsDesktopChrome({ config, store, windows, open, vaults }: Props) {
+export function OsDesktopChrome({ config, store, windows, open, vaults, onActivate }: Props) {
   const [activeVault, ...others] = vaults;
   const mac = config.platform === "macos";
   const [menu, setMenu] = useState<"qbase" | "notifications" | null>(null);
@@ -158,9 +159,12 @@ export function OsDesktopChrome({ config, store, windows, open, vaults }: Props)
       )}
     </>
   );
-  function actions(vault: string) {
+  function actions(vault: TrayVault) {
     return ["Obsidian", "Codex", "WorkBuddy"].map((app) => (
-      <button key={app} onClick={() => simulate("模拟用 " + app + " 打开 " + vault)}>
+      <button key={app} onClick={() => {
+        onActivate(vault.vaultKey);
+        simulate("模拟用 " + app + " 打开 " + vault.name);
+      }}>
         {app} 打开
       </button>
     ));
@@ -219,26 +223,26 @@ export function OsDesktopChrome({ config, store, windows, open, vaults }: Props)
               </>
             ) : (
               <>
+                <button onClick={() => launch("main")}>打开 qbase</button>
                 {activeVault && (
                   <>
+                    <hr />
                     <small>{activeVault.name}</small>
-                    {actions(activeVault.name)}
+                    {actions(activeVault)}
                     {others.length > 0 &&
                       submenu(
                         "其他知识库",
                         others.map((vault) => (
                           <div key={vault.vaultKey}>
                             <small>{vault.name}</small>
-                            {actions(vault.name)}
+                            {actions(vault)}
                           </div>
                         )),
                       )}
                     <hr />
                   </>
                 )}
-                <button onClick={() => launch("main")}>打开 qbase</button>
                 <button onClick={() => launch("settings")}>设置...</button>
-                <hr />
                 <button onClick={() => simulate("已模拟退出桌面端")}>退出桌面端</button>
               </>
             )}

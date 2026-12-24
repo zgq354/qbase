@@ -18,6 +18,7 @@ import {
   SHELL_PAGES,
   shellPage,
   type IframeToParentMessage,
+  type VaultChange,
   type ParentToIframeMessage,
   type PreviewAutostartMode,
   type PreviewChannelSkewMode,
@@ -193,6 +194,18 @@ export function PreviewShell() {
     />
   );
 
+  useLayoutEffect(() => {
+    const onChange = (event: Event) => {
+      const frame = event.target;
+      if (!(frame instanceof window.HTMLIFrameElement) || !frame.matches(".preview-iframe")) return;
+      const change = (event as CustomEvent<VaultChange>).detail;
+      if (frame.dataset.previewSurface !== "main" && change?.action !== "register" && change?.action !== "remove") return;
+      setVaults((previous) => updateTrayVaults(previous, change));
+    };
+    document.addEventListener("qbase-preview:vaults-changed", onChange);
+    return () => document.removeEventListener("qbase-preview:vaults-changed", onChange);
+  }, []);
+
   // Listen for iframe-to-parent sync messages
   useEffect(() => {
     const onMessage = (event: MessageEvent<IframeToParentMessage>) => {
@@ -204,10 +217,7 @@ export function PreviewShell() {
       if (!source || !frame) return;
       const data = event.data;
       if (!data || typeof data !== "object") return;
-      if (data.type === "qbase-preview:vaults-changed") {
-        if (data.change?.action === "snapshot" && frame.dataset.previewSurface !== "main") return;
-        setVaults((previous) => updateTrayVaults(previous, data.change));
-      } else if (isDirectoryRequest(data)) {
+      if (isDirectoryRequest(data)) {
         const request = { frame, source, requestId: data.requestId };
         if (!owner) setOwner(request);
         else if (owner.source !== source || owner.requestId !== request.requestId)
@@ -285,6 +295,13 @@ export function PreviewShell() {
   };
 
   const handleReset = () => {
+    try {
+      for (const key of Object.keys(window.localStorage)) {
+        if (key.startsWith("qbase:vault-handoff:v1:")) window.localStorage.removeItem(key);
+      }
+    } catch {
+      // Storage may be disabled in private browsing.
+    }
     const viewport = defaultViewport(config.surface);
     store.reset(config.surface, viewport);
     setOwner(null);
@@ -603,6 +620,7 @@ export function PreviewShell() {
           </div>
           <OsDesktopChrome
             vaults={vaults}
+            onActivate={(vaultKey) => setVaults((previous) => updateTrayVaults(previous, { action: "activate", vaultKey }))}
             config={config}
             windows={windows}
             store={store}

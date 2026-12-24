@@ -97,6 +97,7 @@ export interface ConnectorProbeContext {
   uninstallSkillFn?: (args: string[]) => Promise<string>;
   launchDirectory?: (dirPath: string) => Promise<void>;
   launchUri?: (uri: string) => Promise<void>;
+  isObsidianRunningFn?: () => Promise<boolean>;
   launchCodex?: (appPath: string, vaultPath: string) => Promise<void>;
   launchCodexUri?: (uri: string, appPath?: string) => Promise<void>;
   launchWorkBuddyUri?: (uri: string, appPath?: string) => Promise<void>;

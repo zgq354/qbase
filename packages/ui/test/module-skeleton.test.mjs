@@ -201,6 +201,60 @@ test("section prefetch waits for every query even if one rejects", async () => {
   assert.equal(settled, true);
 });
 
+test("workspace header and vault switcher stay quiet when healthy and show exceptions", () => {
+  let store;
+  const surface = loadTsx("surfaces/MainWindowSurface.tsx", id => ({
+    react: React,
+    "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
+    "@tanstack/react-query": { useQueryClient: () => ({}) },
+    "../store/app-store": { useAppStore: select => select(store) },
+    "../platform/runtime": { useHostBridge: () => ({}) },
+    "../components/Brand": brand,
+    "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../data/queries": {
+      useDaemonHealthQuery: () => ({}),
+      useVaultsQuery: () => ({ data: [
+        { vaultKey: "vk", status: "unavailable", name: "Vault", writable: false, warnings: [{ code: "WARN" }] },
+        { vaultKey: "ok", status: "ready", name: "Healthy", writable: true, warnings: [] },
+        { vaultKey: "ro", status: "ready", name: "Read only", writable: false, warnings: [] },
+      ] }),
+      useVaultWriteMutation: () => ({}),
+    },
+    "../components/CopyCommandButton": { CopyCommandButton: () => null },
+    "../components/Dialog": { Dialog: () => null },
+  })[id] ?? {});
+  function workspace(state = {}, scope = "read_write", update = "up_to_date") {
+    store = { connection: "已连接", ...state };
+    return renderToStaticMarkup(React.createElement(surface.MainWindowSurface, {
+      client: { scope, isActive: () => !store.sessionExpired },
+      routeNav: "overview", routeVaultKey: "vk", guiUpdate: { state: update }, desktop: false,
+    }));
+  }
+  const items = workspace({ switcherOpen: true });
+  assert.deepEqual([...items.matchAll(/<span class="switcher-item-meta">([^<]*)<\/span>/g)].map(m => m[1]),
+    ["不可用 · 只读 · WARN", "只读"]);
+  function header(...args) {
+    return workspace(...args).match(/<header class="page-header">([\s\S]*?)<\/header>/)[1];
+  }
+  assert.match(header(), /<h1>概览<\/h1>/);
+  assert.doesNotMatch(header(), /已连接|刷新|conn-pill|topbar-actions/);
+  assert.match(header({}, "read"), /只读模式/);
+  assert.doesNotMatch(header({}, "read"), /已连接|刷新/);
+  assert.match(header({}, "read_write", "available"), /qbase gui update/);
+  for (const [state, label] of [
+    [{ connection: "连接中" }, "连接中"],
+    [{ connection: "重新连接中" }, "重新连接中"],
+    [{ degraded: true }, "自动监视受限"],
+    [{ sseLimited: true, degraded: true }, "手动刷新"],
+    [{ sessionExpired: true, sseLimited: true }, "已断开"],
+  ]) {
+    const html = header(state);
+    assert.ok(html.includes(label));
+    assert.match(html, />刷新<\/button>/);
+    assert.doesNotMatch(html, /服务已连接/);
+  }
+});
+
 test("cold boot waits for both resources and ignores stale navigation, errors and disconnects", async () => {
   // 服务端渲染保留真实分支，手动提交布局效果，按指定顺序释放模块和查询。
   const list = {};
@@ -211,14 +265,14 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
   const next = Promise.withResolvers();
   const onboarding = Promise.withResolvers();
   const context = Promise.withResolvers();
-  let layoutEffect;
-  let cleanup;
+  const layoutEffects = [];
+  let cleanups = [];
   let index;
   const state = [];
   const mocks = {
     react: {
       ...React,
-      useLayoutEffect(effect) { layoutEffect = effect; },
+      useLayoutEffect(effect) { layoutEffects.push(effect); },
       useState(initial) {
         const slot = index++;
         if (!(slot in state)) state[slot] = typeof initial === "function" ? initial() : initial;
@@ -228,7 +282,11 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
     "@tanstack/react-query": { useQueryClient: () => ({}) },
     "@qbase/core/daemon-protocol": { vaultKeyPattern: /^vk$/ },
-    "../store/app-store": { useAppStore: (select) => select({ connection: "已连接" }) },
+    "../store/app-store": {
+      useAppStore: Object.assign((select) => select({ connection: "已连接" }), {
+        getState: () => ({ setWatchedVault() {} }),
+      }),
+    },
     "../platform/runtime": { useHostBridge: () => ({}) },
     "../components/Brand": brand,
     "../platform/module-loader": { loadLazyModule: () => chunk.promise },
@@ -251,6 +309,7 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
   };
   const surface = loadTsx("surfaces/MainWindowSurface.tsx", (id) => mocks[id] ?? {});
   function render(routeNav = "overview") {
+    layoutEffects.length = 0;
     index = 0;
     return renderToStaticMarkup(React.createElement(surface.MainWindowSurface, {
       client, routeNav, routeVaultKey: "", guiUpdate: {}, desktop: true,
@@ -258,8 +317,8 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
   }
   function commit(routeNav) {
     const html = render(routeNav);
-    cleanup?.();
-    cleanup = layoutEffect();
+    for (const cleanup of cleanups) cleanup?.();
+    cleanups = layoutEffects.splice(0).map(effect => effect());
     return html;
   }
 
@@ -415,3 +474,16 @@ async function checkReadyRefresh(t, scenario) {
     assert.deepEqual(observer.getCurrentResult().data, updated);
   }
 }
+
+test("keep-alive tabs place the header inside the default scroll pane or an opt-in viewport", () => {
+  const { KeepAliveTabs } = loadTsx("components/KeepAliveTabs.tsx", id =>
+    id === "./ModuleSkeleton" ? { ModuleSkeleton } : createRequire(import.meta.url)(id));
+  const render = layout => renderToStaticMarkup(React.createElement(KeepAliveTabs, {
+    activeKey: "demo",
+    header: React.createElement("header", null, "Title"),
+    tabs: [{ key: "demo", layout, render: () => "Content" }],
+  }));
+  assert.match(render(), /class="tab-pane-scroll"><header>Title<\/header>Content/);
+  assert.match(render("viewport"), /class="tab-pane-viewport"><header>Title<\/header>Content/);
+  assert.match(source("style.css"), /\.tab-pane-viewport\s*\{[^}]*height: 100%;[^}]*overflow: hidden;/);
+});

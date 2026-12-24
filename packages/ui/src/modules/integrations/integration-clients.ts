@@ -223,3 +223,23 @@ export function obsidianStatusPillInfo(
   }
   return { label: "未安装", className: "status-pill status-pill-muted" };
 }
+
+export function resolveStarterAction(status: IntegrationsStatus, preferredId: string | null) {
+  const { primary } = resolveOverviewAiLaunchers(status, preferredId);
+  const assistant = primary
+    ? status.clients.find(c => c.target === primary.id)
+    : status.clients.find(c => c.detected || status.connectors?.some(
+        item => item.kind === "ai_agent" && item.id === c.target && item.detected,
+      ));
+  if (!assistant) return primary ? { kind: "manual", label: primary.label } as const : { kind: "none" } as const;
+  const label = primary?.label ?? assistant.label;
+  if (!assistant.skillInstalled) {
+    const connector = status.connectors?.find(c => c.id === assistant.target);
+    if (assistant.linkedExternal || connector?.state === "linked_external" ||
+        (status.connectors && !connector?.capabilities.includes(CAPABILITIES.INSTALL_SKILL))) {
+      return { kind: "manual", label } as const;
+    }
+    return { kind: "install", label, target: assistant.target } as const;
+  }
+  return primary ? { kind: "open", label, primary } as const : { kind: "copy", label } as const;
+}

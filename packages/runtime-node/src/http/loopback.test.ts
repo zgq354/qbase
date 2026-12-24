@@ -1,3 +1,5 @@
+import { StaticUi } from "./static-ui.js";
+import { resolveInstallIdentity } from "../distribution/install-identity.js";
 import { createHash } from "node:crypto";
 import { setIntegrationsHooksForTest } from "../integrations/integrations.js";
 import { parse } from "yaml";
@@ -25,7 +27,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { decodeBootstrap, decodeEvent, decodeReply } from "@qbase/core/daemon-protocol";
 import { tryForwardToDaemon, sendIpcRequest, getDaemonStatus, stopDaemon, requestHttp, startDaemonServer } from "../runtime/daemon.js";
-import { Loopback } from "./loopback-http.js";
+import { application, Loopback } from "./loopback-http.js";
 
 const home = await mkdtemp(join(tmpdir(), "qbase-http-"));
 process.env.QBASE_DATA_HOME = home;
@@ -390,6 +392,69 @@ function frames(response: Response) {
     }
   };
 }
+
+test("only accepted vault SSE subscriptions promote a cached vault", async (t) => {
+  const first = await vault("watch-first");
+  const second = await vault("watch-second");
+  const accessed: string[] = [];
+  const http = new Loopback(new VaultEvents(), {
+    health: () => ({}),
+    outcome: () => null,
+    onVaultAccessed: key => accessed.push(key),
+    async execute() { throw Error("no vault reads expected"); },
+  }, () => {});
+  t.after(async () => {
+    http.drain();
+    await http.finish();
+    await unregisterVault(first.vaultKey);
+    await unregisterVault(second.vaultKey);
+  });
+  const grant = await http.issue("http.issue_session", "read", true);
+  assert.ok("session_token" in grant && typeof grant.session_token === "string");
+  const read = client(grant.origin, grant.session_token);
+  const path = "/v1/events?vaultKey=";
+  assert.equal((await client(grant.origin)(path + first.vaultKey)).status, 401);
+  assert.equal((await read(path + "vk_0000000000000000")).status, 409);
+  await (await read("/v1/events")).body?.cancel();
+  assert.deepEqual(accessed, []);
+  const keys = [first.vaultKey, second.vaultKey, first.vaultKey];
+  for (const key of keys) {
+    const stream = await read(path + key);
+    assert.equal(stream.status, 200);
+    await stream.body?.cancel();
+  }
+  assert.deepEqual(accessed, keys);
+});
+
+test("cancelling SSE during vault resolution cannot promote the previous vault", async t => {
+  const entry = await vault("watch-cancelled");
+  const accessed: string[] = [];
+  const context = {
+    health: () => ({}),
+    outcome: () => null,
+    onVaultAccessed: (key: string) => accessed.push(key),
+    async execute(): Promise<never> { throw Error("unexpected exec"); },
+  };
+  const http = new Loopback(new VaultEvents(), context, () => {});
+  t.after(async () => {
+    http.drain();
+    await http.finish();
+    await unregisterVault(entry.vaultKey);
+  });
+  const grant = await http.issue("http.issue_session", "read", true);
+  assert.ok("session_token" in grant);
+  const abort = new AbortController();
+  const request = new Request(grant.origin + "/v1/events?vaultKey=" + entry.vaultKey, {
+    headers: { Authorization: "Bearer " + grant.session_token },
+    signal: abort.signal,
+  });
+  // Cancel at the first await, without depending on socket close timing.
+  const pending = application(request, { ...context, credentials: http["credentials"], events: http.events });
+  abort.abort();
+  assert.equal((await pending).status, 503);
+  assert.deepEqual(accessed, []);
+  assert.equal(http.events.size, 0);
+});
 
 test("SSE survives normal GET completion, logout and FIFO revoke all streams", { timeout: 15000 }, async (t) => {
   const daemon = await startDaemonServer();
@@ -1244,4 +1309,66 @@ test("raised HTTP floor preserves recovery and rejects old clients before writes
   assert.equal((await write(base + "/unregister", {}, revision(3))).status, 200);
   assert.equal((await read("/v1/auth/logout", {})).status, 200);
   assert.equal((await read("/v1/health")).status, 401);
+});
+
+test("Obsidian registration requires a writable session and strict vault, tracks writes and redacts metadata", async t => {
+  const entry = await vault("register-obsidian");
+  let tracked = false;
+  let changed = 0;
+  const calls: boolean[] = [];
+  const http = new Loopback(new VaultEvents(), {
+    health: () => ({}),
+    outcome: () => null,
+    async execute() { throw Error("unexpected exec"); },
+    async trackWrite(fn) {
+      tracked = true;
+      try { return await fn(); } finally { tracked = false; }
+    },
+    onIntegrationsChanged: () => { changed++; },
+    async registerObsidian(vault, _ctx, options) {
+      assert.ok(tracked);
+      assert.equal(vault.vaultRoot, entry.path);
+      calls.push(options?.open !== false);
+      const status = calls.length === 1 ? "obsidian_running" : calls.length === 2 ? "registered" : "already_registered";
+      return { status, opened: status === "already_registered", vaultId: "private", configPath: "private" };
+    },
+  }, () => {}, new StaticUi(resolveInstallIdentity(await stageUi(home))));
+  t.after(async () => {
+    http.drain();
+    await http.finish();
+    await unregisterVault(entry.vaultKey);
+  });
+  const session = async (scope: "read" | "read_write") => {
+    const grant = await http.issue("http.issue_session", scope, true);
+    assert.ok("session_token" in grant && typeof grant.session_token === "string");
+    return client(grant.origin, grant.session_token);
+  };
+  const path = "/v1/vaults/" + entry.vaultKey + "/obsidian/register";
+  assert.equal((await (await session("read"))(path, {})).status, 403);
+  const write = await session("read_write");
+  for (const bad of [{ open: 1 }, { path: entry.path }, { requestId: "x" }]) {
+    assert.equal((await write(path, bad)).status, 400);
+  }
+  assert.equal((await write(path.replace(entry.vaultKey, "vk_0000000000000000"), {})).status, 409);
+  for (const status of ["obsidian_running", "registered", "already_registered"]) {
+    const res = await write(path, status === "registered" ? { open: false } : {});
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).data, { status, opened: status === "already_registered" });
+    if (status === "obsidian_running") assert.equal(changed, 0);
+  }
+  assert.equal(changed, 2);
+  const grant = await http.issue("http.issue_session", "read_write", true);
+  assert.ok("session_token" in grant);
+  for (const chunk of ["", "2\r\n \t\r\n"]) {
+    const socket = createConnection(Number(new URL(grant.origin).port), "127.0.0.1");
+    socket.write([
+      "POST " + path + " HTTP/1.1", "Host: " + grant.origin.slice(7), "Authorization: Bearer " + grant.session_token,
+      "Transfer-Encoding: chunked", "Connection: close", "", chunk + "0", "", "",
+    ].join("\r\n"));
+    let raw = "";
+    for await (const data of socket) raw += data;
+    assert.match(raw, /^HTTP\/1.1 200/);
+    assert.match(raw, /"status":"already_registered"/);
+  }
+  assert.deepEqual(calls, [true, false, true, true, true]);
 });

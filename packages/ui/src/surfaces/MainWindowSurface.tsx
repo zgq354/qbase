@@ -76,20 +76,6 @@ const navItems: Array<{ key: NavKey; label: string }> = [
   { key: "integrations", label: "应用接入" },
 ];
 
-export type ConnectionDisplayState = "连接中" | "已连接" | "重新连接中" | "已断开" | "手动刷新";
-
-const connectionDisplayLabels: Record<ConnectionDisplayState, string> = {
-  已连接: "服务已连接",
-  连接中: "服务连接中",
-  重新连接中: "服务重连中",
-  已断开: "服务已断开",
-  手动刷新: "手动刷新",
-};
-
-export function formatConnectionPillLabel(state: ConnectionDisplayState): string {
-  return connectionDisplayLabels[state];
-}
-
 export type MainWindowSurfaceProps = {
   client: Client;
   guiUpdate: GuiUpdate;
@@ -143,6 +129,8 @@ export function MainWindowSurface({
   const switcherOpen = useAppStore((s) => s.switcherOpen);
   const onboardingDialogOpen = useAppStore((s) => s.onboardingDialogOpen);
 
+  const drawerToggle = useRef<HTMLButtonElement>(null);
+  const drawerClose = useRef<HTMLButtonElement>(null);
   const switcherRef = useRef<HTMLDivElement>(null);
   const switcherTriggerRef = useRef<HTMLButtonElement>(null);
   const [pendingNavigateVaultKey, setPendingNavigateVaultKey] = useState<string | null>(null);
@@ -224,11 +212,20 @@ export function MainWindowSurface({
 
   useEffect(() => {
     if (!drawerOpen) return;
+    const narrow = window.matchMedia("(max-width: 720px)");
+    const closeDrawer = () => useAppStore.getState().setDrawerOpen(false);
+    if (!narrow.matches) return closeDrawer();
+    narrow.addEventListener("change", closeDrawer);
+    drawerClose.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") useAppStore.getState().setDrawerOpen(false);
+      if (e.key === "Escape") closeDrawer();
     };
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      narrow.removeEventListener("change", closeDrawer);
+      drawerToggle.current?.focus({ preventScroll: true });
+    };
   }, [drawerOpen]);
 
   const prefetchOnboarding = useCallback(() => {
@@ -257,8 +254,11 @@ export function MainWindowSurface({
     };
   }, [switcherOpen, prefetchOnboarding]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     useAppStore.getState().setWatchedVault(key);
+  }, [key, subscription]);
+
+  useEffect(() => {
     if (sessionExpired) return;
     const c = new AbortController();
     let timer: number | undefined;
@@ -344,10 +344,11 @@ export function MainWindowSurface({
   );
 
   const handleOnboardingCompleted = useCallback(
-    async (result: { vaultKey: string; name: string; path: string }) => {
+    async (result: { vaultKey: string; name: string; path: string; alreadyRegistered?: boolean }) => {
       setPendingNavigateVaultKey(result.vaultKey);
       useAppStore.getState().setOnboardingDialogOpen(false);
-      useAppStore.getState().markVaultHandoffPending(result.vaultKey);
+      if (result.alreadyRegistered) toast.success("已切换至已有知识库");
+      else useAppStore.getState().markVaultHandoffPending(result.vaultKey);
       try {
         await queryClient.refetchQueries({ queryKey: qbaseKeys.vaults });
       } catch {
@@ -360,8 +361,31 @@ export function MainWindowSurface({
   );
 
   const activeTitle = navItems.find((n) => n.key === routeNav)?.label ?? "概览";
-  const effectiveConnection: ConnectionDisplayState = sessionExpired ? "已断开" : sseLimited ? "手动刷新" : connection;
-  const connectionLabel = formatConnectionPillLabel(effectiveConnection);
+  const effectiveConnection = sessionExpired ? "已断开" : sseLimited ? "手动刷新" : connection;
+  const unhealthy = effectiveConnection !== "已连接" || degraded;
+  const readOnly = client.scope === "read";
+  const connectionStatus = unhealthy ? (
+    <>
+      <span className="conn-pill" role="status">
+        {effectiveConnection === "已连接" ? "自动监视受限" : effectiveConnection}
+        {readOnly && " · 只读"}
+      </span>
+      <button
+        type="button"
+        className="mini-btn"
+        disabled={sessionExpired && desktop}
+        onClick={() => {
+          if (sessionExpired) return window.location.reload();
+          refresh();
+          if (degraded && !sseLimited) useAppStore.getState().requestResubscribe();
+        }}
+      >
+        刷新
+      </button>
+    </>
+  ) : readOnly ? (
+    <span className="conn-pill read-only">只读模式</span>
+  ) : null;
 
   const tabs = useMemo<ReadonlyArray<KeepAliveTab<NavKey>>>(() => {
     if (!vault || !key) return [];
@@ -409,13 +433,7 @@ export function MainWindowSurface({
         <header className="welcome-topbar">
           <Brand />
           <div className="topbar-actions">
-            <span className="conn-pill">
-              <span className={effectiveConnection === "已连接" ? "dot dot-ok" : "dot dot-warn"} />
-              <span>
-                {connectionLabel}
-                {client.scope === "read" ? " · 只读" : ""}
-              </span>
-            </span>
+            {connectionStatus}
             <button type="button" className="mini-btn" onClick={onOpenSettings}>
               设置
             </button>
@@ -441,6 +459,65 @@ export function MainWindowSurface({
     );
   }
 
+  const pageHeader = (
+    <>
+      <header className="page-header">
+        <div className="page-heading">
+          <button
+            ref={drawerToggle}
+            type="button"
+            className="drawer-toggle mini-btn"
+            aria-label="打开导航栏"
+            aria-expanded={drawerOpen}
+            onClick={() => useAppStore.getState().setDrawerOpen(true)}
+          >
+            ☰
+          </button>
+          <h1>{activeTitle}</h1>
+        </div>
+        {(connectionStatus || guiUpdate.state === "available") && (
+          <div className="topbar-actions">
+            {guiUpdate.state === "available" && (
+              <span className="update-hint" role="status">
+                桌面端有新版本，运行 <code>qbase gui update</code> 更新
+              </span>
+            )}
+            {connectionStatus}
+          </div>
+        )}
+      </header>
+
+      {sessionExpired && (
+        <div className="session-notice" role="status">
+          <span>{expiredMessage}（当前页面内容保持只读可见）</span>
+          {!desktop && <CopyCommandButton command="qbase ui" idleLabel="复制 qbase ui" />}
+        </div>
+      )}
+
+      {sseLimited && !sessionExpired && (
+        <div className="session-notice" role="status">
+          <span>实时刷新已达上限（最多 4 个标签页）</span>
+          <button
+            type="button"
+            className="mini-btn"
+            onClick={() => useAppStore.getState().requestResubscribe()}
+          >
+            重试连接
+          </button>
+        </div>
+      )}
+
+      {list.error && vault && !sessionExpired && (
+        <div className="session-notice" role="status">
+          <span>无法刷新知识库列表：{String(list.error)}（当前显示上次结果）</span>
+          <button type="button" className="mini-btn" onClick={refresh}>
+            重试
+          </button>
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div className="desk">
       {drawerOpen && (
@@ -451,13 +528,14 @@ export function MainWindowSurface({
         />
       )}
       <aside className={drawerOpen ? "sidebar open" : "sidebar"}>
-        <div className={hideSidebarBrand ? "sidebar-inner sidebar-inner-compact-top" : "sidebar-inner"}>
+        <div className="sidebar-inner">
           <div className="sidebar-top">
           <div className={hideSidebarBrand ? "brand-row brand-row-drawer-only" : "brand-row"}>
             {!hideSidebarBrand && <Brand />}
             <span className="drawer-control">
               <button
                 type="button"
+                ref={drawerClose}
                 className="drawer-close icon-btn"
                 aria-label="关闭导航栏"
                 onClick={() => useAppStore.getState().setDrawerOpen(false)}
@@ -504,10 +582,12 @@ export function MainWindowSurface({
                         }}
                       >
                         <span className="switcher-item-title">{item.name}</span>
-                        <span className="switcher-item-meta">
-                          {statusLabels[item.status]} · {item.writable ? "可写" : "只读"}
-                          {item.warnings.length > 0 ? ` · ${item.warnings.map((w) => w.code).join(", ")}` : ""}
-                        </span>
+                        {(item.status !== "ready" || !item.writable || item.warnings.length > 0) && (
+                          <span className="switcher-item-meta">
+                            {[item.status !== "ready" && statusLabels[item.status], !item.writable && "只读",
+                              ...item.warnings.map(w => w.code)].filter(Boolean).join(" · ")}
+                          </span>
+                        )}
                       </button>
                     ))
                   ) : (
@@ -600,97 +680,11 @@ export function MainWindowSurface({
         </div>
       </aside>
 
-      <div className="workspace-pane">
-        <header className="topbar">
-          <div className="topbar-left">
-            <span className="drawer-control">
-              <button
-                type="button"
-                className="drawer-toggle mini-btn"
-                aria-label="打开导航栏"
-                aria-expanded={drawerOpen}
-                onClick={() => useAppStore.getState().setDrawerOpen(true)}
-              >
-                ☰
-              </button>
-            </span>
-            <h1 className="topbar-title">{activeTitle}</h1>
-            {guiUpdate.state === "available" && (
-              <span className="update-hint" role="status">
-                桌面端有新版本，运行 <code>qbase gui update</code> 更新
-              </span>
-            )}
-          </div>
-          <div className="topbar-actions">
-            <span className="conn-pill">
-              <span className={effectiveConnection === "已连接" ? "dot dot-ok" : "dot dot-warn"} />
-              <span>
-                {connectionLabel}
-                {client.scope === "read" ? " · 只读" : ""}
-              </span>
-            </span>
-            {degraded && !sessionExpired && (
-              <>
-                <span className="muted-copy">自动监视受限</span>
-                <button
-                  type="button"
-                  className="mini-btn"
-                  onClick={() => useAppStore.getState().requestResubscribe()}
-                >
-                  重新订阅
-                </button>
-              </>
-            )}
-            <button type="button" className="mini-btn" disabled={sessionExpired} onClick={refresh}>
-              刷新
-            </button>
-          </div>
-        </header>
-
-        {sessionExpired && (
-          <div className="session-notice" role="status">
-            <span>{expiredMessage}（当前页面内容保持只读可见）</span>
-            {!desktop && (
-              <div className="action-row">
-                <CopyCommandButton command="qbase ui" idleLabel="复制 qbase ui" />
-                <button type="button" className="mini-btn" onClick={() => window.location.reload()}>
-                  重新加载
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {sseLimited && !sessionExpired && (
-          <div className="session-notice" role="status">
-            <span>实时刷新已达标签页上限（最多 4 个），可手动刷新</span>
-            <div className="action-row">
-              <button
-                type="button"
-                className="mini-btn"
-                onClick={() => useAppStore.getState().requestResubscribe()}
-              >
-                重试连接
-              </button>
-              <button type="button" className="mini-btn" onClick={refresh}>
-                手动刷新
-              </button>
-            </div>
-          </div>
-        )}
-
-        {list.error && vault && !sessionExpired && (
-          <div className="session-notice" role="status">
-            <span>无法刷新知识库列表：{String(list.error)}（当前显示上次结果）</span>
-            <button type="button" className="mini-btn" onClick={refresh}>
-              重试
-            </button>
-          </div>
-        )}
-
+      <div className="workspace-pane" inert={drawerOpen}>
         <main className="content-region">
           {!vault ? (
             <div className="tab-pane-scroll">
+              {pageHeader}
               <div className="module-stack">
                 <section className="card empty-card">
                   <h2>{list.error ? "读取仓库失败" : !activeSession ? "已断开连接" : "暂无已登记知识库"}</h2>
@@ -704,6 +698,7 @@ export function MainWindowSurface({
             </div>
           ) : !key ? (
             <div className="tab-pane-scroll">
+              {pageHeader}
               <div className="module-stack">
                 <section className="card empty-card">
                   <h2>{vault.name}</h2>
@@ -716,7 +711,7 @@ export function MainWindowSurface({
               </div>
             </div>
           ) : (
-            <KeepAliveTabs key={key} activeKey={routeNav} tabs={tabs} />
+            <KeepAliveTabs key={key} activeKey={routeNav} tabs={tabs} header={pageHeader} />
           )}
         </main>
       </div>

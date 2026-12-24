@@ -119,7 +119,7 @@ qbase skill install
 qbase init ~/my-qbase --name my-qbase
 ```
 
-- **全仓浏览与日常记录**：用 **Obsidian** 选择「打开本地仓库（Open folder as vault）」指向 `~/my-qbase`（`.obsidian/` 与 `.DS_Store` 默认忽略）。
+- **全仓浏览与日常记录**：打开 Obsidian，点击左下角「仓库切换器 → 管理仓库 → 打开本地仓库」，选择目录 `~/my-qbase`（`.obsidian/` 与 `.DS_Store` 默认忽略）。
 - **沉浸式长文写作**：也可以直接用 **Typora** 打开 `works/` 目录或单篇 Markdown，共享同一份磁盘文件，零导出。
 
 ## 4. 直接对你的 Agent 说话
