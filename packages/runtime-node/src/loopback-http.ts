@@ -1,4 +1,4 @@
-import { SkillLocalChangesError } from "./distribution.js";
+import { SkillLocalChangesError } from "./skill-installation.js";
 import { StaticUi } from "./static-ui.js";
 import { verifiedEntry, vaults, businessCode, compatible } from "./http-business.js";
 import { VaultEvents } from "./vault-events.js";
@@ -265,7 +265,7 @@ export async function application(
     if (post) return fail("METHOD");
     credentials.touch(session);
     try {
-      const { checkUpdates } = await import("./distribution.js");
+      const { checkUpdates } = await import("./update-check.js");
       const report = await checkUpdates();
       return success({
         version: report.version,

@@ -2,20 +2,18 @@ import { detectRunningShell, guiOperation, guiStatusReadOnly } from "./gui.js";
 import { guiTarget, inspect as inspectGui } from "./gui-native.js";
 import {unzip} from "./windows-archive.js";
 import { extractTar } from "./archive.js";
-import { checksum, fullUi, project, validateReceipt } from "./manifest-v2.js";
+import { checksum, fullUi, validateReceipt } from "./manifest-v2.js";
 import { lockInstaller } from "./install-lock.js";
-import { LinkedPathError, rejectLinks } from "./pinned-root.js";
+import { rejectLinks } from "./pinned-root.js";
 import { ownedFile } from "./managed-launcher.js";
 import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, rmdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { createInterface } from "node:readline/promises";
 import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import { resolveLocalDataHome } from "./backup.js";
 import {
   acquireStartupGate,
   getDaemonStatus,
@@ -26,7 +24,7 @@ import {
   type StartDaemonBackgroundOptions,
 } from "./daemon.js";
 import {
-  channels, canonicalPath, parseChannel, type Channel,
+  channels, canonicalPath, type Channel,
   formatInstallMetadata,
   resolveInstallIdentity,
   version,
@@ -36,14 +34,12 @@ import { acquireUpdateLock, assertLauncher, launcherFor, launcherPathFor, window
 export { acquireUpdateLock, UpdateLockBusyError } from "./managed-launcher.js";
 export { version } from "./install-identity.js";
 
+import { digest, download, previewBase, readOptional, replaceFile, site } from "./distribution-io.js";
+import { parts, planUpdate, route, supportedPreviewPlatform } from "./update-check.js";
+export { checkUpdates } from "./update-check.js";
+export { installSkill, uninstallSkill, SkillLocalChangesError, SkillTargetLinkedError, skillClientHomes } from "./skill-installation.js";
+
 const execFileAsync = promisify(execFile);
-
-const site = "https://qbase.zgq.me";
-const previewBase = "https://dl-qbase.zgq.me";
-
-const skillUrl = `${site}/skills/qbase-vault/SKILL.md`;
-const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
-
 const RETRYABLE_RENAME_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
 
 export class PortableInstallUnsupportedError extends Error {
@@ -97,288 +93,8 @@ export interface UpdateTransactionState {
   error?: string;
 }
 
-class MissingManifest extends Error {}
-async function download(url: string, maxBytes = 2 ** 20, timeoutMs = 15000): Promise<Buffer> {
-  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
-  if (response.status === 404) throw new MissingManifest(url + ": HTTP 404");
-  if (!response.ok || !response.body) throw new Error(`${url}: HTTP ${response.status}`);
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  for await (const chunk of response.body) {
-    length += chunk.length;
-    if (length > maxBytes) throw new Error("Unexpected download size");
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-}
-
-async function skillDigest(): Promise<string> {
-  const manifest = JSON.parse((await download(`${site}/manifest.json`)).toString());
-  if (manifest.schema_version !== 1 || manifest.skill?.name !== "qbase-vault" || manifest.skill.url !== skillUrl) {
-    throw new Error("Invalid qbase Skill manifest");
-  }
-  return checksum(manifest.skill.sha256);
-}
-
-async function readOptional(path: string) {
-  try {
-    return await readFile(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    return undefined;
-  }
-}
-
-export function skillClientHomes(): Record<string, string> {
-  return {
-    codex: process.env.CODEX_HOME || join(homedir(), ".codex"),
-    claude: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
-    agy: process.env.AGY_HOME || join(homedir(), ".gemini", "antigravity-cli"),
-    pi: process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"),
-    dsh: process.env.DSH_HOME || join(homedir(), ".dsh"),
-    workbuddy: process.env.WORKBUDDY_HOME || join(homedir(), ".workbuddy"),
-  };
-}
-
-function clients(): Record<string, string> {
-  return skillClientHomes();
-}
-
-function detected() {
-  return Object.entries(clients()).filter(([, path]) => existsSync(path));
-}
-
-async function uninstallTargets() {
-  const available: [string, string][] = [];
-  const installed: [string, string][] = [];
-  for (const entry of Object.entries(clients())) {
-    const home = entry[1];
-    const file = resolve(home, "skills", "qbase-vault", "SKILL.md");
-    try {
-      await rejectLinks(home);
-      if (!(await lstat(home)).isDirectory()) continue;
-      available.push(entry);
-      await rejectLinks(file);
-      if ((await lstat(file)).isFile()) installed.push(entry);
-    } catch (err) {
-      // A linked target may be installed. Never silently pick another in its place.
-      if (err instanceof LinkedPathError) {
-        if (!available.includes(entry)) available.push(entry);
-        installed.push(entry);
-      } else if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    }
-  }
-  return installed.length ? installed : available;
-}
-
-async function selectDirectory(args: string[], uninstall = false): Promise<string> {
-  if (args.length === 2 && args[1] && !args[1].startsWith("-")) {
-    if (args[0] === "--dir") return resolve(args[1]);
-    if (args[0] === "--target" && Object.hasOwn(clients(), args[1])) return resolve(clients()[args[1]]!, "skills");
-  }
-  if (args.length) throw new Error(`Usage: qbase skill ${uninstall ? "uninstall" : "install"} [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>]${uninstall ? " [--force]" : ""}`);
-  const available = uninstall ? await uninstallTargets() : detected();
-  if (available.length === 1) return resolve(available[0]![1], "skills");
-  if (available.length > 1 && process.stdin.isTTY) {
-    const terminal = createInterface({ input: process.stdin, output: process.stderr });
-    try {
-      const name = await terminal.question(`Choose target (${available.map(([name]) => name).join("/")}): `);
-      return selectDirectory(["--target", name.trim()], uninstall);
-    } finally {
-      terminal.close();
-    }
-  }
-  throw new Error("Specify --target codex|claude|agy|pi|dsh|workbuddy or --dir <skills-dir>");
-}
-
-async function replaceFile(path: string, content: Buffer | string) {
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporary, content, { flush: true, flag: "wx" });
-    await rename(temporary, path);
-  } finally {
-    await rm(temporary, { force: true });
-  }
-}
-
-async function assertSkillTargetSafe(skillsDir: string, directory: string, file: string): Promise<void> {
-  try {
-    await rejectLinks(dirname(skillsDir));
-    await rejectLinks(skillsDir);
-    await rejectLinks(directory);
-    await rejectLinks(file);
-  } catch (err) {
-    if (err instanceof LinkedPathError) {
-      throw new SkillTargetLinkedError(`Skill target path contains a symbolic link: ${file}`);
-    }
-    throw err;
-  }
-}
-
-async function assertSkillReceiptSafe(receipt: string): Promise<void> {
-  try {
-    await rejectLinks(receipt);
-  } catch (err) {
-    if (err instanceof LinkedPathError) {
-      throw new SkillTargetLinkedError(`Skill receipt path contains a symbolic link: ${receipt}`);
-    }
-    throw err;
-  }
-}
-
-export class SkillTargetLinkedError extends Error {
-  readonly code = "BAD_REQUEST" as const;
-  override name = "SkillTargetLinkedError";
-}
-
-export class SkillLocalChangesError extends Error {
-  override name = "SkillLocalChangesError";
-  constructor(file: string) {
-    super(`Local changes in ${file}; move the file aside or pass --force to uninstall`);
-  }
-}
-
-export async function uninstallSkill(args: string[]): Promise<string> {
-  const options = [...args];
-  const force = options[0] === "--force" || options.at(-1) === "--force";
-  if (force) options.splice(options[0] === "--force" ? 0 : -1, 1);
-  const skillsDir = await selectDirectory(options, true);
-  const directory = join(skillsDir, "qbase-vault");
-  const file = join(directory, "SKILL.md");
-  const receipt = join(resolveLocalDataHome(), "skills", digest(file));
-
-  async function verify() {
-    await assertSkillTargetSafe(skillsDir, directory, file);
-    await assertSkillReceiptSafe(receipt);
-    const info = await lstat(file).catch((err) => {
-      if (err.code !== "ENOENT") throw err;
-    });
-    if (!info) return false;
-    if (!info.isFile()) throw new Error(`Expected a regular file: ${file}`);
-    if (!force) {
-      const expected = (await readOptional(receipt))?.toString().trim();
-      if (!expected || digest(await readFile(file)) !== expected) throw new SkillLocalChangesError(file);
-    }
-    return true;
-  }
-
-  // Recheck the path and contents immediately before removing the file.
-  const installed = (await verify()) && (await verify());
-  if (installed) await rm(file);
-  await assertSkillReceiptSafe(receipt);
-  await rm(receipt, { force: true });
-  await assertSkillTargetSafe(skillsDir, directory, file);
-  await rmdir(directory).catch((err) => {
-    if (err.code !== "ENOENT" && err.code !== "ENOTEMPTY") throw err;
-  });
-  return `${installed ? "Uninstalled" : "Not installed"}: ${file}`;
-}
-
-export async function installSkill(args: string[]) {
-  const skillsDir = await selectDirectory(args);
-  const directory = join(skillsDir, "qbase-vault");
-  const file = join(directory, "SKILL.md");
-  const state = join(resolveLocalDataHome(), "skills");
-  const receipt = join(state, digest(file));
-  await assertSkillTargetSafe(skillsDir, directory, file);
-  await assertSkillReceiptSafe(receipt);
-  const expected = await skillDigest();
-  const current = await readOptional(file);
-  if (current && digest(current) === expected) {
-    if ((await readOptional(receipt))?.toString() !== expected) {
-      await mkdir(state, { recursive: true });
-      await replaceFile(receipt, expected);
-    }
-    return `Already current: ${file}`;
-  }
-  if (current && digest(current) !== (await readOptional(receipt))?.toString()) {
-    throw new Error(`Local changes in ${file}; move the file aside before installing`);
-  }
-  const bytes = await download(skillUrl);
-  if (digest(bytes) !== expected) throw new Error("Skill SHA-256 mismatch");
-  await assertSkillTargetSafe(skillsDir, directory, file);
-  await assertSkillReceiptSafe(receipt);
-  await mkdir(directory, { recursive: true });
-  await mkdir(state, { recursive: true });
-  const latest = await readOptional(file);
-  if (latest ? !current?.equals(latest) : current) throw new Error("Skill changed during installation");
-  await assertSkillTargetSafe(skillsDir, directory, file);
-  await assertSkillReceiptSafe(receipt);
-  await replaceFile(file, bytes);
-  await replaceFile(receipt, expected);
-  return `Installed: ${file}`;
-}
-
-const parts = ["node", "git", "cli"] as const;
-
-function route(currentChannel: Channel, cli?: string) {
-  const override = cli ?? process.env.QBASE_CHANNEL;
-  const targetChannel = override === undefined ? currentChannel : parseChannel(override);
-  const channelSource = cli !== undefined ? "--channel" : override !== undefined ? "QBASE_CHANNEL" : "installed";
-  return { currentChannel, targetChannel, channelSource };
-}
-
 async function markMigrated(root:string,dir:string,release_plan_id:unknown){
   await replaceFile(join(root,"v2-migrated.json"), JSON.stringify({schema_version:1,release_plan_id,release:basename(dir)}));
-}
-
-async function planUpdate(installDir: string, routing: ReturnType<typeof route>) {
-  const platform = supportedPreviewPlatform();
-  const receipt = await readOptional(join(installDir, "preview.json"));
-  const installed = receipt && JSON.parse(receipt.toString().replace(/^\uFEFF/, ""));
-  const marker=await readOptional(join(dirname(installDir),"v2-migrated.json"));
-  const local = await readOptional(join(installDir,"release-v2.json"));
-  const previous = local && JSON.parse(local.toString());
-  if (local) validateReceipt(previous,installed,platform);
-  else if (existsSync(join(installDir,"ui")) || (marker && JSON.parse(marker.toString()).release===basename(installDir))) throw Error("Missing v2 receipt");
-  let v2: ReturnType<typeof project> | undefined;
-  let manifestBytes: Buffer;
-  try {
-    const bytes = await download(`${previewBase}/channels/v2/${routing.targetChannel}.json`);
-    v2 = project(JSON.parse(bytes.toString()),routing.targetChannel,platform);
-    manifestBytes = Buffer.from(JSON.stringify(v2.preview,null,2)+"\n");
-  } catch (error) {
-    if (!(error instanceof MissingManifest) || local || marker) throw error;
-    manifestBytes = await download(`${previewBase}/channels/${routing.targetChannel}.json`);
-  }
-  const manifest = JSON.parse(manifestBytes.toString());
-  if (manifest.schema_version !== 1 || manifest.channel !== routing.targetChannel || typeof manifest.version !== "string" || !manifest.version) {
-    throw new Error("Invalid channel manifest");
-  }
-  const components: Record<string, string> = {};
-  const hashes: Record<string, string> = {};
-  for (const part of parts) {
-    const key = `${platform}-${part}`;
-    hashes[part] = checksum(manifest[key]);
-    components[part] = !installed ? "unknown" : installed[key] === hashes[part] ? "current" : "different";
-  }
-  if (v2) {
-    components.ui = previous && previous.ui_archive_sha256 === v2.receipt.ui_archive_sha256 &&
-      previous.ui_manifest_sha256 === v2.receipt.ui_manifest_sha256 && previous.ui_version === v2.receipt.ui_version &&
-      await fullUi(installDir,v2.receipt) ? "current" : "different";
-  }
-  const needsUpdate = components.ui === "different" || routing.currentChannel !== routing.targetChannel || installed?.version !== manifest.version ||
-    parts.some(part => components[part] !== "current");
-  const outdatedSkills: string[] = [];
-  let skillSha256: string | undefined;
-  try {
-    skillSha256 = await skillDigest();
-    for (const [name, directory] of detected()) {
-      const bytes = await readOptional(join(directory, "skills", "qbase-vault", "SKILL.md"));
-      const status = !bytes ? "not-installed" : digest(bytes) === skillSha256 ? "current" : "different";
-      components[`skill:${name}`] = status;
-      if (status === "different") outdatedSkills.push(name);
-    }
-  } catch {
-    components.skill = "unavailable";
-  }
-  return { v2, manifestBytes, hashes, outdatedSkills, report: { ...routing, needsUpdate, components, outdatedSkills, skillSha256,
-    version: installed?.version ?? version, available: manifest.version as string, channel: routing.targetChannel } };
-}
-
-export async function checkUpdates(options?: SelfUpdateOptions) {
-  const identity = resolveInstallIdentity(options?.installDir);
-  return (await planUpdate(identity.installDir, route(identity.channel, options?.channel))).report;
 }
 
 export interface GuiCompatibilityNotice {
@@ -432,11 +148,6 @@ async function detectInstalledDesktopShell(
   }
 }
 
-function supportedPreviewPlatform(): string {
-  const key = `${process.platform}-${process.arch}`;
-  if (key === "linux-x64" || key === "darwin-arm64" || key === "win32-x64") return key;
-  throw new Error(`Unsupported qbase preview platform: ${key}`);
-}
 
 export async function renameWithRetry(
   fromPath: string,
@@ -536,6 +247,48 @@ function verifyDaemon(info: DaemonInfo, dir: string, expected: string) {
   }
 }
 
+function decodeUpdateState(raw: Buffer, root: string, launcher: string, active: string): UpdateTransactionState {
+  const validString = (s: unknown): s is string => typeof s === "string" && !!s.trim();
+  const timestamp = (s: unknown) => validString(s) && Number.isFinite(Date.parse(s));
+  const release = (s: unknown) => validString(s) && dirname(s) === root &&
+    /^release\.[\w-]+$/.test(basename(s)) && canonicalPath(s) === s;
+  try {
+    const tx: UpdateTransactionState = JSON.parse(raw.toString());
+    if (tx.schema_version !== 1 || !validString(tx.transaction_id) ||
+        !["recovery_required", "swapping", "verifying", "committed", "rolled_back"].includes(tx.state) ||
+        !validString(tx.from_version) || !validString(tx.to_version) ||
+        !release(tx.from_release) || !release(tx.to_release) || tx.from_release === tx.to_release ||
+        tx.launcher_path !== launcher || typeof tx.daemon_was_running !== "boolean" ||
+        !timestamp(tx.started_at) || (tx.finished_at !== undefined && !timestamp(tx.finished_at)) ||
+        (tx.previous_launcher !== undefined && !validString(tx.previous_launcher)) ||
+        (tx.old_daemon_restored !== undefined && typeof tx.old_daemon_restored !== "boolean") ||
+        (tx.child_pid !== undefined && (!Number.isSafeInteger(tx.child_pid) || tx.child_pid <= 0)) ||
+        (tx.error !== undefined && typeof tx.error !== "string") ||
+        (tx.state === "committed" && (!tx.finished_at || tx.to_release !== active)) ||
+        (tx.state === "rolled_back" && tx.from_release !== active)) throw Error();
+    if (tx.previous_launcher !== undefined) assertLauncher(tx.previous_launcher, tx.from_release);
+    return tx;
+  } catch {
+    throw Error("Invalid update-state.json. Preserve both releases and inspect the launcher for manual recovery.");
+  }
+}
+
+async function checkCache(cache: string) {
+  await rejectLinks(cache);
+  const info = await lstat(cache).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (info && !info.isDirectory()) throw Error("Invalid update cache directory");
+}
+
+async function checkArchive(path: string) {
+  await checkCache(dirname(path));
+  const info = await lstat(path).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (info && !info.isFile()) throw Error("Invalid cached archive");
+}
+
 function updateTransaction(root: string, launcher: string, options: SelfUpdateOptions | undefined,
   renameOptions: Parameters<typeof atomicWriteAndSwapLauncher>[3]) {
   async function discover() {
@@ -613,13 +366,7 @@ function updateTransaction(root: string, launcher: string, options: SelfUpdateOp
   async function recover(active: string) {
     const raw = await readOptional(join(root, "update-state.json"));
     if (!raw) return;
-    let tx: UpdateTransactionState;
-    try {
-      tx = JSON.parse(raw.toString());
-      if (tx.schema_version !== 1 || typeof tx.daemon_was_running !== "boolean") throw new Error();
-    } catch {
-      throw new Error("Invalid update-state.json. Preserve both releases and inspect the launcher for manual recovery.");
-    }
+    const tx = decodeUpdateState(raw, root, launcher, active);
     // D1c did not persist launcher bytes. Recheck even optimistic legacy
     // confirmations once, without undoing intentional later shutdowns.
     if (tx.state === "committed" || (tx.state === "rolled_back" &&
@@ -686,13 +433,14 @@ async function collectReferencedArchives(releaseDir: string, keep: Set<string>):
 async function pruneManagedRoot(
   previewRoot: string,
   activeRelease: string,
+  launcher: string,
   discover: () => Promise<Awaited<ReturnType<typeof getDaemonStatus>>>,
 ): Promise<void> {
   const keepDirs = new Set<string>([canonicalPath(activeRelease)]);
   try {
     const stateRaw = await readOptional(join(previewRoot, "update-state.json"));
     if (stateRaw) {
-      const tx = JSON.parse(stateRaw.toString("utf8")) as UpdateTransactionState;
+      const tx = decodeUpdateState(stateRaw, previewRoot, launcher, activeRelease);
       if (tx.state !== "committed" && tx.state !== "rolled_back") return;
       if (tx.from_release) keepDirs.add(canonicalPath(tx.from_release));
       if (tx.state === "committed" && tx.to_release) keepDirs.add(canonicalPath(tx.to_release));
@@ -740,12 +488,14 @@ async function pruneManagedRoot(
     return;
   }
   const cacheDir = join(previewRoot, "cache");
+  await checkCache(cacheDir);
   const cacheEntries = await readdir(cacheDir, { withFileTypes: true }).catch(() => null);
   if (!cacheEntries) return;
   for (const entry of cacheEntries) {
     if (!entry.isFile() || !/^[a-f0-9]{64}\.(tar\.gz|zip)$/.test(entry.name)) continue;
     if (keepArchives.has(entry.name)) continue;
     try {
+      await checkArchive(join(cacheDir, entry.name));
       await rm(join(cacheDir, entry.name), { force: true });
     } catch {
       // Best-effort: skip locked cache entry and retry on next update.
@@ -796,6 +546,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
     assertLauncher(existingLauncher, installDir);
     let transaction = updateTransaction(previewRoot, launcherPath, options, renameOptions);
     await transaction.recover(installDir);
+    await checkCache(cacheDir);
     await guiOperation(identity,guiServices(identity,transaction));
     if (!windows && !options?.launcherPath) {
       const external = join(homedir(), ".local/bin/qbase");
@@ -835,7 +586,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
     if (!report.needsUpdate) {
       // Transitional catch-up patch: prune legacy pre-GC leftovers even when already up to date.
       // May be retired once pre-GC installations have aged out.
-      await pruneManagedRoot(previewRoot, installDir, transaction.discover);
+      await pruneManagedRoot(previewRoot, installDir, launcherPath, transaction.discover);
       return {
         ...routing,
         updated: false,
@@ -849,6 +600,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
       };
     }
 
+    await checkCache(cacheDir);
     await mkdir(cacheDir, { recursive: true });
     await mkdir(dirname(launcherPath), { recursive: true });
 
@@ -902,6 +654,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
 
       for (const item of stageParts) {
         const shortHash = item.hash.slice(0, 12);
+        await checkArchive(item.archivePath);
         const existingArchive = await readOptional(item.archivePath);
         if (
           (item.size === undefined || existingArchive?.length === item.size) &&
@@ -916,10 +669,12 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
           if ((item.size !== undefined && bytes.length !== item.size) || digest(bytes) !== item.hash) {
             throw new Error(`${item.name} SHA-256 mismatch`);
           }
+          await checkArchive(item.archivePath);
           await replaceFile(item.archivePath, bytes);
           step(`2/7 校验 ${item.name} SHA-256 通过，正在解压...`);
           downloaded.push(item.name);
         }
+        await checkArchive(item.archivePath);
         if (item.format === "tar.gz") await extractTar(item.archivePath, item.targetDir, item.name);
         else await unzip(item.archivePath, item.targetDir, item.name);
       }
@@ -967,7 +722,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
       step("7/7 确认升级完成并保留上一可用版本...");
       if (v2) await markMigrated(previewRoot,stageDir,v2.receipt.release_plan_id);
       await writeUpdateState(previewRoot, { ...tx, state: "committed", finished_at: new Date().toISOString() });
-      await pruneManagedRoot(previewRoot, stageDir, transaction.discover);
+      await pruneManagedRoot(previewRoot, stageDir, launcherPath, transaction.discover);
       return {
         ...routing,
         updated: true,

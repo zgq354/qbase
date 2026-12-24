@@ -165,8 +165,8 @@ async function readRegistryUnlocked(registryPath: string): Promise<VaultRegistry
   try {
     const raw = await readFile(registryPath, "utf8");
     const parsed = parse(raw) as RawRegistryWire | null;
-    if (!parsed || typeof parsed !== "object") {
-      return { schemaVersion: 1, vaults: [], unregisteredPaths: [] };
+    if (parsed?.schema_version !== 1 || !Array.isArray(parsed.vaults)) {
+      throw new Error("Unsupported or corrupt registry.yaml schema_version or vaults");
     }
     const vaults: VaultRegistryEntry[] = [];
     if (Array.isArray(parsed.vaults)) {
@@ -395,8 +395,6 @@ export async function resolveRegisteredVaultStrict(key: string) {
   if (computeVaultKey(entry.path) !== key) throw Error("Vault moved");
   const config = await loadConfig(entry.path);
   if (entry.vaultId && entry.vaultId !== config.vaultId) throw Error("Vault changed");
-  const raw = parse(await readFile(join(entry.path, ".qbase/config.yaml"), "utf8"));
   await checkDerived(entry.path, config.assets.blobsDir);
-  if (raw.assets?.blobs_dir !== undefined) await checkDerived(entry.path, raw.assets.blobs_dir.trim());
   return entry;
 }

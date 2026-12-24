@@ -25,6 +25,7 @@ import {
 } from "./daemon.js";
 import {
   runAssetCheckout,
+  assertSessionId,
   runAssetCommit,
   runEject,
   runWorkspaceArchive,
@@ -159,7 +160,7 @@ async function main(): Promise<void> {
       throw Error("Usage: qbase gui install | update | status [--json]");
     const json = rest.includes("--json");
     const { gui } = await import("./distribution.js");
-    const { formatGuiStatusLines, GuiNotPublishedOnChannelError } = await import("./gui.js");
+    const { guiExitCode, formatGuiStatusLines, GuiNotPublishedOnChannelError } = await import("./gui.js");
     let result: unknown;
     try {
       result = await gui(action);
@@ -183,6 +184,7 @@ async function main(): Promise<void> {
       }
       throw err;
     }
+    if (guiExitCode(result)) process.exitCode = 1;
     if (json || action !== "status") {
       return console.log(JSON.stringify(result, null, 2));
     }
@@ -688,6 +690,7 @@ async function main(): Promise<void> {
       const pos = positionalArgs(rest, new Set());
       const sessionId = pos[0];
       if (!sessionId) throw new Error("Usage: qbase asset commit <sessionId> [--json]");
+      assertSessionId(sessionId);
       const result = await runViaDaemonOrLocal(cwd, "asset.commit", { sessionId }, true, () =>
         runAssetCommit(cwd, sessionId),
       );

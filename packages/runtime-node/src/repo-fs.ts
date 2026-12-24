@@ -1,4 +1,4 @@
-import { pinnedRoot } from "./pinned-root.js";
+import { checkDerived, pinnedRoot } from "./pinned-root.js";
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -41,6 +41,7 @@ export async function findQbaseRoot(startDir: string): Promise<string> {
 }
 
 export async function loadConfig(repoRoot: string): Promise<QbaseConfig> {
+  await checkDerived(repoRoot, QBASE_CONFIG_REL);
   const source = await readFile(join(repoRoot, QBASE_CONFIG_REL), "utf8");
   return parseConfigYaml(source);
 }

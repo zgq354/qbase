@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { chmod, copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { checkDerived } from "./pinned-root.js";
+import { chmod, copyFile, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parse, stringify } from "yaml";
@@ -79,7 +80,7 @@ export interface EjectResult {
 
 function sanitizeFileName(raw: string): string {
   const base = basename(raw).replace(/[\\/:\0]/g, "_").trim();
-  return base.length > 0 ? base : "asset.bin";
+  return base && !/^(?:\.{1,2}|session\.json)$/i.test(base) ? base : "asset.bin";
 }
 
 function expandHomeDir(pathStr: string): string {
@@ -198,7 +199,9 @@ export async function runAssetCheckout(startDir: string, assetId: string): Promi
 
   const sessionId = `chk_${randomBytes(4).toString("hex")}`;
   const sessionDir = join(repoRoot, CHECKOUT_DIR_REL, sessionId);
-  await mkdir(sessionDir, { recursive: true });
+  await checkDerived(repoRoot, CHECKOUT_DIR_REL);
+  await mkdir(join(repoRoot, CHECKOUT_DIR_REL), { recursive: true });
+  await mkdir(sessionDir, { mode: 0o700 });
 
   const safeName = sanitizeFileName(record.originalName);
   const editPath = join(sessionDir, safeName);
@@ -219,13 +222,43 @@ export async function runAssetCheckout(startDir: string, assetId: string): Promi
   });
 }
 
+export function assertSessionId(value: unknown): asserts value is string {
+  if (typeof value !== "string" || !/^chk_[0-9a-f]{8}$/.test(value)) throw Error("Invalid checkout sessionId");
+}
+
 export async function runAssetCommit(startDir: string, sessionId: string): Promise<AssetCommitResult> {
+  assertSessionId(sessionId);
   const repoRoot = await findQbaseRoot(startDir);
   return withVaultWriteLock(repoRoot, { command: "asset commit", cwd: startDir }, async () => {
   const config = await loadConfig(repoRoot);
   const sessionDir = join(repoRoot, CHECKOUT_DIR_REL, sessionId);
-  const sessionRaw = await readFile(join(sessionDir, "session.json"), "utf8");
-  const session = JSON.parse(sessionRaw) as AssetCheckoutSession;
+  const metadata = join(sessionDir, "session.json");
+  async function inspectSession() {
+    await checkDerived(repoRoot, join(CHECKOUT_DIR_REL, sessionId, "session.json"));
+    const dir = await lstat(sessionDir);
+    const file = await lstat(metadata);
+    if (!dir.isDirectory() || !file.isFile() || file.size > 65536) throw Error("Invalid checkout session");
+    return { dir, file };
+  }
+  const owner = await inspectSession();
+  const sessionRaw = await readFile(metadata, "utf8");
+  const session: AssetCheckoutSession = JSON.parse(sessionRaw);
+  if (session?.sessionId !== sessionId || typeof session.assetId !== "string" ||
+      typeof session.baseSha256 !== "string" || !/^[a-f0-9]{64}$/.test(session.baseSha256) ||
+      typeof session.createdAt !== "string" || !Number.isFinite(Date.parse(session.createdAt)) ||
+      typeof session.originalName !== "string" || typeof session.ext !== "string" ||
+      session.editPath !== join(sessionDir, sanitizeFileName(session.originalName)) ||
+      !(await lstat(session.editPath)).isFile()) {
+    throw Error("Invalid checkout metadata or editPath");
+  }
+
+  async function cleanup() {
+    const current = await inspectSession();
+    if (current.dir.dev !== owner.dir.dev || current.dir.ino !== owner.dir.ino ||
+        current.file.dev !== owner.file.dev || current.file.ino !== owner.file.ino ||
+        await readFile(metadata, "utf8") !== sessionRaw) throw Error("Checkout session changed");
+    await rm(sessionDir, { recursive: true });
+  }
 
   const index = await loadAssetIndex(repoRoot);
   const record = index.assets[session.assetId];
@@ -233,11 +266,15 @@ export async function runAssetCommit(startDir: string, sessionId: string): Promi
     throw new Error(`Asset not found for checkout session ${sessionId}: ${session.assetId}`);
   }
 
+  if (record.originalName !== session.originalName ||
+      !record.representations.some(r => r.sha256.toLowerCase() === session.baseSha256 && r.ext === session.ext)) {
+    throw Error("Checkout metadata does not match asset");
+  }
   const { sha256, sizeBytes, bytes } = await hashFileSha256(session.editPath);
   const newBlobRelPath = computeBlobRelativePath(config.assets.blobsDir, sha256, session.ext);
 
   if (sha256.toLowerCase() === session.baseSha256.toLowerCase()) {
-    await rm(sessionDir, { recursive: true, force: true });
+    await cleanup();
     return {
       sessionId,
       assetId: session.assetId,
@@ -280,7 +317,7 @@ export async function runAssetCommit(startDir: string, sessionId: string): Promi
     }
   }
 
-  await rm(sessionDir, { recursive: true, force: true });
+  await cleanup();
 
   return {
     sessionId,

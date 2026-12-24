@@ -23,7 +23,7 @@ import test from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { decodeBootstrap, decodeEvent, decodeReply } from "@qbase/core/daemon-protocol";
-import { sendIpcRequest, getDaemonStatus, stopDaemon, requestHttp, startDaemonServer } from "./daemon.js";
+import { tryForwardToDaemon, sendIpcRequest, getDaemonStatus, stopDaemon, requestHttp, startDaemonServer } from "./daemon.js";
 import { Loopback } from "./loopback-http.js";
 
 const home = await mkdtemp(join(tmpdir(), "qbase-http-"));
@@ -336,6 +336,32 @@ test(
     const reply = await result.json();
     assert.equal(reply.exitCode, 1);
     assert.equal(reply.data.targets[0].status, "failed");
+    const ipc = async () => {
+      const response = await tryForwardToDaemon({
+        command: "backup.sync", args: {}, cwd: v.path, vaultRoot: v.path, isWrite: true,
+      });
+      assert.ok(response.forwarded);
+      assert.equal(response.result.exitCode, 1);
+    };
+    await ipc();
+    await writeFile(join(v.path, "note.md"), "snapshot");
+    const snapshot = await tryForwardToDaemon({
+      command: "snapshot.save", args: {}, cwd: v.path, vaultRoot: v.path, isWrite: true,
+    });
+    assert.ok(snapshot.forwarded);
+    assert.equal(snapshot.result.exitCode, 1);
+    assert.deepEqual((snapshot.result.data as { backups: { status: string }[] }).backups.map(b => b.status), ["failed"]);
+    await rm(target);
+    await rename(join(v.path, "assets"), join(v.path, "assets.saved"));
+    await symlink(outside, join(v.path, "assets"));
+    await ipc();
+    const source = await client(origin, session_token)("/v1/vaults/" + v.vaultKey + "/backup/sync", {
+      expectedVaultFingerprint: await fingerprint(v.path),
+      requestId: "backupSource",
+    });
+    assert.equal(source.status, 409);
+    assert.equal((await source.json()).code, "VAULT_IDENTITY_UNAVAILABLE");
+    await assert.rejects(readFile(join(target, "README.txt")), { code: "ENOENT" });
     await assert.rejects(readFile(join(outside, "README.txt")), { code: "ENOENT" });
   },
 );
