@@ -1,4 +1,4 @@
-import { useRef, type PointerEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type PointerEvent, type ReactNode } from "react";
 import { shellPage, type PreviewConfig } from "../config";
 import {
   directions,
@@ -34,6 +34,10 @@ export function DesktopWindow({ config, entry, store, active, shield, onGesture,
   const page = shellPage(surface);
   const browser = !page && config.host !== "desktop";
   const title = page?.title ?? (surface === "settings" ? "qbase · 设置" : "qbase");
+  const frame = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (active) frame.current?.focus({ preventScroll: true });
+  }, [active]);
   const drag = useRef<{ id: number; x: number; y: number; start: Rect; dir: Gesture } | null>(null);
   function begin(e: PointerEvent, dir: Gesture) {
     if (maximized || e.button !== 0 || !e.isPrimary || (e.target as Element).closest("button")) return;
@@ -68,13 +72,19 @@ export function DesktopWindow({ config, entry, store, active, shield, onGesture,
   );
   return (
     <section
+      ref={frame}
+      tabIndex={-1}
+      aria-label={title}
       className="os-window"
       data-surface={surface}
       data-active={active}
       hidden={entry.minimized}
       style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, zIndex: entry.zIndex }}
-      onPointerDownCapture={() => {
-        if (!active) store.open(surface);
+      onPointerDownCapture={(event) => {
+        if (!active) {
+          event.preventDefault();
+          store.open(surface);
+        }
       }}
       onPointerMove={move}
       onLostPointerCapture={end}
@@ -89,7 +99,7 @@ export function DesktopWindow({ config, entry, store, active, shield, onGesture,
         }}
       >
         {mac ? (
-          <div className="lights">
+          <div className="lights" inert={!active}>
             {close}
             {minimize}
             {maximize}
@@ -99,7 +109,7 @@ export function DesktopWindow({ config, entry, store, active, shield, onGesture,
         )}
         <span>{title}</span>
         {!mac && (
-          <div className="win-controls">
+          <div className="win-controls" inert={!active}>
             {minimize}
             {maximize}
             {close}
@@ -107,7 +117,7 @@ export function DesktopWindow({ config, entry, store, active, shield, onGesture,
         )}
       </header>
       {browser && (
-        <div className="preview-chrome-browser">
+        <div className="preview-chrome-browser" inert={!active}>
           <button
             aria-label="重新加载"
             onClick={(e) =>

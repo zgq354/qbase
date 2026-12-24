@@ -49,6 +49,17 @@ export function OsDirectoryPicker({ platform, zIndex, onResult }: Props) {
     observer.observe(stage);
     return () => observer.disconnect();
   }, []);
+  useLayoutEffect(() => {
+    function cancelOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onResult(null);
+    }
+    window.addEventListener("keydown", cancelOnEscape, true);
+    return () => window.removeEventListener("keydown", cancelOnEscape, true);
+  }, [onResult]);
+
   function start(e: PointerEvent<HTMLElement>) {
     if (!e.isPrimary || e.button !== 0 || (e.target as Element).closest("button")) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -88,15 +99,16 @@ export function OsDirectoryPicker({ platform, zIndex, onResult }: Props) {
           if (path.trim()) onResult(path.trim());
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            onResult(null);
-          }
           if (e.key === "Tab") {
-            const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>("button:enabled,input"));
+            const items = Array.from(
+              e.currentTarget.querySelectorAll<HTMLElement>("button:enabled,input:enabled"),
+            ).filter(
+              (item) => item.getClientRects().length && getComputedStyle(item).visibility === "visible",
+            );
             const index = items.indexOf(document.activeElement as HTMLElement);
             e.preventDefault();
-            items[index < 0 ? 0 : (index + (e.shiftKey ? -1 : 1) + items.length) % items.length]?.focus();
+            const next = index < 0 ? (e.shiftKey ? items.length - 1 : 0) : index + (e.shiftKey ? -1 : 1);
+            items[(next + items.length) % items.length]?.focus();
           }
         }}
       >

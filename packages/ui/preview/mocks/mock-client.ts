@@ -1,3 +1,4 @@
+import { seedVaults } from "../tray-vaults.ts";
 import type { UpgradeRequired } from "../../src/store/app-store";
 import { CAPABILITIES } from "@qbase/core/capabilities";
 import {
@@ -37,6 +38,7 @@ import type {
   Surface,
 } from "../../src/platform/runtime";
 import type {
+  VaultChange,
   PreviewAutostartMode,
   PreviewConfig,
   PreviewPlatform,
@@ -62,6 +64,7 @@ export type MockNativeActionEvent = {
 export type CreateMockClientOptions = {
   config: PreviewConfig;
   now?: () => Date;
+  onVaultChange?: (change: VaultChange) => void;
   onNativeAction?: (event: MockNativeActionEvent) => void;
   onDisconnect?: () => void;
   getUpgradeRequired?: () => UpgradeRequired | null;
@@ -619,6 +622,7 @@ function probePath(
 export function createMockClient({
   config,
   now = () => new Date(),
+  onVaultChange,
   onNativeAction,
   onDisconnect,
   getUpgradeRequired,
@@ -644,7 +648,7 @@ export function createMockClient({
   if (seedWorkspaces) {
     const currentNow = now();
     const fp1 = makeFingerprint("1000000000000001");
-    const vk1 = "vk_1000000000000001";
+    const vk1 = seedVaults[0].vaultKey;
     const snapshots1: Snapshot[] = [
       { commit: makeCommitHash(96), date: isoDaysAgo(currentNow, 0, 25), message: "整理本周架构复盘与项目进展" },
       { commit: makeCommitHash(95), date: isoDaysAgo(currentNow, 1, 120), message: "补充跨平台备份恢复核对清单" },
@@ -656,7 +660,7 @@ export function createMockClient({
     vaultsMap.set(vk1, {
       vault: {
         vaultKey: vk1,
-        name: "my-qbase",
+        name: seedVaults[0].name,
         status: "ready",
         writable: true,
         warnings: [],
@@ -739,7 +743,7 @@ export function createMockClient({
     });
 
     const fp2 = makeFingerprint("2000000000000002");
-    const vk2 = "vk_2000000000000002";
+    const vk2 = seedVaults[1].vaultKey;
     const snapshots2: Snapshot[] = [
       { commit: makeCommitHash(52), date: isoDaysAgo(currentNow, 0, 180), message: "整理会议纪要与行动项" },
       { commit: makeCommitHash(51), date: isoDaysAgo(currentNow, 13, 0), message: "初始化工作知识库" },
@@ -747,7 +751,7 @@ export function createMockClient({
     vaultsMap.set(vk2, {
       vault: {
         vaultKey: vk2,
-        name: "work-notes",
+        name: seedVaults[1].name,
         status: "ready",
         writable: true,
         warnings: [],
@@ -1179,6 +1183,7 @@ export function createMockClient({
       const vaultKey = `vk_${(nextVaultSeq++).toString(16).padStart(16, "0")}`;
       const state = createVaultState(vaultKey, name, fullCanonical, false);
       vaultsMap.set(vaultKey, state);
+      onVaultChange?.({ action: "register", vaultKey, name });
       return decodeVaultCreate({
         vaultKey,
         name,
@@ -1188,6 +1193,7 @@ export function createMockClient({
     async unregisterVault(vaultKey: string) {
       requireWritable();
       if (!vaultsMap.delete(vaultKey)) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
+      onVaultChange?.({ action: "remove", vaultKey });
       for (const emit of listeners) emit({ v: 1, type: "vaults.changed", ts: Date.now(), payload: {} });
       return { vaultKey, removed: true };
     },
@@ -1214,6 +1220,7 @@ export function createMockClient({
       const vaultKey = `vk_${(nextVaultSeq++).toString(16).padStart(16, "0")}`;
       const state = createVaultState(vaultKey, name, canonical, probe.hasObsidian);
       vaultsMap.set(vaultKey, state);
+      onVaultChange?.({ action: "register", vaultKey, name });
       for (const item of obsidianVaults) {
         if (toCanonicalPath(config.platform, item.path) === canonical) {
           item.registered = true;

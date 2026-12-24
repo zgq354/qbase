@@ -82,6 +82,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
       createMockClient({
         config,
         getUpgradeRequired: () => useAppStore.getState().upgradeRequired,
+        onVaultChange: (change) => postToParent({ type: "qbase-preview:vaults-changed", change }),
         onNativeAction: (event) => {
           toast.info(event.message);
         },
@@ -92,6 +93,18 @@ export function PreviewApp({ config }: PreviewAppProps) {
       }),
     [config, queryClient],
   );
+
+  useEffect(() => {
+    if (config.surface !== "main") return;
+    return useAppStore.subscribe(({ watchedVaultKey }, previous) => {
+      if (watchedVaultKey && watchedVaultKey !== previous.watchedVaultKey) {
+        postToParent({
+          type: "qbase-preview:vaults-changed",
+          change: { action: "activate", vaultKey: watchedVaultKey },
+        });
+      }
+    });
+  }, [config.surface]);
 
   const [hydrated, setHydrated] = useState(config.surface !== "main");
   useEffect(() => {

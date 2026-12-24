@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import type { TrayVault } from "../tray-vaults";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SHELL_PAGES, type PreviewConfig, type PreviewSurface } from "../config";
 import { Brand } from "./DesktopWindow";
 import type { DesktopEntry, DesktopStore } from "./desktop-window-store";
 
 type Props = {
   config: PreviewConfig;
+  vaults: TrayVault[];
   store: DesktopStore;
   windows: DesktopEntry[];
   open: (surface: PreviewSurface) => void;
@@ -28,10 +30,33 @@ function Clock({ mac }: { mac: boolean }) {
   );
 }
 
-export function OsDesktopChrome({ config, store, windows, open }: Props) {
+export function OsDesktopChrome({ config, store, windows, open, vaults }: Props) {
+  const [activeVault, ...others] = vaults;
   const mac = config.platform === "macos";
   const [menu, setMenu] = useState(false);
   const [sub, setSub] = useState("");
+  const flyout = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = flyout.current;
+    const row = node?.parentElement;
+    const menu = node?.offsetParent;
+    const list = row?.closest(".tray-scroll");
+    if (!node || !row || !menu || !list) return;
+    const align = () => {
+      const y = row.getBoundingClientRect().top - menu.getBoundingClientRect().top;
+      const preferred = mac ? y - 5 : y + row.clientHeight + 5 - node.offsetHeight;
+      node.style.top = Math.max(0, Math.min(preferred, menu.clientHeight - node.offsetHeight)) + "px";
+    };
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(menu);
+    observer.observe(node);
+    list.addEventListener("scroll", align);
+    return () => {
+      observer.disconnect();
+      list.removeEventListener("scroll", align);
+    };
+  }, [sub, mac, vaults]);
   const [toast, setToast] = useState("");
   const chrome = { zIndex: store.z("chrome") };
   function dismiss() {
@@ -116,7 +141,11 @@ export function OsDesktopChrome({ config, store, windows, open }: Props) {
           {label}
           <span>▸</span>
         </button>
-        {sub === label && <div className="flyout glass">{items}</div>}
+        {sub === label && (
+          <div ref={flyout} className="flyout glass">
+            {items}
+          </div>
+        )}
       </div>
     );
   }
@@ -141,32 +170,37 @@ export function OsDesktopChrome({ config, store, windows, open }: Props) {
         <>
           <div className="tray-backdrop" style={chrome} />
           <div className="tray-menu glass" style={{ zIndex: store.z("menu") }}>
-            {config.scenario !== "zero-vault" && (
-              <>
-                <small>my-qbase</small>
-                {actions("my-qbase")}
-                {submenu(
-                  "其他知识库",
-                  <>
-                    <small>work-notes</small>
-                    {actions("work-notes")}
-                  </>,
-                )}
-                <hr />
-              </>
-            )}
-            <button onClick={() => launch("main")}>打开 qbase</button>
-            <button onClick={() => launch("settings")}>设置...</button>
-            {submenu(
-              "桌面壳窗口",
-              Object.entries(SHELL_PAGES).map(([key, page]) => (
-                <button key={key} onClick={() => launch(key as PreviewSurface)}>
-                  {page.label}
-                </button>
-              )),
-            )}
-            <hr />
-            <button onClick={() => simulate("已模拟退出桌面端")}>退出桌面端</button>
+            <div className="tray-scroll">
+              {activeVault && (
+                <>
+                  <small>{activeVault.name}</small>
+                  {actions(activeVault.name)}
+                  {others.length > 0 &&
+                    submenu(
+                      "其他知识库",
+                      others.map((vault) => (
+                        <div key={vault.vaultKey}>
+                          <small>{vault.name}</small>
+                          {actions(vault.name)}
+                        </div>
+                      )),
+                    )}
+                  <hr />
+                </>
+              )}
+              <button onClick={() => launch("main")}>打开 qbase</button>
+              <button onClick={() => launch("settings")}>设置...</button>
+              {submenu(
+                "桌面壳窗口",
+                Object.entries(SHELL_PAGES).map(([key, page]) => (
+                  <button key={key} onClick={() => launch(key as PreviewSurface)}>
+                    {page.label}
+                  </button>
+                )),
+              )}
+              <hr />
+              <button onClick={() => simulate("已模拟退出桌面端")}>退出桌面端</button>
+            </div>
           </div>
         </>
       )}

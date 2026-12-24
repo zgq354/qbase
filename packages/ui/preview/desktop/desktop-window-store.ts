@@ -23,6 +23,10 @@ const minimum: Record<PreviewSurface, [number, number]> = {
 };
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
+export function frontWindow(windows: DesktopEntry[]) {
+  return windows.filter(entry => !entry.minimized).sort((a, b) => b.zIndex - a.zIndex)[0];
+}
+
 export function createDesktopWindowStore() {
   const layers = createLayerStore();
   layers.register("wallpaper", "content", 0);
@@ -103,6 +107,9 @@ export function createDesktopWindowStore() {
     z,
     open,
     transform,
+    applyPreset(viewport: PreviewViewport, fallback: PreviewSurface) {
+      open(frontWindow(snapshot)?.surface ?? fallback, viewport);
+    },
     subscribe(fn: () => void) {
       listeners.add(fn);
       return () => {

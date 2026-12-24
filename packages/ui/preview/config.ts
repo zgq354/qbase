@@ -195,6 +195,10 @@ export function serializePreviewConfig(config: PreviewConfig, includeNonce = fal
   return params.toString();
 }
 
+export type VaultChange =
+  | { action: "register"; vaultKey: string; name: string }
+  | { action: "remove" | "activate"; vaultKey: string };
+
 export type DirectoryRequest = { type: "qbase-preview:pick-directory-request"; requestId: string };
 export type DirectoryResult = { type: "qbase-preview:pick-directory-result"; requestId: string; path: string | null };
 
@@ -216,6 +220,7 @@ export type ParentToIframeMessage =
 
 export type IframeToParentMessage =
   | DirectoryRequest
+  | { type: "qbase-preview:vaults-changed"; change: VaultChange }
   | { type: "qbase-preview:navigate-surface"; surface: "shell-retry" }
   | { type: "qbase-preview:theme-changed"; theme: ThemeMode }
   | { type: "qbase-preview:open-settings" }

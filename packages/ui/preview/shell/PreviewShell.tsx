@@ -1,4 +1,5 @@
-import { createDesktopWindowStore } from "../desktop/desktop-window-store";
+import { initialTrayVaults, updateTrayVaults } from "../tray-vaults";
+import { createDesktopWindowStore, frontWindow } from "../desktop/desktop-window-store";
 import { DesktopWindow } from "../desktop/DesktopWindow";
 import { OsDirectoryPicker } from "../desktop/OsDirectoryPicker";
 import { OsDesktopChrome } from "../desktop/OsDesktopChrome";
@@ -69,7 +70,7 @@ export function PreviewShell() {
   const [busy, setBusy] = useState(false);
   const [store] = useState(createDesktopWindowStore);
   const windows = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const active = windows.filter((w) => !w.minimized).sort((a, b) => b.zIndex - a.zIndex)[0];
+  const active = frontWindow(windows);
   const front = active?.surface;
   const preset = active?.preset;
 
@@ -111,10 +112,11 @@ export function PreviewShell() {
   );
 
   function changeViewport(viewport: PreviewViewport) {
-    const main = ["desktop", "standard", "narrow"].includes(viewport);
-    const surface = main ? "main" : config.surface;
-    if (config.frame && viewport !== "fluid") store.open(surface, viewport);
-    setConfig((prev) => ({ ...prev, viewport, surface }));
+    if (config.frame && viewport !== "fluid") {
+      if (showWindowFrame) store.applyPreset(viewport, config.surface);
+      else store.open(config.surface, viewport);
+    }
+    setConfig((prev) => ({ ...prev, viewport }));
   }
 
   const shortcut = useCallback((e: KeyboardEvent) => {
@@ -143,6 +145,11 @@ export function PreviewShell() {
       SCENARIO_OPTIONS.find((opt) => opt.value === config.scenario)?.shortLabel ?? "活跃工作台";
     document.title = `qbase · 界面预览 · ${platformLabel} · ${page?.label ?? scenarioShort}`;
   }, [config.platform, config.scenario, page]);
+
+  const [vaults, setVaults] = useState(() => initialTrayVaults(config.scenario));
+  useLayoutEffect(() => {
+    setVaults(initialTrayVaults(config.scenario));
+  }, [config.scenario, config.platform, config.nonce, config.host]);
 
   const [owner, setOwner] = useState<PickerOwner | null>(null);
   // A keyed frame is removed on close, reset or fixture changes. Reload also
@@ -181,7 +188,9 @@ export function PreviewShell() {
       if (!source || !frame) return;
       const data = event.data;
       if (!data || typeof data !== "object") return;
-      if (isDirectoryRequest(data)) {
+      if (data.type === "qbase-preview:vaults-changed") {
+        setVaults((previous) => updateTrayVaults(previous, data.change));
+      } else if (isDirectoryRequest(data)) {
         const request = { frame, source, requestId: data.requestId };
         if (!owner) setOwner(request);
         else if (owner.source !== source || owner.requestId !== request.requestId)
@@ -227,7 +236,14 @@ export function PreviewShell() {
       slow,
       nonce,
     ].join("/");
-    return <PreviewFrame key={key} config={{ ...config, surface }} shortcut={shortcut} />;
+    return (
+      <PreviewFrame
+        active={!showWindowFrame || front === surface}
+        key={key}
+        config={{ ...config, surface }}
+        shortcut={shortcut}
+      />
+    );
   }
 
   const handlePlatformChange = (platform: PreviewPlatform) => {
@@ -572,7 +588,13 @@ export function PreviewShell() {
               </DesktopWindow>
             ))}
           </div>
-          <OsDesktopChrome config={config} windows={windows} store={store} open={handleSurfaceChange} />
+          <OsDesktopChrome
+            vaults={vaults}
+            config={config}
+            windows={windows}
+            store={store}
+            open={handleSurfaceChange}
+          />
           {picker}
         </main>
       ) : (
@@ -585,7 +607,15 @@ export function PreviewShell() {
   );
 }
 
-function PreviewFrame({ config, shortcut }: { config: PreviewConfig; shortcut: (e: KeyboardEvent) => void }) {
+function PreviewFrame({
+  config,
+  shortcut,
+  active,
+}: {
+  active: boolean;
+  config: PreviewConfig;
+  shortcut: (e: KeyboardEvent) => void;
+}) {
   // The parent key changes only for options requiring a new document.
   const [src] = useState(() => {
     if (shellPage(config.surface)) {
@@ -602,6 +632,8 @@ function PreviewFrame({ config, shortcut }: { config: PreviewConfig; shortcut: (
   });
   return (
     <iframe
+      inert={!active}
+      tabIndex={active ? 0 : -1}
       className="preview-iframe"
       src={src}
       title={"qbase UI Fixture Preview · " + config.surface}

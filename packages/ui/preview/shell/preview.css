@@ -555,10 +555,21 @@
   right: 14px;
   top: 31px;
   width: 202px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 49px);
+}
+.tray-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.tray-menu small {
+  overflow-wrap: anywhere;
 }
 [data-platform="windows"] .tray-menu {
   top: auto;
   bottom: 51px;
+  max-height: calc(100% - 69px);
 }
 .tray-menu button {
   justify-content: space-between;
@@ -586,17 +597,15 @@
   border-top: 1px solid var(--pw-border);
   margin: 4px 6px;
 }
-.submenu {
-  position: relative;
-}
+/* Keep the menu as the containing block so the flyout escapes the scrolling list. */
 .flyout {
-  right: 99%;
+  right: calc(100% - 7px);
   width: min(165px, calc(100vw - 235px));
-  top: -5px;
-}
-[data-platform="windows"] .flyout {
-  bottom: -5px;
-  top: auto;
+  top: 0;
+  box-sizing: border-box;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .os-toast {
   bottom: 80px;
@@ -615,7 +624,7 @@
     width: 165px;
   }
   .flyout {
-    width: 145px;
+    width: min(145px, calc(100vw - 190px));
   }
 }
 @media (max-height: 620px) {

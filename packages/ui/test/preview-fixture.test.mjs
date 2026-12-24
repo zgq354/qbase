@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { initialTrayVaults, updateTrayVaults } from "../preview/tray-vaults.ts";
 import { createDesktopWindowStore } from "../preview/desktop/desktop-window-store.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -632,4 +633,58 @@ test("directory dialog stays above OS chrome and popovers when a window regains 
     assert.ok(store.z(id) > 0 && store.z(id) < store.z("directory"), id);
   }
   assert.ok(store.z("directory") < store.z("toast"));
+});
+
+test("tray follows creation, attachment, active vault changes and unregister through empty state", async () => {
+  const config = { ...DEFAULT_PREVIEW_CONFIG, scenario: "zero-vault" };
+  let tray = initialTrayVaults(config.scenario);
+  const client = createMockClient({
+    config,
+    onVaultChange(change) {
+      tray = updateTrayVaults(tray, change);
+    },
+  });
+  assert.deepEqual(tray, []);
+  const first = await client.createVault({ name: "my-qbase", layout: "standard" });
+  assert.deepEqual(tray, [{ vaultKey: first.vaultKey, name: first.name }]);
+  const second = await client.attachVault({ path: getMockDirectoryPresets(config.platform)[1].path });
+  assert.deepEqual(tray.map(v => v.name), [second.name, first.name]);
+  tray = updateTrayVaults(tray, { action: "activate", vaultKey: first.vaultKey });
+  assert.deepEqual(tray.map(v => v.name), [first.name, second.name]);
+  await client.unregisterVault(first.vaultKey);
+  assert.deepEqual(tray, [{ vaultKey: second.vaultKey, name: second.name }]);
+  await client.unregisterVault(second.vaultKey);
+  assert.deepEqual(tray, []);
+  assert.equal(initialTrayVaults("active-workspace").length, 2);
+  assert.deepEqual(initialTrayVaults("zero-vault"), []);
+});
+
+test("settings removals preserve main additions and stale activation cannot revive removed vaults", async () => {
+  let tray = initialTrayVaults("active-workspace");
+  const onVaultChange = change => { tray = updateTrayVaults(tray, change); };
+  const main = createMockClient({ config: DEFAULT_PREVIEW_CONFIG, onVaultChange });
+  const settings = createMockClient({ config: { ...DEFAULT_PREVIEW_CONFIG, surface: "settings" }, onVaultChange });
+  const [removed, remaining] = tray;
+  const created = await main.createVault({ name: "personal", layout: "standard" });
+  await settings.unregisterVault(removed.vaultKey);
+  assert.deepEqual(tray.map(v => v.vaultKey), [created.vaultKey, remaining.vaultKey]);
+  assert.equal(updateTrayVaults(tray, { action: "activate", vaultKey: removed.vaultKey }), tray);
+  assert.equal(updateTrayVaults(tray, { action: "register", vaultKey: "bad", name: {} }), tray);
+  assert.equal(updateTrayVaults(tray, null), tray);
+});
+
+test("resizing settings with main presets keeps focus and respects the settings minimum", () => {
+  const store = createDesktopWindowStore();
+  store.setBounds(1500, 900);
+  store.open("main");
+  store.open("settings");
+  const main = store.getSnapshot()[0].rect;
+  for (const [preset, width] of [["standard", 1040], ["desktop", 1200], ["narrow", 520]]) {
+    store.applyPreset(preset, "main");
+    const [background, active] = store.getSnapshot();
+    assert.deepEqual(background.rect, main);
+    assert.equal(active.rect.width, width);
+    assert.equal(active.surface, "settings");
+    assert.ok(active.zIndex > background.zIndex);
+  }
 });
