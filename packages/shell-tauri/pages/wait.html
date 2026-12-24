@@ -1,13 +1,22 @@
 <!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'">
-<title>qbase</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self';">
+<title>正在连接本地服务 · qbase</title>
 <link rel="stylesheet" href="local.css">
 <main>
-  <header>qbase</header>
-  <h1>正在连接本地服务…</h1>
-  <progress aria-label="正在连接"></progress>
-  <p>如果服务正在更新，完成后窗口会自动重连。关闭窗口即可取消。</p>
+  <header>
+      <svg class="brand-mark" width="18" height="14" viewBox="3 5.5 18 14" fill="none" aria-hidden="true">
+        <rect x="3" y="5.5" width="11" height="3.3" rx="1.65" fill="currentColor" />
+        <rect x="16" y="5.5" width="5" height="3.3" rx="1.65" fill="currentColor" opacity="0.52" />
+        <rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor" />
+        <rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor" />
+      </svg>
+      <strong>qbase</strong>
+  </header>
+  <h1>正在连接本地服务</h1>
+  <p>如果服务正在启动或更新，完成后会自动进入主窗口。你也可以直接关闭此窗口取消等待。</p>
+  <div class="progress" role="progressbar" aria-label="正在连接"></div>
 </main>
 </html>

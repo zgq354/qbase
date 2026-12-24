@@ -2,6 +2,7 @@
   const params = new URLSearchParams(location.search);
   let outcome = params.get("shellInstallOutcome");
 
+  let pending;
   function setTheme(theme) {
     document.documentElement.style.colorScheme =
       theme === "dark" || theme === "light" ? theme : "light dark";
@@ -10,21 +11,42 @@
   window.addEventListener("message", ({ origin, source, data }) => {
     if (origin !== window.location.origin || source !== parent) return;
     if (data?.type === "qbase-preview:set-theme") setTheme(data.theme);
-    if (data?.type === "qbase-preview:set-shell-install-outcome") outcome = data.outcome;
+    if (data?.type === "qbase-preview:set-shell-install-outcome") {
+      if (outcome === data.outcome) return;
+      outcome = data.outcome;
+      if (pending) pending();
+      else if (document.querySelector("form")?.hidden) location.replace("install.html?" +
+        new URLSearchParams({ theme: document.documentElement.style.colorScheme, shellInstallOutcome: outcome }));
+    }
   });
 
   window.__TAURI_INTERNALS__ = {
     async invoke(command, payload) {
       if (command !== "bootstrap_managed_core") throw new Error("Unsupported command");
-      const result = outcome;
-      await new Promise(resolve => setTimeout(resolve, result === "slow" ? 6000 : 650));
-      if (result === "error") throw new Error("模拟下载失败");
+      await new Promise(resolve => {
+        let timer;
+        pending = () => {
+          clearTimeout(timer);
+          timer = setTimeout(resolve, outcome === "slow" ? 6000 : 650);
+        };
+        pending();
+      });
+      pending = null;
+      if (outcome === "error") throw new Error("模拟下载失败");
     },
   };
 
   document.addEventListener("click", event => {
-    if (parent === window || !event.target.closest('a[href="retry.html"]')) return;
+    const link = event.target.closest("a");
+    if (!link) return;
     event.preventDefault();
-    parent.postMessage({ type: "qbase-preview:navigate-surface", surface: "shell-retry" }, window.location.origin);
+    const target = link.getAttribute("href");
+    if (target === "website.html") {
+      link.textContent = "预览模式 · 将在浏览器打开 qbase.zgq.me";
+      return;
+    }
+    if (target !== "wait.html" && target !== "install.html") return;
+    const surface = target === "wait.html" ? "shell-wait" : "shell-install";
+    parent.postMessage({ type: "qbase-preview:navigate-surface", surface }, window.location.origin);
   });
 })();

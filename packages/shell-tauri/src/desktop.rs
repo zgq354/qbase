@@ -21,16 +21,69 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{
-    menu::MenuItem,
-    tray::TrayIconBuilder,
-    webview::NewWindowResponse,
-    AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    menu::MenuItem, tray::TrayIconBuilder, webview::NewWindowResponse, AppHandle, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 fn auxiliary_url(url: &str, path: &str) -> bool {
     ["tauri://localhost", "http://tauri.localhost"]
         .iter()
         .any(|origin| url.strip_prefix(origin) == Some(path))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Recovery {
+    Retry,
+    Repair,
+    Website,
+}
+
+fn recovery(source: &str, url: &str) -> Option<Recovery> {
+    match source {
+        "/retry.html" | "/upgrade.html" | "/install.html" if auxiliary_url(url, "/wait.html") => {
+            Some(Recovery::Retry)
+        }
+        "/retry.html" | "/upgrade.html" if auxiliary_url(url, "/install.html") => {
+            Some(Recovery::Repair)
+        }
+        "/upgrade.html" if auxiliary_url(url, "/website.html") => Some(Recovery::Website),
+        _ => None,
+    }
+}
+
+#[test]
+fn recovery_requires_allowed_source_and_exact_destination() {
+    for origin in ["tauri://localhost", "http://tauri.localhost"] {
+        for source in ["/retry.html", "/upgrade.html"] {
+            assert_eq!(
+                recovery(source, &format!("{origin}/wait.html")),
+                Some(Recovery::Retry)
+            );
+            assert_eq!(
+                recovery(source, &format!("{origin}/install.html")),
+                Some(Recovery::Repair)
+            );
+            for suffix in ["?url=x", "#", "/"] {
+                assert_eq!(
+                    recovery(source, &format!("{origin}/install.html{suffix}")),
+                    None
+                );
+            }
+        }
+        let website = format!("{origin}/website.html");
+        assert_eq!(recovery("/upgrade.html", &website), Some(Recovery::Website));
+        assert_eq!(recovery("/retry.html", &website), None);
+        assert_eq!(
+            recovery("/install.html", &format!("{origin}/wait.html")),
+            Some(Recovery::Retry)
+        );
+        assert_eq!(
+            recovery("/wait.html", &format!("{origin}/install.html")),
+            None
+        );
+        assert_eq!(recovery("/main", &website), None);
+        assert_eq!(recovery("/upgrade.html", "https://qbase.zgq.me/"), None);
+    }
 }
 
 #[test]
@@ -203,7 +256,7 @@ enum WindowTarget {
 enum Event {
     Boot,
     Guide,
-    Retry,
+    Recover(String, Recovery),
     ExitDesktop,
     QuitForUpdate(crate::control::Reply),
     Open(Surface),
@@ -819,7 +872,8 @@ impl Shell {
             format!("aux-{}", self.serial)
         };
         let path = format!("/{page}");
-        let retry = (page == "upgrade.html").then(|| self.control.clone());
+        let actions = self.control.clone();
+        let source = label.clone();
         let (width, height) = aux_window_size(page);
         let builder =
             WebviewWindowBuilder::new(&self.app, label.clone(), WebviewUrl::App(page.into()))
@@ -830,11 +884,9 @@ impl Shell {
                 .visible(false)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_navigation(move |url| {
-                    if let Some(control) = &retry {
-                        if auxiliary_url(url.as_str(), "/retry.html") {
-                            control.send(Event::Retry);
-                            return false;
-                        }
+                    if let Some(action) = recovery(&path, url.as_str()) {
+                        actions.send(Event::Recover(source.clone(), action));
+                        return false;
                     }
                     auxiliary_url(url.as_str(), &path)
                 });
@@ -1264,18 +1316,34 @@ impl Shell {
                         Event::Guide | Event::Open(_) if !self.control.allows_connection() => {
                             self.show_page("upgrade.html");
                         }
-                        Event::Retry if !self.control.allows_connection() => {
-                            self.control.upgrading.store(false, Ordering::SeqCst);
-                            self.destroy_aux();
-                            self.apply_tray_menu(None);
-                            self.connect(id, Event::Open(Surface::Main));
+                        Event::Recover(source, action) => {
+                            if !self
+                                .aux
+                                .as_ref()
+                                .is_some_and(|aux| aux.window.label() == source)
+                            {
+                                continue;
+                            }
+                            match action {
+                                Recovery::Repair => self.show_aux(id, "install.html"),
+                                Recovery::Website => {
+                                    let _ = open::that_detached("https://qbase.zgq.me/");
+                                }
+                                Recovery::Retry => {
+                                    self.destroy_aux();
+                                    if self.control.upgrading.swap(false, Ordering::SeqCst) {
+                                        self.apply_tray_menu(None);
+                                    }
+                                    self.connect(id, Event::Open(Surface::Main));
+                                }
+                            }
                         }
                         ref event if self.control.exit_desktop_only(event) => {
                             self.destroy_all();
                             self.app.exit(0);
                             return;
                         }
-                        Event::Guide | Event::Retry => {}
+                        Event::Guide => {}
                         Event::QuitForUpdate(reply) => {
                             let mut closed = false;
                             let mut active =

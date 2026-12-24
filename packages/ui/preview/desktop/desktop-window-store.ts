@@ -16,10 +16,10 @@ export type Gesture = (typeof directions)[number] | "move";
 const minimum: Record<PreviewSurface, [number, number]> = {
   main: [380, 480],
   settings: [520, 440],
-  "shell-install": [460, 360],
-  "shell-wait": [400, 280],
-  "shell-retry": [400, 280],
-  "shell-upgrade": [400, 280],
+  "shell-install": [320, 420],
+  "shell-wait": [320, 280],
+  "shell-retry": [320, 280],
+  "shell-upgrade": [320, 280],
 };
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 

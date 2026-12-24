@@ -11,7 +11,10 @@ const previewRoot = resolve(uiDir, "preview");
 function previewShellPages(): Plugin {
   const pages = resolve(uiDir, "../shell-tauri/pages");
   const shim = "preview-shell-shim.js";
-  const files = ["install.html", "wait.html", "retry.html", "upgrade.html", "local.css", "install.js", shim];
+  const files = [
+    "install.html", "wait.html", "retry.html", "upgrade.html",
+    "local.css", "install.js", shim,
+  ];
 
   function render(file: string) {
     const source = readFileSync(resolve(file === shim ? previewRoot : pages, file), "utf8");
@@ -23,6 +26,7 @@ function previewShellPages(): Plugin {
     if (!file.endsWith(".html")) return source;
     const html = source.includes("script-src 'self'") ? source :
       source.replace("default-src 'none';", "default-src 'none'; script-src 'self';");
+    if (!html.includes("<title>")) throw new Error("Missing shell preview injection point: " + file);
     return html.replace("<title>", '<script src="./preview-shell-shim.js"></script>\n<title>');
   }
 

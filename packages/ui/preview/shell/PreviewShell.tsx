@@ -224,8 +224,13 @@ export function PreviewShell() {
         if (!owner) setOwner(request);
         else if (owner.source !== source || owner.requestId !== request.requestId)
           replyToPicker(request, null);
-      } else if (data.type === "qbase-preview:navigate-surface" && data.surface === "shell-retry") {
-        handleSurfaceChange("shell-retry");
+      } else if (data.type === "qbase-preview:navigate-surface" &&
+        (data.surface === "shell-wait" || data.surface === "shell-install")) {
+        const from = frame.dataset.previewSurface;
+        if (from !== "shell-upgrade" && from !== "shell-retry" &&
+            !(from === "shell-install" && data.surface === "shell-wait")) return;
+        store.close(from);
+        handleSurfaceChange(data.surface);
       } else if (data.type === "qbase-preview:theme-changed" && VALID_THEMES.has(data.theme)) {
         setConfig((prev) => (prev.theme === data.theme ? prev : { ...prev, theme: data.theme }));
       } else if (data.type === "qbase-preview:open-settings") {
@@ -239,7 +244,7 @@ export function PreviewShell() {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [handleSurfaceChange, owner]);
+  }, [handleSurfaceChange, owner, store]);
 
   function postToIframe(message: Exclude<ParentToIframeMessage, DirectoryResult>) {
     document

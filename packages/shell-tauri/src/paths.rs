@@ -94,7 +94,7 @@ fn socket(dir: &Path, tmp: &Path, scope: &str) -> PathBuf {
         Path::new("/tmp").join(short)
     }
 }
-fn plain(path: &Path, dir: bool) -> Result<fs::Metadata> {
+pub(crate) fn plain(path: &Path, dir: bool) -> Result<fs::Metadata> {
     let m = fs::symlink_metadata(path)?;
     ensure!(if dir { m.is_dir() } else { m.is_file() });
     #[cfg(windows)]
@@ -122,7 +122,7 @@ pub fn template(name: &str, path: &str, windows: bool) -> String {
     }
     format!("#!/bin/sh\n# qbase-preview\ndir=\"{path}\"\nexec \"$dir/bin/node\" \"$dir/cli.mjs\" \"$@\"\n")
 }
-fn release(name: &str) -> bool {
+pub(crate) fn release(name: &str) -> bool {
     name.strip_prefix("release.").is_some_and(|s| {
         !s.is_empty()
             && s.bytes()
@@ -169,6 +169,22 @@ fn channel(
         }
     }
 }
+pub(crate) fn matches_launcher(root: &Path, name: &str, text: &str) -> bool {
+    if !release(name) {
+        return false;
+    }
+    let escaped = root
+        .join(name)
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('$', "\\$")
+        .replace('`', "\\`");
+    let home = format!("$HOME/.local/share/qbase/preview/{name}");
+    text == template(name, &escaped, cfg!(windows))
+        || (!cfg!(windows) && text == template(name, &home, false))
+}
+
 pub fn launcher() -> Result<Launcher> {
     let root = dunce::canonicalize(preview())?;
     match fs::symlink_metadata(root.join("bin")) {
@@ -205,17 +221,7 @@ pub fn launcher() -> Result<Launcher> {
         if !release(&name) || !entry.file_type()?.is_dir() {
             continue;
         }
-        let escaped = entry
-            .path()
-            .to_string_lossy()
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('$', "\\$")
-            .replace('`', "\\`");
-        let home = format!("$HOME/.local/share/qbase/preview/{name}");
-        if text == template(&name, &escaped, cfg!(windows))
-            || (!cfg!(windows) && text == template(&name, &home, false))
-        {
+        if matches_launcher(&root, &name, &text) {
             plain(&entry.path(), true)?;
             let dir = dunce::canonicalize(entry.path())?;
             ensure!(dir.parent() == Some(root.as_path()));

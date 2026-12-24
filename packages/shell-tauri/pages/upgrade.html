@@ -1,15 +1,29 @@
 <!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'">
-<title>升级指引 · qbase</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self';">
+<title>桌面端与本地服务版本不兼容 · qbase</title>
 <link rel="stylesheet" href="local.css">
 <main>
-  <header>qbase</header>
+  <header>
+      <svg class="brand-mark" width="18" height="14" viewBox="3 5.5 18 14" fill="none" aria-hidden="true">
+        <rect x="3" y="5.5" width="11" height="3.3" rx="1.65" fill="currentColor" />
+        <rect x="16" y="5.5" width="5" height="3.3" rx="1.65" fill="currentColor" opacity="0.52" />
+        <rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor" />
+        <rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor" />
+      </svg>
+      <strong>qbase</strong>
+  </header>
   <h1>桌面端与本地服务版本不兼容</h1>
-  <p>本次连接已停止。你的本地知识库文件、笔记和 Git 历史都没有被改动。你仍可用编辑器打开笔记，用 Git 查看历史。</p>
-  <p>在终端运行 <code>qbase gui update</code> 更新桌面端，再运行 <code>qbase update</code> 更新本地服务。</p>
-  <p>如果更新命令仍提示版本不兼容或执行失败，请在浏览器中访问 <code>https://qbase.zgq.me/</code>，下载并重新安装兼容版本。只安装了桌面端、找不到 qbase 命令，或当前通道尚未发布桌面版时，也请按官网指引操作。</p>
-  <p>更新后，请点击<a href="retry.html">重新连接</a>，或从托盘退出并重启 qbase。再次打开仍在托盘运行的桌面端不会自动重试。</p>
+  <p>为避免读写异常，本次连接已暂停。你的知识库文件、笔记与 Git 历史均未被改动，随时可用其他编辑器打开。</p>
+  <a class="primary" href="install.html">重新安装兼容的本地服务</a>
+  <a class="secondary" href="website.html">前往官网下载最新桌面端 ↗</a>
+  <a href="wait.html">已完成更新，重新连接</a>
+  <details>
+    <summary>或使用命令行更新</summary>
+    <code>qbase gui update</code>
+    <code>qbase update</code>
+  </details>
 </main>
 </html>

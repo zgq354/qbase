@@ -392,6 +392,7 @@ pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
     let platform = platform(std::env::consts::OS, std::env::consts::ARCH)?;
     let root = paths::preview();
     let m = manifest(channel)?;
+    ensure!(validate_v2_manifest_structure(&m, channel, platform));
     let id = nonce()?;
     let temp = root.parent().unwrap().join(format!("download.{id}"));
     fs::create_dir_all(root.parent().unwrap())?;
@@ -422,15 +423,26 @@ pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
         let _lock = lock(&root)?;
         ensure!(!root.is_symlink());
         fs::create_dir_all(&root)?;
-        ensure!(fs::read_dir(&root)?
-            .all(|e| e
-                .is_ok_and(|e| e.file_name() == "cache" || e.file_name() == "update.lock.sqlite")));
-        let mut db = rusqlite::Connection::open(root.join("update.lock.sqlite"))?;
+        paths::plain(&root, true)?;
+        let db_path = root.join("update.lock.sqlite");
+        regular_if_present(&db_path)?;
+        ensure!(
+            !crate::keepalive::is_update_in_progress(&root),
+            "update busy"
+        );
+        let mut db = rusqlite::Connection::open(db_path)?;
+        db.busy_timeout(Duration::ZERO)?;
         let _tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        #[cfg(unix)]
         let external = std::env::home_dir().unwrap().join(".local/bin/qbase");
-        if enable_cli && !cfg!(windows) {
-            ensure!(!external.try_exists()? && !external.is_symlink());
+        #[cfg(unix)]
+        let create_forwarder = enable_cli && !regular_if_present(&external)?;
+        #[cfg(unix)]
+        if create_forwarder {
             fs::create_dir_all(external.parent().unwrap())?;
+        } else if enable_cli {
+            ensure!(fs::metadata(&external)?.len() == FORWARDER.len() as u64
+                && fs::read_to_string(&external)? == FORWARDER);
         }
         let name = format!("release.{id}");
 
@@ -463,7 +475,10 @@ pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
             },
             || {
                 if enable_cli {
-                    #[cfg(unix)] publish(&external,"#!/bin/sh\n# qbase-preview-forwarder\nexec \"$HOME/.local/share/qbase/preview/bin/qbase\" \"$@\"\n")?;
+                    #[cfg(unix)]
+                    if create_forwarder {
+                        publish(&external, FORWARDER)?;
+                    }
                     #[cfg(windows)]
                     ensure!(Command::new("powershell.exe").args(["-NoProfile","-Command","$ErrorActionPreference='Stop';$p=[Environment]::GetEnvironmentVariable('Path','User');if (($p -split ';') -notcontains $env:QBASE_BIN){[Environment]::SetEnvironmentVariable('Path',($p+';'+$env:QBASE_BIN),'User')}"]).env("QBASE_BIN",root.join("bin")).status()?.success());
                 }
@@ -471,9 +486,61 @@ pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
             },
         )
     })();
-    let _ = fs::remove_dir_all(temp);
+    // Keep recovery copies if rollback itself failed.
+    if result.as_ref().err().is_none_or(|e| !e.is::<RollbackFailed>()) {
+        let _ = fs::remove_dir_all(temp);
+    }
     result
 }
+#[cfg(unix)]
+const FORWARDER: &str = "#!/bin/sh\n# qbase-preview-forwarder\nexec \"$HOME/.local/share/qbase/preview/bin/qbase\" \"$@\"\n";
+
+fn regular_if_present(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        result => {
+            result?;
+            paths::plain(path, false)?;
+            Ok(true)
+        }
+    }
+}
+
+// Keep the original inode for rollback. New files use no-clobber publication.
+fn replace_owned(
+    path: &Path,
+    text: &str,
+    backup: &Path,
+    owned: impl FnOnce(&str) -> bool,
+) -> Result<()> {
+    if !regular_if_present(path)? {
+        return publish(path, text);
+    }
+    ensure!(fs::metadata(path)?.len() < 16384 && owned(&fs::read_to_string(path)?));
+    fs::hard_link(path, backup)?;
+    let next = backup.with_extension("next");
+    publish(&next, text)?;
+    fs::rename(next, path)?;
+    Ok(())
+}
+
+fn restore(path: &Path, backup: &Path) -> io::Result<()> {
+    if backup.try_exists()? {
+        fs::rename(backup, path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+#[derive(Debug)]
+struct RollbackFailed(Vec<String>);
+
+impl std::fmt::Display for RollbackFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "安装回滚失败：{}", self.0.join(", "))
+    }
+}
+
 // Caller holds the installation and update locks until rollback completes.
 fn commit_release(
     root: &Path,
@@ -487,6 +554,9 @@ fn commit_release(
     let bin = root.join("bin");
     let marker = root.join("v2-migrated.json");
     let target = bin.join(if cfg!(windows) { "qbase.cmd" } else { "qbase" });
+    let temp = stage.parent().context("missing staging parent")?;
+    let old_launcher = temp.join("launcher.old");
+    let old_marker = temp.join("marker.old");
     let mut created_bin = false;
     let mut created_marker = false;
     let mut created_launcher = false;
@@ -494,23 +564,40 @@ fn commit_release(
     fs::rename(stage, &dir)?;
     let result = (|| -> Result<()> {
         verify(&dir)?;
-        fs::create_dir(&bin)?;
-        created_bin = true;
-        let mut file = File::create_new(&marker)?;
-        created_marker = true;
-        file.write_all(
-            json!({"schema_version":1,"release_plan_id":plan,"release":name})
-                .to_string()
-                .as_bytes(),
+        if !bin.try_exists()? {
+            fs::create_dir(&bin)?;
+            created_bin = true;
+        }
+        paths::plain(&bin, true)?;
+        replace_owned(
+            &marker,
+            &json!({"schema_version":1,"release_plan_id":plan,"release":name}).to_string(),
+            &old_marker,
+            |text| {
+                serde_json::from_str::<Value>(text).is_ok_and(|v| {
+                    v["schema_version"] == 1
+                        && v["release_plan_id"].is_string()
+                        && v["release"].as_str().is_some_and(paths::release)
+                })
+            },
         )?;
-        drop(file);
-        publish(
+        created_marker = true;
+        replace_owned(
             &target,
             &paths::template(
                 name,
                 &format!("$HOME/.local/share/qbase/preview/{name}"),
                 cfg!(windows),
             ),
+            &old_launcher,
+            |text| {
+                // The previous release directory may itself be missing.
+                let Some((_, suffix)) = text.rsplit_once("release.") else {
+                    return false;
+                };
+                let id = suffix.split(['"', '\\']).next().unwrap_or_default();
+                paths::matches_launcher(root, &format!("release.{id}"), text)
+            },
         )?;
         created_launcher = true;
         finish()
@@ -523,17 +610,22 @@ fn commit_release(
             }
         };
         if created_launcher {
-            rollback(fs::remove_file(target));
+            rollback(restore(&target, &old_launcher));
         }
         if created_marker {
-            rollback(fs::remove_file(marker));
+            rollback(restore(&marker, &old_marker));
         }
         if created_bin {
             rollback(fs::remove_dir(bin));
         }
-        rollback(fs::rename(dir, stage));
+        // An entry that could not be restored may still point to this release.
+        if failures.is_empty() {
+            if let Err(e) = fs::rename(dir, stage) {
+                failures.push(e.to_string());
+            }
+        }
         if !failures.is_empty() {
-            return Err(error.context(format!("安装回滚失败：{}", failures.join(", "))));
+            return Err(error.context(RollbackFailed(failures)));
         }
         return Err(error);
     }
@@ -600,6 +692,63 @@ mod tests {
             assert!(marker.exists());
             fs::remove_dir_all(temp)?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn repair_preserves_old_release_and_refuses_foreign_entry() -> Result<()> {
+        let temp = std::env::temp_dir().join(nonce()?);
+        let root = temp.join("preview");
+        fs::create_dir_all(&root)?;
+        let target = root.join(if cfg!(windows) {
+            "bin/qbase.cmd"
+        } else {
+            "bin/qbase"
+        });
+        let marker = root.join("v2-migrated.json");
+        let install = |id: &str, fail: bool| -> Result<()> {
+            let stage = temp.join(id).join("stage");
+            fs::create_dir_all(&stage)?;
+            commit_release(
+                &root,
+                &stage,
+                &format!("release.{id}"),
+                &json!(id),
+                |_| Ok(()),
+                || {
+                    ensure!(!fail);
+                    Ok(())
+                },
+            )
+        };
+        let guard = lock(&root)?;
+        assert!(lock(&root).is_err());
+        drop(guard);
+        let sentinel = root.join("registry.yaml");
+        fs::write(&sentinel, "unchanged")?;
+        install("first", false)?;
+        let original = fs::read(&target)?;
+        let receipt = fs::read(&marker)?;
+        assert!(install("failed", true).is_err());
+        assert_eq!(fs::read(&target)?, original);
+        assert_eq!(fs::read(&marker)?, receipt);
+        install("second", false)?;
+        assert!(root.join("release.first").exists());
+        assert_ne!(fs::read(&target)?, original);
+        fs::remove_file(&target)?;
+        install("missing", false)?;
+        assert_eq!(fs::read_to_string(&sentinel)?, "unchanged");
+        fs::write(&target, "foreign")?;
+        assert!(install("foreign", false).is_err());
+        assert_eq!(fs::read_to_string(&target)?, "foreign");
+        #[cfg(unix)]
+        {
+            fs::remove_file(&target)?;
+            std::os::unix::fs::symlink(&marker, &target)?;
+            assert!(install("link", false).is_err());
+            assert!(target.is_symlink());
+        }
+        fs::remove_dir_all(temp)?;
         Ok(())
     }
 

@@ -493,6 +493,9 @@ test("shell pages preserve the native sources except for the isolated preview tr
   for (const file of ["install.html", "wait.html", "retry.html", "upgrade.html"]) {
     const source = native(file);
     const html = emitted(file);
+    assert.match(source, /default-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self';/);
+    assert.doesNotMatch(source, /<style| style=|<script(?! src="install.js")|桌面壳|视图层|Tauri|Loopback Web/);
+    assert.match(source, /<svg class="brand-mark"/);
     assert.match(html, /script-src 'self'/);
     const tag = '<script src="./preview-shell-shim.js"></script>\n';
     assert.ok(html.includes(tag));
@@ -510,7 +513,7 @@ test("shell and upgrade links preserve presets, overrides and outcomes", () => {
   for (const surface of ["shell-install", "shell-wait", "shell-retry", "shell-upgrade"]) {
     const config = parsePreviewConfig("surface=" + surface);
     assert.equal(config.surface, surface);
-    assert.equal(config.viewport, surface === "shell-install" ? "aux-install" : "aux-notice");
+    assert.equal(config.viewport, surface === "shell-wait" ? "aux-notice" : surface.replace("shell-", "aux-"));
     assert.deepEqual(parsePreviewConfig(serializePreviewConfig(config)), config);
   }
   for (const shellInstallOutcome of ["success", "error", "slow"]) {
@@ -587,8 +590,10 @@ test("desktop clamps drag and all eight resize handles with anchored opposite ed
   for (const [surface, width, height, minW, minH] of [
     ["main", 1200, 780, 380, 480],
     ["settings", 680, 560, 520, 440],
-    ["shell-install", 560, 440, 460, 360],
-    ...["shell-wait", "shell-retry", "shell-upgrade"].map(key => [key, 520, 340, 400, 280]),
+    ["shell-install", 560, 580, 320, 420],
+    ["shell-wait", 520, 340, 320, 280],
+    ["shell-retry", 540, 500, 320, 280],
+    ["shell-upgrade", 580, 600, 320, 280],
   ]) {
     store.open(surface);
     const rect = () => store.getSnapshot()[0].rect;
@@ -818,7 +823,7 @@ test("reset drops auxiliary layers and restores a single centered, unminimized s
   assert.equal(entry.minimized, false);
   assert.ok(store.z("bar") < entry.zIndex && entry.zIndex < store.z("dock"));
   store.reset("shell-retry");
-  assert.deepEqual(store.getSnapshot()[0].rect, { x: 540, y: 330, width: 520, height: 340 });
+  assert.deepEqual(store.getSnapshot()[0].rect, { x: 530, y: 250, width: 540, height: 500 });
 });
 
 test("toolbar resets moved and resized Chrome windows, reloads only the frame and launches shell pages", async t => {
