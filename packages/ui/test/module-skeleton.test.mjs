@@ -201,6 +201,51 @@ test("section prefetch waits for every query even if one rejects", async () => {
   assert.equal(settled, true);
 });
 
+test("workspace header stays quiet when healthy and exposes recovery for every interrupted state", () => {
+  let store;
+  const surface = loadTsx("surfaces/MainWindowSurface.tsx", id => ({
+    react: React,
+    "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
+    "@tanstack/react-query": { useQueryClient: () => ({}) },
+    "../store/app-store": { useAppStore: select => select(store) },
+    "../platform/runtime": { useHostBridge: () => ({}) },
+    "../components/Brand": brand,
+    "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../data/queries": {
+      useDaemonHealthQuery: () => ({}),
+      useVaultsQuery: () => ({ data: [{ vaultKey: "vk", status: "unavailable", name: "Vault" }] }),
+      useVaultWriteMutation: () => ({}),
+    },
+    "../components/CopyCommandButton": { CopyCommandButton: () => null },
+    "../components/Dialog": { Dialog: () => null },
+  })[id] ?? {});
+  function header(state = {}, scope = "read_write", update = "up_to_date") {
+    store = { connection: "已连接", ...state };
+    const html = renderToStaticMarkup(React.createElement(surface.MainWindowSurface, {
+      client: { scope, isActive: () => !store.sessionExpired },
+      routeNav: "overview", routeVaultKey: "vk", guiUpdate: { state: update }, desktop: false,
+    }));
+    return html.match(/<header class="page-header">([\s\S]*?)<\/header>/)[1];
+  }
+  assert.match(header(), /<h1>概览<\/h1>/);
+  assert.doesNotMatch(header(), /已连接|刷新|conn-pill|topbar-actions/);
+  assert.match(header({}, "read"), /只读模式/);
+  assert.doesNotMatch(header({}, "read"), /已连接|刷新/);
+  assert.match(header({}, "read_write", "available"), /qbase gui update/);
+  for (const [state, label] of [
+    [{ connection: "连接中" }, "连接中"],
+    [{ connection: "重新连接中" }, "重新连接中"],
+    [{ degraded: true }, "自动监视受限"],
+    [{ sseLimited: true, degraded: true }, "手动刷新"],
+    [{ sessionExpired: true, sseLimited: true }, "已断开"],
+  ]) {
+    const html = header(state);
+    assert.ok(html.includes(label));
+    assert.match(html, />刷新<\/button>/);
+    assert.doesNotMatch(html, /服务已连接/);
+  }
+});
+
 test("cold boot waits for both resources and ignores stale navigation, errors and disconnects", async () => {
   // 服务端渲染保留真实分支，手动提交布局效果，按指定顺序释放模块和查询。
   const list = {};
