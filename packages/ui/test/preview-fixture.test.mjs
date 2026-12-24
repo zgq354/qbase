@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createDesktopWindowStore } from "../preview/desktop/desktop-window-store.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -379,7 +380,8 @@ test("production dist contains zero preview/mock contamination and preview copy 
     }
   }
 
-  const shellSrc = readFileSync(new URL("../preview/shell/PreviewShell.tsx", import.meta.url), "utf8");
+  const shellSrc = ["shell/PreviewShell.tsx", "desktop/DesktopWindow.tsx"]
+    .map(file => readFileSync(new URL("../preview/" + file, import.meta.url), "utf8")).join("\n");
   assert.match(shellSrc, /preview-chrome-macos/);
   assert.match(shellSrc, /preview-chrome-windows/);
   assert.match(shellSrc, /preview-chrome-browser/);
@@ -528,4 +530,77 @@ test("unregister emits vaults.changed after each removal through the empty state
   assert.equal(changes.length, vaults.length);
   controller.abort();
   await stream;
+});
+
+test("desktop preserves iframe order while focusing, minimizing, closing and reopening", () => {
+  const store = createDesktopWindowStore();
+  store.setBounds(2048, 1000);
+  const current = surface => store.getSnapshot().find(w => w.surface === surface);
+  store.open("main");
+  store.open("settings");
+  const { rect } = current("settings");
+  assert.equal(rect.width, 680);
+  assert.equal(rect.height, 560);
+  assert.ok(rect.x > current("main").rect.x);
+  assert.ok(store.z("settings") > store.z("main"));
+  store.open("main");
+  assert.deepEqual(store.getSnapshot().map(w => w.surface), ["main", "settings"]);
+  const layers = ["wallpaper", "settings", "main", "chrome", "menu", "toast"].map(store.z);
+  assert.ok(layers.every((z, i) => z > (layers[i - 1] ?? 0)));
+  store.toggleMaximize("settings");
+  assert.deepEqual(current("settings").rect, { x: 0, y: 0, width: 2048, height: 1000 });
+  store.minimize("settings");
+  assert.ok(current("settings").minimized);
+  store.setBounds(2200, 1100);
+  store.open("settings");
+  assert.equal(current("settings").minimized, false);
+  assert.equal(current("settings").rect.width, 2200);
+  store.toggleMaximize("settings");
+  assert.deepEqual(current("settings").rect, rect);
+  store.close("settings");
+  store.close("main");
+  assert.deepEqual(store.getSnapshot(), []);
+  assert.equal(store.z("main"), 0);
+  assert.ok(store.z("chrome") > 0);
+  store.open("main", "standard");
+  assert.equal(current("main").rect.width, 1040);
+  store.open("main", "narrow");
+  assert.equal(current("main").rect.width, 430);
+});
+
+test("desktop clamps drag and all eight resize handles with anchored opposite edges", () => {
+  const store = createDesktopWindowStore();
+  store.setBounds(1600, 1000);
+  for (const [surface, width, height, minW, minH] of [
+    ["main", 1200, 780, 380, 480],
+    ["settings", 680, 560, 520, 440],
+    ["shell-install", 560, 440, 460, 360],
+    ...["shell-wait", "shell-retry", "shell-upgrade"].map(key => [key, 520, 340, 400, 280]),
+  ]) {
+    store.open(surface);
+    const rect = () => store.getSnapshot()[0].rect;
+    const start = rect();
+    assert.deepEqual([start.width, start.height], [width, height]);
+    store.transform(surface, start, "move", -5000, 5000);
+    assert.deepEqual(rect(), { x: 0, y: 1000 - height, width, height });
+    for (const dir of ["n", "ne", "e", "se", "s", "sw", "w", "nw"]) {
+      const west = dir.includes("w"), east = dir.includes("e");
+      const north = dir.includes("n"), south = dir.includes("s");
+      for (const delta of [-5000, 5000]) {
+        store.transform(surface, start, dir, west ? -delta : delta, north ? -delta : delta);
+        const w = delta < 0 ? minW : 1600 - start.x;
+        const h = delta < 0 ? minH : 1000 - start.y;
+        assert.deepEqual(rect(), {
+          x: west ? start.x + width - w : start.x,
+          y: north ? start.y + height - h : start.y,
+          width: west || east ? w : width,
+          height: north || south ? h : height,
+        }, surface + " " + dir);
+      }
+    }
+    store.setBounds(300, 210);
+    assert.deepEqual(rect(), { x: 0, y: 0, width: 300, height: 210 });
+    store.close(surface);
+    store.setBounds(1600, 1000);
+  }
 });
