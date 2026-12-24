@@ -465,3 +465,16 @@ async function checkReadyRefresh(t, scenario) {
     assert.deepEqual(observer.getCurrentResult().data, updated);
   }
 }
+
+test("keep-alive tabs place the header inside the default scroll pane or an opt-in viewport", () => {
+  const { KeepAliveTabs } = loadTsx("components/KeepAliveTabs.tsx", id =>
+    id === "./ModuleSkeleton" ? { ModuleSkeleton } : createRequire(import.meta.url)(id));
+  const render = layout => renderToStaticMarkup(React.createElement(KeepAliveTabs, {
+    activeKey: "demo",
+    header: React.createElement("header", null, "Title"),
+    tabs: [{ key: "demo", layout, render: () => "Content" }],
+  }));
+  assert.match(render(), /class="tab-pane-scroll"><header>Title<\/header>Content/);
+  assert.match(render("viewport"), /class="tab-pane-viewport"><header>Title<\/header>Content/);
+  assert.match(source("style.css"), /\.tab-pane-viewport\s*\{[^}]*height: 100%;[^}]*overflow: hidden;/);
+});

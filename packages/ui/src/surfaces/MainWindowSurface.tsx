@@ -224,7 +224,7 @@ export function MainWindowSurface({
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       narrow.removeEventListener("change", closeDrawer);
-      drawerToggle.current?.focus();
+      drawerToggle.current?.focus({ preventScroll: true });
     };
   }, [drawerOpen]);
 
@@ -459,6 +459,65 @@ export function MainWindowSurface({
     );
   }
 
+  const pageHeader = (
+    <>
+      <header className="page-header">
+        <div className="page-heading">
+          <button
+            ref={drawerToggle}
+            type="button"
+            className="drawer-toggle mini-btn"
+            aria-label="打开导航栏"
+            aria-expanded={drawerOpen}
+            onClick={() => useAppStore.getState().setDrawerOpen(true)}
+          >
+            ☰
+          </button>
+          <h1>{activeTitle}</h1>
+        </div>
+        {(connectionStatus || guiUpdate.state === "available") && (
+          <div className="topbar-actions">
+            {guiUpdate.state === "available" && (
+              <span className="update-hint" role="status">
+                桌面端有新版本，运行 <code>qbase gui update</code> 更新
+              </span>
+            )}
+            {connectionStatus}
+          </div>
+        )}
+      </header>
+
+      {sessionExpired && (
+        <div className="session-notice" role="status">
+          <span>{expiredMessage}（当前页面内容保持只读可见）</span>
+          {!desktop && <CopyCommandButton command="qbase ui" idleLabel="复制 qbase ui" />}
+        </div>
+      )}
+
+      {sseLimited && !sessionExpired && (
+        <div className="session-notice" role="status">
+          <span>实时刷新已达上限（最多 4 个标签页）</span>
+          <button
+            type="button"
+            className="mini-btn"
+            onClick={() => useAppStore.getState().requestResubscribe()}
+          >
+            重试连接
+          </button>
+        </div>
+      )}
+
+      {list.error && vault && !sessionExpired && (
+        <div className="session-notice" role="status">
+          <span>无法刷新知识库列表：{String(list.error)}（当前显示上次结果）</span>
+          <button type="button" className="mini-btn" onClick={refresh}>
+            重试
+          </button>
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div className="desk">
       {drawerOpen && (
@@ -620,64 +679,10 @@ export function MainWindowSurface({
       </aside>
 
       <div className="workspace-pane" inert={drawerOpen}>
-        <header className="page-header">
-          <div className="page-heading">
-            <button
-              ref={drawerToggle}
-              type="button"
-              className="drawer-toggle mini-btn"
-              aria-label="打开导航栏"
-              aria-expanded={drawerOpen}
-              onClick={() => useAppStore.getState().setDrawerOpen(true)}
-            >
-              ☰
-            </button>
-            <h1>{activeTitle}</h1>
-          </div>
-          {(connectionStatus || guiUpdate.state === "available") && (
-            <div className="topbar-actions">
-              {guiUpdate.state === "available" && (
-                <span className="update-hint" role="status">
-                  桌面端有新版本，运行 <code>qbase gui update</code> 更新
-                </span>
-              )}
-              {connectionStatus}
-            </div>
-          )}
-        </header>
-
-        {sessionExpired && (
-          <div className="session-notice" role="status">
-            <span>{expiredMessage}（当前页面内容保持只读可见）</span>
-            {!desktop && <CopyCommandButton command="qbase ui" idleLabel="复制 qbase ui" />}
-          </div>
-        )}
-
-        {sseLimited && !sessionExpired && (
-          <div className="session-notice" role="status">
-            <span>实时刷新已达上限（最多 4 个标签页）</span>
-            <button
-              type="button"
-              className="mini-btn"
-              onClick={() => useAppStore.getState().requestResubscribe()}
-            >
-              重试连接
-            </button>
-          </div>
-        )}
-
-        {list.error && vault && !sessionExpired && (
-          <div className="session-notice" role="status">
-            <span>无法刷新知识库列表：{String(list.error)}（当前显示上次结果）</span>
-            <button type="button" className="mini-btn" onClick={refresh}>
-              重试
-            </button>
-          </div>
-        )}
-
         <main className="content-region">
           {!vault ? (
             <div className="tab-pane-scroll">
+              {pageHeader}
               <div className="module-stack">
                 <section className="card empty-card">
                   <h2>{list.error ? "读取仓库失败" : !activeSession ? "已断开连接" : "暂无已登记知识库"}</h2>
@@ -691,6 +696,7 @@ export function MainWindowSurface({
             </div>
           ) : !key ? (
             <div className="tab-pane-scroll">
+              {pageHeader}
               <div className="module-stack">
                 <section className="card empty-card">
                   <h2>{vault.name}</h2>
@@ -703,7 +709,7 @@ export function MainWindowSurface({
               </div>
             </div>
           ) : (
-            <KeepAliveTabs key={key} activeKey={routeNav} tabs={tabs} />
+            <KeepAliveTabs key={key} activeKey={routeNav} tabs={tabs} header={pageHeader} />
           )}
         </main>
       </div>

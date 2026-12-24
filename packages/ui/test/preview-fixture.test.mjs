@@ -989,6 +989,38 @@ test("frame=0 keeps fixed viewport dimensions and switches to fluid without relo
 // Playwright module entry when using an external browser installation.
 if (process.env.QBASE_PREVIEW_URL) {
   for (const engine of ["chromium", "firefox"]) {
+    test(`${engine} scrolls workspace headings with content and restores each tab`, { timeout: 30000 }, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 1040, height: 360 } });
+      await page.goto(new URL("app.html", process.env.QBASE_PREVIEW_URL).href);
+      const pane = page.locator(".tab-pane-scroll:visible");
+      const offsets = [["概览", 96], ["版本历史", 112], ["应用接入", 128]];
+      async function select(title) {
+        await page.locator(".sidebar-nav").getByText(title, { exact: true }).click();
+        await pane.getByRole("heading", { name: title, level: 1, exact: true }).waitFor();
+        await pane.locator(".module-stack").first().waitFor();
+        await t.waitFor(async () => assert.ok(await pane.evaluate(node => node.scrollHeight - node.clientHeight >= 128)));
+      }
+      for (const [title, offset] of offsets) {
+        await select(title);
+        const delta = await pane.evaluate(async (node, top) => {
+          const positions = () => [".page-header", ".module-stack"].map(selector =>
+            node.querySelector(selector).getBoundingClientRect().top);
+          const before = positions();
+          node.scrollTop = top;
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          return positions().map((y, i) => before[i] - y);
+        }, offset);
+        assert.deepEqual(delta, [offset, offset], title);
+      }
+      for (const [title, offset] of offsets) {
+        await select(title);
+        assert.equal(await pane.evaluate(node => node.scrollTop), offset, title);
+      }
+    });
+
     test(`${engine} keeps the workspace inert only while the narrow drawer is open`, { timeout: 30000 }, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();
