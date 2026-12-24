@@ -142,7 +142,7 @@ test("backup rejects reserved blob roots before touching the mirror", async () =
   const original = await readFile(config, "utf8");
   await mkdir(join(vault, "repo.git"));
   await writeFile(join(vault, "repo.git/HEAD"), "not a valid HEAD");
-  for (const path of ["repo.git", ".qbase/local", ".git"]) {
+  for (const path of ["repo.git", "backup-manifest.json", "backup-manifest.json/blobs", ".qbase/local", ".git"]) {
     await writeFile(config, original.replace("assets/blobs", path));
     await assert.rejects(runBackupSync(vault), /reserved/);
     assert.deepEqual(await readFile(head), before);

@@ -185,7 +185,7 @@ export function overviewSkillActions(status: IntegrationsStatus | undefined, pri
     if (primary ? client.target !== primary.id : !client.detected && !connector?.detected) return [];
     if (client.linkedExternal || connector?.state === "linked_external" || isUnknownConnectorState(connector) ||
         (status.connectors && !connector?.capabilities.includes(CAPABILITIES.INSTALL_SKILL))) return [];
-    const update = client.outdated || connector?.state === "skill_outdated";
+    const update = (client.skillInstalled && client.outdated) || connector?.state === "skill_outdated";
     if (client.skillInstalled && !update) return [];
     const label = primary?.label ?? client.label;
     return [{ target: client.target, title: update ? `更新 ${label} Skill` : `为 ${label} 安装 Skill` }];

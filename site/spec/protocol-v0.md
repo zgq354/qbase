@@ -89,6 +89,8 @@ my-qbase/
 协议在 v0 明确区分**单机本地备份**（已实现，防单盘损坏与误删）与**跨设备仓库同步**（协议配置槽与数据面边界已预留，供后续多端传输实现直接挂载）：
 
 - **单机本地备份（`.qbase/local/backup.yaml`，已实现）**：本机私有绑定，支持系统本地应用数据目录默认镜像与任意外接盘/自定义目录，由 `qbase snapshot save` 自动触发或 `qbase backup sync` 手动触发，走 bare `repo.git` + 只增不改 `assets/blobs/`。
+  - 目标根目录保留 `backup-manifest.json`，素材目录不得占用该路径或其子路径。清单为 UTF-8 JSON 普通文件，最大 64 KiB。初始化或写镜像前拒绝路径链接、非普通文件、超限或无效 JSON。`schema_version` 必须为数字 `1`，不兼容时停止该目标并提示升级 qbase。存在且非 `null` 的 `vault_id` 必须与当前配置一致，否则报冲突。无清单的旧镜像允许继续同步。
+  - Git 镜像和素材复制完成后在同目录独占创建临时文件，再原子重命名为清单。字段为 `schema_version: 1`、`kind: "qbase-backup"`、`vault_id`（旧库未声明时为 `null`）、`vault_name`、`layout`（`git: "repo.git"` 和配置中的 `blobs_dir`）、`last_backup_at`（UTC ISO-8601）、`latest_commit`（HEAD 完整哈希，无提交为 `null`）和 `created_by_version`（本次写入的 CLI 版本）。旧清单在同步失败时保留。
 - **跨设备同步协议槽位（`.qbase/config.yaml` + `.qbase/local/sync.yaml` + `.qbase/local/device.yaml`）**：
   - 跨设备共享的**逻辑仓库标识与同步策略**落在 `.qbase/config.yaml` 的可选 `vault_id` 与 `sync:` 节（`mode: manual | on-snapshot | daemon`、`transport: none | git-and-blobs | git-and-s3 | p2p | managed`、`conflict_policy: keep-both | manual`、`blobs_pull: eager | on-demand`），**不含任何凭据或设备绝对路径**；
   - 本机特定的**远端端点、覆盖策略、对象可用性记录与对端绑定**落在 `.qbase/local/`（出 Git），设备身份落在 `.qbase/local/device.yaml`（出 Git），密钥/Token 一律留 OS 凭据库或 XDG operator 配置；

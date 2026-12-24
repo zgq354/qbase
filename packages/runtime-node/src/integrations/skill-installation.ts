@@ -2,7 +2,7 @@ import { lstat, mkdir, rmdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
-  clients, detected, MAX_SKILL_FILE_BYTES, readSkillFile, skillDigest, skillUrl,
+  antigravityHomes, existingHomes, clients, detected, MAX_SKILL_FILE_BYTES, readSkillFile, skillDigest, skillUrl,
   SkillInstallError, SkillLocalChangesError, SkillTargetLinkedError,
 } from "../distribution/skill-files.js";
 export {
@@ -13,41 +13,41 @@ import { resolveLocalDataHome } from "../vault/backup.js";
 import { digest, download, replaceFile } from "../distribution/distribution-io.js";
 
 async function uninstallTargets() {
-  const available: [string, string][] = [];
-  const installed: [string, string][] = [];
-  for (const entry of Object.entries(clients())) {
-    const home = entry[1];
-    const file = resolve(home, "skills", "qbase-vault", "SKILL.md");
-    try {
-      await rejectLinks(home);
-      if (!(await lstat(home)).isDirectory()) continue;
-      available.push(entry);
-      await rejectLinks(file);
-      if ((await lstat(file)).isFile()) installed.push(entry);
-    } catch (err) {
-      // A linked target may be installed. Never silently pick another in its place.
-      if (err instanceof LinkedPathError) {
-        if (!available.includes(entry)) available.push(entry);
-        installed.push(entry);
-      } else if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  const available = await detected();
+  const installed: typeof available = [];
+  for (const entry of available) {
+    for (const home of entry[1]) {
+      const file = resolve(home, "skills", "qbase-vault", "SKILL.md");
+      try {
+        await rejectLinks(file);
+        if (!(await lstat(file)).isFile()) continue;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+        if (!(err instanceof LinkedPathError)) throw err;
+      }
+      installed.push(entry);
+      break;
     }
   }
   return installed.length ? installed : available;
 }
 
-async function selectDirectory(args: string[], uninstall = false): Promise<string> {
+async function selectDirectories(args: string[], uninstall = false): Promise<string[]> {
   if (args.length === 2 && args[1] && !args[1].startsWith("-")) {
-    if (args[0] === "--dir") return resolve(args[1]);
-    if (args[0] === "--target" && Object.hasOwn(clients(), args[1])) return resolve(clients()[args[1]]!, "skills");
+    if (args[0] === "--dir") return [resolve(args[1])];
+    if (args[0] === "--target" && Object.hasOwn(clients(), args[1])) {
+      const homes = args[1] === "agy" ? await existingHomes(antigravityHomes()) : [];
+      return (homes.length ? homes : [clients()[args[1]]!]).map(home => resolve(home, "skills"));
+    }
   }
   if (args.length) throw new Error(`Usage: qbase skill ${uninstall ? "uninstall" : "install"} [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>]${uninstall ? " [--force]" : ""}`);
-  const available = uninstall ? await uninstallTargets() : detected();
-  if (available.length === 1) return resolve(available[0]![1], "skills");
+  const available = uninstall ? await uninstallTargets() : await detected();
+  if (available.length === 1) return available[0]![1].map(home => resolve(home, "skills"));
   if (available.length > 1 && process.stdin.isTTY) {
     const terminal = createInterface({ input: process.stdin, output: process.stderr });
     try {
       const name = await terminal.question(`Choose target (${available.map(([name]) => name).join("/")}): `);
-      return selectDirectory(["--target", name.trim()], uninstall);
+      return selectDirectories(["--target", name.trim()], uninstall);
     } finally {
       terminal.close();
     }
@@ -84,7 +84,17 @@ export async function uninstallSkill(args: string[]): Promise<string> {
   const options = [...args];
   const force = options[0] === "--force" || options.at(-1) === "--force";
   if (force) options.splice(options[0] === "--force" ? 0 : -1, 1);
-  const skillsDir = await selectDirectory(options, true);
+  return uninstallSkillDirectories(await selectDirectories(options, true), force);
+}
+
+export async function uninstallSkillDirectories(dirs: string[], force = false) {
+  const removals = await Promise.all(dirs.map(dir => prepareRemoval(dir, force)));
+  const results = [];
+  for (const remove of removals) results.push(await remove());
+  return results.join("\n");
+}
+
+async function prepareRemoval(skillsDir: string, force: boolean) {
   const directory = join(skillsDir, "qbase-vault");
   const file = join(directory, "SKILL.md");
   const receipt = join(resolveLocalDataHome(), "skills", digest(file));
@@ -104,20 +114,41 @@ export async function uninstallSkill(args: string[]): Promise<string> {
     return true;
   }
 
-  // Recheck the path and contents immediately before removing the file.
-  const installed = (await verify()) && (await verify());
-  if (installed) await rm(file);
-  await assertSkillReceiptSafe(receipt);
-  await rm(receipt, { force: true });
-  await assertSkillTargetSafe(skillsDir, directory, file);
-  await rmdir(directory).catch((err) => {
-    if (err.code !== "ENOENT" && err.code !== "ENOTEMPTY") throw err;
-  });
-  return `${installed ? "Uninstalled" : "Not installed"}: ${file}`;
+  const present = await verify();
+  return async () => {
+    // Recheck the path and contents immediately before removing the file.
+    const installed = present && (await verify());
+    if (installed) await rm(file);
+    await assertSkillReceiptSafe(receipt);
+    await rm(receipt, { force: true });
+    await assertSkillTargetSafe(skillsDir, directory, file);
+    await rmdir(directory).catch((err) => {
+      if (err.code !== "ENOENT" && err.code !== "ENOTEMPTY") throw err;
+    });
+    return `${installed ? "Uninstalled" : "Not installed"}: ${file}`;
+  };
 }
 
 export async function installSkill(args: string[]) {
-  const skillsDir = await selectDirectory(args);
+  return installSkillDirectories(await selectDirectories(args));
+}
+
+export async function installSkillDirectories(dirs: string[]) {
+  const targets = await Promise.all(dirs.map(inspectInstallation));
+  const expected = await skillDigest();
+  let downloadPromise: Promise<Buffer> | undefined;
+  const getBytes = () => downloadPromise ??= download(skillUrl, MAX_SKILL_FILE_BYTES);
+  const results = [];
+  for (const { current, file, receipt } of targets) {
+    if (current && digest(current) !== expected && digest(current) !== (await readSkillFile(receipt))?.toString()) {
+      throw new Error(`Local changes in ${file}; move the file aside before installing`);
+    }
+  }
+  for (const target of targets) results.push(await installInto(target, expected, getBytes));
+  return results.join("\n");
+}
+
+async function inspectInstallation(skillsDir: string) {
   const directory = join(skillsDir, "qbase-vault");
   const file = join(directory, "SKILL.md");
   const state = join(resolveLocalDataHome(), "skills");
@@ -125,18 +156,25 @@ export async function installSkill(args: string[]) {
   await assertSkillTargetSafe(skillsDir, directory, file);
   await assertSkillReceiptSafe(receipt);
   const current = await readSkillFile(file);
-  const expected = await skillDigest();
+  return { skillsDir, directory, file, state, receipt, current };
+}
+
+async function installInto(
+  target: Awaited<ReturnType<typeof inspectInstallation>>,
+  expected: string,
+  getBytes: () => Promise<Buffer>,
+) {
+  const { skillsDir, directory, file, state, receipt, current } = target;
   if (current && digest(current) === expected) {
+    await assertSkillTargetSafe(skillsDir, directory, file);
+    await assertSkillReceiptSafe(receipt);
     if ((await readSkillFile(receipt))?.toString() !== expected) {
       await mkdir(state, { recursive: true });
       await replaceFile(receipt, expected);
     }
     return `Already current: ${file}`;
   }
-  if (current && digest(current) !== (await readSkillFile(receipt))?.toString()) {
-    throw new Error(`Local changes in ${file}; move the file aside before installing`);
-  }
-  const bytes = await download(skillUrl, MAX_SKILL_FILE_BYTES);
+  const bytes = await getBytes();
   if (digest(bytes) !== expected) throw new Error("Skill SHA-256 mismatch");
   await assertSkillTargetSafe(skillsDir, directory, file);
   await assertSkillReceiptSafe(receipt);

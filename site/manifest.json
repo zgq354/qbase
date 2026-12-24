@@ -4,9 +4,9 @@
   "protocol": "qbase/v0",
   "channel": "dev",
   "version": "0.1.0-dev",
-  "revision": "1493705",
-  "build_id": "0.1.0-dev.1493705",
-  "updated_at": "2026-12-24T14:39:13.835Z",
+  "revision": "fcb3ea8",
+  "build_id": "0.1.0-dev.fcb3ea8",
+  "updated_at": "2026-12-24T14:54:26.019Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -20,12 +20,12 @@
   "spec": {
     "version": "v0",
     "url": "https://qbase.zgq.me/spec/protocol-v0.md",
-    "sha256": "d12fb94ade35cd6b0629f253864b304298f2f8a198f00e33287a6ec56135ac02",
+    "sha256": "dad8bdb0306bb6373c1210d5240480f6c4edb453a06c6dba6b6fb670b6012649",
     "modules": [
       {
         "id": "protocol-v0",
         "url": "https://qbase.zgq.me/spec/protocol-v0.md",
-        "sha256": "d12fb94ade35cd6b0629f253864b304298f2f8a198f00e33287a6ec56135ac02"
+        "sha256": "dad8bdb0306bb6373c1210d5240480f6c4edb453a06c6dba6b6fb670b6012649"
       },
       {
         "id": "capability-and-compatibility",
@@ -45,7 +45,7 @@
       {
         "id": "runtime-and-ipc",
         "url": "https://qbase.zgq.me/spec/runtime-and-ipc.md",
-        "sha256": "9ccea4bfdef5c8bd0ec28c1ad2933f93347eb5cee5052d11b8aac8c15545fe69"
+        "sha256": "44ac7fa655299319e8776e81ec046589db11aaaf67f4bcadb641e64423915004"
       },
       {
         "id": "ui-principles",
@@ -58,7 +58,7 @@
     "name": "qbase-vault",
     "channel": "dev",
     "version": "0.1.0-dev",
-    "build_id": "0.1.0-dev.1493705",
+    "build_id": "0.1.0-dev.fcb3ea8",
     "url": "https://qbase.zgq.me/skills/qbase-vault/SKILL.md",
     "sha256": "8d75cdc8dbf73b51cc2b2db3336cee3098219817699b8809462dcd4e6c37e4c5"
   },

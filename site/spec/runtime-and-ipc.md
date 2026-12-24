@@ -135,7 +135,7 @@
 
 ### 4.3 关键只读聚合契约
 
-- **`GET /v1/vaults/:vk/backups`**：可附带可选 `displayPath` 与有界只读 `stats`。Git 树与素材树各自独立执行 **50,000** 条遍历上限，统计前校验祖先软链与 `blobsDir`；任一树触达上限时显式标记 `truncated: true` 并将被截断合计置为 `null`；`noteFileCount` 排除隐藏元数据与 `assets/blobs/`。
+- **`GET /v1/vaults/:vk/backups`**：可附带可选 `displayPath` 与有界只读 `stats`。Git 树与素材树各自独立执行 **50,000** 条遍历上限，统计前校验祖先软链与 `blobsDir`；任一树触达上限时显式标记 `truncated: true` 并将被截断合计置为 `null`。`lastBackupAt` 优先采用安全读取的 `backup-manifest.json` 中的 `last_backup_at`，扫描截断时仍返回该时间。旧备份仅在扫描完整时从文件修改时间推算。`noteFileCount` 排除隐藏元数据与 `assets/blobs/`。
 - **`GET /v1/vaults/:vk/summary`**（能力 `vault.summary`）：返回 `VaultSummary`，包含目录名 `folderName`、缩写展示路径 `displayPath`、可选规范路径 `canonicalPath`、首条快照时间 `firstSnapshotAt`、累计版本数 `snapshotCount`、流式有界扫描的 `.md` 笔记数 `noteCount` 与 `assets/blobs` 素材数 `blobCount`（独立标记 `notesTruncated` / `blobsTruncated` 与汇总 `truncated`，扫描 `blobsDir` 前校验路径派生与非软链边界，遇到非 `ENOENT` 读取错误对应计数置 `null`）、`platform`、只读 Obsidian 三态 `obsidian.state`（`registered` / `installed_unregistered` / `not_installed`，绝不暴露内部 `vaultId`）以及本机已安装 Skill 摘要 `skills`。
 
 ---
@@ -205,6 +205,8 @@
   - 续聊与新建 URI 规则：合法 `sessionId`（`/^(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}$/`，绝不暴露至前端 DTO）命中且 `mode !== "new"` 时唤起 `workbuddy://chat/<id>`。未命中时用 `workbuddy://task?action=start`，携带编码的 `cwd`、`prompt=WORKBUDDY_STARTER_PROMPT` 和 `promptAnimation=none`。超过 4096 字符时与显式新建一样，以 `promptContentBlocks=[{"type":"text","text":""}]` 取代 `prompt`。显式新建跳过会话查询。打开时不探测 Skill，不传 `skills` 或技能块。
   - 防劫持与 TOCTOU 收口：经 `new URL(uri)` 严格校验 `workbuddy://` URI（≤ 4096 字符，禁控制字符、双引号、`#` fragment、凭据/端口、未知或重复键，`task` 须含 `action=start`、非空 `cwd` 及非空 `prompt`/`promptContentBlocks`）；查库完成后、紧邻启动器调用前同时复验 `reverifyVaultDirectory` 与应用本体（macOS 复验 bundle 与非 `/Applications/` 离线 `codesign -dv`，Windows 复验可执行文件非软链普通文件）；macOS 经 `/usr/bin/open -a <verifiedBundle> <uri>`、Windows 经 `<verifiedExe> <uri>`（`shell: false`）唤起；未安装或不支持平台返 `409 CONFLICT`。
 - **`skill-clients` 与应用接入管理（`integrations.manage`）**：
+  - Antigravity 使用一个 `agy` 条目。设置 `AGY_HOME` 时仅使用该目录，否则依次探测 `~/.gemini/antigravity`（桌面）与 `~/.gemini/antigravity-cli`（命令行）。任一目录存在即检出，任一安装即记为已装。现有目录缺少 Skill 或任一文件摘要不符时标记 `outdated`，全部缺失时界面仍提示安装。任一路径含链接时按 `linked_external` 处理，禁止写入和卸载。
+  - 安装和更新覆盖所有已存在的真实目录，各自写入 `skills/qbase-vault/SKILL.md` 并保存独立收据。没有候选目录时，显式指定 `--target agy` 在桌面目录安装（有覆盖值时使用覆盖目录）。卸载先检查所有目标与收据，再逐项复验并移除，仅清理空的 `qbase-vault` 目录。
   - `GET /v1/integrations/status`（零网络只读）遵循先扩后收契约：保留既有 `clients`、`codexApp`、`obsidian` 字段 100% 向后兼容，增量提供可选 `connectors?: ExternalAppConnectorStatus[]`（含 `id`、`kind`、`label`、`detected`、`state`、`capabilities` 及可选 `supportsNewChat` / `supportsUninstallSkill` / `guidance` / `detail`）；仅当客户端已检测到或已安装 Skill 且未命中外部软链时声明 `install_skill`；
   - 注册表 `probeAllDetailed()` 单次探测并对单个 connector 异常与超时（默认 **3000 ms**）独立隔离降级为 `state: "unknown"`，前端优先按 `capabilities` 驱动渲染并在连接旧版服务时平滑回退；
   - `POST /v1/integrations/skill/install`（`read_write`，纳入排空追踪）采用严格枚举白名单（仅允许 `codex | claude | agy | pi | dsh | workbuddy`），按三阶段守卫执行：安装前校验目标路径链无软链逃逸 → `distribution.ts` 写入前二次复验（`mkdir` 前与 `replaceFile` 前）→ 安装完成后重探最新状态返回。

@@ -247,7 +247,7 @@ export default function BackupSyncModule({
                         </div>
                         <div className="backup-card-foot muted-copy">
                           <span>
-                            最近备份：{st.truncated ? "统计超限" : formatRelativeTime(st.lastBackupAt)}
+                            最近备份：{st.truncated && !st.lastBackupAt ? "统计超限" : formatRelativeTime(st.lastBackupAt)}
                           </span>
                           <span>总占用：{formatBytes(st.totalBytes)}</span>
                         </div>

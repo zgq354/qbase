@@ -55,13 +55,12 @@ export async function planUpdate(installDir: string, routing: ReturnType<typeof 
   let skillSha256: string | undefined;
   try {
     skillSha256 = await skillDigest();
-    for (const [name, directory] of detected()) {
-      const bytes = await readSkillFile(join(directory, "skills", "qbase-vault", "SKILL.md")).catch(() => null);
-      if (bytes === null) {
-        components[`skill:${name}`] = "unavailable";
-        continue;
-      }
-      const status = !bytes ? "not-installed" : digest(bytes) === skillSha256 ? "current" : "different";
+    for (const [name, directories] of await detected()) {
+      const copies = await Promise.all(directories.map(directory =>
+        readSkillFile(join(directory, "skills", "qbase-vault", "SKILL.md")).catch(() => null)));
+      const status = copies.includes(null) ? "unavailable"
+        : copies.every(bytes => !bytes) ? "not-installed"
+        : copies.every(bytes => bytes && digest(bytes) === skillSha256) ? "current" : "different";
       components[`skill:${name}`] = status;
       if (status === "different") outdatedSkills.push(name);
     }

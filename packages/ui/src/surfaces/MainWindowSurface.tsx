@@ -35,6 +35,24 @@ const loaders = {
   onboarding: () => import("../modules/onboarding/onboarding"),
 };
 
+export async function prepareFirstOverview(queryClient: ReturnType<typeof useQueryClient>, client: Client, key: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const results = await Promise.race([
+      Promise.allSettled([
+        queryClient.refetchQueries({ queryKey: qbaseKeys.vaults }),
+        loadLazyModule(loaders.overview),
+        prefetchSectionQueries(queryClient, client, key, "overview"),
+      ]),
+      new Promise<undefined>(resolve => { timer = setTimeout(resolve, 1800); }),
+    ]);
+    const chunk = results?.[1];
+    return chunk?.status === "fulfilled" ? chunk.value.default : undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function preloadMain(hint: Client["shellHint"], routeNav: NavKey) {
   if (hint === "welcome") startLazyModule(loaders.onboarding);
   else startLazyModule(loaders[routeNav]);
@@ -142,6 +160,7 @@ export function MainWindowSurface({
   const vault = list.data?.find((v) => v.vaultKey === routeVaultKey) ?? list.data?.[0];
   const health = useDaemonHealthQuery(client, activeSession && client.scope === "read_write");
   const unregister = useUnregisterVault(client, activeSession, list.data, health.data, routeVaultKey);
+  const [enteringVault, setEnteringVault] = useState(false);
   const isZeroVaultWelcome = Boolean(list.data && list.data.length === 0 && !list.error);
   const routeNav = routeVaultKey && list.data && routeVaultKey !== vault?.vaultKey ? "overview" : requestedNav;
   useEffect(() => {
@@ -350,14 +369,21 @@ export function MainWindowSurface({
       if (result.alreadyRegistered) toast.success("已切换至已有知识库");
       else useAppStore.getState().markVaultHandoffPending(result.vaultKey);
       try {
-        await queryClient.refetchQueries({ queryKey: qbaseKeys.vaults });
+        if (isZeroVaultWelcome) {
+          setEnteringVault(true);
+          const overview = await prepareFirstOverview(queryClient, client, result.vaultKey);
+          if (overview) setBootModules(current => ({ ...(current ?? lazyModules), overview }));
+        } else {
+          await queryClient.refetchQueries({ queryKey: qbaseKeys.vaults });
+        }
       } catch {
         // Fallback: SSE or next query will reconcile.
       }
       void queryClient.invalidateQueries({ queryKey: qbaseKeys.onboardingContext });
       onNavigate(result.vaultKey, "overview");
+      setEnteringVault(false);
     },
-    [queryClient, onNavigate],
+    [queryClient, client, isZeroVaultWelcome, onNavigate],
   );
 
   const activeTitle = navItems.find((n) => n.key === routeNav)?.label ?? "概览";
@@ -425,6 +451,7 @@ export function MainWindowSurface({
     ];
   }, [vault, key, client, refresh, submit, onNavigate, modules]);
 
+  if (enteringVault) return <BootScreen label="正在进入知识库…" />;
   if (bootPending) return <BootScreen />;
 
   if (isZeroVaultWelcome) {

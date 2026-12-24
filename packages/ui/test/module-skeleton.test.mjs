@@ -487,3 +487,32 @@ test("keep-alive tabs place the header inside the default scroll pane or an opt-
   assert.match(render("viewport"), /class="tab-pane-viewport"><header>Title<\/header>Content/);
   assert.match(source("style.css"), /\.tab-pane-viewport\s*\{[^}]*height: 100%;[^}]*overflow: hidden;/);
 });
+
+test("first vault waits for list, overview module and data together, bounded at 1800ms", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const list = Promise.withResolvers();
+  const chunk = Promise.withResolvers();
+  const data = Promise.withResolvers();
+  const calls = [];
+  const { prepareFirstOverview } = loadTsx("surfaces/MainWindowSurface.tsx", id => ({
+    react: React,
+    "../platform/module-loader": { loadLazyModule: () => { calls.push("chunk"); return chunk.promise; } },
+    "../data/queries": {
+      qbaseKeys: { vaults: ["vaults"] },
+      prefetchSectionQueries: (_, client, key, section) => { calls.push([key, section]); return data.promise; },
+    },
+  })[id] ?? {});
+  const cache = { refetchQueries: ({ queryKey }) => { calls.push(queryKey); return list.promise; } };
+  let ready = false;
+  const pending = prepareFirstOverview(cache, {}, "new").then(value => { ready = true; return value; });
+  assert.deepEqual(calls, [["vaults"], "chunk", ["new", "overview"]]);
+  list.resolve();
+  chunk.resolve({ default: "loaded" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ready, false);
+  data.resolve();
+  assert.equal(await pending, "loaded");
+  const blocked = prepareFirstOverview({ refetchQueries: () => new Promise(() => {}) }, {}, "slow");
+  t.mock.timers.tick(1800);
+  assert.equal(await blocked, undefined);
+});

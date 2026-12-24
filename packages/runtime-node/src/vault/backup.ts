@@ -1,14 +1,89 @@
+import metadata from "../../package.json" with { type: "json" };
+import type { QbaseConfig } from "@qbase/core/config";
 import { git, hasGitHead, checkLocalPath, pushMirror, inspectBareRepo } from "./git.js";
 import { constants } from "node:fs";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmod, copyFile, lstat, mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { chmod, copyFile, lstat, mkdir, open, rm, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse, stringify } from "yaml";
 import { pinnedRoot, checkDerived, rejectLinks } from "./pinned-root.js";
 import { findQbaseRoot, loadConfig } from "./repo-fs.js";
 import { withVaultWriteLock } from "./vault-lock.js";
+
+declare const QBASE_VERSION: string;
+export const BACKUP_MANIFEST_FILE = "backup-manifest.json";
+export const BACKUP_MANIFEST_SCHEMA_VERSION = 1;
+const MAX_MANIFEST_BYTES = 64 * 1024;
+
+class BackupManifestError extends Error {}
+
+async function readBackupManifest(root: string) {
+  const path = join(root, BACKUP_MANIFEST_FILE);
+  await rejectLinks(path);
+  const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!info) return;
+  if (!info.isFile() || info.size > MAX_MANIFEST_BYTES) {
+    throw new BackupManifestError("Expected a regular backup-manifest.json up to 64 KiB");
+  }
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const current = await file.stat();
+    if (!current.isFile() || current.ino !== info.ino || current.dev !== info.dev || current.size !== info.size) {
+      throw new BackupManifestError("Backup manifest changed during inspection");
+    }
+    const bytes = Buffer.alloc(info.size + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset !== info.size) throw new BackupManifestError("Backup manifest changed during inspection");
+    const manifest = JSON.parse(bytes.toString("utf8", 0, offset)) as {
+      schema_version?: unknown; vault_id?: unknown; last_backup_at?: unknown;
+    } | null;
+    if (manifest?.schema_version !== BACKUP_MANIFEST_SCHEMA_VERSION) {
+      throw new BackupManifestError("Unsupported backup schema_version. Upgrade qbase before syncing.");
+    }
+    return manifest;
+  } finally {
+    await file.close();
+  }
+}
+
+async function writeBackupManifest(root: string, config: QbaseConfig, latestCommit: string | null) {
+  const path = join(root, BACKUP_MANIFEST_FILE);
+  const temp = `${path}.${randomUUID()}.tmp`;
+  const content = JSON.stringify({
+    schema_version: BACKUP_MANIFEST_SCHEMA_VERSION,
+    kind: "qbase-backup",
+    vault_id: config.vaultId ?? null,
+    vault_name: config.name,
+    layout: { git: "repo.git", blobs_dir: config.assets.blobsDir },
+    last_backup_at: new Date().toISOString(),
+    latest_commit: latestCommit,
+    created_by_version: typeof QBASE_VERSION === "undefined" ? metadata.version : QBASE_VERSION,
+  }, null, 2) + "\n";
+  if (Buffer.byteLength(content) > MAX_MANIFEST_BYTES) throw new BackupManifestError("Backup manifest exceeds 64 KiB");
+  await rejectLinks(path);
+  const file = await open(temp, "wx", 0o600);
+  try {
+    try {
+      await file.writeFile(content);
+    } finally {
+      await file.close();
+    }
+    await rejectLinks(path);
+    await rename(temp, path);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
+}
 
 export class BackupTargetNotFound extends Error {}
 export const QBASE_BACKUP_CONFIG_REL = ".qbase/local/backup.yaml";
@@ -316,6 +391,8 @@ export async function inspectBackupStats(
       };
     }
 
+    const timestamp = (await readBackupManifest(baseDir))?.last_backup_at;
+    const manifestTime = typeof timestamp === "string" && Number.isFinite(Date.parse(timestamp)) ? timestamp : null;
     const [repoTree, blobTree] = await Promise.all([
       measureTree(bareRepoDir, maxEntries),
       measureTree(dstBlobsDir, maxEntries),
@@ -332,7 +409,7 @@ export async function inspectBackupStats(
       blobCount: blobTree.incomplete ? null : blobTree.files,
       snapshotCount: gitCounts?.snapshotCount ?? null,
       noteFileCount: gitCounts?.noteFileCount ?? null,
-      lastBackupAt: truncated ? null : maxMtimeMs > 0 ? new Date(maxMtimeMs).toISOString() : null,
+      lastBackupAt: manifestTime ?? (truncated || !maxMtimeMs ? null : new Date(maxMtimeMs).toISOString()),
     };
   } catch {
     return undefined;
@@ -475,7 +552,8 @@ export interface BackupSyncTargetResult {
   blobsSkipped: number;
 }
 
-async function syncTarget(repoRoot: string, blobsDir: string, target: BackupTarget): Promise<BackupSyncTargetResult> {
+async function syncTarget(repoRoot: string, config: QbaseConfig, target: BackupTarget): Promise<BackupSyncTargetResult> {
+  const { blobsDir } = config.assets;
   const result: BackupSyncTargetResult = {
     name: target.name,
     path: target.path,
@@ -499,6 +577,12 @@ async function syncTarget(repoRoot: string, blobsDir: string, target: BackupTarg
     await mkdir(target.path, { recursive: true });
     const destination = await realpath(target.path);
     checkBackupTarget(await realpath(repoRoot), destination);
+    stage = "check backup-manifest.json";
+    const manifest = await readBackupManifest(destination);
+    if (manifest?.vault_id != null && manifest.vault_id !== config.vaultId) {
+      throw new BackupManifestError("Backup vault_id conflict. Choose a different backup directory.");
+    }
+    stage = "prepare backup";
     const bareRepoDir = join(destination, "repo.git");
     if (!(await pathExists(join(bareRepoDir, "HEAD")))) {
       await mkdir(bareRepoDir, { recursive: true });
@@ -511,7 +595,9 @@ async function syncTarget(repoRoot: string, blobsDir: string, target: BackupTarg
     }
 
     stage = "check Git HEAD";
+    let latestCommit: string | null = null;
     if (await hasGitHead(repoRoot)) {
+      latestCommit = (await git(repoRoot, ["rev-parse", "HEAD"])).stdout.trim();
       stage = "git push";
       await pushMirror(repoRoot, bareRepoDir);
       result.gitPushed = true;
@@ -521,11 +607,13 @@ async function syncTarget(repoRoot: string, blobsDir: string, target: BackupTarg
     const { copied, skipped } = await syncBlobsAppendOnly(join(repoRoot, blobsDir), join(target.path, blobsDir));
     result.blobsCopied = copied;
     result.blobsSkipped = skipped;
+    stage = "write backup-manifest.json";
+    await writeBackupManifest(destination, config, latestCommit);
     result.status = result.gitPushed ? "synced" : "no-commits";
   } catch (error) {
     const code = error instanceof Error && "code" in error ? ` (${error.code})` : "";
     result.status = "failed";
-    result.error = `${stage} failed${code}`;
+    result.error = error instanceof BackupManifestError ? error.message : `${stage} failed${code}`;
   }
   return result;
 }
@@ -548,7 +636,7 @@ export async function runBackupSync(
   if (pinnedRoot.getStore() && options?.targetName && !selected.length) throw new BackupTargetNotFound();
   const results: BackupSyncTargetResult[] = [];
   for (const target of selected) {
-    results.push(await syncTarget(repoRoot, qbaseConfig.assets.blobsDir, target));
+    results.push(await syncTarget(repoRoot, qbaseConfig, target));
   }
 
   return results;
