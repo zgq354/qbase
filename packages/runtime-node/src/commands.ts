@@ -29,6 +29,7 @@ import {
 } from "./backup.js";
 import { withVaultWriteLock } from "./vault-lock.js";
 import {
+  checkedMarkdownPath,
   findQbaseRoot,
   generateAssetId,
   generateVaultId,
@@ -525,7 +526,7 @@ export async function runAssetIngest(cwd: string, options?: { dryRun?: boolean }
 
     if (mdChanged && !dryRun) {
       out += md.content.slice(cursor);
-      await writeFile(join(repoRoot, md.relPath), out, "utf8");
+      await writeFile(await checkedMarkdownPath(repoRoot, md.relPath), out, "utf8");
     }
   }
 
@@ -576,7 +577,7 @@ export async function runCheck(
         config.assets.blobsDir,
       );
       if (rewrites.length > 0) {
-        await writeFile(join(repoRoot, md.relPath), updatedContent, "utf8");
+        await writeFile(await checkedMarkdownPath(repoRoot, md.relPath), updatedContent, "utf8");
         md.content = updatedContent;
         fixedLinks.push(...rewrites);
       }

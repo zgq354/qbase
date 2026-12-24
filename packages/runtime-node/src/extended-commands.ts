@@ -18,6 +18,7 @@ import {
   type WorkspaceRecord,
 } from "@qbase/core/sync";
 import {
+  checkedMarkdownPath,
   findQbaseRoot,
   generateWorkspaceId,
   hashFileSha256,
@@ -313,8 +314,7 @@ export async function runAssetCommit(startDir: string, sessionId: string): Promi
       newBlobRelPath,
     );
     if (res.replacedCount > 0) {
-      await checkDerived(repoRoot, md.relPath);
-      await writeFile(join(repoRoot, md.relPath), res.content, "utf8");
+      await writeFile(await checkedMarkdownPath(repoRoot, md.relPath), res.content, "utf8");
       updatedMarkdownFiles.push(md.relPath);
     }
   }

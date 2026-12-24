@@ -1,4 +1,4 @@
-import { checkDerived, pinnedRoot } from "./pinned-root.js";
+import { checkDerived, pinnedRoot, rejectLinks } from "./pinned-root.js";
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
@@ -106,6 +106,17 @@ export function isIgnoredSystemFile(fileName: string): boolean {
   return lower === "thumbs.db" || lower === "desktop.ini";
 }
 
+// Scanned paths use "/" on every platform. Colons are ordinary POSIX filename characters.
+export async function checkedMarkdownPath(repoRoot: string, rel: string): Promise<string> {
+  if (rel.includes("\\") || rel.split("/").some(part => !part || part === "." || part === "..") ||
+      (process.platform === "win32" && rel.includes(":"))) {
+    throw Error("Unsafe derived path");
+  }
+  const path = join(repoRoot, rel);
+  await rejectLinks(path);
+  return path;
+}
+
 export async function scanRepositoryFiles(repoRoot: string, blobsDir: string): Promise<{
   blobsOnDisk: string[];
   allFilesOnDisk: Set<string>;
@@ -135,8 +146,7 @@ export async function scanRepositoryFiles(repoRoot: string, blobsDir: string): P
         if (rel.startsWith(`${cleanBlobsDir}/`)) {
           blobsOnDisk.push(rel);
         } else if (entry.name.toLowerCase().endsWith(".md")) {
-          await checkDerived(repoRoot, rel);
-          const content = await readFile(absChild, "utf8");
+          const content = await readFile(await checkedMarkdownPath(repoRoot, rel), "utf8");
           markdownFiles.push({ relPath: rel, content });
         }
       }

@@ -7,12 +7,12 @@ import { join } from "node:path";
 import test from "node:test";
 import { parseConfigYaml } from "@qbase/core/config";
 import { runBackupAdd, runBackupSync } from "./backup.js";
-import { runAssetAdd, runInit } from "./commands.js";
+import { runAssetAdd, runAssetIngest, runCheck, runInit } from "./commands.js";
 import { attachVaultFromOnboarding, probeVaultPath } from "./onboarding.js";
 import { registerVault, resolveRuntimePaths } from "./runtime-registry.js";
 import { runAssetCheckout, runAssetCommit } from "./extended-commands.js";
 import { git } from "./git.js";
-import { loadAssetIndex, saveAssetIndex, QBASE_ASSETS_INDEX_REL } from "./repo-fs.js";
+import { checkedMarkdownPath, loadAssetIndex, saveAssetIndex, QBASE_ASSETS_INDEX_REL } from "./repo-fs.js";
 import { VAULT_WRITE_LOCK_REL, VAULT_WRITE_LOCK_INFO_REL, withVaultWriteLock } from "./vault-lock.js";
 
 const root = await mkdtemp(join(tmpdir(), "qbase-guards-"));
@@ -46,6 +46,33 @@ test("asset index rejects linked reads and writes", { skip: process.platform ===
   await assert.rejects(loadAssetIndex(vault), /Linked/);
   await assert.rejects(saveAssetIndex(vault, { assets: {} }), /Linked/);
   assert.deepEqual(await readFile(outside), before);
+});
+
+test("POSIX Markdown names with colons survive check, ingest and commit", { skip: process.platform === "win32" }, async () => {
+  const vault = join(root, "meeting");
+  await runInit(vault, { skipGit: true });
+  const name = "Meeting 12:30.md";
+  const note = join(vault, name);
+  await writeFile(join(vault, "photo.png"), "original");
+  await writeFile(note, "![photo](photo.png)");
+  assert.equal((await runCheck(vault)).report.unmanagedAttachments.length, 1);
+  const { changes } = await runAssetIngest(vault);
+  assert.equal(changes[0]?.markdownPath, name);
+  const session = await runAssetCheckout(vault, changes[0]!.assetId);
+  await writeFile(session.editPath, "changed");
+  const committed = await runAssetCommit(vault, session.sessionId);
+  assert.deepEqual(committed.updatedMarkdownFiles, [name]);
+  assert.ok((await readFile(note, "utf8")).includes(committed.newSha256));
+  assert.ok((await runCheck(vault)).report.ok);
+});
+
+test("scanned Markdown paths reject ambiguous separators, traversal and links", { skip: process.platform === "win32" }, async () => {
+  const vault = join(root, "paths");
+  await mkdir(vault);
+  await symlink(root, join(vault, "linked"));
+  for (const path of ["folder\\note.md", "../note.md", "/note.md", "folder/../note.md", "linked/note.md"]) {
+    await assert.rejects(checkedMarkdownPath(vault, path), /Unsafe derived path|Linked vault path/);
+  }
 });
 
 test("literal POSIX backslashes cannot redirect Markdown rewrites", { skip: process.platform === "win32" }, async () => {
