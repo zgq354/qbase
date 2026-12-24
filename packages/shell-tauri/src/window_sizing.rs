@@ -1,9 +1,18 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::sync::{Arc, Mutex};
+
+// Missing fields use Option::default. A present field must be a number,
+// including when a JS non-finite number would serialize as JSON null.
+fn dimension<'de, D: Deserializer<'de>>(input: D) -> Result<Option<f64>, D::Error> {
+    f64::deserialize(input).map(Some)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WindowContentSizeRequest {
+    #[serde(default, deserialize_with = "dimension")]
     width: Option<f64>,
+    #[serde(default, deserialize_with = "dimension")]
     height: Option<f64>,
 }
 
@@ -87,10 +96,106 @@ impl WindowSizingPolicy {
     }
 }
 
+type Pixels = (u32, u32);
+
+#[derive(Default)]
+pub(crate) struct AutoFit {
+    current: Option<Pixels>,
+    pending: Vec<Pixels>,
+    manual: bool,
+}
+
+impl AutoFit {
+    fn resized(&mut self, size: Pixels, suspended: bool) {
+        if suspended || self.manual || size.0 == 0 || size.1 == 0 {
+            return;
+        }
+        // Rapid content changes can produce several requests before the
+        // window manager delivers (or coalesces) their resize notifications.
+        if let Some(i) = self.pending.iter().position(|&target| target == size) {
+            self.pending.drain(..=i);
+        } else if self.current.is_some_and(|last| last != size) {
+            self.manual = true;
+            self.pending.clear();
+        }
+        self.current = Some(size);
+    }
+
+    fn request(&mut self, current: Pixels, target: Pixels, suspended: bool) -> bool {
+        if suspended || self.manual {
+            return false;
+        }
+        // A DOM resize may report its new content before the native event.
+        self.resized(current, false);
+        if self.manual || current == target || self.pending.last() == Some(&target) {
+            return false;
+        }
+        self.pending.push(target);
+        true
+    }
+}
+
+type Instance = Arc<Mutex<AutoFit>>;
+
+// The two ACL labels are reused. Each newly built window owns a fresh
+// tracker, so late events can only modify the retired instance's tracker.
+#[derive(Default)]
+pub(crate) struct WindowSizing(Mutex<Option<(&'static str, Instance)>>);
+
+impl WindowSizing {
+    pub(crate) fn begin(&self, label: &'static str) -> Instance {
+        let instance = Instance::default();
+        *self.0.lock().unwrap() = Some((label, instance.clone()));
+        instance
+    }
+
+    fn instance(&self, label: &str) -> Option<Instance> {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(active, _)| *active == label)
+            .map(|(_, instance)| instance.clone())
+    }
+}
+
+#[cfg(feature = "desktop")]
+fn suspended(window: &tauri::WebviewWindow) -> bool {
+    window.is_maximized().unwrap_or(true) || window.is_minimized().unwrap_or(true)
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn watch(window: &tauri::WebviewWindow, instance: Instance) {
+    use tauri::WindowEvent;
+    if let Ok(size) = window.inner_size() {
+        instance
+            .lock()
+            .unwrap()
+            .resized((size.width, size.height), false);
+    }
+    let current = window.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::Resized(size) => {
+            let blocked = suspended(&current);
+            instance
+                .lock()
+                .unwrap()
+                .resized((size.width, size.height), blocked);
+        }
+        WindowEvent::ScaleFactorChanged { new_inner_size, .. } => {
+            let mut fit = instance.lock().unwrap();
+            fit.current = Some((new_inner_size.width, new_inner_size.height));
+            fit.pending.clear();
+        }
+        _ => {}
+    });
+}
+
 #[cfg(feature = "desktop")]
 #[tauri::command]
 pub(crate) fn set_window_content_size(
     window: tauri::WebviewWindow,
+    state: tauri::State<'_, WindowSizing>,
     envelope: tauri::ipc::Request<'_>,
     request: WindowContentSizeRequest,
 ) -> Result<WindowContentSizeResult, &'static str> {
@@ -100,16 +205,15 @@ pub(crate) fn set_window_content_size(
     }
     let url = window.url().map_err(|_| "invalid window")?;
     let sizing = policy(window.label(), url.as_str()).ok_or("untrusted window")?;
+    let instance = state.instance(window.label()).ok_or("inactive window")?;
     let monitor = window
         .current_monitor()
         .ok()
         .flatten()
         .ok_or("monitor unavailable")?;
     let scale = window.scale_factor().map_err(|_| "scale unavailable")?;
-    let inner = window
-        .inner_size()
-        .map_err(|_| "size unavailable")?
-        .to_logical::<f64>(scale);
+    let physical = window.inner_size().map_err(|_| "size unavailable")?;
+    let inner = physical.to_logical::<f64>(scale);
     let outer = window
         .outer_size()
         .map_err(|_| "frame unavailable")?
@@ -132,13 +236,30 @@ pub(crate) fn set_window_content_size(
         top_offset,
         (outer.height - inner.height).max(0.0),
     )?;
-    if result.width != inner.width || result.height != inner.height {
-        window
-            .set_size(tauri::Size::Logical(tauri::LogicalSize::new(
-                result.width,
-                result.height,
-            )))
-            .map_err(|_| "resize failed")?;
+    let logical = tauri::LogicalSize::new(result.width, result.height);
+    let target = logical.to_physical::<u32>(scale);
+    let pixels = (target.width, target.height);
+    let blocked = suspended(&window);
+    let apply =
+        instance
+            .lock()
+            .unwrap()
+            .request((physical.width, physical.height), pixels, blocked);
+    if !apply {
+        return Ok(WindowContentSizeResult {
+            width: inner.width,
+            height: inner.height,
+            clamped: result.clamped || target != physical,
+        });
+    }
+    // Never hold the mutex across set_size: it may dispatch Resized inline.
+    if window.set_size(tauri::Size::Logical(logical)).is_err() {
+        instance
+            .lock()
+            .unwrap()
+            .pending
+            .retain(|size| *size != pixels);
+        return Err("resize failed");
     }
     Ok(result)
 }
@@ -254,8 +375,66 @@ mod tests {
                     .is_err());
             }
         }
-        for raw in [r#"{"height":400,"label":"main"}"#, r#"{"height":"400"}"#] {
+        for raw in [
+            r#"{"height":400,"label":"main"}"#,
+            r#"{"height":"400"}"#,
+            r#"{"width":null,"height":400}"#,
+            r#"{"width":520,"height":null}"#,
+            r#"{"width":false,"height":400}"#,
+            r#"{"height":null}"#,
+            r#"{"width":520,"height":[]}"#,
+        ] {
             assert!(serde_json::from_str::<WindowContentSizeRequest>(raw).is_err());
         }
+    }
+
+    #[test]
+    fn omitted_dimension_is_distinct_from_null() {
+        let request: WindowContentSizeRequest = serde_json::from_str(r#"{"height":400}"#).unwrap();
+        assert_eq!(request.width, None);
+        assert_eq!(request.height, Some(400.));
+    }
+
+    #[test]
+    fn manual_width_height_or_corner_resize_pauses_until_new_instance() {
+        let state = WindowSizing::default();
+        for drag in [(640, 425), (520, 550), (660, 570)] {
+            let old = state.begin("aux");
+            let mut fit = old.lock().unwrap();
+            fit.resized((520, 425), false);
+            fit.resized(drag, false);
+            assert!(!fit.request(drag, (drag.0, 480), false));
+            assert!(!fit.request((640, 500), (640, 410), false));
+            let next = state.begin("aux");
+            fit.resized((300, 300), false);
+            assert!(next.lock().unwrap().request((520, 425), (520, 480), false));
+            assert!(state.instance("install").is_none());
+        }
+    }
+
+    #[test]
+    fn resize_before_event_and_maximize_do_not_allow_content_overwrite() {
+        let mut fit = AutoFit::default();
+        fit.resized((520, 425), false);
+        fit.resized((1920, 1080), true);
+        assert!(!fit.request((1920, 1080), (1920, 400), true));
+        fit.resized((520, 425), false);
+        assert!(fit.request((520, 425), (520, 470), false));
+        fit.resized((520, 470), false);
+        assert!(!fit.request((600, 470), (600, 480), false));
+        assert!(fit.manual);
+    }
+
+    #[test]
+    fn programmatic_resizes_do_not_suspend_future_fitting() {
+        let mut fit = AutoFit::default();
+        for next in [(650, 590), (650, 610)] {
+            assert!(fit.request((650, 530), next, false));
+        }
+        fit.resized((650, 610), false);
+        fit.resized((650, 610), false);
+        assert!(fit.request((650, 610), (650, 530), false));
+        fit.resized((650, 530), false);
+        assert!(!fit.manual && fit.pending.is_empty());
     }
 }

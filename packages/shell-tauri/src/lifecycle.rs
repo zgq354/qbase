@@ -45,18 +45,64 @@ pub fn should_process_attempt(
     current_generation == attempt_id || always_process
 }
 
+#[derive(Default)]
+struct GateState {
+    generation: u64,
+    auxiliary: Option<ActiveAuxiliary>,
+}
+
+struct ActiveAuxiliary {
+    serial: u64,
+    wait_generation: Option<u64>,
+}
+
 #[derive(Clone, Default)]
-pub struct Gate(Arc<Mutex<u64>>);
+pub struct Gate(Arc<Mutex<GateState>>);
 impl Gate {
     pub fn generation(&self) -> u64 {
-        *self.0.lock().unwrap()
+        self.0.lock().unwrap().generation
     }
     pub fn cancel(&self) {
-        *self.0.lock().unwrap() += 1;
+        self.0.lock().unwrap().generation += 1;
+    }
+    pub fn activate_aux(&self, id: u64, serial: u64, waiting: bool) -> bool {
+        let mut state = self.0.lock().unwrap();
+        if state.generation != id {
+            return false;
+        }
+        state.auxiliary = Some(ActiveAuxiliary {
+            serial,
+            wait_generation: waiting.then_some(id),
+        });
+        true
+    }
+    pub fn retire_aux(&self, serial: u64) {
+        let mut state = self.0.lock().unwrap();
+        if state
+            .auxiliary
+            .as_ref()
+            .is_some_and(|aux| aux.serial == serial)
+        {
+            state.auxiliary = None;
+        }
+    }
+    // Validate, consume the token and cancel only its own wait attempt in
+    // one critical section. A delayed callback cannot cancel a replacement.
+    pub fn close_aux(&self, serial: u64) -> Option<u64> {
+        let mut state = self.0.lock().unwrap();
+        let active = state
+            .auxiliary
+            .as_ref()
+            .filter(|aux| aux.serial == serial)?;
+        if active.wait_generation == Some(state.generation) {
+            state.generation += 1;
+        }
+        state.auxiliary = None;
+        Some(state.generation)
     }
     pub fn run<T>(&self, id: u64, action: impl FnOnce() -> T) -> Option<T> {
         let current = self.0.lock().unwrap();
-        if *current == id {
+        if current.generation == id {
             Some(action())
         } else {
             None

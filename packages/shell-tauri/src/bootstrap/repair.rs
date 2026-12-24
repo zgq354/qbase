@@ -3,7 +3,10 @@
 use super::{paths, regular_if_present};
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 pub(super) const FORWARDER: &str = "#!/bin/sh\n# qbase-preview-forwarder\nexec \"$HOME/.local/share/qbase/preview/bin/qbase\" \"$@\"\n";
@@ -66,11 +69,10 @@ pub(super) fn inspect(root: &Path, target: &Path, cli: Option<(&Path, bool)>) ->
         let tx: Value = serde_json::from_slice(&fs::read(state)?)?;
         let active = active.context("update without active launcher")?;
         let internal_path = bin.join(target.file_name().context("launcher name")?);
-        let internal_match =
-            internal.is_some() && tx["launcher_path"].as_str() == internal_path.to_str();
-        let legacy_match =
-            cli.is_some_and(|(path, _)| tx["launcher_path"].as_str() == path.to_str());
-        ensure!(tx["launcher_path"].is_string() && (internal_match || legacy_match));
+        let launcher = transaction_path(&tx["launcher_path"])?;
+        let internal_match = internal.is_some() && same_path(&launcher, &internal_path);
+        let legacy_match = cli.is_some_and(|(path, _)| same_path(&launcher, path));
+        ensure!(internal_match || legacy_match);
         validate_terminal(&tx, &root, &active)?;
     }
     Ok(Plan {
@@ -81,33 +83,101 @@ pub(super) fn inspect(root: &Path, target: &Path, cli: Option<(&Path, bool)>) ->
     })
 }
 
-fn release_name<'a>(value: &'a Value, root: &Path) -> Result<&'a str> {
-    let raw = value.as_str().context("release path")?;
-    let path = Path::new(raw);
+fn same_name(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+fn same_path(actual: &Path, expected: &Path) -> bool {
+    // Keep exact spelling on Unix (Path equality also normalizes ./ and //).
+    matches!((actual.to_str(), expected.to_str()), (Some(a), Some(b)) if same_name(a, b))
+}
+
+fn transaction_path(value: &Value) -> Result<PathBuf> {
+    let raw = value.as_str().context("transaction path")?;
+    #[cfg(windows)]
+    let raw = raw.replace('/', r"\");
+    let path = Path::new(&raw);
+    ensure!(path.is_absolute());
+    #[cfg(not(windows))]
+    return Ok(path.to_owned());
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        // Do not resolve arbitrary UNC/device names from a transaction.
+        ensure!(
+            matches!(path.components().next(), Some(Component::Prefix(p))
+            if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        );
+        ensure!(!path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir)));
+        let parent = path.parent().context("transaction parent")?;
+        paths::plain(parent, true)?;
+        let parent = dunce::canonicalize(parent)?;
+        let leaf = path.file_name().context("transaction filename")?;
+        let candidate = parent.join(leaf);
+        match fs::symlink_metadata(&candidate) {
+            // The previous release may have already been garbage collected.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(candidate),
+            result => {
+                let metadata = result?;
+                paths::plain(&candidate, metadata.is_dir())?;
+                let canonical = dunce::canonicalize(&candidate)?;
+                ensure!(canonical.parent().is_some_and(|p| same_path(p, &parent)));
+                Ok(canonical)
+            }
+        }
+    }
+}
+
+fn release_name(value: &Value, root: &Path) -> Result<String> {
+    let path = transaction_path(value)?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
         .context("release name")?;
-    ensure!(paths::release(name) && root.join(name).to_str() == Some(raw));
-    // GC can remove the inactive release. An existing path must be canonical.
-    match fs::symlink_metadata(path) {
+    ensure!(paths::release(name) && same_path(&path, &root.join(name)));
+    match fs::symlink_metadata(&path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         result => {
             result?;
-            paths::plain(path, true)?;
-            ensure!(dunce::canonicalize(path)?.to_str() == Some(raw));
+            paths::plain(&path, true)?;
+            ensure!(same_path(&dunce::canonicalize(&path)?, &path));
         }
     }
-    Ok(name)
+    Ok(name.to_owned())
+}
+
+// time's RFC3339 parser accepts arbitrary date/time separators and leap
+// seconds. Neither is a valid timestamp for the Node update journal.
+fn timestamp(value: &Value) -> bool {
+    let Some(s) = value.as_str() else {
+        return false;
+    };
+    let bytes = s.as_bytes();
+    if bytes.get(10) != Some(&b'T') || !matches!(bytes.get(17), Some(b'0'..=b'5')) {
+        return false;
+    }
+    let Some(tail) = bytes.get(19..) else {
+        return false;
+    };
+    let fraction = match tail {
+        [fraction @ .., b'Z'] => fraction,
+        [fraction @ .., b'+' | b'-', _, _, b':', _, _] => fraction,
+        _ => return false,
+    };
+    (fraction.is_empty()
+        || matches!(fraction, [b'.', digits @ ..] if !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)))
+        && OffsetDateTime::parse(s, &Rfc3339).is_ok()
 }
 
 // Mirrors distribution.ts decodeUpdateState / isTerminalUpdate. The updater
 // writes ISO timestamps. Refuse ambiguous legacy date formats during repair.
 fn validate_terminal(tx: &Value, root: &Path, active: &str) -> Result<()> {
-    let timestamp = |v: &Value| {
-        v.as_str()
-            .is_some_and(|s| OffsetDateTime::parse(s, &Rfc3339).is_ok())
-    };
     ensure!(tx["schema_version"] == 1 && tx["daemon_was_running"].is_boolean());
     for key in ["transaction_id", "from_version", "to_version"] {
         ensure!(tx[key].as_str().is_some_and(|s| !s.trim().is_empty()));
@@ -120,16 +190,16 @@ fn validate_terminal(tx: &Value, root: &Path, active: &str) -> Result<()> {
         .is_some_and(|n| (1..=9_007_199_254_740_991).contains(&n))));
     let from = release_name(&tx["from_release"], root)?;
     let to = release_name(&tx["to_release"], root)?;
-    ensure!(from != to);
+    ensure!(!same_name(&from, &to));
     if let Some(previous) = tx.get("previous_launcher") {
         ensure!(previous
             .as_str()
-            .is_some_and(|s| paths::matches_launcher(root, from, s)));
+            .is_some_and(|s| paths::matches_launcher(root, &from, s)));
     }
     match tx["state"].as_str() {
-        Some("committed") => ensure!(to == active && tx.get("finished_at").is_some()),
+        Some("committed") => ensure!(same_name(&to, active) && tx.get("finished_at").is_some()),
         Some("rolled_back") => {
-            ensure!(from == active);
+            ensure!(same_name(&from, active));
             if tx["daemon_was_running"] == true {
                 ensure!(tx.get("previous_launcher").is_some() && tx["old_daemon_restored"] == true);
             }

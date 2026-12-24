@@ -617,10 +617,19 @@ test("auxiliary height fitting preserves position and respects work area and man
   fit(500);
   store.open(surface);
   assert.equal(rect().height, 235);
-  store.transform(surface, rect(), "se", 40, 60);
-  const manual = rect();
-  fit(500);
-  assert.deepEqual(rect(), manual);
+  for (const edge of ["e", "s", "se"]) {
+    store.reset(surface);
+    store.transform(surface, rect(), edge, 40, 60);
+    const manual = rect();
+    fit(500);
+    assert.deepEqual(rect(), manual);
+    store.toggleMaximize(surface);
+    fit(300);
+    assert.deepEqual(rect(), { x: 0, y: 0, width: 1200, height: 900 });
+    store.toggleMaximize(surface);
+    fit(477);
+    assert.deepEqual(rect(), manual);
+  }
   store.reset("main");
   const main = rect();
   store.fitContentHeight("main", 200);

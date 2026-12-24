@@ -491,13 +491,23 @@ impl Control {
         revoked && delivered
     }
     fn send(&self, event: Event) {
-        if matches!(
-            event,
-            Event::Close(_) | Event::Quit | Event::ExitDesktop | Event::QuitForUpdate(_)
-        ) {
-            self.gate.cancel()
-        }
-        let _ = self.tx.send((self.gate.generation(), event));
+        let id = match &event {
+            Event::Close(WindowTarget::Aux(serial)) => {
+                let Some(id) = self.gate.close_aux(*serial) else {
+                    return;
+                };
+                id
+            }
+            Event::Close(WindowTarget::Surface(..))
+            | Event::Quit
+            | Event::ExitDesktop
+            | Event::QuitForUpdate(_) => {
+                self.gate.cancel();
+                self.gate.generation()
+            }
+            _ => self.gate.generation(),
+        };
+        self.send_for(id, event);
     }
     fn send_for(&self, id: u64, event: Event) {
         let _ = self.tx.send((id, event));
@@ -532,7 +542,6 @@ impl WindowSlot {
 struct AuxWindow {
     serial: u64,
     window: WebviewWindow,
-    retiring: Arc<AtomicBool>,
     waiting: bool,
 }
 
@@ -806,7 +815,7 @@ impl Shell {
     }
     fn retire_aux(&mut self, old_aux: Option<AuxWindow>) {
         if let Some(old) = old_aux {
-            old.retiring.store(true, Ordering::SeqCst);
+            self.control.gate.retire_aux(old.serial);
             let _ = old.window.destroy();
         }
         self.sync_activation_policy();
@@ -840,7 +849,7 @@ impl Shell {
         self.main.destroy(&self.control);
         self.settings.destroy(&self.control);
         if let Some(old) = self.aux.take() {
-            old.retiring.store(true, Ordering::SeqCst);
+            self.control.gate.retire_aux(old.serial);
             let _ = old.window.destroy();
         }
         self.sync_activation_policy();
@@ -888,6 +897,10 @@ impl Shell {
         let path = format!("/{page}");
         let actions = self.control.clone();
         let (width, height) = aux_window_size(page);
+        let sizing = self
+            .app
+            .state::<crate::window_sizing::WindowSizing>()
+            .begin(label);
         let builder =
             WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App(page.into()))
                 .title("qbase")
@@ -919,25 +932,24 @@ impl Shell {
         if matches!(w.theme(), Ok(tauri::Theme::Dark)) {
             let _ = w.set_background_color(Some(tauri::webview::Color(16, 20, 25, 255)));
         }
-        let retiring = Arc::new(AtomicBool::new(false));
+        crate::window_sizing::watch(&w, sizing);
+        let waiting = page == "wait.html";
+        if !self.control.gate.activate_aux(id, serial, waiting) {
+            let _ = w.destroy();
+            self.retire_aux(old_aux);
+            return;
+        }
         let control = self.control.clone();
-        let event_retiring = retiring.clone();
         w.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                if !event_retiring.load(Ordering::SeqCst) {
-                    control.send(Event::Close(WindowTarget::Aux(serial)));
-                }
+                control.send(Event::Close(WindowTarget::Aux(serial)));
             }
         });
-        if let Some(old) = &old_aux {
-            old.retiring.store(true, Ordering::SeqCst);
-        }
         self.aux = Some(AuxWindow {
             serial,
             window: w.clone(),
-            retiring,
-            waiting: page == "wait.html",
+            waiting,
         });
         self.sync_activation_policy();
         let gate = self.control.gate.clone();
@@ -950,6 +962,7 @@ impl Shell {
                 if should_commit_handoff(gate.generation(), id, shown) {
                     let _ = w.set_focus();
                 } else {
+                    cleanup.gate.retire_aux(serial);
                     let _ = w.destroy();
                     cleanup.send_cleanup(WindowTarget::Aux(serial));
                 }
@@ -1072,7 +1085,7 @@ impl Shell {
             let _ = w.set_position(pos);
         }
         if let Some(old) = &old_aux {
-            old.retiring.store(true, Ordering::SeqCst);
+            self.control.gate.retire_aux(old.serial);
         }
         self.slot_mut(surface).window = Some(w.clone());
         self.sync_activation_policy();
@@ -1723,6 +1736,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(main_trust)
         .manage(settings_trust)
+        .manage(crate::window_sizing::WindowSizing::default())
         .invoke_handler(tauri::generate_handler![
             bootstrap_managed_core,
             crate::window_sizing::set_window_content_size,
@@ -1856,6 +1870,55 @@ pub fn run() {
 mod recovery_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn delayed_wait_close_cannot_cancel_a_replacement() {
+        let (control, rx) = Control::channel();
+        let id = control.gate.generation();
+        assert!(control.gate.activate_aux(id, 1, true));
+        let callback = control.clone();
+        let (ready, entered) = mpsc::channel();
+        let (resume, resumed) = mpsc::channel();
+        let close = thread::spawn(move || {
+            ready.send(()).unwrap();
+            resumed.recv().unwrap();
+            callback.send(Event::Close(WindowTarget::Aux(1)));
+        });
+        entered.recv().unwrap();
+        control.gate.retire_aux(1);
+        control.gate.cancel();
+        let next = control.gate.generation();
+        assert!(control.gate.activate_aux(next, 2, false));
+        resume.send(()).unwrap();
+        close.join().unwrap();
+        assert!(rx.try_recv().is_err());
+        assert_eq!(control.gate.generation(), next);
+
+        control.send(Event::Close(WindowTarget::Aux(2)));
+        assert!(matches!(rx.try_recv(), Ok((_, Event::Close(WindowTarget::Aux(2))))));
+        assert_eq!(control.gate.generation(), next);
+        assert!(control.gate.activate_aux(next, 3, true));
+        control.send(Event::Close(WindowTarget::Aux(3)));
+        control.send(Event::Close(WindowTarget::Aux(3)));
+        assert_eq!(control.gate.generation(), next + 1);
+        assert!(matches!(rx.try_recv(), Ok((_, Event::Close(WindowTarget::Aux(3))))));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn wait_token_is_bound_to_the_attempt_even_before_retirement() {
+        let gate = Gate::default();
+        assert!(gate.activate_aux(0, 1, true));
+        gate.cancel();
+        assert!(!gate.activate_aux(0, 2, true));
+        assert_eq!(gate.close_aux(1), Some(1));
+        assert_eq!(gate.generation(), 1);
+        assert!(gate.activate_aux(1, 3, true));
+        assert!(gate.activate_aux(1, 4, true));
+        gate.retire_aux(3);
+        assert_eq!(gate.close_aux(3), None);
+        assert_eq!(gate.close_aux(4), Some(2));
+    }
 
     struct Host {
         control: Control,

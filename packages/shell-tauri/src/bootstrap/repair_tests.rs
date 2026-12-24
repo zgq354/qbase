@@ -18,14 +18,17 @@ impl Drop for Installation {
 impl Installation {
     fn new() -> Result<Self> {
         let home = dunce::canonicalize(std::env::temp_dir())?.join(nonce()?);
-        let root = home.join(".local/share/qbase/preview");
+        let root = home
+            .join(".local")
+            .join("share")
+            .join("qbase")
+            .join("preview");
         fs::create_dir_all(root.join("bin"))?;
         fs::create_dir_all(home.join(".local/bin"))?;
-        let internal = root.join(if cfg!(windows) {
-            "bin/qbase.cmd"
-        } else {
-            "bin/qbase"
-        });
+        let root = dunce::canonicalize(root)?;
+        let internal = root
+            .join("bin")
+            .join(if cfg!(windows) { "qbase.cmd" } else { "qbase" });
         let external = home.join(".local/bin/qbase");
         let state = root.join("update-state.json");
         let fixture = Self {
@@ -120,6 +123,20 @@ fn invalid_or_unreconciled_state_never_publishes() -> Result<()> {
         Ok(())
     };
     reject(b"{")?;
+    for field in ["started_at", "finished_at"] {
+        for bad in [
+            "2026-01-01X00:00:00Z",
+            "2016-12-31T23:59:60Z",
+            "2026-02-29T00:00:00Z",
+            "2026-01-01T00:00:00.z",
+            "2026-01-01T00:00:00+24:00",
+            "2026-01-01T00:00:00",
+        ] {
+            let mut tx = f.transaction(true)?;
+            tx[field] = json!(bad);
+            reject(&serde_json::to_vec_pretty(&tx)?)?;
+        }
+    }
     for field in ["previous_launcher", "old_daemon_restored"] {
         let mut tx = f.transaction(false)?;
         tx.as_object_mut().unwrap().remove(field);
@@ -150,11 +167,35 @@ fn invalid_or_unreconciled_state_never_publishes() -> Result<()> {
     tx.as_object_mut().unwrap().remove("finished_at");
     reject(&serde_json::to_vec(&tx)?)?;
     let mut tx = f.transaction(false)?;
+    tx["started_at"] = json!("2024-02-29T23:59:59.123456+08:00");
     tx["daemon_was_running"] = json!(false);
     tx.as_object_mut().unwrap().remove("previous_launcher");
     tx.as_object_mut().unwrap().remove("old_daemon_restored");
     fs::write(&f.state, tx.to_string())?;
     f.install("release.new", false, || Ok(()))
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_transaction_paths_handle_mixed_separators_case_and_verbatim_prefixes() -> Result<()> {
+    for verbatim in [false, true] {
+        let f = Installation::new()?;
+        let mut tx = f.transaction(true)?;
+        for key in ["launcher_path", "from_release", "to_release"] {
+            let raw = tx[key].as_str().unwrap();
+            let raw = raw.trim_start_matches(r"\\?\");
+            let variant = if verbatim {
+                format!(r"\\?\{raw}")
+            } else {
+                raw.replace('\\', "/").replacen("preview", "PREVIEW", 1)
+            };
+            tx[key] = json!(variant);
+        }
+        fs::write(&f.state, tx.to_string())?;
+        f.install("release.new", false, || Ok(()))?;
+        assert!(!f.state.exists());
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
