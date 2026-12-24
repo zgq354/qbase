@@ -106,13 +106,25 @@ pub(crate) struct AutoFit {
 }
 
 impl AutoFit {
+    // Width is preserved. Fractional scaling can round height by one pixel.
+    fn pending_index(&self, size: Pixels) -> Option<usize> {
+        self.pending
+            .iter()
+            .position(|&target| target == size)
+            .or_else(|| {
+                self.pending
+                    .iter()
+                    .position(|&(w, h)| w == size.0 && h.abs_diff(size.1) <= 1)
+            })
+    }
+
     fn resized(&mut self, size: Pixels, suspended: bool) {
         if suspended || self.manual || size.0 == 0 || size.1 == 0 {
             return;
         }
         // Rapid content changes can produce several requests before the
         // window manager delivers (or coalesces) their resize notifications.
-        if let Some(i) = self.pending.iter().position(|&target| target == size) {
+        if let Some(i) = self.pending_index(size) {
             self.pending.drain(..=i);
         } else if self.current.is_some_and(|last| last != size) {
             self.manual = true;
@@ -126,8 +138,15 @@ impl AutoFit {
             return false;
         }
         // A DOM resize may report its new content before the native event.
-        self.resized(current, false);
-        if self.manual || current == target || self.pending.last() == Some(&target) {
+        // Sampling can detect a drag, but only Resized acknowledges a request.
+        if self.current.is_some_and(|last| last != current) && self.pending_index(current).is_none()
+        {
+            self.manual = true;
+            self.pending.clear();
+            return false;
+        }
+        self.current = Some(current);
+        if current == target || self.pending.last() == Some(&target) {
             return false;
         }
         self.pending.push(target);
@@ -423,6 +442,20 @@ mod tests {
         fit.resized((520, 470), false);
         assert!(!fit.request((600, 470), (600, 480), false));
         assert!(fit.manual);
+    }
+
+    #[test]
+    fn sampling_before_delayed_notifications_does_not_consume_targets() {
+        for first in [590, 591] {
+            let mut fit = AutoFit::default();
+            assert!(fit.request((650, 530), (650, 590), false));
+            assert!(fit.request((650, first), (650, 610), false));
+            assert_eq!(fit.pending.len(), 2);
+            fit.resized((650, first), false);
+            fit.resized((650, 610), false);
+            assert!(fit.pending.is_empty());
+            assert!(fit.request((650, 610), (650, 540), false));
+        }
     }
 
     #[test]

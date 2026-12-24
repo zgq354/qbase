@@ -83,17 +83,13 @@ pub(super) fn inspect(root: &Path, target: &Path, cli: Option<(&Path, bool)>) ->
     })
 }
 
-fn same_name(a: &str, b: &str) -> bool {
-    if cfg!(windows) {
-        a.eq_ignore_ascii_case(b)
-    } else {
-        a == b
-    }
-}
-
 fn same_path(actual: &Path, expected: &Path) -> bool {
-    // Keep exact spelling on Unix (Path equality also normalizes ./ and //).
-    matches!((actual.to_str(), expected.to_str()), (Some(a), Some(b)) if same_name(a, b))
+    // Windows paths have already been canonicalized. Path components normalize
+    // the drive letter without folding case-sensitive directory names.
+    #[cfg(windows)]
+    return actual == expected;
+    #[cfg(not(windows))]
+    return actual.as_os_str() == expected.as_os_str();
 }
 
 fn transaction_path(value: &Value) -> Result<PathBuf> {
@@ -140,6 +136,8 @@ fn release_name(value: &Value, root: &Path) -> Result<String> {
         .file_name()
         .and_then(|n| n.to_str())
         .context("release name")?;
+    // Canonicalization may restore the on-disk case even for a misspelled ID.
+    ensure!(Path::new(value.as_str().context("release path")?).file_name() == path.file_name());
     ensure!(paths::release(name) && same_path(&path, &root.join(name)));
     match fs::symlink_metadata(&path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -190,16 +188,16 @@ fn validate_terminal(tx: &Value, root: &Path, active: &str) -> Result<()> {
         .is_some_and(|n| (1..=9_007_199_254_740_991).contains(&n))));
     let from = release_name(&tx["from_release"], root)?;
     let to = release_name(&tx["to_release"], root)?;
-    ensure!(!same_name(&from, &to));
+    ensure!(from != to);
     if let Some(previous) = tx.get("previous_launcher") {
         ensure!(previous
             .as_str()
             .is_some_and(|s| paths::matches_launcher(root, &from, s)));
     }
     match tx["state"].as_str() {
-        Some("committed") => ensure!(same_name(&to, active) && tx.get("finished_at").is_some()),
+        Some("committed") => ensure!(to == active && tx.get("finished_at").is_some()),
         Some("rolled_back") => {
-            ensure!(same_name(&from, active));
+            ensure!(from == active);
             if tx["daemon_was_running"] == true {
                 ensure!(tx.get("previous_launcher").is_some() && tx["old_daemon_restored"] == true);
             }

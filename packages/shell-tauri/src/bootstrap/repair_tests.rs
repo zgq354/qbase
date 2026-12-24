@@ -123,6 +123,13 @@ fn invalid_or_unreconciled_state_never_publishes() -> Result<()> {
         Ok(())
     };
     reject(b"{")?;
+    for (committed, field) in [(true, "to_release"), (false, "from_release")] {
+        let mut tx = f.transaction(committed)?;
+        tx[field] = json!(f.root.join("release.ACTIVE"));
+        tx["daemon_was_running"] = json!(false);
+        tx.as_object_mut().unwrap().remove("previous_launcher");
+        reject(tx.to_string().as_bytes())?;
+    }
     for field in ["started_at", "finished_at"] {
         for bad in [
             "2026-01-01X00:00:00Z",
