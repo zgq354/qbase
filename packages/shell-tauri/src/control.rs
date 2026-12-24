@@ -45,25 +45,24 @@ const IO_TIMEOUT: Duration = Duration::from_secs(3);
 enum Operation<'a> {
     #[cfg(windows)]
     Connect,
-    Read(&'a mut [u8]),
-    Write(&'a [u8]),
+    Read(&'a mut [u8], Instant),
+    Write(&'a [u8], Instant),
 }
 
 // A single deadline per direction also bounds clients that trickle bytes.
 #[cfg(unix)]
-fn transfer(
-    stream: &mut Client,
-    deadline: Instant,
-    mut operation: Operation<'_>,
-) -> io::Result<usize> {
+fn transfer(stream: &mut Client, mut operation: Operation<'_>) -> io::Result<usize> {
     use std::io::Read;
+    let deadline = match &operation {
+        Operation::Read(_, deadline) | Operation::Write(_, deadline) => *deadline,
+    };
     loop {
         if Instant::now() >= deadline {
             return Err(io::ErrorKind::TimedOut.into());
         }
         let result = match &mut operation {
-            Operation::Read(buf) => stream.read(buf),
-            Operation::Write(buf) => stream.write(buf),
+            Operation::Read(buf, _) => stream.read(buf),
+            Operation::Write(buf, _) => stream.write(buf),
         };
         match result {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -89,7 +88,7 @@ fn pipe_error() -> io::Error {
 }
 
 #[cfg(windows)]
-fn transfer(stream: &mut Client, deadline: Instant, operation: Operation<'_>) -> io::Result<usize> {
+fn transfer(stream: &mut Client, operation: Operation<'_>) -> io::Result<usize> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::{
@@ -97,11 +96,16 @@ fn transfer(stream: &mut Client, deadline: Instant, operation: Operation<'_>) ->
         Storage::FileSystem::{ReadFile, WriteFile},
         System::{
             Pipes::ConnectNamedPipe,
-            Threading::{CreateEventW, WaitForSingleObject},
+            Threading::{CreateEventW, WaitForSingleObject, INFINITE},
             IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
         },
     };
-    if Instant::now() >= deadline {
+    // Like Unix accept(), idle listening must not expire and trigger backoff.
+    let deadline = match &operation {
+        Operation::Connect => None,
+        Operation::Read(_, deadline) | Operation::Write(_, deadline) => Some(*deadline),
+    };
+    if deadline.is_some_and(|end| Instant::now() >= end) {
         return Err(io::ErrorKind::TimedOut.into());
     }
     let handle = stream.as_raw_handle();
@@ -121,14 +125,14 @@ fn transfer(stream: &mut Client, deadline: Instant, operation: Operation<'_>) ->
         let connecting = matches!(operation, Operation::Connect);
         let started = match operation {
             Operation::Connect => ConnectNamedPipe(handle, pending),
-            Operation::Read(buf) => ReadFile(
+            Operation::Read(buf, _) => ReadFile(
                 handle,
                 buf.as_mut_ptr(),
                 buf.len() as u32,
                 null_mut(),
                 pending,
             ),
-            Operation::Write(buf) => {
+            Operation::Write(buf, _) => {
                 WriteFile(handle, buf.as_ptr(), buf.len() as u32, null_mut(), pending)
             }
         };
@@ -140,8 +144,10 @@ fn transfer(stream: &mut Client, deadline: Instant, operation: Operation<'_>) ->
                 Some(ERROR_IO_PENDING) => (),
                 _ => return Err(error),
             }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            let wait = WaitForSingleObject(event.as_raw_handle(), remaining.as_millis() as u32);
+            let wait_ms = deadline.map_or(INFINITE, |end| {
+                end.saturating_duration_since(Instant::now()).as_millis() as u32
+            });
+            let wait = WaitForSingleObject(event.as_raw_handle(), wait_ms);
             if wait != WAIT_OBJECT_0 {
                 let error = if wait == WAIT_TIMEOUT {
                     io::Error::from(io::ErrorKind::TimedOut)
@@ -169,7 +175,7 @@ fn read_request(stream: &mut Client, timeout: Duration) -> Result<Value> {
     let mut buf = [0; 16384];
     let mut used = 0;
     while used < buf.len() {
-        let n = transfer(stream, deadline, Operation::Read(&mut buf[used..]))?;
+        let n = transfer(stream, Operation::Read(&mut buf[used..], deadline))?;
         if n == 0 {
             return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
         }
@@ -235,7 +241,7 @@ fn write_reply(stream: &mut Client, reply: &Value) -> Result<()> {
     let deadline = Instant::now() + IO_TIMEOUT;
     let mut remaining = response.as_slice();
     while !remaining.is_empty() {
-        let n = transfer(stream, deadline, Operation::Write(remaining))?;
+        let n = transfer(stream, Operation::Write(remaining, deadline))?;
         ensure!(n != 0, "control write stalled");
         remaining = &remaining[n..];
     }
@@ -366,7 +372,7 @@ fn pipe(path: &std::path::Path, sid: &str) -> Result<fs::File> {
         LocalFree(sd);
         ensure!(h != INVALID_HANDLE_VALUE);
         let mut f = fs::File::from_raw_handle(h);
-        transfer(&mut f, Instant::now() + IO_TIMEOUT, Operation::Connect)?;
+        transfer(&mut f, Operation::Connect)?;
         Ok(f)
     }
 }
@@ -493,6 +499,27 @@ fn pair() -> Result<(Client, Client)> {
             Err(e) => return Err(e.into()),
         }
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn idle_pipe_accepts_first_connection_after_io_timeout() -> Result<()> {
+    use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+
+    let name = format!(r"\\.\pipe\qbase-idle-{}", bootstrap::nonce()?);
+    let wide: Vec<_> = name.encode_utf16().chain(Some(0)).collect();
+    let path = PathBuf::from(&name);
+    let server = std::thread::spawn(move || pipe(&path, "OW"));
+    // Wait for the listener to appear without connecting to it.
+    let ready_by = Instant::now() + IO_TIMEOUT;
+    while unsafe { WaitNamedPipeW(wide.as_ptr(), 1) } == 0 {
+        ensure!(Instant::now() < ready_by, "pipe listener did not start");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(IO_TIMEOUT + Duration::from_millis(250));
+    let _client = fs::OpenOptions::new().read(true).write(true).open(name)?;
+    server.join().unwrap()?;
+    Ok(())
 }
 
 #[test]
