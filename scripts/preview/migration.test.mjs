@@ -1,14 +1,19 @@
 import { packUi, reference } from "./ui.mjs";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+import { execFile, execFileSync as exec, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import base from "./fixtures/e608a4c.json" with { type: "json" };
 
+const runAsync = promisify(execFile);
+const execFileSync = (file, args, options) => exec(file, args, { timeout: 90000, ...options });
 const win = process.platform === "win32";
 const platform = process.platform + "-" + process.arch;
 const ext = win ? "zip" : "tar.gz";
@@ -41,9 +46,12 @@ async function bundle(ref, folder) {
 }
 
 test("historical updater migration, installer exclusion and live bidirectional channel changes", async t => {
-  mkdirSync("build", { recursive: true });
-  const root = mkdtempSync(resolve("build/d1d-"));
+  const root = realpathSync(mkdtempSync(join(win ? tmpdir() : "/tmp", "qb-")));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  await t.test("isolated migration fixtures", scope => migrate(scope, root));
+});
+
+async function migrate(t, root) {
   const objects = join(root, "objects");
   mkdirSync(objects);
   mkdirSync(join(root, "channels"));
@@ -54,7 +62,7 @@ test("historical updater migration, installer exclusion and live bidirectional c
     const file = join(objects, name);
     const cache = resolve("build/preview/objects", name);
     if (existsSync(cache)) copyFileSync(cache, file);
-    else execFileSync(win ? "curl.exe" : "curl", ["-fsS", "--retry", "3", "https://dl-qbase.zgq.me/objects/" + name, "-o", file]);
+    else execFileSync(win ? "curl.exe" : "curl", ["-fsS", "--connect-timeout", "10", "--max-time", "60", "--retry", "3", "https://dl-qbase.zgq.me/objects/" + name, "-o", file], { timeout: 270000 });
     assert.equal(sha(file), digest);
   }
   const releases = {};
@@ -74,6 +82,40 @@ test("historical updater migration, installer exclusion and live bidirectional c
       if (url.includes("/channels/v2/") && !existsSync(new URL("." + new URL(url).pathname, import.meta.url))) return new Response(null,{status:404});
       return new Response(readFileSync(new URL("." + new URL(url).pathname, import.meta.url)));
     };`);
+  async function startHistorical(scope, env, dir) {
+    const runtime = join(env.QBASE_DATA_HOME, "runtime");
+    if (!win) assert.ok(Buffer.byteLength(join(runtime, "daemon.sock")) <= 96);
+    const metadata = join(runtime, "daemon.json");
+    const node = join(dir, win ? "node.exe" : "bin/node");
+    const args = ["--import", pathToFileURL(mock).href, join(dir, "cli.mjs"), "daemon"];
+    const child = spawn(node, [...args, "start", "--foreground"], { env, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-4096); });
+    child.on("error", error => { stderr = error.message; });
+    const closed = new Promise(resolve => child.once("close", resolve));
+    scope.after(async () => {
+      // An update may already have replaced the foreground process in this scope.
+      if (existsSync(metadata)) {
+        await runAsync(process.execPath, [join(root, "current/cli.mjs"), "daemon", "stop"], { env, timeout: 15000 }).catch(() => {});
+      }
+      if (child.exitCode === null && !child.signalCode) {
+        child.kill("SIGKILL");
+        await Promise.race([closed, delay(3000, undefined, { ref: false })]);
+      }
+    });
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline && child.exitCode === null && !child.signalCode) {
+      if (existsSync(metadata)) {
+        const info = read(metadata);
+        assert.equal(info.pid, child.pid);
+        // Historical status authenticates IPC health with the metadata token.
+        const status = JSON.parse(execFileSync(node, [...args, "status", "--json"], { env, timeout: 5000 }));
+        if (status.running && status.pid === child.pid && status.instance_id === info.instance_id) return;
+      }
+      await delay(50);
+    }
+    assert.fail(`Historical daemon failed readiness (exit=${child.exitCode}): ${stderr}`);
+  }
   const publish = (ref, channel = "preview") => write(join(root, "channels", channel + ".json"), { ...releases[ref], channel });
   const installer = win ? "powershell.exe" : "sh";
   const args = win ? ["-NoProfile", "-File", resolve("site/install.ps1"), "-SourceDir", root, "-NoPath"] : [resolve("site/install.sh"), root];
@@ -101,7 +143,7 @@ test("historical updater migration, installer exclusion and live bidirectional c
   }
   const historicalArgs = args.map(arg => arg.endsWith("install.sh") || arg.endsWith("install.ps1") ? historical : arg);
   for (const currentInstaller of win ? [false] : [false, true]) {
-    await t.test(`48c5b86 via ${currentInstaller ? "current" : "historical"} installer upgrades twice with v2 online`, () => {
+    await t.test(`48c5b86 via ${currentInstaller ? "current" : "historical"} installer upgrades twice with v2 online`, async scope => {
       const home = join(root, currentInstaller ? "pages" : "legacy");
       const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
       const managed = join(home, win ? "qbase/preview" : ".local/share/qbase/preview");
@@ -114,8 +156,9 @@ test("historical updater migration, installer exclusion and live bidirectional c
       if (!win) {
         assert.match(readFileSync(launcher, "utf8"), /^# qbase-preview$/m);
         assert.ok(!existsSync(join(managed, "bin/qbase")));
-        run("daemon", "start");
-        run("daemon", "stop");
+        const release = readFileSync(launcher, "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0];
+        await startHistorical(scope, env, join(managed, release));
+        await runAsync(launcher, ["daemon", "stop"], { env, timeout: 15000 });
       }
       const pointer = publishV2();
       write(join(root, "channels/preview.json"), { ...releases.current, release_plan_id: "first" });
@@ -159,15 +202,19 @@ test("historical updater migration, installer exclusion and live bidirectional c
     if (ref === "c889898") {
       execFileSync(installer, args, { env });
     } else {
-      assert.match(spawnSync(installer, args, { env, encoding: "utf8" }).stderr, /qbase update/);
-      cli("daemon", "start");
+      assert.match(spawnSync(installer, args, { env, encoding: "utf8", timeout: 30000 }).stderr, /qbase update/);
+      if (ref === "48c5b86") await startHistorical(t, env, old);
+      else cli("daemon", "start");
       if (ref === "b69c2fd") cli("daemon", "stop");
-      assert.equal(JSON.parse(cli("update", "--json")).updated, true);
+      // Keep the event loop free to reap the foreground PID while the updater waits for exit.
+      const update = await runAsync(join(old, win ? "node.exe" : "bin/node"),
+        ["--import", pathToFileURL(mock).href, join(old, "cli.mjs"), "update", "--json"], { env, timeout: 90000 });
+      assert.equal(JSON.parse(update.stdout).updated, true);
       assert.equal(existsSync(join(active(), "install.json")), ref === "a98d963" || ref === "48c5b86");
     }
     assert.match(cli("--version"), /preview.d1d/);
     assert.equal(JSON.parse(cli("update", "check", "--json")).needsUpdate, false);
-    assert.match(spawnSync(installer, args, { env, encoding: "utf8" }).stderr, /qbase update/);
+    assert.match(spawnSync(installer, args, { env, encoding: "utf8", timeout: 30000 }).stderr, /qbase update/);
     if (ref === "48c5b86") {
       try {
         const bridge = active();
@@ -393,4 +440,4 @@ test("historical updater migration, installer exclusion and live bidirectional c
   write(join(portable, "install.json"), { schema_version: 1, install_kind: "portable", channel: "preview" });
   assert.throws(() => run("update"), /portable installs/);
   assert.deepEqual(readdirSync(parent), before);
-});
+}

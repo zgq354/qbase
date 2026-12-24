@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -90,7 +91,7 @@ test("buildNextManifest updates only darwin-arm64-git and validates inputs", () 
 });
 
 import {dryRunStore, publisher} from "./release.mjs";
-import {sha256} from "./ui.mjs";
+import {reference, sha256} from "./ui.mjs";
 import fixture from "./fixtures/e608a4c.json" with {type:"json"};
 
 function legacyStore() {
@@ -162,4 +163,68 @@ test("recover interrupted legacy bootstrap, Git-only revision and rollback",asyn
   await assert.rejects(initial.commit(v1),/interrupted/);
   crash = false;
   assert.ok((await open()).active.init_from);
+});
+
+test("GUI publication survives pointer interruptions, CLI refresh and rollback", async t => {
+  // Exercise the real shell authorization against an isolated clean checkout.
+  const work = mkdtempSync(join(tmpdir(), "qbase-shell-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: work, encoding: "utf8", timeout: 10000 }).trim();
+  git("init", "-q");
+  git("-c", "user.name=qbase", "-c", "user.email=qbase@localhost", "-c", "commit.gpgsign=false",
+    "commit", "--allow-empty", "-qm", "test: shell release");
+  const env = {
+    GIT_DIR: join(work, ".git"), GIT_WORK_TREE: work,
+    GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: "zgq354/qbase", GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF: "zgq354/qbase/.github/workflows/release-macos-shell.yml@refs/heads/main",
+    GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_SHA: git("rev-parse", "HEAD"),
+  };
+  const previous = process.env;
+  t.after(() => { process.env = previous; });
+  process.env = { ...previous, ...env };
+
+  const { objects, one, v1 } = legacyStore();
+  let interrupt;
+  const open = () => publisher({
+    read: key => objects.get(key) ?? null,
+    write(key, bytes) {
+      if (key === interrupt) throw Error("interrupted " + key);
+      objects.set(key, bytes);
+    },
+  }, "preview");
+  const gui = plan => plan.v2.components.platforms["darwin-arm64"].gui;
+  async function publishGui(gui_version) {
+    const writer = await open();
+    const bytes = Buffer.from("tray " + gui_version);
+    const ref = { ...reference("gui", bytes, "zip"), gui_version, bundle_id: "me.zgq.qbase.tray" };
+    return writer.commit(writer.base, new Map(), { gitOnly: true, gui: { ref, bytes } });
+  }
+  const initial = await (await open()).commit(v1);
+  const first = await publishGui("1.0.0");
+  assert.deepEqual(first.v1, { ...initial.v1, release_plan_id: first.release_plan_id });
+  assert.deepEqual(first.v2.components.ui, initial.v2.components.ui);
+  assert.equal(gui(first).gui_version, "1.0.0");
+
+  const bytes = Buffer.from("new CLI");
+  const digest = sha256(bytes);
+  const refresh = await (await open()).commit({ ...first.v1, "darwin-arm64-cli": digest },
+    new Map([["objects/" + digest + ".tar.gz", bytes]]));
+  assert.equal(refresh.v2.components.platforms["darwin-arm64"].cli.sha256, digest);
+  assert.deepEqual(gui(refresh), gui(first));
+
+  interrupt = "channels/v2/preview.json";
+  await assert.rejects(publishGui("2.0.0"), /interrupted/);
+  assert.deepEqual((await open()).active, refresh);
+  interrupt = one;
+  await assert.rejects(publishGui("2.0.0"), /interrupted/);
+  assert.deepEqual(JSON.parse(objects.get(one)), refresh.v1);
+  interrupt = undefined;
+  const recovered = (await open()).active;
+  assert.equal(gui(recovered).gui_version, "2.0.0");
+  assert.equal(recovered.previous_plan_id, refresh.release_plan_id);
+  assert.deepEqual(JSON.parse(objects.get(one)), recovered.v1);
+  const rollback = await (await open()).commit(null, new Map(), { rollback: refresh.release_plan_id });
+  assert.equal(rollback.previous_plan_id, recovered.release_plan_id);
+  assert.equal(rollback.rollback_of, refresh.release_plan_id);
+  assert.deepEqual((await open()).active.v2.components, refresh.v2.components);
 });

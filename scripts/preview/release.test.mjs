@@ -189,3 +189,19 @@ test("remoteStore originRead reads R2 via wrangler, distinguishes missing keys, 
   await assert.rejects(store.read("channels/enoent.json"), /spawn wrangler ENOENT/);
   assert.deepEqual(readdirSync(dir), []);
 });
+
+test("preview requires a valid Apple Team ID before publishing except for rollback", () => {
+  const workflow = readFileSync(".github/workflows/release-preview.yml", "utf8");
+  assert.match(workflow, /QBASE_TEAM_ID: \$\{\{ vars.QBASE_TEAM_ID \}\}/);
+  const gate = workflow.match(/run: \|\n( +if \[\[ -z "\$ROLLBACK_PLAN_ID"[\s\S]*?\n +fi)\n +npm i -g wrangler/);
+  assert.ok(gate);
+  for (const [team, rollback, status] of [
+    ["", "", 1], ["abc1234567", "", 1], ["ABC123456", "", 1], ["ABC12345678", "", 1],
+    ["ABC1234567", "", 0], ["", "previous", 0], ["invalid", "previous", 0],
+  ]) {
+    const result = spawnSync("bash", ["-e", "-c", gate[1]], {
+      env: { ...process.env, QBASE_TEAM_ID: team, ROLLBACK_PLAN_ID: rollback }, timeout: 5000,
+    });
+    assert.equal(result.status, status, JSON.stringify({ team, rollback }));
+  }
+});

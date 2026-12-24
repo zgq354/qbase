@@ -76,6 +76,55 @@ function runScript(code: string, env: Record<string, string>) {
   });
 }
 
+test("Unix socket preference ends at 96 UTF-8 bytes", { skip: process.platform === "win32" }, async t => {
+  const previous = process.env.QBASE_DATA_HOME;
+  t.after(() => {
+    if (previous === undefined) delete process.env.QBASE_DATA_HOME;
+    else process.env.QBASE_DATA_HOME = previous;
+  });
+  for (const prefix of ["/tmp/qbase-", "/tmp/测试-"]) {
+    for (const size of [96, 97]) {
+      const home = prefix + "x".repeat(size - Buffer.byteLength(join(prefix, "runtime/daemon.sock")));
+      process.env.QBASE_DATA_HOME = home;
+      const { ipcPath } = await resolveRuntimePaths();
+      const preferred = join(home, "runtime/daemon.sock");
+      assert.equal(Buffer.byteLength(preferred), size);
+      if (size === 96) assert.equal(ipcPath, preferred);
+      else assert.match(ipcPath, /qbase-daemon-[a-f0-9]{16}\/ipc\.sock$/);
+    }
+  }
+});
+
+test("startup retries short discovery locks but rejects persistent contention", { timeout: 10000 }, async t => {
+  const sandbox = await mkdtemp(join(tmpdir(), "qbase-lock-"));
+  const previous = process.env.QBASE_DATA_HOME;
+  process.env.QBASE_DATA_HOME = sandbox;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.QBASE_DATA_HOME;
+    else process.env.QBASE_DATA_HOME = previous;
+    await rm(sandbox, { recursive: true, force: true });
+  });
+  const paths = await resolveRuntimePaths();
+  await mkdir(paths.runtimeDir);
+  const lock = new DatabaseSync(paths.daemonLockPath);
+  lock.exec("BEGIN IMMEDIATE");
+  const timer = setTimeout(() => lock.exec("ROLLBACK"), 150);
+  try {
+    const daemon = await startDaemonServer();
+    try {
+      assert.equal((await getDaemonStatus()).info?.instance_id, daemon.info.instance_id);
+    } finally {
+      await daemon.close();
+    }
+    lock.exec("BEGIN IMMEDIATE");
+    await assert.rejects(startDaemonServer(), /Cannot acquire daemon scope lock.*database is locked/);
+    await assert.rejects(readFile(paths.daemonJsonPath), { code: "ENOENT" });
+  } finally {
+    clearTimeout(timer);
+    lock.close();
+  }
+});
+
 test("background readiness polling never competes for the child instance lock", async t => {
   const sandbox = await mkdtemp(join(tmpdir(), "qbase-start-"));
   const previous = process.env.QBASE_DATA_HOME;
