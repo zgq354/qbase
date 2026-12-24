@@ -391,6 +391,39 @@ function frames(response: Response) {
   };
 }
 
+test("only accepted vault SSE subscriptions promote a cached vault", async (t) => {
+  const first = await vault("watch-first");
+  const second = await vault("watch-second");
+  const accessed: string[] = [];
+  const http = new Loopback(new VaultEvents(), {
+    health: () => ({}),
+    outcome: () => null,
+    onVaultAccessed: key => accessed.push(key),
+    async execute() { throw Error("no vault reads expected"); },
+  }, () => {});
+  t.after(async () => {
+    http.drain();
+    await http.finish();
+    await unregisterVault(first.vaultKey);
+    await unregisterVault(second.vaultKey);
+  });
+  const grant = await http.issue("http.issue_session", "read", true);
+  assert.ok("session_token" in grant && typeof grant.session_token === "string");
+  const read = client(grant.origin, grant.session_token);
+  const path = "/v1/events?vaultKey=";
+  assert.equal((await client(grant.origin)(path + first.vaultKey)).status, 401);
+  assert.equal((await read(path + "vk_0000000000000000")).status, 409);
+  await (await read("/v1/events")).body?.cancel();
+  assert.deepEqual(accessed, []);
+  const keys = [first.vaultKey, second.vaultKey, first.vaultKey];
+  for (const key of keys) {
+    const stream = await read(path + key);
+    assert.equal(stream.status, 200);
+    await stream.body?.cancel();
+  }
+  assert.deepEqual(accessed, keys);
+});
+
 test("SSE survives normal GET completion, logout and FIFO revoke all streams", { timeout: 15000 }, async (t) => {
   const daemon = await startDaemonServer();
   t.after(() => daemon.close());

@@ -517,6 +517,7 @@ export async function application(
     const maxStreams = session.kind === "browser" ? 4 : 8;
     if (context.events.size >= 32 || session.close.size >= maxStreams) return fail("LIMIT");
     credentials.touch(session);
+    if (match) context.onVaultAccessed?.(match[1]!);
     return context.events.open(String(context.health().instance_id), request.signal, session.close, entry);
   }
   const match = /^\/v1\/vaults\/(vk_[a-f0-9]{16})\/(.+)$/.exec(path);

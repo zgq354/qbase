@@ -55,6 +55,19 @@ fn auxiliary_navigation_requires_exact_url() {
 
 const TRAY_MENU_REFRESH_INTERVAL: Duration = Duration::from_secs(15);
 
+fn tray_interaction_due(mode: MenuMode, user_stopped: bool, elapsed: Duration) -> bool {
+    mode == MenuMode::Normal && !user_stopped && elapsed >= Duration::from_secs(1)
+}
+
+#[test]
+fn tray_interactions_respect_throttle_and_connection_state() {
+    let interval = Duration::from_secs(1);
+    assert!(!tray_interaction_due(MenuMode::Normal, false, Duration::from_millis(999)));
+    assert!(tray_interaction_due(MenuMode::Normal, false, interval));
+    assert!(!tray_interaction_due(MenuMode::Normal, true, interval));
+    assert!(!tray_interaction_due(MenuMode::UpgradeRequired, false, interval));
+}
+
 #[derive(Clone, Default)]
 struct SettingsTrust(Arc<Mutex<Option<(String, String)>>>);
 
@@ -195,6 +208,7 @@ enum Event {
     QuitForUpdate(crate::control::Reply),
     Open(Surface),
     Browser,
+    RefreshTray,
     TrayAction(String),
     Reconnect(Surface),
     Close(WindowTarget),
@@ -978,6 +992,9 @@ impl Shell {
         let control = self.control.clone();
         let event_label = label.clone();
         w.on_window_event(move |event| {
+            if surface == Surface::Main && matches!(event, WindowEvent::Focused(false)) {
+                control.send(Event::RefreshTray);
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 control.send(Event::Close(WindowTarget::Surface(
@@ -1292,6 +1309,15 @@ impl Shell {
                             self.refresh_tray_menu_if_running();
                         }
                         Event::Close(WindowTarget::Aux(label)) => self.destroy_aux_matching(&label),
+                        Event::RefreshTray => {
+                            if tray_interaction_due(
+                                self.control.mode(),
+                                self.keepalive.is_user_stopped(),
+                                self.last_tray_menu_refresh.elapsed(),
+                            ) {
+                                self.refresh_tray_menu_if_running();
+                            }
+                        }
                         Event::TrayAction(action_id) if self.control.allows_connection() => {
                             self.handle_tray_action(&action_id)
                         }
@@ -1642,6 +1668,7 @@ pub fn run() {
             let status = Arc::new(Mutex::new(status_item));
             let status_text = Arc::new(Mutex::new(String::new()));
             let tray_actions_for_events = control.tray_actions.clone();
+            let hover = control.clone();
             let clicks = control.clone();
             let mut tray = TrayIconBuilder::with_id("main");
             #[cfg(target_os = "macos")]
@@ -1666,6 +1693,15 @@ pub fn run() {
                 tray = tray.icon(app.default_window_icon().unwrap().clone());
             }
             tray.menu(&menu)
+                .on_tray_icon_event(move |_, event| {
+                    use tauri::tray::TrayIconEvent;
+                    if matches!(
+                        event,
+                        TrayIconEvent::Enter { .. } | TrayIconEvent::Click { .. }
+                    ) {
+                        hover.send(Event::RefreshTray);
+                    }
+                })
                 .on_menu_event(move |_, event| match event.id.as_ref() {
                     tray_menu::ID_UPGRADE => clicks.send(Event::Guide),
                     tray_menu::ID_EXIT_DESKTOP => clicks.send(Event::ExitDesktop),

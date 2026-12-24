@@ -211,14 +211,14 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
   const next = Promise.withResolvers();
   const onboarding = Promise.withResolvers();
   const context = Promise.withResolvers();
-  let layoutEffect;
-  let cleanup;
+  const layoutEffects = [];
+  let cleanups = [];
   let index;
   const state = [];
   const mocks = {
     react: {
       ...React,
-      useLayoutEffect(effect) { layoutEffect = effect; },
+      useLayoutEffect(effect) { layoutEffects.push(effect); },
       useState(initial) {
         const slot = index++;
         if (!(slot in state)) state[slot] = typeof initial === "function" ? initial() : initial;
@@ -228,7 +228,11 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
     "@tanstack/react-query": { useQueryClient: () => ({}) },
     "@qbase/core/daemon-protocol": { vaultKeyPattern: /^vk$/ },
-    "../store/app-store": { useAppStore: (select) => select({ connection: "已连接" }) },
+    "../store/app-store": {
+      useAppStore: Object.assign((select) => select({ connection: "已连接" }), {
+        getState: () => ({ setWatchedVault() {} }),
+      }),
+    },
     "../platform/runtime": { useHostBridge: () => ({}) },
     "../components/Brand": brand,
     "../platform/module-loader": { loadLazyModule: () => chunk.promise },
@@ -251,6 +255,7 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
   };
   const surface = loadTsx("surfaces/MainWindowSurface.tsx", (id) => mocks[id] ?? {});
   function render(routeNav = "overview") {
+    layoutEffects.length = 0;
     index = 0;
     return renderToStaticMarkup(React.createElement(surface.MainWindowSurface, {
       client, routeNav, routeVaultKey: "", guiUpdate: {}, desktop: true,
@@ -258,8 +263,8 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
   }
   function commit(routeNav) {
     const html = render(routeNav);
-    cleanup?.();
-    cleanup = layoutEffect();
+    for (const cleanup of cleanups) cleanup?.();
+    cleanups = layoutEffects.splice(0).map(effect => effect());
     return html;
   }
 

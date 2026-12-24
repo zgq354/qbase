@@ -903,14 +903,27 @@ test("shell accepts main snapshots, isolates modal focus and resets hidden windo
       dom.dispatchEvent(new dom.MessageEvent("message", { source, origin, data })));
   }
   const main = sender("main");
-  const settings = sender("settings");
-  const empty = { type: "qbase-preview:vaults-changed", change: { action: "snapshot", vaults: [] } };
+  const change = (surface, detail) => flushSync(() =>
+    find(`[data-preview-surface="${surface}"]`).dispatchEvent(
+      new dom.CustomEvent("qbase-preview:vaults-changed", { bubbles: true, detail })));
+  const empty = { action: "snapshot", vaults: [] };
   click(find(".tray-icon"));
-  main(empty, "https://example.org");
-  settings(empty);
+  const items = () => [...find(".tray-scroll").children].map(node =>
+    node.tagName === "HR" ? "|" : node.textContent);
+  assert.deepEqual(items(), [
+    "打开 qbase", "|", "my-qbase", "Obsidian 打开", "Codex 打开", "WorkBuddy 打开",
+    "其他知识库▸", "|", "设置...", "退出桌面端",
+  ]);
+  change("settings", empty);
   assert.equal(find(".tray-menu small").textContent, "my-qbase");
-  main(empty);
-  assert.equal(find(".tray-menu small"), null);
+  change("main", { action: "activate", vaultKey: initialTrayVaults("active-workspace")[1].vaultKey });
+  assert.equal(find(".tray-menu small").textContent, "work-notes");
+  click(find(".submenu button"));
+  click(find(".flyout button"));
+  click(find(".tray-icon"));
+  assert.equal(find(".tray-menu small").textContent, "my-qbase");
+  change("main", empty);
+  assert.deepEqual(items(), ["打开 qbase", "设置...", "退出桌面端"]);
   click(find(".tray-icon"));
   main({ type: "qbase-preview:pick-directory-request", requestId: "picker" });
   assert.ok(find(".directory-picker"));
@@ -958,3 +971,45 @@ test("frame=0 keeps fixed viewport dimensions and switches to fluid without relo
   assert.ok(iframe.parentElement.classList.contains("preview-frame-fluid"));
   assert.deepEqual([iframe.style.width, iframe.style.height], ["", ""]);
 });
+
+// Set QBASE_PREVIEW_URL to the running preview and QBASE_PLAYWRIGHT to the
+// Playwright module entry when using an external browser installation.
+if (process.env.QBASE_PREVIEW_URL) {
+  for (const engine of ["chromium", "firefox"]) {
+    test(`${engine} shows the selected vault on the first tray paint`, { timeout: 30000 }, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+      await page.goto(process.env.QBASE_PREVIEW_URL);
+      const main = page.frameLocator('[data-preview-surface="main"]');
+      for (const name of ["work-notes", "my-qbase"]) {
+        await main.locator(".switcher-name").click();
+        // Open in the same turn as the sidebar commit, before queued messages arrive.
+        await page.evaluate(expected => {
+          const doc = document.querySelector('[data-preview-surface="main"]').contentDocument;
+          window.firstTrayPaint = new Promise(resolve => {
+            const observer = new MutationObserver(() => {
+              if (doc.querySelector(".switcher-name")?.textContent !== expected) return;
+              observer.disconnect();
+              document.querySelector(".tray-icon").click();
+              requestAnimationFrame(() => resolve([
+                document.querySelector(".tray-scroll > :first-child")?.textContent,
+                document.querySelector(".tray-scroll > small")?.textContent,
+              ]));
+            });
+            observer.observe(doc.body, { subtree: true, childList: true, characterData: true });
+          });
+        }, name);
+        await main.getByRole("option", { name: new RegExp(name) }).click();
+        assert.deepEqual(await page.evaluate(() => window.firstTrayPaint), ["打开 qbase", name]);
+        await page.locator(".tray-icon").click();
+      }
+      await page.locator(".tray-icon").click();
+      await page.locator(".submenu > button").hover();
+      await page.locator(".flyout button").first().click();
+      await page.locator(".tray-icon").click();
+      assert.equal(await page.locator(".tray-scroll > small").textContent(), "work-notes");
+    });
+  }
+}

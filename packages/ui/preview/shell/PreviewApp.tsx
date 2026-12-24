@@ -15,6 +15,7 @@ import {
   type IframeToParentMessage,
   type ParentToIframeMessage,
   type PreviewConfig,
+  type VaultChange,
 } from "../config";
 import { MockDirectoryPicker } from "../mocks/MockDirectoryPicker";
 import { createMockClient, createPreviewHost, getMockDirectoryPresets } from "../mocks/mock-client";
@@ -28,6 +29,12 @@ function postToParent(message: IframeToParentMessage): void {
   if (window.parent && window.parent !== window) {
     window.parent.postMessage(message, window.location.origin);
   }
+}
+
+// The same-origin desktop must see the selection before its next tray paint.
+// postMessage would queue it behind an immediate tray click.
+function publishVaultChange(detail: VaultChange) {
+  window.frameElement?.dispatchEvent(new CustomEvent("qbase-preview:vaults-changed", { detail, bubbles: true }));
 }
 
 export function PreviewApp({ config }: PreviewAppProps) {
@@ -82,7 +89,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
       createMockClient({
         config,
         getUpgradeRequired: () => useAppStore.getState().upgradeRequired,
-        onVaultChange: (change) => postToParent({ type: "qbase-preview:vaults-changed", change }),
+        onVaultChange: publishVaultChange,
         onNativeAction: (event) => {
           toast.info(event.message);
         },
@@ -99,10 +106,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
     client.publishVaultSnapshot();
     return useAppStore.subscribe(({ watchedVaultKey }, previous) => {
       if (watchedVaultKey && watchedVaultKey !== previous.watchedVaultKey) {
-        postToParent({
-          type: "qbase-preview:vaults-changed",
-          change: { action: "activate", vaultKey: watchedVaultKey },
-        });
+        publishVaultChange({ action: "activate", vaultKey: watchedVaultKey });
       }
     });
   }, [client, config.surface]);

@@ -257,8 +257,11 @@ export function MainWindowSurface({
     };
   }, [switcherOpen, prefetchOnboarding]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     useAppStore.getState().setWatchedVault(key);
+  }, [key, subscription]);
+
+  useEffect(() => {
     if (sessionExpired) return;
     const c = new AbortController();
     let timer: number | undefined;
