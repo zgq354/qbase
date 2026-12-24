@@ -91,6 +91,6 @@
 
 ## 6. 机械兼容门禁
 
-`packages/runtime-node/src/compat-contract.test.ts` 随 `pnpm verify` 运行。真实本地服务返回的健康、仓库列表、摘要、状态、历史、备份、快照写入和应用接入响应须同时通过冻结的 `preview` v1 解码器与当前解码器。安装和卸载 Skill 后分别检查结果。
+`packages/runtime-node/src/tests/compat-contract.test.ts` 随 `pnpm verify` 运行。真实本地服务返回的健康、仓库列表、摘要、状态、历史、备份、快照写入和应用接入响应须同时通过冻结的 `preview` v1 解码器与当前解码器。安装和卸载 Skill 后分别检查结果。
 
 合成用例覆盖未知事件、扩展枚举、额外字段和非法结构。冻结规则独立于生产解码逻辑，只有在明确结束对应基线支持并评审兼容影响后才能替换。
