@@ -25,7 +25,7 @@ export function createProductionHost(): HostBridge {
     cliLauncher: {
       supported: desktop && initialSurface === "settings" && Boolean(hostCapabilities.cli_launcher && window.__TAURI_INTERNALS__?.invoke),
       getStatus: () => cliLauncher(),
-      setEnabled: cliLauncher,
+      ensure: () => cliLauncher(true),
     },
     serviceLifecycle: {
       supported: desktop && initialSurface === "settings" && Boolean(hostCapabilities.service_lifecycle && window.__TAURI_INTERNALS__?.invoke),

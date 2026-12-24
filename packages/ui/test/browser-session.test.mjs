@@ -822,7 +822,7 @@ test("legacy settings grants do not invoke maintenance commands", async t => {
   assert.deepEqual(await client.runServiceAction("repair"), { supported: false });
 });
 
-test("settings sends only the typed launcher toggle and service action", async t => {
+test("settings sends only the parameterless launcher repair and service action", async t => {
   setupBrowserEnv(t, { desktopSession: {
     token: VALID_TOKEN, scope: "read_write", surface: "settings",
     host_capabilities: { cli_launcher: true, service_lifecycle: true },
@@ -831,7 +831,7 @@ test("settings sends only the typed launcher toggle and service action", async t
   window.__TAURI_INTERNALS__ = { async invoke(cmd, args) {
     calls.push([cmd, args]);
     return cmd === "run_service_action" ? { completed: true } :
-      { supported: true, state: args.enabled ? "enabled" : "disabled", path: "qbase" };
+      { supported: true, state: cmd === "ensure_cli_launcher" ? "enabled" : "disabled", path: "qbase" };
   } };
   const client = await import("../src/client.ts?modern-settings");
   assert.equal((await client.cliLauncher()).state, "disabled");
@@ -839,7 +839,7 @@ test("settings sends only the typed launcher toggle and service action", async t
   assert.equal((await client.runServiceAction("restart")).supported, true);
   assert.deepEqual(calls, [
     ["get_cli_launcher_status", {}],
-    ["set_cli_launcher_enabled", { enabled: true }],
+    ["ensure_cli_launcher", {}],
     ["run_service_action", { request: { action: "restart" } }],
   ]);
 });

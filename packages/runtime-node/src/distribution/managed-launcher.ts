@@ -1,9 +1,11 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { lstatSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { canonicalPath, type InstallIdentity } from "./install-identity.js";
+import { canonicalPath, resolveInstallIdentity, type InstallIdentity } from "./install-identity.js";
 
 export class UpdateLockBusyError extends Error {
   readonly code = "UPDATE_LOCK_BUSY";
@@ -99,5 +101,52 @@ export async function guardManagedStart(id: InstallIdentity) {
   } catch (error) {
     lock?.release();
     throw error;
+  }
+}
+
+export const forwarder = '#!/bin/sh\n# qbase-preview-forwarder\nexec "$HOME/.local/share/qbase/preview/bin/qbase" "$@"\n';
+
+// Read the user's persisted PATH, not the copy inherited by a long-running daemon.
+async function windowsPathIncludes(bin: string) {
+  const script = String.raw`
+    $ErrorActionPreference = 'Stop'
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+    $path = [string]$key.GetValue('Path', '')
+    [int](($path.Split(';') | ForEach-Object { $_.Trim().Trim([char]34).TrimEnd('\') }) -contains $env:QBASE_PROBE_BIN)
+  `;
+  if (!process.env.SystemRoot) throw Error("Missing Windows system root");
+  const executable = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const { stdout } = await promisify(execFile)(executable, ["-NoProfile", "-NonInteractive", "-Command", script],
+    { windowsHide: true, timeout: 3000, env: { ...process.env, QBASE_PROBE_BIN: bin } });
+  return stdout.trim() === "1";
+}
+
+export async function probeCliLauncher(identity?: InstallIdentity, home = homedir()) {
+  try {
+    const id = identity ?? resolveInstallIdentity();
+    if (id.kind !== "managed") return {};
+    const bin = windowsHost ? join(id.installRoot, "bin") : join(home, ".local", "bin");
+    const path = join(bin, windowsHost ? "qbase.cmd" : "qbase");
+    const parent = lstatSync(bin, { throwIfNoEntry: false });
+    if (parent && !parent.isDirectory()) throw Error("Unsafe launcher directory");
+    if (!ownedFile(path)) return { cliLauncherState: "disabled" } as const;
+    const stat = lstatSync(path);
+    if (stat.size >= 16384 || (!windowsHost && stat.uid !== process.getuid?.())) throw Error("Unsafe launcher");
+    const text = await readFile(path, "utf8");
+    if (windowsHost) {
+      assertLauncher(text, id.installDir);
+      if (!await windowsPathIncludes(bin)) return { cliLauncherState: "disabled" } as const;
+    } else {
+      const absolute = forwarder.replace("$HOME/.local/share/qbase/preview",
+        () => id.installRoot.replace(/["$`\\]/g, "\\$&"));
+      if (text !== forwarder && text !== absolute) {
+        const release = /release\.[\w-]+(?="\nexec )/.exec(text)?.[0];
+        if (!release) throw Error("Unknown launcher");
+        assertLauncher(text, join(id.installRoot, release));
+      }
+    }
+    return { cliLauncherState: "enabled" } as const;
+  } catch {
+    return { cliLauncherState: "conflict" } as const;
   }
 }

@@ -541,7 +541,7 @@ test("first vault waits for list, overview module and data together, bounded at 
 });
 
 test("settings reserves pills for exceptions and separates Skill updates from version messages", () => {
-  let vaults = ["ready", "missing", "conflict", "unavailable"].map(status => ({ vaultKey: status, name: status, status }));
+  let vaults = ["ready", "missing", "conflict", "unavailable"].map(status => ({ vaultKey: status, name: status, path: `/vaults/${status}`, status }));
   let health = { channel: "preview" };
   const report = { version: "1.0", available: "1.1", channel: "preview", needsUpdate: false, outdatedSkills: ["codex", "agy"] };
   const check = { data: report, isError: false };
@@ -549,6 +549,7 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
     react: React,
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
     "../../platform/runtime": { useHostBridge: () => ({ serviceLifecycle: { supported: true } }) },
+    "../../components/Tooltip": { Tooltip: ({children}) => children },
     "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => {} },
     "../../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
     "../../data/queries": {
@@ -569,23 +570,24 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
   const current = render("not_published_on_channel");
   assert.deepEqual([...current.matchAll(/class="pill">([^<]+)/g)].map(m => m[1]), ["目录不可达", "配置冲突", "暂不可用"]);
   assert.match(current, /桌面应用/);
-  assert.match(current, /qbase 已是最新版本/);
-  assert.match(current, /当前通道暂无桌面端更新/);
-  assert.match(current, /当前位于 preview 通道，可继续正常使用现有桌面端。/);
-  assert.match(render("unavailable"), /暂时无法检查桌面端更新/);
+  assert.match(current, /已是最新/);
+  assert.match(current, /当前通道暂未发布/);
+  assert.equal(current.match(/preview 通道/g).length, 1);
+  assert.ok(current.includes("/vaults/missing") && current.includes("/vaults/conflict"));
+  assert.doesNotMatch(current, /status-banner|UI 版本|本地服务版本/);
+  assert.match(render("unavailable"), /暂无法检查/);
   report.needsUpdate = true;
   const updates = render("available");
-  assert.match(updates, /立即更新本地服务/);
-  assert.match(updates, /立即更新桌面端/);
+  assert.equal(updates.match(/立即更新/g).length, 2);
   assert.equal(updates.match(/或使用命令行更新/g).length, 2);
   assert.doesNotMatch(render("up_to_date", false), /立即更新|重启本地服务|<details/);
-  assert.match(updates, /发现 qbase 新版本：1.1/);
-  assert.match(updates, /发现桌面端新版本/);
+  assert.match(updates, /1.0 → 1.1/);
+  assert.match(updates, /桌面端 · 发现新版本/);
   assert.match(current, /可在主窗口「应用接入」页查看或同步 AI 助手 Skill。/);
   assert.match(updates, /更新 qbase 后，可在主窗口「应用接入」页同步最新 Skill。/);
   assert.doesNotMatch(current + updates, /一键更新/);
   check.isError = true;
-  assert.doesNotMatch(render("available"), /Skill|发现 qbase 新版本/);
+  assert.doesNotMatch(render("available"), /Skill|1.0 → 1.1/);
   check.isError = false;
   report.outdatedSkills = [];
   vaults = [];
@@ -611,7 +613,7 @@ test("settings serializes same-render mutations and restart never queries /v1/up
   const host = {
     serviceLifecycle: { supported: true, async run(action) { calls.push(action); return { supported: true }; } },
     autostart: { async setEnabled() { calls.push("autostart"); await waiting; return { enabled: true }; } },
-    cliLauncher: { async setEnabled() { calls.push("cli"); return { supported: false }; } },
+    cliLauncher: { async ensure() { calls.push("cli"); return { supported: false }; } },
   };
   const { default: Settings } = loadTsx("modules/settings/settings.tsx", id => ({
     react: {
@@ -645,14 +647,14 @@ test("settings serializes same-render mutations and restart never queries /v1/up
   visit(tree);
   const click = label => buttons.get(label)();
   click("开机自动启动");
-  for (const label of ["qbase 命令行", "重启本地服务", "修复本地服务", "卸载本地服务…", "立即更新本地服务"]) click(label);
+  for (const label of ["补齐命令行入口", "重启本地服务", "修复本地服务", "卸载本地服务…", "立即更新"]) click(label);
   assert.deepEqual(calls, ["autostart"]);
   release();
   await new Promise(setImmediate);
   click("重启本地服务");
   await new Promise(setImmediate);
   assert.deepEqual(calls, ["autostart", "restart", "health"]);
-  click("立即更新本地服务");
+  click("立即更新");
   await new Promise(setImmediate);
   assert.deepEqual(calls.slice(3), ["update_core", "health", "/v1/update/check"]);
 });

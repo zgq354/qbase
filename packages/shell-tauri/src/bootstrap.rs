@@ -396,7 +396,7 @@ fn publish(path: &Path, text: &str) -> Result<()> {
     let _ = fs::remove_file(tmp);
     result
 }
-pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
+pub fn install(channel: &str) -> Result<()> {
     let platform = platform(std::env::consts::OS, std::env::consts::ARCH)?;
     let root = paths::preview();
     let m = manifest(channel)?;
@@ -446,7 +446,7 @@ pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
             .context("home directory")?
             .join(".local/bin/qbase");
         #[cfg(unix)]
-        let cli = Some((external.as_path(), enable_cli));
+        let cli = Some((external.as_path(), true));
         #[cfg(windows)]
         let cli = None;
         let name = format!("release.{id}");
@@ -481,9 +481,7 @@ pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
             },
             || {
                 #[cfg(windows)]
-                if enable_cli {
-                    ensure!(user_path::edit(&root.join("bin"), Some(true))?);
-                }
+                ensure!(user_path::edit(&root.join("bin"), Some(true))?);
                 Ok(())
             },
         )

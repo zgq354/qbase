@@ -305,7 +305,7 @@ fn migrates_direct_entries_and_preserves_both_forwarder_formats() -> Result<()> 
 
 #[cfg(unix)]
 #[test]
-fn rejects_unsafe_internal_and_external_launchers() -> Result<()> {
+fn rejects_unsafe_internal_but_leaves_external_conflicts_untouched() -> Result<()> {
     use std::os::unix::fs::{symlink, PermissionsExt};
     for external in [true, false] {
         let f = Installation::new()?;
@@ -315,15 +315,27 @@ fn rejects_unsafe_internal_and_external_launchers() -> Result<()> {
         }
         let original = fs::read(path)?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o775))?;
-        assert!(f.install("release.new", false, || Ok(())).is_err());
+        assert_eq!(
+            f.install(&format!("release.{}", nonce()?), false, || Ok(()))
+                .is_ok(),
+            external
+        );
         assert_eq!(fs::read(path)?, original);
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
         fs::write(path, "foreign")?;
-        assert!(f.install("release.new", true, || Ok(())).is_err());
+        assert_eq!(
+            f.install(&format!("release.{}", nonce()?), true, || Ok(()))
+                .is_ok(),
+            external
+        );
         assert_eq!(fs::read_to_string(path)?, "foreign");
         fs::remove_file(path)?;
         symlink(&f.state, path)?;
-        assert!(f.install("release.new", true, || Ok(())).is_err());
+        assert_eq!(
+            f.install(&format!("release.{}", nonce()?), true, || Ok(()))
+                .is_ok(),
+            external
+        );
         assert!(path.is_symlink());
     }
     Ok(())

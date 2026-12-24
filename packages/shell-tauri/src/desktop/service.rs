@@ -9,11 +9,6 @@ use serde_json::{json, Value};
 struct Empty {}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Toggle {
-    enabled: bool,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Envelope {
     request: Request,
 }
@@ -33,7 +28,7 @@ enum Action {
 }
 
 enum Operation {
-    Cli(Option<bool>),
+    Cli { ensure: bool },
     Service(Action),
 }
 pub(super) struct Job {
@@ -98,18 +93,19 @@ pub(super) async fn get_cli_launcher_status(
 ) -> Result<Value, String> {
     submit(window, request, control, |v| {
         decode::<Empty>(v)?;
-        Ok(Operation::Cli(None))
+        Ok(Operation::Cli { ensure: false })
     })
     .await
 }
 #[tauri::command]
-pub(super) async fn set_cli_launcher_enabled(
+pub(super) async fn ensure_cli_launcher(
     window: WebviewWindow,
     request: tauri::ipc::Request<'_>,
     control: tauri::State<'_, Control>,
 ) -> Result<Value, String> {
     submit(window, request, control, |v| {
-        Ok(Operation::Cli(Some(decode::<Toggle>(v)?.enabled)))
+        decode::<Empty>(v)?;
+        Ok(Operation::Cli { ensure: true })
     })
     .await
 }
@@ -233,7 +229,9 @@ impl Shell {
             return;
         }
         let result = match job.operation {
-            Operation::Cli(set) => maintenance::status(set, || self.target(&job).map(|_| ())),
+            Operation::Cli { ensure } => {
+                maintenance::status(ensure, || self.target(&job).map(|_| ()))
+            }
             Operation::Service(action @ (Action::UpdateCore | Action::UpdateGui)) => {
                 let args: &[&str] = if action == Action::UpdateCore {
                     &["update"]
@@ -419,11 +417,11 @@ fn settings_lifecycle_validation() {
         assert!(decode::<Envelope>(&v).is_err());
     }
     for v in [
+        json!({"enabled":false}),
         json!({"enabled":null}),
         json!({"enabled":1}),
         json!({"enabled":true,"url":null}),
     ] {
-        assert!(decode::<Toggle>(&v).is_err());
         assert!(decode::<Empty>(&v).is_err());
     }
     assert!(decode::<Envelope>(&json!({"request":{"action":"restart"}})).is_ok());

@@ -102,7 +102,7 @@ export function ModuleSkeleton({
 }
 
 const rowCounts = {
-  vaults: 2, health: 6, versions: 6, integrations: 6, backup: 2,
+  vaults: 2, health: 3, versions: 6, integrations: 6, backup: 2,
   action: 1, autostart: 1, text: 2, details: 5,
 };
 type RowLayout = keyof typeof rowCounts;

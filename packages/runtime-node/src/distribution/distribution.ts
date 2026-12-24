@@ -7,7 +7,7 @@ import { extractTar } from "./archive.js";
 import { checksum, fullUi, validateReceipt } from "./manifest-v2.js";
 import { lockInstaller } from "./install-lock.js";
 import { rejectLinks } from "../vault/pinned-root.js";
-import { ownedFile } from "./managed-launcher.js";
+import { forwarder as forward, ownedFile } from "./managed-launcher.js";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -550,7 +550,6 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
     if (!windows && !options?.launcherPath) {
       const external = join(homedir(), ".local/bin/qbase");
       const internal = join(previewRoot, "bin/qbase");
-      const forward = '#!/bin/sh\n# qbase-preview-forwarder\nexec "$HOME/.local/share/qbase/preview/bin/qbase" "$@"\n';
       if (!ownedFile(internal)) {
         await mkdir(dirname(internal), { recursive: true });
         await atomicWriteAndSwapLauncher(internal, existingLauncher, false, renameOptions);

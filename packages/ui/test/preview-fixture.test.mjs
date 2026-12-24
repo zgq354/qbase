@@ -598,7 +598,7 @@ test("auxiliary height fitting preserves position and respects work area and man
   const initial = rect();
   fit(477);
   assert.deepEqual(rect(), { ...initial, height: 512 });
-  fit(425);
+  fit(332);
   assert.deepEqual(rect(), initial);
   fit(900);
   assert.deepEqual(rect(), { ...initial, height: 900 - initial.y });
@@ -642,7 +642,7 @@ test("desktop clamps drag and all eight resize handles with anchored opposite ed
   for (const [surface, width, height, minW, minH] of [
     ["main", 1200, 780, 380, 480],
     ["settings", 680, 560, 520, 440],
-    ["shell-install", 520, 425 + 35, 320, 235],
+    ["shell-install", 520, 332 + 35, 320, 235],
     ["shell-wait", 520, 252 + 35, 320, 235],
     ["shell-retry", 520, 398 + 35, 320, 235],
     ["shell-upgrade", 520, 441 + 35, 320, 235],
@@ -1047,6 +1047,35 @@ test("frame=0 keeps fixed viewport dimensions and switches to fluid without relo
 // Playwright module entry when using an external browser installation.
 if (process.env.QBASE_PREVIEW_URL) {
   for (const engine of ["chromium", "firefox"]) {
+    test(`${engine} keeps component titles and actions fixed when toggling update commands`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+      const url = new URL(process.env.QBASE_PREVIEW_URL);
+      url.search = "surface=settings&host=desktop&scenario=channel-skew&channelSkewMode=available";
+      await page.goto(url.href);
+      const frame = page.frameLocator('[data-preview-surface="settings"]');
+      await frame.getByRole("button", { name: "检查更新" }).click();
+      for (const title of ["本地服务", "桌面端"]) {
+        const group = frame.getByRole("group", { name: title, exact: true });
+        const summary = group.locator("summary");
+        await summary.evaluate(el => el.scrollIntoView({ block: "center" }));
+        const positions = () => group.evaluate(el =>
+          [...el.querySelectorAll(".list-title, button.primary")].map(node => {
+            const { x, y } = node.getBoundingClientRect();
+            return [x, y];
+          }));
+        const before = await positions();
+        assert.equal(before.length, 2);
+        for (const open of [true, false]) {
+          await summary.click();
+          assert.equal(await group.locator("details").evaluate(el => el.open), open);
+          assert.deepEqual(await positions(), before);
+        }
+      }
+    });
+
     test(`${engine} fits auxiliary cards below a fixed title bar`, { timeout: 30000 }, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();
@@ -1453,10 +1482,10 @@ test("settings maintenance respects launcher conflicts, legacy hosts and browser
   }
   assert.equal(installs, 0);
   const conflict = make("host=desktop&cli=conflict");
-  assert.equal((await conflict.cliLauncher.setEnabled(true)).state, "conflict");
+  assert.equal((await conflict.cliLauncher.ensure()).state, "conflict");
   const host = make("host=desktop&cli=disabled");
-  assert.equal((await host.cliLauncher.setEnabled(true)).state, "enabled");
-  assert.equal((await host.cliLauncher.setEnabled(false)).state, "disabled");
+  assert.equal((await host.cliLauncher.ensure()).state, "enabled");
+  assert.equal(host.cliLauncher.setEnabled, undefined);
   for (const action of ["repair", "uninstall"]) await host.serviceLifecycle.run(action);
   assert.equal(installs, 2);
 });
@@ -1468,8 +1497,23 @@ test("preview maintenance is exclusive to the desktop settings surface", async (
       onInstall: () => assert.fail("unexpected handoff"),
     });
     assert.equal(host.cliLauncher.supported, false);
-    assert.deepEqual(await host.cliLauncher.setEnabled(true), { supported: false });
+    assert.deepEqual(await host.cliLauncher.ensure(), { supported: false });
     assert.equal(host.serviceLifecycle.supported, false);
     assert.deepEqual(await host.serviceLifecycle.run("repair"), { supported: false });
+  }
+});
+
+test("integration status and vault paths decode across preview and legacy responses", async () => {
+  const signal = new AbortController().signal;
+  for (const cli of ["disabled", "conflict", "enabled", "legacy"]) {
+    const client = createMockClient({ config: { ...DEFAULT_PREVIEW_CONFIG, cli } });
+    const status = await client.read("integrations/status", decodeIntegrationsStatus, signal);
+    assert.equal(status.cliLauncherState, cli === "legacy" ? undefined : cli);
+    assert.throws(() => decodeIntegrationsStatus({ ...status, cliLauncherState: "unknown" }));
+    const [vault] = await client.read("vaults", decodeVaults, signal);
+    assert.ok(vault.path);
+    assert.throws(() => decodeVaults([{ ...vault, path: null }]));
+    delete vault.path;
+    assert.equal(decodeVaults([vault])[0].path, undefined);
   }
 });

@@ -2,14 +2,14 @@ const form = document.querySelector("form");
 const statusText = document.querySelector("output");
 const button = form.querySelector("button");
 const progress = document.querySelector(".progress");
-const { channel, cli } = form.elements;
+const { channel } = form.elements;
 channel.addEventListener("change", () => {
   document.querySelector("#current").textContent = channel.value;
 });
 form.addEventListener("submit", async event => {
   event.preventDefault();
   if (window !== window.top || button.disabled) return;
-  button.disabled = channel.disabled = cli.disabled = true;
+  button.disabled = channel.disabled = true;
   button.removeAttribute("aria-describedby");
   form.querySelector("details").open = false;
   progress.hidden = false;
@@ -19,7 +19,6 @@ form.addEventListener("submit", async event => {
   try {
     await window.__TAURI_INTERNALS__.invoke("bootstrap_managed_core", {
       channel: channel.value,
-      enable_cli: cli.checked,
     });
     form.hidden = true;
     document.querySelector("h1").textContent = "安装完成";
@@ -32,7 +31,7 @@ form.addEventListener("submit", async event => {
     statusText.className = "error";
     statusText.textContent = "安装失败。请检查网络和磁盘空间，确认其他更新已结束后重试。";
     button.textContent = "重新下载并安装";
-    button.disabled = channel.disabled = cli.disabled = false;
+    button.disabled = channel.disabled = false;
     button.setAttribute("aria-describedby", statusText.id);
     button.focus();
     statusText.scrollIntoView({ block: "nearest" });

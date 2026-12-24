@@ -15,10 +15,10 @@
 
 | 窗口槽位 | Capability Identifier / 门禁 | 允许命令 | 作用域与撤销条件 |
 |---|---|---|---|
-| `settings-*` | `settings-lifecycle` + `SettingsTrust` | `get_cli_launcher_status`、`set_cli_launcher_enabled`、`run_service_action` | 仅限活跃设置窗的精确回环地址，入队与执行前均复核授权 |
+| `settings-*` | `settings-lifecycle` + `SettingsTrust` | `get_cli_launcher_status`、`ensure_cli_launcher`、`run_service_action` | 仅限活跃设置窗的精确回环地址，入队与执行前均复核授权 |
 | `settings-*` | `settings-autostart` + Rust 活跃设置窗门禁 | `get_autostart_status`、`set_autostart_enabled` | 仅限 `http://127.0.0.1:*/*`，精确匹配活跃会话 origin 与请求体字段；会话过期或排空时立即撤销 |
 | `main-*` | `main-directory-picker` + `MainTrust` 代次门禁 | `pick_vault_directory` | 打开对话框前后双重校验活跃代次、标签、会话 origin 与空请求体 `{}`；仅返回规范化目录路径或取消，不执行仓库业务逻辑，经 `host_capabilities.directory_picker` 先扩后收暴露 |
-| `install` | `install-bootstrap`（仅本地安装页） | `bootstrap_managed_core` | 仅接受 `channel` 与 `enable_cli`；安装页清晰标注各通道差异，校验 v2 组件与 UI 后提交内部入口并按需启用外部 CLI |
+| `install` | `install-bootstrap`（仅本地安装页） | `bootstrap_managed_core` | 仅接受 `channel`；安装页清晰标注各通道差异，校验 v2 组件与 UI 后提交内部入口并自动配置命令行，外部冲突不阻断内部安装 |
 | `install`、`aux` | 独立本地 `aux-window-sizing` | `set_window_content_size` | 仅调整调用窗口自身的内容尺寸。安装页权限不向其他辅助页传递。 |
 
 ### 1.1 窗口内容尺寸
@@ -31,7 +31,8 @@
 ### 1.2 设置窗口维护
 
 - 仅为现代设置窗注入 `host_capabilities.cli_launcher` 和 `host_capabilities.service_lifecycle`。浏览器、旧版授权和未声明能力的宿主隐藏相应控件，直接提供更新命令复制。支持更新时将命令折叠。
-- 查询只接受 `{}`，切换只接受 `{ enabled: boolean }`，均返回 `{ supported: true, state, path, in_path?, reason? }`。状态为 `enabled`、`disabled` 或 `conflict`。窗口重新获焦时刷新，冲突时停用开关。入口归属见[分发规范 §8.3](distribution-and-update.md#83-首装守卫与显式卸载)。
+- 查询与补齐只接受 `{}`，均返回 `{ supported: true, state, path, in_path?, reason? }`。状态为 `enabled`、`disabled` 或 `conflict`。窗口重新获焦时刷新，仅缺失时可补齐，冲突时显示路径并保留外部文件。入口归属见[分发规范 §8.3](distribution-and-update.md#83-首装守卫与显式卸载)。
+- 鉴权知识库列表可返回登记路径 `path`，异常库同样展示。鉴权应用接入状态可返回 `cliLauncherState`，桌面主窗仅在缺失或冲突时提示跳转设置。两项缺省均不显示，主窗不增加维护权限。运行状态只展示进程、宿主模式和 Release ID，关于按组件展示版本和更新结果，通道只标一次。命令行折叠区独立置于主行下方。
 - 服务操作只接受 `{ request: { action } }`。各层拒绝未知字段、显式空值、数组和类型错误。路径、参数和通道由宿主或已安装程序确定。所有维护命令均不提供仓库业务能力。
 - 变更入队时绑定设置窗标签、来源与签发实例，执行前复核活跃槽位和当前服务会话。工作线程串行处理请求。`restart`、`repair`、`uninstall` 拒绝外来或无法确认的服务，撤销窗口授权和会话后按实例请求排空，确认进程退出。重启使用已验证的内部入口，按最新代次恢复仍在屏的窗口。显式关闭的窗口保持关闭，无法恢复会话的窗口销毁。重启只刷新服务状态，不发起更新检查。修复和卸载须先确认，关闭业务窗后仅打开本地 `install.html`，由原安装流程负责校验、发布、重试与重新连接。
 - `update_core` 通过内部入口执行固定参数 `update`，完成后重连活跃窗口。重建的设置窗可从一次性内存授权的 `service_result` 得知 `restart`、`update_core` 或 `failed`。`update_gui` 经用户确认后独立启动 `gui update`，保留工作线程响应 `quit_for_update`。两者均先检查更新互斥，再释放预检锁交由原更新器取锁并执行事务。后台线程等待子进程并将完成事件送回工作线程。等待期间拒绝并发维护，继续处理关窗和退出。回滚更换实例时，失败提示保留至新设置窗取得授权并显示。
@@ -109,6 +110,6 @@
 - **协议区间与 UI 能力字段组合核验**：桌面壳在发现记录或 `health` 返回的 `ipc_protocol_version` 超出支持区间时 Fail-Closed 并给出明确升级指引，不依据通道名或 `semver` 猜测功能；壳侧对 `ui_mode`、`ui_version`、`api_compat`、`max_scope` 等 UI 能力字段执行组合核验，全部缺失时平滑回退兼容旧版只读注入。
 - **`gui_update` 缓存绑定与失效**：壳侧后台刷新缓存的 `gui_update` 提示必须匹配当前本地服务的 `(channel, release_id)`；发生 `(channel, release_id)` 失配、冷启动尚未刷新、缺少受管启动器，或网络、超时、清单与版本解析失败时统一归为 `unavailable`。
 - **通道未发布与切轨兼容**：目标通道 v2 清单未发布本平台桌面壳时的 `not_published_on_channel` 判定与切轨保留桌面壳策略由 [distribution-and-update.md](distribution-and-update.md) §6 持有；设置界面据此以中性信息横幅展示兼容模式说明。
-- **桌面端安装与修复**：无受管本地服务时拉起本地 `install` 窗口。首装与修复共用 §1 的 `install-bootstrap` ACL，默认选择 preview，命令行选项默认不勾选，保留已有入口。按分发规范先取 `preview.install.lock` 再取 SQLite 更新锁，避让未结束的更新。新版本独立落盘并通过 UI 校验后才发布。缺失的内部入口可补建，已有入口须完整匹配受管模板，迁移标记须符合既有格式。拒绝链接及不明入口。逐文件原子替换，失败在锁内回滚，保留旧版本，不清理知识库、备份、注册表或 Skill。安装不强停旧进程。
-- **本地辅助窗口**：安装、等待、重试、升级窗口首帧内尺寸分别为 520×425、520×252、520×398、520×441。四边固定留白 20px，卡片最大宽度 520px，水平居中、顶部锚定。`ResizeObserver` 首次加载及内容变化时将卡片高度与上下留白相加并向上取整，按 §1.1 请求调整高度，相同高度不重复请求。高度受限或宿主不可用时允许页面滚动。页面跟随系统配色，尊重减少动态效果设置。默认拒绝资源、嵌套、对象、基础 URL 与表单提交，只允许本地样式、本地脚本和必要的本地 IPC 连接。
+- **桌面端安装与修复**：无受管本地服务时拉起本地 `install` 窗口。首装与修复共用 §1 的 `install-bootstrap` ACL，默认选择 preview，自动配置命令行，跳过外部占用路径。按分发规范先取 `preview.install.lock` 再取 SQLite 更新锁，避让未结束的更新。新版本独立落盘并通过 UI 校验后才发布。缺失的内部入口可补建，已有入口须完整匹配受管模板，迁移标记须符合既有格式。内部入口拒绝链接及不明文件。逐文件原子替换，失败在锁内回滚，保留旧版本，不清理知识库、备份、注册表或 Skill。安装不强停旧进程。
+- **本地辅助窗口**：安装、等待、重试、升级窗口首帧内尺寸分别为 520×332、520×252、520×398、520×441。四边固定留白 20px，卡片最大宽度 520px，水平居中、顶部锚定。`ResizeObserver` 首次加载及内容变化时将卡片高度与上下留白相加并向上取整，按 §1.1 请求调整高度，相同高度不重复请求。高度受限或宿主不可用时允许页面滚动。页面跟随系统配色，尊重减少动态效果设置。默认拒绝资源、嵌套、对象、基础 URL 与表单提交，只允许本地样式、本地脚本和必要的本地 IPC 连接。
 - **恢复动作**：仅通过当前辅助窗口的导航拦截分发，精确匹配 `tauri://localhost` 或 `http://tauri.localhost` 与固定路径，拒绝查询和片段。重试、升级页可请求 `/install.html`，由宿主另建授权安装窗口。仅升级页可请求 `/website.html`，由系统浏览器打开固定的 `https://qbase.zgq.me/`。重试、升级页和安装完成页可请求 `/wait.html`，走主窗口的完整探测流程与等待延迟。切换到安装页不会解除版本不兼容终态，点击「打开 qbase」属于主动重连。恢复动作不依赖尺寸命令，外部目标由宿主固定。

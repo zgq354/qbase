@@ -241,6 +241,7 @@ export type PreviewHostController = {
 
 export type CreatePreviewHostOptions = {
   config: PreviewConfig;
+  onCliReady?: () => void;
   onOpenSettings?: () => void;
   onInstall?: () => void;
   onAutostartChanged?: (nextMode: PreviewAutostartMode) => void;
@@ -249,6 +250,7 @@ export type CreatePreviewHostOptions = {
 
 export function createPreviewHost({
   config,
+  onCliReady,
   onOpenSettings,
   onInstall,
   onAutostartChanged,
@@ -298,8 +300,11 @@ export function createPreviewHost({
     cliLauncher: {
       supported,
       async getStatus() { return cliStatus(); },
-      async setEnabled(enabled) {
-        if (supported && state !== "conflict") state = enabled ? "enabled" : "disabled";
+      async ensure() {
+        if (supported && state === "disabled") {
+          state = "enabled";
+          onCliReady?.();
+        }
         return cliStatus();
       },
     },
@@ -965,6 +970,7 @@ export function createMockClient({
       state.summary.skills = nextSkills;
     }
     return decodeIntegrationsStatus({
+      ...(config.cli === "legacy" ? {} : { cliLauncherState: config.cli }),
       clients: integrations.clients.map((c) => ({ ...c })),
       codexApp: { ...integrations.codexApp },
       obsidian: { ...integrations.obsidian },
@@ -1008,7 +1014,7 @@ export function createMockClient({
     const [pathname] = path.split("?");
 
     if (pathname === "vaults") {
-      return Array.from(vaultsMap.values(), (v) => ({ ...v.vault }));
+      return Array.from(vaultsMap.values(), (v) => ({ ...v.vault, path: v.summary.canonicalPath ?? v.summary.displayPath }));
     }
     if (pathname === "onboarding/context") {
       const ctx: OnboardingContext = {
@@ -1021,6 +1027,7 @@ export function createMockClient({
     }
     if (pathname === "integrations/status") {
       return {
+        ...(config.cli === "legacy" ? {} : { cliLauncherState: config.cli }),
         clients: integrations.clients.map((c) => ({ ...c })),
         codexApp: { ...integrations.codexApp },
         obsidian: { ...integrations.obsidian },

@@ -165,7 +165,7 @@ test("StableCopyLabel enforces zero-layout-shift grid stack and aria-hidden sema
   assert.match(readFileSync(resolve(uiRoot, "src/components/CopyTextButton.tsx"), "utf8"), /<StableCopyLabel\b/);
   assert.equal((snapshotsSrc.match(/<StableCopyLabel\b/g) ?? []).length, 1);
   assert.equal((settingsSrc.match(/<StableCopyLabel\b/g) ?? []).length, 2);
-  for (const key of ["core", "gui"]) assert.ok(settingsSrc.includes(`updateActions("${key}")`));
+  for (const key of ["core", "gui"]) assert.ok(settingsSrc.includes(`componentRow("${key}",`));
   assert.doesNotMatch(overviewSrc, /\?\s*"已复制/);
   assert.doesNotMatch(snapshotsSrc, /\?\s*"已复制/);
   assert.doesNotMatch(settingsSrc, /\?\s*"已复制/);

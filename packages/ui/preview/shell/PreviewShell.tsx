@@ -258,6 +258,8 @@ export function PreviewShell() {
         handleSurfaceChange(data.surface);
       } else if (data.type === "qbase-preview:theme-changed" && VALID_THEMES.has(data.theme)) {
         setConfig((prev) => (prev.theme === data.theme ? prev : { ...prev, theme: data.theme }));
+      } else if (data.type === "qbase-preview:cli-ready" && frame.dataset.previewSurface === "settings") {
+        setConfig(prev => prev.cli === "disabled" ? { ...prev, cli: "enabled" } : prev);
       } else if (data.type === "qbase-preview:open-settings") {
         handleSurfaceChange("settings");
       } else if (data.type === "qbase-preview:autostart-changed" && VALID_AUTOSTART.has(data.autostart)) {
@@ -505,9 +507,9 @@ export function PreviewShell() {
                         const cli = e.target.value as PreviewConfig["cli"];
                         setConfig(prev => ({ ...prev, cli }));
                       }}>
-                      <option value="enabled">已启用</option>
-                      <option value="disabled">已禁用</option>
-                      <option value="conflict">外部占用</option>
+                      <option value="enabled">已就绪</option>
+                      <option value="disabled">未配置</option>
+                      <option value="conflict">路径冲突</option>
                       <option value="legacy">旧版桌面端</option>
                     </select>
                   </label>

@@ -8,7 +8,7 @@ fn main() {
                 "get_autostart_status",
                 "set_autostart_enabled",
                 "get_cli_launcher_status",
-                "set_cli_launcher_enabled",
+                "ensure_cli_launcher",
                 "run_service_action",
                 "pick_vault_directory",
             ]),

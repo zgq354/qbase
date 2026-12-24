@@ -227,12 +227,12 @@ export type CliLauncherStatus = { supported: false } | {
 };
 export type ServiceAction = "restart" | "repair" | "uninstall" | "update_core" | "update_gui";
 
-export async function cliLauncher(enabled?: boolean): Promise<CliLauncherStatus> {
+export async function cliLauncher(ensure?: true): Promise<CliLauncherStatus> {
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (initialSurface !== "settings" || !desktop || !hostCapabilities.cli_launcher || !invoke) return { supported: false };
-  const result = await (enabled === undefined
+  const result = await (ensure !== true
     ? invoke("get_cli_launcher_status", {})
-    : invoke("set_cli_launcher_enabled", { enabled })) as Partial<CliLauncherStatus> | null;
+    : invoke("ensure_cli_launcher", {})) as Partial<CliLauncherStatus> | null;
   if (result?.supported !== true || typeof result.path !== "string" ||
       !["enabled", "disabled", "conflict"].includes(result.state ?? "")) return { supported: false };
   return result as CliLauncherStatus;

@@ -1055,7 +1055,7 @@ h2 {
   min-height: 20px;
 }
 
-.skeleton-health .skeleton-row:nth-child(4) { min-height: 26px; }
+.skeleton-health .skeleton-row:nth-child(3) { min-height: 26px; }
 .skeleton-versions { gap: 6px; }
 .skeleton-versions .skeleton-row {
   min-height: 42px;
@@ -1564,21 +1564,6 @@ h2 {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-}
-
-.update-result-box {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 8px;
-  background: var(--warn-bg);
-  color: var(--warn-text);
-}
-
-.update-result-box .muted-copy {
-  color: inherit;
-  opacity: 0.85;
 }
 
 .update-action-row {
@@ -2847,4 +2832,37 @@ body.ds-dialog-open {
   cursor: pointer;
   color: var(--muted);
   font-size: 12px;
+}
+
+.vault-label {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vault-path {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font: 400 12px/1.6 ui-monospace, monospace;
+}
+.cli-status {
+  display: grid;
+  gap: 6px;
+  justify-items: end;
+  flex: none;
+}
+.service-update {
+  border-top: 1px solid var(--line);
+  padding-block: 12px;
+  overflow-wrap: anywhere;
+}
+.service-update details {
+  overflow-anchor: none;
+}
+@media (max-width: 480px) {
+  .cli-setting { flex-wrap: wrap; }
+  .cli-status { display: flex; align-items: center; }
+  .kv-grid { grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 }

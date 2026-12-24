@@ -772,8 +772,8 @@ mod tests {
             ensure!(home == dunce::canonicalize(std::env::home_dir().unwrap())?);
             ensure!(home.file_name().unwrap().to_string_lossy().starts_with("smoke-"));
             fs::rename(preview.with_extension("removed"), &preview)?;
-            ensure!(maintenance::status(Some(true), || Ok(()))?["state"] == "enabled");
-            ensure!(maintenance::status(Some(false), || Ok(()))?["state"] == "disabled");
+            ensure!(maintenance::status(true, || Ok(()))?["state"] == "enabled");
+            ensure!(maintenance::status(false, || Ok(()))?["state"] == "enabled");
             ensure!(paths::start(paths::launcher()?)?.wait()?.success());
             let current = maintenance_target()?.unwrap();
             let settings = current.issue(false, |_| panic!("missing session"))?;
@@ -785,7 +785,7 @@ mod tests {
             let restarted = maintenance_target()?.unwrap();
             ensure!(restarted.instance_id() != current.instance_id());
             ensure!(!restarted.current(&settings));
-            maintenance::status(Some(true), || Ok(()))?;
+            maintenance::status(true, || Ok(()))?;
             let registry = paths::runtime()?.join("registry.yaml");
             let before = fs::read(&registry)?;
             // Move an actual initialized vault into the installation. Refusal

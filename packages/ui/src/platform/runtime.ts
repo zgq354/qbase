@@ -7,7 +7,7 @@ export type { AutostartStatus, Client, Surface, CliLauncherStatus, ServiceAction
 export type HostCliLauncherBridge = {
   readonly supported: boolean;
   readonly getStatus: () => Promise<CliLauncherStatus>;
-  readonly setEnabled: (enabled: boolean) => Promise<CliLauncherStatus>;
+  readonly ensure: () => Promise<CliLauncherStatus>;
 };
 
 export type HostServiceLifecycleBridge = {

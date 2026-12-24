@@ -85,7 +85,7 @@ export const VIEWPORT_PRESETS: Record<
   standard: { label: "标准 1040×720", width: 1040, height: 720 },
   narrow: { label: "窄屏抽屉 430×780", width: 430, height: 780 },
   settings: { label: "设置窗 680×560", width: 680, height: 560 },
-  "aux-install": { label: "安装窗 520×425", width: 520, height: 425 },
+  "aux-install": { label: "安装窗 520×332", width: 520, height: 332 },
   "aux-retry": { label: "恢复窗 520×398", width: 520, height: 398 },
   "aux-upgrade": { label: "恢复窗 520×441", width: 520, height: 441 },
   "aux-notice": { label: "提示窗 520×252", width: 520, height: 252 },
@@ -249,5 +249,6 @@ export type IframeToParentMessage =
   | DirectoryRequest
   | { type: "qbase-preview:navigate-surface"; surface: "shell-wait" | "shell-install" }
   | { type: "qbase-preview:theme-changed"; theme: ThemeMode }
+  | { type: "qbase-preview:cli-ready" }
   | { type: "qbase-preview:open-settings" }
   | { type: "qbase-preview:autostart-changed"; autostart: PreviewAutostartMode };

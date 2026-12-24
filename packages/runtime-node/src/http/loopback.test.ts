@@ -1197,6 +1197,7 @@ test("unregister bypasses identity verification for broken vaults", async (t) =>
     }
     const list = (await (await write("/v1/vaults")).json()).data;
     assert.equal(list.find((item: typeof v) => item.vaultKey === v.vaultKey)?.status, status);
+    assert.equal(list.find((item: typeof v) => item.vaultKey === v.vaultKey)?.path, v.path);
     const result = await write("/v1/vaults/" + v.vaultKey + "/unregister", {});
     assert.deepEqual((await result.json()).data, { vaultKey: v.vaultKey, removed: true });
   }

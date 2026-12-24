@@ -202,9 +202,8 @@ async fn bootstrap_managed_core(
     window: WebviewWindow,
     request: tauri::ipc::Request<'_>,
     channel: String,
-    enable_cli: bool,
 ) -> Result<(), String> {
-    if !matches!(request.body(), tauri::ipc::InvokeBody::Json(v) if v.as_object().is_some_and(|args|args.len()==2 && args.contains_key("channel") && args.contains_key("enable_cli")))
+    if !matches!(request.body(), tauri::ipc::InvokeBody::Json(v) if v.as_object().is_some_and(|args|args.len()==1 && args.contains_key("channel")))
     {
         return Err("unexpected installer arguments".into());
     }
@@ -213,7 +212,7 @@ async fn bootstrap_managed_core(
         return Err("untrusted window".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        crate::bootstrap::install(&channel, enable_cli)?;
+        crate::bootstrap::install(&channel)?;
         crate::control::connected(serde_json::Value::Null)
     })
     .await
@@ -1829,7 +1828,7 @@ pub fn run() {
             bootstrap_managed_core,
             crate::window_sizing::set_window_content_size,
             service::get_cli_launcher_status,
-            service::set_cli_launcher_enabled,
+            service::ensure_cli_launcher,
             service::run_service_action,
             get_autostart_status,
             set_autostart_enabled,

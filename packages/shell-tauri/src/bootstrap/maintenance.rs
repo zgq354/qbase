@@ -25,7 +25,7 @@ fn external(root: &Path) -> Result<PathBuf> {
 }
 
 #[cfg(unix)]
-fn entry(root: &Path, path: &Path) -> Result<Option<String>> {
+pub(super) fn entry(root: &Path, path: &Path) -> Result<Option<String>> {
     let bin = path.parent().context("bin")?;
     if bin.try_exists()? || bin.is_symlink() {
         paths::plain(bin, true)?;
@@ -93,11 +93,11 @@ pub(super) fn status_at(root: &Path, path: &Path, set: Option<bool>) -> Result<V
     )
 }
 
-pub fn status(set: Option<bool>, authorize: impl FnOnce() -> Result<()>) -> Result<Value> {
+pub fn status(ensure: bool, authorize: impl FnOnce() -> Result<()>) -> Result<Value> {
     let root = paths::preview();
     let path = external(&root)?;
     let current = status_at(&root, &path, None)?;
-    if set.is_none() || current["state"] == "conflict" {
+    if !ensure || current["state"] == "conflict" {
         return Ok(current);
     }
     guarded(&root, || {
@@ -111,7 +111,7 @@ pub fn status(set: Option<bool>, authorize: impl FnOnce() -> Result<()>) -> Resu
             super::publish(&internal(&root), &text)?;
         }
         ensure!(paths::launcher()?.launcher_path == internal(&dunce::canonicalize(&root)?));
-        status_at(&dunce::canonicalize(&root)?, &path, set)
+        status_at(&dunce::canonicalize(&root)?, &path, Some(true))
     })
 }
 

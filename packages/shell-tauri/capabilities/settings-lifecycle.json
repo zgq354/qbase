@@ -4,5 +4,5 @@
   "local": false,
   "remote": { "urls": ["http://127.0.0.1:*/*"] },
   "windows": ["settings-*"],
-  "permissions": ["allow-get-cli-launcher-status", "allow-set-cli-launcher-enabled", "allow-run-service-action"]
+  "permissions": ["allow-get-cli-launcher-status", "allow-ensure-cli-launcher", "allow-run-service-action"]
 }
