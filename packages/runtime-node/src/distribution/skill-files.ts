@@ -83,11 +83,16 @@ export function clients(): Record<string, string> {
   return skillClientHomes();
 }
 
-export async function detected() {
+export async function detected(onUnavailable?: (name: string) => void) {
   const groups: [string, string[]][] = [];
   for (const [name, home] of Object.entries(clients())) {
-    const homes = await existingHomes(name === "agy" ? antigravityHomes() : [home]);
-    if (homes.length) groups.push([name, homes]);
+    // Discovery can skip one inaccessible client. Explicit writes still check every candidate.
+    try {
+      const homes = await existingHomes(name === "agy" ? antigravityHomes() : [home]);
+      if (homes.length) groups.push([name, homes]);
+    } catch {
+      onUnavailable?.(name);
+    }
   }
   return groups;
 }

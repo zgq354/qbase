@@ -151,7 +151,7 @@ export function MainWindowSurface({
   const drawerClose = useRef<HTMLButtonElement>(null);
   const switcherRef = useRef<HTMLDivElement>(null);
   const switcherTriggerRef = useRef<HTMLButtonElement>(null);
-  const [pendingNavigateVaultKey, setPendingNavigateVaultKey] = useState<string | null>(null);
+  const [pendingVault, setPendingVault] = useState<{ key: string; fromWelcome: boolean } | null>(null);
 
   const activeSession = !sessionExpired && client.isActive();
   const list = useVaultsQuery(client, activeSession);
@@ -210,18 +210,18 @@ export function MainWindowSurface({
     void prefetchSectionQueries(queryClient, client, "", "onboarding");
   }, [activeSession, queryClient, client, onboardingDialogOpen]);
 
+  const waitingForVault = pendingVault && activeSession && !list.error &&
+    !list.data?.some(v => v.vaultKey === pendingVault.key);
   useEffect(() => {
-    if (pendingNavigateVaultKey && list.data?.some((v) => v.vaultKey === pendingNavigateVaultKey)) {
-      setPendingNavigateVaultKey(null);
-    }
-  }, [pendingNavigateVaultKey, list.data]);
+    if (pendingVault && !waitingForVault) setPendingVault(null);
+  }, [pendingVault, waitingForVault]);
 
   useEffect(() => {
-    if (pendingNavigateVaultKey) return;
+    if (pendingVault || enteringVault) return;
     if (list.data && routeVaultKey !== (vault?.vaultKey ?? "")) {
       onNavigate(vault?.vaultKey ?? "", routeNav, true);
     }
-  }, [list.data, vault, routeVaultKey, routeNav, onNavigate, pendingNavigateVaultKey]);
+  }, [list.data, vault, routeVaultKey, routeNav, onNavigate, pendingVault, enteringVault]);
 
   const refresh = useCallback(() => {
     if (!useAppStore.getState().sessionExpired && client.isActive()) {
@@ -364,7 +364,7 @@ export function MainWindowSurface({
 
   const handleOnboardingCompleted = useCallback(
     async (result: { vaultKey: string; name: string; path: string; alreadyRegistered?: boolean }) => {
-      setPendingNavigateVaultKey(result.vaultKey);
+      setPendingVault({ key: result.vaultKey, fromWelcome: isZeroVaultWelcome });
       useAppStore.getState().setOnboardingDialogOpen(false);
       if (result.alreadyRegistered) toast.success("已切换至已有知识库");
       else useAppStore.getState().markVaultHandoffPending(result.vaultKey);
@@ -438,20 +438,25 @@ export function MainWindowSurface({
       },
       {
         key: "versions",
+        fallback: <ModuleSkeleton preset="cards" section="versions" label="正在加载版本历史" />,
         render: () => <modules.versions client={client} vault={vault} showHeader={false} />,
       },
       {
         key: "backup",
+        fallback: <ModuleSkeleton preset="cards" section="backup" label="正在加载备份与同步" />,
         render: () => <modules.backup client={client} vault={vault} showHeader={false} onSubmit={submit} />,
       },
       {
         key: "integrations",
+        fallback: <ModuleSkeleton preset="cards" section="integrations" label="正在加载应用接入" />,
         render: () => <modules.integrations client={client} vault={vault} showHeader={false} />,
       },
     ];
   }, [vault, key, client, refresh, submit, onNavigate, modules]);
 
-  if (enteringVault) return <BootScreen label="正在进入知识库…" />;
+  if (enteringVault || (pendingVault?.fromWelcome && waitingForVault)) {
+    return <BootScreen label="正在进入知识库…" />;
+  }
   if (bootPending) return <BootScreen />;
 
   if (isZeroVaultWelcome) {

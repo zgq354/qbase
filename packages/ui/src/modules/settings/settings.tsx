@@ -1,3 +1,4 @@
+import { SkeletonRows } from "../../components/ModuleSkeleton";
 import { useEffect, useState } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
 import { useHostBridge, type AutostartStatus, type Client } from "../../platform/runtime";
@@ -11,6 +12,7 @@ import type { ThemeMode } from "../../hooks";
 export type SettingsProps = {
   client: Client;
   active: boolean;
+  showHeader?: boolean;
   theme: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
   guiUpdate: GuiUpdate;
@@ -28,7 +30,7 @@ function truncateId(value: string): string {
   return `${value.slice(0, 10)}…${value.slice(-6)}`;
 }
 
-export default function SettingsModule({ client, active, theme, onThemeChange, guiUpdate, desktop }: SettingsProps) {
+export default function SettingsModule({ client, active, showHeader = true, theme, onThemeChange, guiUpdate, desktop }: SettingsProps) {
   const host = useHostBridge();
   const vaults = useVaultsQuery(client, active);
   const health = useDaemonHealthQuery(client, active);
@@ -123,12 +125,11 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
 
   return (
     <div className="module-stack">
-      <div className="module-head">
-        <h1>设置</h1>
-      </div>
+      {showHeader && <div className="module-head"><h1>设置</h1></div>}
 
       <section className="card">
         <div className="card-head"><h2>正在跟踪的知识库</h2></div>
+        {vaults.isPending && !vaults.data && <SkeletonRows layout="vaults" label="正在加载知识库列表" />}
         {vaults.error && (
           <div className="setting-row">
             <span className="muted-copy">无法读取知识库列表</span>
@@ -242,7 +243,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
           </div>
         )}
         {!info ? (
-          !health.error ? <p className="muted-copy">正在读取服务信息…</p> : null
+          !health.error ? <SkeletonRows layout="health" label="正在加载运行状态" /> : null
         ) : (
           <dl className="kv-grid">
             <dt>本地服务版本</dt>
@@ -374,7 +375,11 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
         )}
 
         {!updateCheck.isError && updateReport && updateReport.outdatedSkills.length > 0 && (
-          <p className="muted-copy">部分 AI 助手的 Skill 有新版本，请在主窗口「应用接入」页一键更新。</p>
+          <p className="muted-copy">
+            {hasCoreUpdate
+              ? "更新 qbase 后，可在主窗口「应用接入」页同步最新 Skill。"
+              : "可在主窗口「应用接入」页查看或同步 AI 助手 Skill。"}
+          </p>
         )}
 
         <p className="muted-copy">

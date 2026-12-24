@@ -5,6 +5,7 @@ import { constants } from "node:fs";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, copyFile, lstat, mkdir, open, rm, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse, stringify } from "yaml";
@@ -43,7 +44,8 @@ async function readBackupManifest(root: string) {
       offset += bytesRead;
     }
     if (offset !== info.size) throw new BackupManifestError("Backup manifest changed during inspection");
-    const manifest = JSON.parse(bytes.toString("utf8", 0, offset)) as {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, offset));
+    const manifest = JSON.parse(text) as {
       schema_version?: unknown; vault_id?: unknown; last_backup_at?: unknown;
     } | null;
     if (manifest?.schema_version !== BACKUP_MANIFEST_SCHEMA_VERSION) {
@@ -552,6 +554,37 @@ export interface BackupSyncTargetResult {
   blobsSkipped: number;
 }
 
+async function withBackupLock(destination: string, sync: () => Promise<void>) {
+  const path = join(destination, ".qbase-backup.lock");
+  for (let attempt = 0; ; attempt++) {
+    await rejectLinks(path);
+    const lock = await open(path, "wx", 0o600).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    if (!lock) {
+      if (attempt >= 40) throw new BackupManifestError("Backup destination locked. Retry after the current sync finishes.");
+      await delay(50);
+      continue;
+    }
+    try {
+      const owner = await lock.stat();
+      try {
+        await sync();
+      } finally {
+        await rejectLinks(path);
+        const current = await lstat(path);
+        if (!current.isFile() || current.dev !== owner.dev || current.ino !== owner.ino) {
+          throw new BackupManifestError("Backup lock replaced during sync");
+        }
+        await rm(path);
+      }
+    } finally {
+      await lock.close();
+    }
+    return;
+  }
+}
+
 async function syncTarget(repoRoot: string, config: QbaseConfig, target: BackupTarget): Promise<BackupSyncTargetResult> {
   const { blobsDir } = config.assets;
   const result: BackupSyncTargetResult = {
@@ -568,48 +601,52 @@ async function syncTarget(repoRoot: string, config: QbaseConfig, target: BackupT
     if (resolve(target.path) !== target.path) throw Error("Unsafe backup target");
     checkBackupTarget(target.path, repoRoot);
     await checkDerived(repoRoot, blobsDir);
-    for (const path of ["repo.git/HEAD", "repo.git/objects", "repo.git/refs", "README.txt", blobsDir]) {
-      await checkDerived(target.path, path);
-    }
+    await rejectLinks(target.path);
     if (!target.isDefault && !(await pathExists(target.path)) && !(await pathExists(dirname(target.path)))) {
       return result;
     }
     await mkdir(target.path, { recursive: true });
     const destination = await realpath(target.path);
     checkBackupTarget(await realpath(repoRoot), destination);
-    stage = "check backup-manifest.json";
-    const manifest = await readBackupManifest(destination);
-    if (manifest?.vault_id != null && manifest.vault_id !== config.vaultId) {
-      throw new BackupManifestError("Backup vault_id conflict. Choose a different backup directory.");
-    }
-    stage = "prepare backup";
-    const bareRepoDir = join(destination, "repo.git");
-    if (!(await pathExists(join(bareRepoDir, "HEAD")))) {
-      await mkdir(bareRepoDir, { recursive: true });
-      await git(bareRepoDir, ["init", "--bare", "-b", "main"]);
-    }
+    stage = "lock backup destination";
+    await withBackupLock(destination, async () => {
+      stage = "check backup-manifest.json";
+      const manifest = await readBackupManifest(destination);
+      if (manifest?.vault_id != null && manifest.vault_id !== config.vaultId) {
+        throw new BackupManifestError("Backup vault_id conflict. Choose a different backup directory.");
+      }
+      stage = "prepare backup";
+      for (const path of ["repo.git/HEAD", "repo.git/objects", "repo.git/refs", "README.txt", blobsDir]) {
+        await checkDerived(destination, path);
+      }
+      const bareRepoDir = join(destination, "repo.git");
+      if (!(await pathExists(join(bareRepoDir, "HEAD")))) {
+        await mkdir(bareRepoDir, { recursive: true });
+        await git(bareRepoDir, ["init", "--bare", "-b", "main"]);
+      }
 
-    const readmePath = join(target.path, "README.txt");
-    if (!(await pathExists(readmePath))) {
-      await writeFile(readmePath, BACKUP_README, "utf8");
-    }
+      const readmePath = join(destination, "README.txt");
+      if (!(await pathExists(readmePath))) {
+        await writeFile(readmePath, BACKUP_README, "utf8");
+      }
 
-    stage = "check Git HEAD";
-    let latestCommit: string | null = null;
-    if (await hasGitHead(repoRoot)) {
-      latestCommit = (await git(repoRoot, ["rev-parse", "HEAD"])).stdout.trim();
-      stage = "git push";
-      await pushMirror(repoRoot, bareRepoDir);
-      result.gitPushed = true;
-    }
+      stage = "check Git HEAD";
+      let latestCommit: string | null = null;
+      if (await hasGitHead(repoRoot)) {
+        latestCommit = (await git(repoRoot, ["rev-parse", "HEAD"])).stdout.trim();
+        stage = "git push";
+        await pushMirror(repoRoot, bareRepoDir);
+        result.gitPushed = true;
+      }
 
-    stage = "copy blobs";
-    const { copied, skipped } = await syncBlobsAppendOnly(join(repoRoot, blobsDir), join(target.path, blobsDir));
-    result.blobsCopied = copied;
-    result.blobsSkipped = skipped;
-    stage = "write backup-manifest.json";
-    await writeBackupManifest(destination, config, latestCommit);
-    result.status = result.gitPushed ? "synced" : "no-commits";
+      stage = "copy blobs";
+      const { copied, skipped } = await syncBlobsAppendOnly(join(repoRoot, blobsDir), join(destination, blobsDir));
+      result.blobsCopied = copied;
+      result.blobsSkipped = skipped;
+      stage = "write backup-manifest.json";
+      await writeBackupManifest(destination, config, latestCommit);
+      result.status = result.gitPushed ? "synced" : "no-commits";
+    });
   } catch (error) {
     const code = error instanceof Error && "code" in error ? ` (${error.code})` : "";
     result.status = "failed";

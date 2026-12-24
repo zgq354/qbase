@@ -1161,6 +1161,13 @@ test("Obsidian guide supports manual-only services and safe retry, then invalida
   button(add).click();
   await t.waitFor(() => assert.equal(register.mock.callCount(), 4));
   assert.equal(dialog(), null);
+  await t.waitFor(() => assert.ok(button(add) && !button(add).disabled));
+  register.mock.mockImplementationOnce(async () => { throw Error("EXEC_FAILED"); });
+  button(add).click();
+  await t.waitFor(() => assert.ok(dialog()?.textContent.includes(manual)));
+  assert.equal(button(retry), undefined);
+  assert.ok(button("在访达中定位"));
+  assert.ok(dialog().textContent.includes("复制路径"));
 });
 
 test("starter checklist installs inline and continues into a new desktop conversation", async t => {

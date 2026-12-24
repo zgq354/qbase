@@ -16,7 +16,7 @@ function loadTsx(path, require = createRequire(import.meta.url)) {
   return exports;
 }
 const brand = loadTsx("components/Brand.tsx");
-const { BootScreen, ModuleSkeleton, DelayedFallback } = loadTsx("components/ModuleSkeleton.tsx", (id) =>
+const { BootScreen, ModuleSkeleton, DelayedFallback, SkeletonRows } = loadTsx("components/ModuleSkeleton.tsx", (id) =>
   id === "./Brand" ? brand : createRequire(import.meta.url)(id),
 );
 
@@ -41,6 +41,14 @@ test("skeleton presets expose a single labelled status only when revealed", () =
     assert.match(html, preset === "onboarding" ? /onboarding-mode-grid/ : /card-head/);
     assert.equal(html.includes("accumulation-card"), preset === "overview");
   }
+  for (const section of ["versions", "backup", "integrations"]) {
+    const html = render({ preset: "cards", section, revealDelayMs: 0 });
+    assert.ok(html.includes("skeleton-stack skeleton-" + section));
+    assert.equal(html.match(/role="status"/g)?.length, 1);
+  }
+  const settings = render({ preset: "settings", showAutostart: true, revealDelayMs: 0 });
+  assert.match(settings, /skeleton-vaults[\s\S]*skeleton-autostart[\s\S]*skeleton-health/);
+  assert.doesNotMatch(settings, /<h1>/);
   assert.match(render({ revealDelayMs: -1 }), /正在加载页面内容/);
   assert.match(source("style.css"), /@media \(prefers-reduced-motion: reduce\)\s*{[^}]*\.skeleton-bar[^}]*animation: none/);
 });
@@ -255,7 +263,8 @@ test("workspace header and vault switcher stay quiet when healthy and show excep
   }
 });
 
-test("cold boot waits for both resources and ignores stale navigation, errors and disconnects", async () => {
+test("cold boot waits for both resources and ignores stale navigation, errors and disconnects", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   // 服务端渲染保留真实分支，手动提交布局效果，按指定顺序释放模块和查询。
   const list = {};
   const client = { isActive: () => true };
@@ -276,15 +285,15 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
       useState(initial) {
         const slot = index++;
         if (!(slot in state)) state[slot] = typeof initial === "function" ? initial() : initial;
-        return [state[slot], (value) => { state[slot] = value; }];
+        return [state[slot], (value) => { state[slot] = typeof value === "function" ? value(state[slot]) : value; }];
       },
     },
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
-    "@tanstack/react-query": { useQueryClient: () => ({}) },
+    "@tanstack/react-query": { useQueryClient: () => ({ refetchQueries: () => new Promise(() => {}), invalidateQueries() {} }) },
     "@qbase/core/daemon-protocol": { vaultKeyPattern: /^vk$/ },
     "../store/app-store": {
       useAppStore: Object.assign((select) => select({ connection: "已连接" }), {
-        getState: () => ({ setWatchedVault() {} }),
+        getState: () => ({ setWatchedVault() {}, setOnboardingDialogOpen() {}, markVaultHandoffPending() {} }),
       }),
     },
     "../platform/runtime": { useHostBridge: () => ({}) },
@@ -292,6 +301,7 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
     "../platform/module-loader": { loadLazyModule: () => chunk.promise },
     "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
     "../data/queries": {
+      qbaseKeys: { vaults: ["vaults"], onboardingContext: ["context"] },
       useDaemonHealthQuery: () => ({}),
       useVaultsQuery: () => list,
       useVaultWriteMutation: () => ({}),
@@ -312,7 +322,7 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
     layoutEffects.length = 0;
     index = 0;
     return renderToStaticMarkup(React.createElement(surface.MainWindowSurface, {
-      client, routeNav, routeVaultKey: "", guiUpdate: {}, desktop: true,
+      client, routeNav, routeVaultKey: "", guiUpdate: {}, desktop: true, onNavigate() {},
     }));
   }
   function commit(routeNav) {
@@ -345,7 +355,8 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
   assert.equal(commit(), initial);
   list.data = [];
   assert.equal(commit(), initial);
-  onboarding.resolve({ default: () => "welcome-content" });
+  let complete;
+  onboarding.resolve({ default: props => { complete = props.onCompleted; return "welcome-content"; } });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(render(), initial);
   context.resolve();
@@ -353,6 +364,18 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
   const welcome = render();
   assert.match(welcome, /welcome-shell[\s\S]*welcome-content/);
   assert.doesNotMatch(welcome, /class="desk"|sidebar|extra-skeleton/);
+
+  const entering = complete({ vaultKey: "vk" });
+  t.mock.timers.tick(1800);
+  await entering;
+  assert.equal(render(), initial, "timeout must not remount the welcome form");
+  list.data = [{ ...ready, vaultKey: "different" }];
+  assert.equal(render(), initial, "another vault is not the created one");
+  list.data = [ready];
+  assert.match(render(), /tabs-mounted/);
+  list.data = [];
+  list.error = new Error("list failed");
+  assert.match(render(), /读取仓库失败/);
 
   for (const disconnected of [false, true]) {
     state.length = 0;
@@ -519,6 +542,7 @@ test("first vault waits for list, overview module and data together, bounded at 
 
 test("settings reserves pills for exceptions and separates Skill updates from version messages", () => {
   let vaults = ["ready", "missing", "conflict", "unavailable"].map(status => ({ vaultKey: status, name: status, status }));
+  let health = { channel: "preview" };
   const report = { version: "1.0", available: "1.1", channel: "preview", needsUpdate: false, outdatedSkills: ["codex", "agy"] };
   const check = { data: report, isError: false };
   const { default: Settings } = loadTsx("modules/settings/settings.tsx", id => ({
@@ -527,10 +551,11 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
     "../../platform/runtime": { useHostBridge: () => ({}) },
     "../../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
     "../../data/queries": {
-      useVaultsQuery: () => ({ data: vaults }),
-      useDaemonHealthQuery: () => ({ data: { channel: "preview" } }),
+      useVaultsQuery: () => ({ data: vaults, isPending: !vaults }),
+      useDaemonHealthQuery: () => ({ data: health }),
       useUpdateCheckQuery: () => check,
     },
+    "../../components/ModuleSkeleton": { SkeletonRows },
     "../../components/StableCopyLabel": { StableCopyLabel: () => null },
   })[id] ?? {});
   function render(state, desktop = true, scope = "read_write") {
@@ -551,9 +576,9 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
   const updates = render("available");
   assert.match(updates, /发现 qbase 新版本：1.1/);
   assert.match(updates, /发现桌面端新版本/);
-  for (const html of [current, updates]) {
-    assert.equal(html.match(/部分 AI 助手的 Skill 有新版本，请在主窗口「应用接入」页一键更新。/g)?.length, 1);
-  }
+  assert.match(current, /可在主窗口「应用接入」页查看或同步 AI 助手 Skill。/);
+  assert.match(updates, /更新 qbase 后，可在主窗口「应用接入」页同步最新 Skill。/);
+  assert.doesNotMatch(current + updates, /一键更新/);
   check.isError = true;
   assert.doesNotMatch(render("available"), /Skill|发现 qbase 新版本/);
   check.isError = false;
@@ -564,4 +589,12 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
   assert.match(browser, /运行状态<\/h2><span class="pill">只读<\/span>/);
   assert.match(browser, /浏览器模式/);
   assert.doesNotMatch(browser, /Skill/);
+  health = vaults = undefined;
+  const pending = render("up_to_date");
+  assert.match(pending, /skeleton-stack skeleton-vaults/);
+  assert.match(pending, /skeleton-stack skeleton-health/);
+  assert.doesNotMatch(pending, /暂无正在跟踪|正在读取服务信息/);
+  const surface = source("surfaces/SettingsWindowSurface.tsx");
+  assert.match(surface, /<h1>设置<\/h1>[\s\S]*<Suspense[\s\S]*<SettingsModule\s+showHeader=\{false\}/);
+  assert.doesNotMatch(surface, /浏览器工作台 · 设置/);
 });

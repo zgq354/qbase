@@ -1,3 +1,4 @@
+import { SkeletonRows } from "../../components/ModuleSkeleton";
 import { CAPABILITIES } from "@qbase/core/capabilities";
 import { useMemo } from "react";
 import type {
@@ -269,6 +270,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   };
 
   const obsidianState = summary.data?.obsidian.state;
+  const detectingObsidian = (status.isPending && !status.data) || (summary.isPending && !summary.data);
   const obsidianPill = obsidianStatusPillInfo(obsidianState, obsidianInstalled);
 
   return (
@@ -304,7 +306,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
         </div>
 
         {status.isPending && !status.data ? (
-          <p className="muted-copy">正在检测本机已安装的 AI 助手客户端…</p>
+          <SkeletonRows layout="integrations" label="正在检测 AI 助手" />
         ) : (
           <>
             {detectedClients.length > 0 ? (
@@ -335,10 +337,12 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
               qbase 知识库本身就是标准的本地 Markdown 目录，在 Obsidian 中无需安装任何专属插件即可双向编辑。
             </p>
           </div>
-          <span className={obsidianPill.className}>{obsidianPill.label}</span>
+          {!detectingObsidian && <span className={obsidianPill.className}>{obsidianPill.label}</span>}
         </div>
 
-        {obsidianState === "registered" && canOpenObsidian ? (
+        {detectingObsidian ? (
+          <SkeletonRows layout="action" label="正在检测 Obsidian" />
+        ) : obsidianState === "registered" && canOpenObsidian ? (
           <div className="action-row">
             <button
               type="button"

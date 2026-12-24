@@ -1,3 +1,4 @@
+import { SkeletonRows } from "../../components/ModuleSkeleton";
 import type { Outcome, Vault } from "@qbase/core/daemon-protocol";
 import type { Client } from "../../client";
 import { toast } from "../../components/Toaster";
@@ -116,7 +117,7 @@ export default function BackupSyncModule({
                   : "读取备份目标失败"
                 : backups.data
                   ? `共 ${items.length} 个目标 · 当前 ${onlineCount} 个在线`
-                  : "正在读取备份目标…"}
+                  : <span className="skeleton-bar backup-summary-placeholder" aria-hidden="true" />}
             </p>
           </div>
           {isWritable && items.length > 0 && (
@@ -146,14 +147,11 @@ export default function BackupSyncModule({
 
         {!backups.data ? (
           !backupsError ? (
-            <div className="skeleton-stack" aria-busy="true">
-              <div className="skeleton-bar narrow" />
-              <div className="skeleton-bar wide" />
-            </div>
+            <SkeletonRows layout="backup" label="正在加载备份目标" />
           ) : null
         ) : items.length === 0 ? (
           <p className="muted-copy">
-            尚未配置本地备份目标。可通过命令行添加本地目录或外接硬盘（D4b 将支持桌面端可视化配置）。
+            尚未配置本地备份目标。可通过命令行添加本地目录或外接硬盘。
           </p>
         ) : (
           <>

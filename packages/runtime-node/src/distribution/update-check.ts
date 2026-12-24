@@ -55,7 +55,8 @@ export async function planUpdate(installDir: string, routing: ReturnType<typeof 
   let skillSha256: string | undefined;
   try {
     skillSha256 = await skillDigest();
-    for (const [name, directories] of await detected()) {
+    const groups = await detected(name => { components[`skill:${name}`] = "unavailable"; });
+    for (const [name, directories] of groups) {
       const copies = await Promise.all(directories.map(directory =>
         readSkillFile(join(directory, "skills", "qbase-vault", "SKILL.md")).catch(() => null)));
       const status = copies.includes(null) ? "unavailable"

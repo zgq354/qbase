@@ -40,7 +40,8 @@ export function ObsidianRegisterButton({ client, vaultKey, summary, canOpen, lab
       if (result.opened) toast.success("已添加到 Obsidian 并打开");
       else toast.warning("已添加到 Obsidian，请手动打开应用。");
     } catch {
-      toast.error("未能添加到 Obsidian，请重试。");
+      setMode("manual");
+      toast.error("未能自动添加到 Obsidian，请手动打开。");
     }
   }
 

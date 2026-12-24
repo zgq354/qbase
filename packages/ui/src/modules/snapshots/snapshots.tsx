@@ -1,3 +1,4 @@
+import { SkeletonRows } from "../../components/ModuleSkeleton";
 import { useState } from "react";
 import type { Vault } from "@qbase/core/daemon-protocol";
 import type { Client } from "../../client";
@@ -92,7 +93,7 @@ export default function SnapshotsModule({ client, vault, showHeader = true }: Sn
         ) : history.data ? (
           <p className="muted-copy">暂无历史版本</p>
         ) : !history.error ? (
-          <p className="muted-copy">正在读取版本历史…</p>
+          <SkeletonRows layout="versions" label="正在加载版本历史" />
         ) : null}
       </section>
 

@@ -74,3 +74,40 @@ test("backup rejects incompatible, foreign, malformed, oversized and linked mani
   assert.equal((await sync()).status, "failed");
   assert.equal(await readFile(external, "utf8"), '{"schema_version":1}');
 });
+
+test("a foreign destination lock blocks both writers and only one vault claims a new mirror", async t => {
+  const { vault, backup, sync, path } = await fixture(t);
+  const other = join(vault, "..", "second");
+  await runInit(other, { name: "Other", skipBackup: true });
+  await runBackupAdd(other, backup);
+  const lock = join(backup, ".qbase-backup.lock");
+  await writeFile(lock, "owner");
+  const blocked = await sync();
+  assert.equal(blocked.status, "failed");
+  assert.match(blocked.error!, /locked/);
+  assert.deepEqual(await readdir(backup), [".qbase-backup.lock"]);
+  assert.equal(await readFile(lock, "utf8"), "owner");
+  await rm(lock);
+  await symlink(path, lock);
+  assert.equal((await sync()).status, "failed");
+  await rm(lock);
+  const [first, [second]] = await Promise.all([sync(), runBackupSync(other)]);
+  assert.deepEqual([first.status, second?.status].sort(), ["failed", "synced"]);
+  const [winner, loser] = first.status === "synced" ? [vault, second!] : [other, first];
+  assert.equal(loser.status, "failed");
+  assert.equal(loser.gitPushed, false);
+  assert.match(loser.error!, /vault_id conflict/);
+  const manifest = JSON.parse(await readFile(path, "utf8"));
+  assert.equal(manifest.vault_id, (await loadConfig(winner)).vaultId);
+  assert.equal(manifest.latest_commit, (await git(winner, ["rev-parse", "HEAD"])).stdout.trim());
+  assert.ok(!(await readdir(backup)).includes(".qbase-backup.lock"));
+});
+
+test("malformed UTF-8 in otherwise valid manifest JSON fails before Git initialization", async t => {
+  const { backup, sync, path } = await fixture(t);
+  const bad = Buffer.concat([Buffer.from('{"schema_version":1,"vault_name":"'), Buffer.from([0xff]), Buffer.from('"}')]);
+  await writeFile(path, bad);
+  assert.equal((await sync()).status, "failed");
+  assert.deepEqual(await readFile(path), bad);
+  assert.deepEqual(await readdir(backup), [BACKUP_MANIFEST_FILE]);
+});

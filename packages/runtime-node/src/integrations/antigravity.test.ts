@@ -6,6 +6,8 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { installSkill, uninstallSkill, SkillLocalChangesError, SkillTargetLinkedError } from "./skill-installation.js";
 import { installSkillForTarget, probeSkillClient, uninstallSkillForTarget } from "./connectors/skill-clients.js";
+import { detected } from "../distribution/skill-files.js";
+import { checkUpdates } from "../distribution/update-check.js";
 import { detectInstalledSkills } from "./vault-summary.js";
 
 const args = ["--target", "agy"];
@@ -17,7 +19,7 @@ async function fixture(t: TestContext) {
   Object.assign(process.env, { HOME: home, USERPROFILE: home, QBASE_DATA_HOME: join(home, "data") });
   delete process.env.AGY_HOME;
   t.after(() => {
-    for (const key of ["HOME", "USERPROFILE", "QBASE_DATA_HOME", "AGY_HOME"]) {
+    for (const key of ["HOME", "USERPROFILE", "QBASE_DATA_HOME", "AGY_HOME", "CODEX_HOME"]) {
       if (original[key] === undefined) delete process.env[key];
       else process.env[key] = original[key];
     }
@@ -27,8 +29,15 @@ async function fixture(t: TestContext) {
   let content = "first";
   const sha = () => createHash("sha256").update(content).digest("hex");
   const url = "https://qbase.zgq.me/skills/qbase-vault/SKILL.md";
-  t.mock.method(globalThis, "fetch", async (path: string) => path === url ? new Response(content)
-    : Response.json({ schema_version: 1, skill: { name: "qbase-vault", url, sha256: sha() } }));
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    if (path.includes("/channels/v2/")) return new Response(null, { status: 404 });
+    if (path.endsWith("/channels/preview.json")) {
+      const hashes = ["cli", "git", "node"].map(name => [`${process.platform}-${process.arch}-${name}`, sha()]);
+      return Response.json({ schema_version: 1, channel: "preview", version: "0.1.0", ...Object.fromEntries(hashes) });
+    }
+    return path === url ? new Response(content)
+      : Response.json({ schema_version: 1, skill: { name: "qbase-vault", url, sha256: sha() } });
+  });
   const ctx = { platform: "darwin" as const, homeDir: home, env: process.env };
   return {
     home, ctx, desktop: join(home, ".gemini", "antigravity"), cli: join(home, ".gemini", "antigravity-cli"),
@@ -96,4 +105,20 @@ test("linked Antigravity home or skills blocks both targets", async t => {
     assert.equal(await readFile(file(desktop), "utf8"), "first");
     await rm(path);
   }
+});
+
+test("an inaccessible Antigravity path does not hide Codex during discovery or update checks", async t => {
+  const { home, upgrade } = await fixture(t);
+  const invalid = join(home, "not-a-directory");
+  await writeFile(invalid, "file");
+  process.env.AGY_HOME = join(invalid, "agy");
+  process.env.CODEX_HOME = join(home, "codex");
+  await installSkill(["--target", "codex"]);
+  assert.ok((await detected()).some(([name]) => name === "codex"));
+  upgrade();
+  const report = await checkUpdates({ installDir: home, channel: "preview" });
+  assert.equal(report.components["skill:agy"], "unavailable");
+  assert.equal(report.components["skill:codex"], "different");
+  assert.ok(report.outdatedSkills.includes("codex"));
+  await assert.rejects(installSkill(args));
 });
