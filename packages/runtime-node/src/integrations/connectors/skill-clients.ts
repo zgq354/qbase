@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { cliDirectory } from "../../distribution/cli-directory.js";
-declare const QBASE_BUNDLED: boolean;
+import { dirname, join, resolve } from "node:path";
+import { bundled, cliDirectory } from "../../distribution/cli-directory.js";
 import type {
   ExternalAppConnectorStatus,
   IntegrationClientStatus,
@@ -59,7 +58,7 @@ export async function resolveBundledSkillReference(
     };
   }
   try {
-    const here = typeof QBASE_BUNDLED !== "undefined" && QBASE_BUNDLED ? cliDirectory : join(cliDirectory, "connectors");
+    const here = bundled ? cliDirectory : dirname(import.meta.dirname);
     const candidates = [
       resolve(here, "..", "..", "..", "..", "skills", "qbase-vault", "SKILL.md"),
       resolve(here, "..", "..", "..", "skills", "qbase-vault", "SKILL.md"),

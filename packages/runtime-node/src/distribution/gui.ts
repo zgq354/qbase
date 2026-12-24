@@ -1,13 +1,11 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, dirname, basename } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
-import { isProcessAlive, sendIpcRequest } from "../runtime/daemon.js";
-import { checkSocketDirectory, windowsAcl } from "../runtime/ipc-security.js";
+import type { ShellHost } from "./update-host.js";
 import type { InstallIdentity } from "./install-identity.js";
-import { resolveRuntimePaths } from "../runtime/runtime-registry.js";
 import { component, origin, project, checksum, label } from "./manifest-v2.js";
 import { competitors, guard, guiTarget, inspect, mac, place, present, run, signer } from "./gui-native.js";
 import { unzip } from "./windows-archive.js";
@@ -151,53 +149,6 @@ export interface GuiTransaction {
   error?: string;
 }
 
-async function shell(id: InstallIdentity) {
-  const paths = await resolveRuntimePaths();
-  const file = join(paths.runtimeDir, "shell.json");
-  if (!(await present(file))) return null;
-  await windowsAcl("file", file);
-  const meta = await lstat(file);
-  guard(
-    meta.isFile() &&
-      meta.size <= 16384 &&
-      (!process.getuid || (meta.uid === process.getuid() && (meta.mode & 0o777) === 0o600)),
-    "Unsafe shell metadata",
-  );
-  const r = JSON.parse(await readFile(file, "utf8"));
-  const endpoint = paths.ipcPath.endsWith("/daemon.sock")
-    ? join(paths.runtimeDir, "shell.sock")
-    : paths.ipcPath.replace("qbase-daemon-", "qbase-shell-");
-  guard(
-    r.ipc_protocol_version === 1 &&
-      Number.isSafeInteger(r.pid) &&
-      r.pid > 0 &&
-      r.ipc_path === endpoint &&
-      /^[a-f0-9]{64}$/.test(r.token) &&
-      /^[a-f0-9]{64}$/.test(r.shell_instance_id),
-    "Invalid shell metadata",
-  );
-  if (isProcessAlive(r.pid) === "dead") return null;
-  guard(r.install_id === id.installId, "Foreign shell");
-  await checkSocketDirectory({ ...paths, ipcPath: endpoint });
-  async function call(op: "status" | "quit_for_update", payload: unknown = {}) {
-    const { response } = await sendIpcRequest(endpoint, { op, payload, id: randomUUID(), token: r.token }, 25000);
-    guard(response.ok, "Shell declined request");
-    return response.data as Record<string, unknown>;
-  }
-  const status = await call("status");
-  for (const field of ["install_id", "shell_instance_id", "pid", "canonical_path", "gui_version"])
-    guard(status[field] === r[field], "Conflicting shell identity");
-  guard(typeof status.has_window === "boolean", "Missing window state");
-  return {
-    status,
-    quit: (transaction_id: string) =>
-      call("quit_for_update", {
-        transaction_id,
-        expected_shell_instance_id: r.shell_instance_id,
-        expected_install_id: id.installId,
-      }),
-  };
-}
 function locations(target: string, transaction_id: string) {
   const work = join(dirname(target), ".qbase-" + transaction_id);
   const staging_path = join(work, basename(target));
@@ -231,10 +182,6 @@ type Services = {
   ready: () => Promise<string>;
   download: (url: string, size: number, timeout?: number) => Promise<Buffer>;
 };
-export async function detectRunningShell(id: InstallIdentity) {
-  return shell(id);
-}
-
 export interface GuiStatusView {
   running?: boolean;
   installed?: boolean;
@@ -273,6 +220,7 @@ export function formatGuiStatusLines(status: GuiStatusView): string[] {
 }
 
 export async function guiStatusReadOnly(
+  { shell }: ShellHost,
   id: InstallIdentity,
   download: (url: string, size: number, timeout?: number) => Promise<Buffer>,
 ) {
@@ -315,12 +263,13 @@ export async function guiStatusReadOnly(
       };
 }
 
-export async function guiOperation(id: InstallIdentity, services: Services, action?: "install" | "update" | "status") {
+export async function guiOperation(host: ShellHost, id: InstallIdentity, services: Services, action?: "install" | "update" | "status") {
+  const { shell, isProcessAlive } = host;
   const file = join(id.installRoot, "gui-update-state.json");
   const exists = await present(file);
   if (!action && !exists) return;
   if (action === "status") {
-    return guiStatusReadOnly(id, services.download);
+    return guiStatusReadOnly(host, id, services.download);
   }
   async function save(tx: GuiTransaction, state: GuiTransaction["state"]) {
     tx.state = state;

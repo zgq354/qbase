@@ -1,5 +1,6 @@
+import type { DaemonInfo, UpdateHost } from "./update-host.js";
 import { cliDirectory } from "./cli-directory.js";
-import { detectRunningShell, guiOperation, guiStatusReadOnly } from "./gui.js";
+import { guiOperation, guiStatusReadOnly } from "./gui.js";
 import { guiTarget, inspect as inspectGui } from "./gui-native.js";
 import {unzip} from "./windows-archive.js";
 import { extractTar } from "./archive.js";
@@ -16,15 +17,6 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import {
-  acquireStartupGate,
-  getDaemonStatus,
-  isProcessAlive,
-  startDaemonBackground,
-  stopDaemon,
-  type DaemonInfo,
-  type StartDaemonBackgroundOptions,
-} from "../runtime/daemon.js";
-import {
   channels, canonicalPath, type Channel,
   formatInstallMetadata,
   resolveInstallIdentity,
@@ -38,8 +30,6 @@ export { version } from "./install-identity.js";
 import { digest, download, previewBase, readOptional, replaceFile, site } from "./distribution-io.js";
 import { parts, planUpdate, route, supportedPreviewPlatform } from "./update-check.js";
 export { checkUpdates } from "./update-check.js";
-export { installSkill, uninstallSkill, SkillLocalChangesError, SkillTargetLinkedError, skillClientHomes } from "../integrations/skill-installation.js";
-
 const execFileAsync = promisify(execFile);
 const RETRYABLE_RENAME_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
 
@@ -125,19 +115,20 @@ export interface SelfUpdateOptions {
   startTimeoutMs?: number;
   retryDelayMs?: number;
   maxRenameAttempts?: number;
-  getDaemonStatus?: typeof getDaemonStatus;
-  stopDaemon?: typeof stopDaemon;
-  startDaemon?: (opts: StartDaemonBackgroundOptions) => Promise<DaemonInfo>;
+  getDaemonStatus?: UpdateHost["getDaemonStatus"];
+  stopDaemon?: UpdateHost["stopDaemon"];
+  startDaemon?: UpdateHost["startDaemonBackground"];
   renameFile?: (from: string, to: string) => Promise<void>;
   detectDesktopShell?: () => Promise<boolean>;
 }
 
 async function detectInstalledDesktopShell(
+  host: UpdateHost,
   id: ReturnType<typeof resolveInstallIdentity>,
 ): Promise<boolean> {
   // Prefer validated live shell control IPC (handles relocated macOS .app / standalone Windows .exe).
   try {
-    if (await detectRunningShell(id)) return true;
+    if (await host.shell(id)) return true;
   } catch {
     // Fall through to verified on-disk inspection.
   }
@@ -298,16 +289,16 @@ async function checkArchive(path: string) {
   if (info && !info.isFile()) throw Error("Invalid cached archive");
 }
 
-function updateTransaction(root: string, launcher: string, options: SelfUpdateOptions | undefined,
+function updateTransaction(host: UpdateHost, root: string, launcher: string, options: SelfUpdateOptions | undefined,
   renameOptions: Parameters<typeof atomicWriteAndSwapLauncher>[3]) {
   async function discover() {
-    const status = await (options?.getDaemonStatus ?? getDaemonStatus)();
+    const status = await (options?.getDaemonStatus ?? host.getDaemonStatus)();
     if (!["running", "absent", "confirmedDead"].includes(status.state)) throw new Error("Unknown daemon ownership or draining. Check daemon status before retrying.");
     return status;
   }
 
   async function start(dir: string, expected: string) {
-    const info = await (options?.startDaemon ?? startDaemonBackground)({
+    const info = await (options?.startDaemon ?? host.startDaemonBackground)({
       ...runtime(dir), updateReleaseId: resolveInstallIdentity(dir).releaseId,
       ...(options?.startTimeoutMs === undefined ? {} : { timeoutMs: options.startTimeoutMs }),
     });
@@ -351,7 +342,7 @@ function updateTransaction(root: string, launcher: string, options: SelfUpdateOp
         (tx.state === "rolled_back" && swapped)) throw new Error("Invalid transaction or launcher conflict");
     const status = await discover();
     if (status.running) verifyDaemon(status.info, active, swapped ? tx.to_version : tx.from_version);
-    if (!status.running && tx.child_pid && isProcessAlive(tx.child_pid) !== "dead") throw new Error("Child exit unconfirmed");
+    if (!status.running && tx.child_pid && host.isProcessAlive(tx.child_pid) !== "dead") throw new Error("Child exit unconfirmed");
     const commit = swapped && (!tx.daemon_was_running || status.running);
     if (commit) {
       await validateRelease(active, tx.to_version);
@@ -442,7 +433,7 @@ async function pruneManagedRoot(
   previewRoot: string,
   activeRelease: string,
   launcher: string,
-  discover: () => Promise<Awaited<ReturnType<typeof getDaemonStatus>>>,
+  discover: () => Promise<Awaited<ReturnType<UpdateHost["getDaemonStatus"]>>>,
 ): Promise<void> {
   const keepDirs = new Set<string>([canonicalPath(activeRelease)]);
   try {
@@ -511,7 +502,7 @@ async function pruneManagedRoot(
   }
 }
 
-export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUpdateResult> {
+export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOptions): Promise<SelfUpdateResult> {
   const step = options?.onStep ?? (() => {});
   const platform = supportedPreviewPlatform();
   const windows = windowsHost;
@@ -548,14 +539,14 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
   const updateLock = await acquireUpdateLock(previewRoot);
   let gate: DatabaseSync | undefined;
   try {
-    gate = await acquireStartupGate();
+    gate = await host.acquireStartupGate();
     let launcherPath = resolve(options?.launcherPath ?? launcherPathFor(previewRoot));
     const existingLauncher = await readFile(launcherPath, "utf8");
     assertLauncher(existingLauncher, installDir);
-    let transaction = updateTransaction(previewRoot, launcherPath, options, renameOptions);
+    let transaction = updateTransaction(host, previewRoot, launcherPath, options, renameOptions);
     await transaction.recover(installDir);
     await checkCache(cacheDir);
-    await guiOperation(identity,guiServices(identity,transaction));
+    await guiOperation(host, identity,guiServices(identity,transaction));
     if (!windows && !options?.launcherPath) {
       const external = join(homedir(), ".local/bin/qbase");
       const internal = join(previewRoot, "bin/qbase");
@@ -575,14 +566,14 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
         if (![forward, absolute].includes(await readFile(external, "utf8"))) throw Error("Launcher conflict");
       }
       launcherPath = internal;
-      transaction = updateTransaction(previewRoot, internal, options, renameOptions);
+      transaction = updateTransaction(host, previewRoot, internal, options, renameOptions);
     }
     step(`1/7 检查 ${platform} ${routing.targetChannel} (${routing.channelSource})...`);
     const { v2, report, manifestBytes, hashes, outdatedSkills } = await planUpdate(installDir, routing);
     const { version: fromVersion, available: toVersion } = report;
     const desktopShellInstalled =
       v2 && !v2.hasGui
-        ? await (options?.detectDesktopShell ?? (() => detectInstalledDesktopShell(identity)))().catch(() => false)
+        ? await (options?.detectDesktopShell ?? (() => detectInstalledDesktopShell(host, identity)))().catch(() => false)
         : false;
     const guiCompatibilityNotice: GuiCompatibilityNotice | undefined = desktopShellInstalled
       ? {
@@ -709,7 +700,7 @@ export async function runSelfUpdate(options?: SelfUpdateOptions): Promise<SelfUp
       keepStageDir = true;
       if (status.running) {
         step("4/7 排空并停止当前 Daemon...");
-        const result = await (options?.stopDaemon ?? stopDaemon)(drainTimeoutMs, status.info.instance_id);
+        const result = await (options?.stopDaemon ?? host.stopDaemon)(drainTimeoutMs, status.info.instance_id);
         if (!result.stopped || (await transaction.discover()).running) {
           throw new DaemonDrainFailedError("Daemon drain incomplete. Check daemon status and retry update.");
         }
@@ -767,7 +758,7 @@ function guiServices(id:ReturnType<typeof resolveInstallIdentity>,transaction:Re
     return status.info.instance_id;
   }};
 }
-export async function gui(action: "install" | "update" | "status") {
+export async function gui(host: UpdateHost, action: "install" | "update" | "status") {
   const id = resolveInstallIdentity();
   if (id.kind !== "managed") throw Error("GUI requires a managed installation");
   const root = id.installRoot;
@@ -779,12 +770,12 @@ export async function gui(action: "install" | "update" | "status") {
       const lock = await acquireUpdateLock(root);
       let gate: DatabaseSync | undefined;
       try {
-        gate = await acquireStartupGate();
+        gate = await host.acquireStartupGate();
         const launcher = launcherPathFor(root);
         assertLauncher(await readFile(launcher, "utf8"), id.installDir);
-        const tx = updateTransaction(root, launcher, undefined, {});
+        const tx = updateTransaction(host, root, launcher, undefined, {});
         await tx.recover(id.installDir);
-        await guiOperation(id, guiServices(id, tx));
+        await guiOperation(host, id, guiServices(id, tx));
       } finally {
         gate?.close();
         lock.release();
@@ -792,19 +783,19 @@ export async function gui(action: "install" | "update" | "status") {
     } finally {
       await unlock();
     }
-    return guiStatusReadOnly(id, download);
+    return guiStatusReadOnly(host, id, download);
   }
   const unlock = await lockInstaller(root);
   try {
     const lock = await acquireUpdateLock(root);
     let gate: DatabaseSync | undefined;
     try {
-      gate = await acquireStartupGate();
+      gate = await host.acquireStartupGate();
       const launcher = launcherPathFor(root);
       assertLauncher(await readFile(launcher, "utf8"), id.installDir);
-      const tx = updateTransaction(root, launcher, undefined, {});
+      const tx = updateTransaction(host, root, launcher, undefined, {});
       await tx.recover(id.installDir);
-      return await guiOperation(id, guiServices(id, tx), action);
+      return await guiOperation(host, id, guiServices(id, tx), action);
     } finally {
       gate?.close();
       lock.release();

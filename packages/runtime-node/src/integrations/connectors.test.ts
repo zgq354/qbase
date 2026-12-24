@@ -1,3 +1,4 @@
+import { VaultEvents } from "../runtime/vault-events.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
@@ -694,6 +695,7 @@ test("ConnectorRegistry enforces per-connector timeout & fault isolation and /v1
   });
 
   const loopback = new Loopback(
+    new VaultEvents(),
     {
       health: () => ({ instance_id: "test-inst-fault", capabilities: ["integrations.manage"], draining: false }),
       execute: async () => ({ data: null, exitCode: 0 }),
@@ -1240,6 +1242,7 @@ test("loopback HTTP POST /v1/vaults/:vk/open validates workbuddy target/mode whi
   });
 
   const loopback = new Loopback(
+    new VaultEvents(),
     {
       health: () => ({ instance_id: "test-inst-wb-open", capabilities: ["vault.open"], draining: false }),
       execute: async (req) => {

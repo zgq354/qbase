@@ -1,3 +1,6 @@
+import type { DaemonInfo, Discovery, StartDaemonBackgroundOptions } from "../distribution/update-host.js";
+export type { DaemonInfo, Discovery, StartDaemonBackgroundOptions } from "../distribution/update-host.js";
+import { VaultEvents } from "./vault-events.js";
 import { DAEMON_FEATURE_CAPABILITIES } from "@qbase/core/capabilities";
 import {verifiedEntry, businessCode, targets} from "../http/http-business.js";
 import {StaticUi} from "../http/static-ui.js";
@@ -23,7 +26,7 @@ import {
   runSnapshotSave,
   runSnapshotStatus,
 } from "../vault/commands.js";
-import { resolveInstallIdentity, parseChannel, type Channel, version as CLI_VERSION } from "../distribution/install-identity.js";
+import { resolveInstallIdentity, parseChannel, version as CLI_VERSION } from "../distribution/install-identity.js";
 import {
   runAssetCheckout,
   assertSessionId,
@@ -38,50 +41,14 @@ import { registryEntries, computeVaultKey, resolveRuntimePaths, tryTouchVaultReg
 import { TrayActionError, TrayMenuController, type TrayMenuControllerOptions } from "./tray-menu.js";
 import { withVaultWriteLock } from "../vault/vault-lock.js";
 
+import {
+  DAEMON_EXEC_COMMANDS, LEGACY_FEATURE_ADVERTISEMENTS, type DaemonExecRequest, type DaemonExecResult,
+} from "../http/exec-contract.js";
+export {
+  DAEMON_EXEC_COMMANDS, LEGACY_FEATURE_ADVERTISEMENTS, type DaemonCommandName, type DaemonExecRequest, type DaemonExecResult,
+} from "../http/exec-contract.js";
+
 export const IPC_PROTOCOL_VERSION = 1;
-
-export const DAEMON_EXEC_COMMANDS = [
-  "snapshot.status",
-  "snapshot.save",
-  "snapshot.log",
-  "snapshot.restore",
-  "asset.add",
-  "asset.path",
-  "asset.ingest",
-  "asset.checkout",
-  "asset.commit",
-  "check",
-  "backup.add",
-  "backup.list",
-  "backup.open",
-  "backup.remove",
-  "backup.sync",
-  "vault.summary",
-  "vault.open",
-  "workspace.init",
-  "workspace.list",
-  "workspace.archive",
-  "eject",
-] as const;
-
-export const LEGACY_FEATURE_ADVERTISEMENTS = ["vault.onboarding", "integrations.manage"] as const;
-
-export type DaemonCommandName = (typeof DAEMON_EXEC_COMMANDS)[number];
-
-export interface DaemonInfo {
-  pid: number;
-  instance_id: string;
-  install_id: string;
-  release_id?: string;
-  channel?: Channel;
-  daemon_version: string;
-  ipc_protocol_version: number;
-  capabilities: string[];
-  ipc_path: string;
-  http_origin?: string;
-  token: string;
-  started_at: string;
-}
 
 export class DaemonOutcomeUnknownError extends Error {
   readonly code = "OUTCOME_UNKNOWN";
@@ -114,21 +81,6 @@ export class DaemonUnavailableError extends Error {
     super(message);
     this.name = "DaemonUnavailableError";
   }
-}
-
-export interface DaemonExecRequest {
-  requestId: string;
-  command: DaemonCommandName;
-  args: Record<string, unknown>;
-  cwd: string;
-  vaultRoot: string;
-  cliVersion: string;
-  isWrite: boolean;
-}
-
-export interface DaemonExecResult {
-  data: unknown;
-  exitCode: number;
 }
 
 interface IpcEnvelopeRequest {
@@ -702,6 +654,7 @@ export async function startDaemonServer(options?: {
     });
 
     const http = new Loopback(
+      new VaultEvents(),
       {
         health,
         execute: executeTrackedCommand,
@@ -1035,10 +988,6 @@ export async function startDaemonServer(options?: {
   }
 }
 
-export type Discovery =
-  | { state: "running"; running: true; info: DaemonInfo; stale?: false }
-  | { state: "absent" | "confirmedDead" | "unknown"; running: false; info?: DaemonInfo; stale?: boolean };
-
 export async function getDaemonStatus(): Promise<Discovery> {
   return discoverDaemon();
 }
@@ -1134,14 +1083,6 @@ export async function stopDaemon(
     await new Promise((r) => setTimeout(r, 40));
   }
   return { stopped: false, wasRunning: true, drained };
-}
-
-export interface StartDaemonBackgroundOptions {
-  updateReleaseId?: string;
-  nodePath?: string;
-  cliEntryPath?: string;
-  env?: NodeJS.ProcessEnv;
-  timeoutMs?: number;
 }
 
 export async function startDaemonBackground(

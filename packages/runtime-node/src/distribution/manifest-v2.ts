@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveInstallIdentity } from "./install-identity.js";
-import { StaticUi } from "../http/static-ui.js";
+import { UiBundle } from "./ui-bundle.js";
 
 export const origin = "https://dl-qbase.zgq.me";
 export function checksum(value: unknown): string {
@@ -75,7 +75,7 @@ export function validateReceipt(receipt: any, installed: any, platform: string) 
   checksum(receipt.ui_archive_sha256);
 }
 export async function fullUi(dir: string, expected: any) {
-  const ui = new StaticUi(resolveInstallIdentity(dir));
+  const ui = new UiBundle(resolveInstallIdentity(dir));
   if (ui.capability.ui_mode !== "full" || ui.capability.ui_version !== expected.ui_version) return false;
   const bytes = await readFile(join(dir, "ui/ui-manifest.json"));
   return createHash("sha256").update(bytes).digest("hex") === expected.ui_manifest_sha256 && ui.check();

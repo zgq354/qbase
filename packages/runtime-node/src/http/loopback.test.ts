@@ -55,6 +55,7 @@ test("concurrent discovery publishes only origin", async (t) => {
 test("publication failure closes listener and allows retry", async (t) => {
   let failed = "";
   const http = new Loopback(
+    new VaultEvents(),
     {
       health: () => ({}),
       execute: async () => {
@@ -201,7 +202,7 @@ test("bootstrap isolates a failed sub-read and pins all executions to the select
   const status = { clean: true, entries: [], staged: 0, untracked: 0, vaultFingerprint: expected };
   const calls: string[] = [];
   const accessed: string[] = [];
-  const http = new Loopback({
+  const http = new Loopback(new VaultEvents(), {
     health: () => ({}),
     outcome: () => null,
     onVaultAccessed: key => accessed.push(key),
@@ -537,6 +538,7 @@ test(
 test("drain cancels initial ensure without publishing a stale origin", { timeout: 2000 }, async () => {
   let published = false;
   const http = new Loopback(
+    new VaultEvents(),
     {
       health: () => ({}),
       execute: async () => {
@@ -1138,7 +1140,7 @@ test("unregister bypasses identity verification for broken vaults", async (t) =>
 test("HTTP revision options must form a positive ordered u32 pair", () => {
   const context = { health: () => ({}), execute: async () => { throw Error(); }, outcome: () => null };
   for (const [apiRev, minUiRev] of [[1, 2], [2, 0], [2, 1.5], [4294967296, 1], [NaN, 1]] as const) {
-    assert.throws(() => new Loopback(context, () => {}, undefined, { apiRev, minUiRev }), /Invalid HTTP revisions/);
+    assert.throws(() => new Loopback(new VaultEvents(), context, () => {}, undefined, { apiRev, minUiRev }), /Invalid HTTP revisions/);
   }
 });
 

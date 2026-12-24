@@ -1,3 +1,5 @@
+import { runSelfUpdate } from "../runtime/updates.js";
+import { installSkill, uninstallSkill, SkillLocalChangesError, SkillTargetLinkedError } from "../integrations/skill-installation.js";
 import { launcherFor } from "./managed-launcher.js";
 import {stageUi} from "../http/ui-fixture.js";
 import {fingerprint} from "../http/http-business.js";
@@ -16,13 +18,8 @@ import {
   acquireUpdateLock,
   checkUpdates,
   DaemonDrainFailedError,
-  installSkill,
-  uninstallSkill,
-  SkillLocalChangesError,
-  SkillTargetLinkedError,
   PortableInstallUnsupportedError,
   renameWithRetry,
-  runSelfUpdate,
   SelfUpdateRollbackError,
   UpdateLockBusyError,
   type UpdateTransactionState,

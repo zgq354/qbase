@@ -15,7 +15,7 @@ import type {
 import { runInit } from "../vault/commands.js";
 import { LinkedPathError, pinnedRoot, rejectLinks } from "../vault/pinned-root.js";
 import { loadConfig } from "../vault/repo-fs.js";
-import { listRegisteredVaults, registerVault } from "../runtime/runtime-registry.js";
+import { listRegisteredVaults, registerVault } from "../vault/registry.js";
 import { listLocalObsidianVaults, type ObsidianDetectionOptions } from "../integrations/vault-summary.js";
 
 export class OnboardingBadRequestError extends Error {

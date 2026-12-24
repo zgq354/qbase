@@ -1,5 +1,6 @@
+import { VaultEvents } from "../runtime/vault-events.js";
 import { createHash } from "node:crypto";
-import { uninstallSkill } from "../distribution/distribution.js";
+import { uninstallSkill } from "../integrations/skill-installation.js";
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -55,6 +56,7 @@ async function startTestLoopback(
   let changes = 0;
   let inFlight = 0;
   const loopback = new Loopback(
+    new VaultEvents(),
     {
       health: () => ({
         instance_id: "test-inst-d4b",

@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { checksum, fullUi, project, validateReceipt } from "./manifest-v2.js";
 import { parseChannel, type Channel, resolveInstallIdentity, version } from "./install-identity.js";
 import { digest, download, MissingManifest, previewBase, readOptional } from "./distribution-io.js";
-import { detected, readSkillFile, skillDigest } from "../integrations/skill-installation.js";
+import { detected, readSkillFile, skillDigest } from "./skill-files.js";
 
 export const parts = ["node", "git", "cli"] as const;
 

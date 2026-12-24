@@ -1,8 +1,8 @@
 import { SkillInstallError } from "../integrations/skill-installation.js";
 import { StaticUi } from "./static-ui.js";
 import { verifiedEntry, vaults, businessCode, compatible } from "./http-business.js";
-import { VaultEvents } from "../runtime/vault-events.js";
-import { resolveRegisteredVaultStrict, unregisterVault } from "../runtime/runtime-registry.js";
+import type { VaultRegistryEntry } from "../vault/registry.js";
+import { resolveRegisteredVaultStrict, unregisterVault } from "../vault/registry.js";
 import { probe } from "./probe.js";
 import {
   attachVaultFromOnboarding,
@@ -25,7 +25,15 @@ import { createServer, type Server, type IncomingMessage, type ServerResponse } 
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { BOOTSTRAP_VERSION, decodeDaemonHealth, UI_API_REV, fingerprintPattern, errorStatus, type ErrorCode, type Scope } from "@qbase/core/daemon-protocol";
-import type { DaemonExecRequest, DaemonExecResult } from "../runtime/daemon.js";
+import type { DaemonExecRequest, DaemonExecResult } from "./exec-contract.js";
+
+interface VaultEvents {
+  readonly size: number;
+  mutated(key: string): void;
+  registryChanged(): Promise<void>;
+  open(instanceId: string, signal: AbortSignal, session: Set<() => void>, entry?: VaultRegistryEntry): Response;
+  drain(): Promise<void>;
+}
 
 export type HttpOp = "http.ensure" | "http.issue_ticket" | "http.issue_session" | "registry.changed";
 
@@ -579,10 +587,10 @@ export class Loopback {
   private active = 0;
   private transport = Promise.withResolvers<void>();
   private readonly revisions: typeof defaultRevisions;
-  readonly events = new VaultEvents();
   private credentials: Credentials;
   private cleanup?: NodeJS.Timeout;
   constructor(
+    readonly events: VaultEvents,
     private context: Omit<DaemonRequestContext, "credentials" | "events">,
     private publish: (origin: string) => void,
     private ui = new StaticUi(),

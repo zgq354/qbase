@@ -9,7 +9,7 @@ import {
   registryEntries,
   resolveRegisteredVaultStrict,
   computeVaultKey,
-} from "../runtime/runtime-registry.js";
+} from "../vault/registry.js";
 import { loadConfig } from "../vault/repo-fs.js";
 import { VaultLockBusyError } from "../vault/vault-lock.js";
 import { BinaryGuardError } from "../vault/commands.js";
