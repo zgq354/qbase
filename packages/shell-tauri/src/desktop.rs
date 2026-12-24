@@ -7,7 +7,7 @@ use crate::{
     },
     lifecycle::{
         aux_window_size, label_matches, script, should_commit_handoff, should_process_attempt,
-        should_show_wait_window, Gate,
+        should_show_wait_window, AuxPhase, Gate,
     },
     paths, tray_menu,
 };
@@ -21,16 +21,69 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{
-    menu::MenuItem,
-    tray::TrayIconBuilder,
-    webview::NewWindowResponse,
-    AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    menu::MenuItem, tray::TrayIconBuilder, webview::NewWindowResponse, AppHandle, WebviewUrl,
+    Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 fn auxiliary_url(url: &str, path: &str) -> bool {
     ["tauri://localhost", "http://tauri.localhost"]
         .iter()
         .any(|origin| url.strip_prefix(origin) == Some(path))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Recovery {
+    Retry,
+    Repair,
+    Website,
+}
+
+fn recovery(source: &str, url: &str) -> Option<Recovery> {
+    match source {
+        "/retry.html" | "/upgrade.html" | "/install.html" if auxiliary_url(url, "/wait.html") => {
+            Some(Recovery::Retry)
+        }
+        "/retry.html" | "/upgrade.html" if auxiliary_url(url, "/install.html") => {
+            Some(Recovery::Repair)
+        }
+        "/upgrade.html" if auxiliary_url(url, "/website.html") => Some(Recovery::Website),
+        _ => None,
+    }
+}
+
+#[test]
+fn recovery_requires_allowed_source_and_exact_destination() {
+    for origin in ["tauri://localhost", "http://tauri.localhost"] {
+        for source in ["/retry.html", "/upgrade.html"] {
+            assert_eq!(
+                recovery(source, &format!("{origin}/wait.html")),
+                Some(Recovery::Retry)
+            );
+            assert_eq!(
+                recovery(source, &format!("{origin}/install.html")),
+                Some(Recovery::Repair)
+            );
+            for suffix in ["?url=x", "#", "/"] {
+                assert_eq!(
+                    recovery(source, &format!("{origin}/install.html{suffix}")),
+                    None
+                );
+            }
+        }
+        let website = format!("{origin}/website.html");
+        assert_eq!(recovery("/upgrade.html", &website), Some(Recovery::Website));
+        assert_eq!(recovery("/retry.html", &website), None);
+        assert_eq!(
+            recovery("/install.html", &format!("{origin}/wait.html")),
+            Some(Recovery::Retry)
+        );
+        assert_eq!(
+            recovery("/wait.html", &format!("{origin}/install.html")),
+            None
+        );
+        assert_eq!(recovery("/main", &website), None);
+        assert_eq!(recovery("/upgrade.html", "https://qbase.zgq.me/"), None);
+    }
 }
 
 #[test]
@@ -197,13 +250,13 @@ impl Surface {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum WindowTarget {
     Surface(Surface, String),
-    Aux(String),
+    Aux(u64),
 }
 
 enum Event {
     Boot,
     Guide,
-    Retry,
+    Recover(u64, Recovery),
     ExitDesktop,
     QuitForUpdate(crate::control::Reply),
     Open(Surface),
@@ -438,13 +491,23 @@ impl Control {
         revoked && delivered
     }
     fn send(&self, event: Event) {
-        if matches!(
-            event,
-            Event::Close(_) | Event::Quit | Event::ExitDesktop | Event::QuitForUpdate(_)
-        ) {
-            self.gate.cancel()
-        }
-        let _ = self.tx.send((self.gate.generation(), event));
+        let id = match &event {
+            Event::Close(WindowTarget::Aux(serial)) => {
+                let Some(id) = self.gate.close_aux(*serial) else {
+                    return;
+                };
+                id
+            }
+            Event::Close(WindowTarget::Surface(..))
+            | Event::Quit
+            | Event::ExitDesktop
+            | Event::QuitForUpdate(_) => {
+                self.gate.cancel();
+                self.gate.generation()
+            }
+            _ => self.gate.generation(),
+        };
+        self.send_for(id, event);
     }
     fn send_for(&self, id: u64, event: Event) {
         let _ = self.tx.send((id, event));
@@ -477,9 +540,22 @@ impl WindowSlot {
 
 #[derive(Clone)]
 struct AuxWindow {
+    serial: u64,
     window: WebviewWindow,
-    retiring: Arc<AtomicBool>,
-    waiting: bool,
+    phase: AuxPhase,
+}
+
+// Keep policy publication outside the namesake unregistration gap. Build
+// returns only after the replacement is registered, or on any early exit.
+trait AuxiliaryHost {
+    fn discard_namesake(&mut self, label: &str);
+    fn sync_activation_policy(&self);
+    fn replace_aux<T>(&mut self, label: &str, build: impl FnOnce(&mut Self) -> T) -> T {
+        self.discard_namesake(label);
+        let result = build(self);
+        self.sync_activation_policy();
+        result
+    }
 }
 
 struct Shell {
@@ -581,6 +657,29 @@ impl UpgradeHost for Shell {
     }
     fn show_page(&mut self, page: &str) {
         self.show_aux(self.control.gate.generation(), page);
+    }
+}
+
+impl AuxiliaryHost for Shell {
+    fn discard_namesake(&mut self, label: &str) {
+        if self.aux.as_ref().is_some_and(|old| old.window.label() == label) {
+            let old = self.aux.take();
+            self.dispose_aux(old);
+        }
+    }
+    fn sync_activation_policy(&self) {
+        self.control
+            .has_window
+            .store(self.has_any_window(), Ordering::SeqCst);
+        #[cfg(target_os = "macos")]
+        {
+            let policy = if self.has_any_window() {
+                tauri::ActivationPolicy::Regular
+            } else {
+                tauri::ActivationPolicy::Accessory
+            };
+            let _ = self.app.set_activation_policy(policy);
+        }
     }
 }
 
@@ -736,33 +835,22 @@ impl Shell {
     fn has_any_window(&self) -> bool {
         self.main.window.is_some() || self.settings.window.is_some() || self.aux.is_some()
     }
-    fn sync_activation_policy(&self) {
-        self.control
-            .has_window
-            .store(self.has_any_window(), Ordering::SeqCst);
-        #[cfg(target_os = "macos")]
-        {
-            let policy = if self.has_any_window() {
-                tauri::ActivationPolicy::Regular
-            } else {
-                tauri::ActivationPolicy::Accessory
-            };
-            let _ = self.app.set_activation_policy(policy);
+    fn dispose_aux(&self, old_aux: Option<AuxWindow>) {
+        if let Some(old) = old_aux {
+            self.control.gate.retire_aux(old.serial);
+            let _ = old.window.destroy();
         }
     }
     fn retire_aux(&mut self, old_aux: Option<AuxWindow>) {
-        if let Some(old) = old_aux {
-            old.retiring.store(true, Ordering::SeqCst);
-            let _ = old.window.destroy();
-        }
+        self.dispose_aux(old_aux);
         self.sync_activation_policy();
     }
     fn destroy_aux(&mut self) {
         let old = self.aux.take();
         self.retire_aux(old);
     }
-    fn destroy_aux_matching(&mut self, label: &str) {
-        if label_matches(self.aux.as_ref().map(|aux| aux.window.label()), label) {
+    fn destroy_aux_matching(&mut self, serial: u64) {
+        if self.aux.as_ref().is_some_and(|aux| aux.serial == serial) {
             self.destroy_aux();
         }
     }
@@ -786,98 +874,41 @@ impl Shell {
         self.main.destroy(&self.control);
         self.settings.destroy(&self.control);
         if let Some(old) = self.aux.take() {
-            old.retiring.store(true, Ordering::SeqCst);
+            self.control.gate.retire_aux(old.serial);
             let _ = old.window.destroy();
         }
         self.sync_activation_policy();
     }
     fn show_aux(&mut self, id: u64, page: &str) {
         if page == "install.html" && self.active(id) {
-            if let Some(existing) = &self.aux {
+            if let Some(existing) = &mut self.aux {
                 if existing.window.label() == "install" {
                     let w = existing.window.clone();
                     let gate = self.control.gate.clone();
-                    let _ = self.app.run_on_main_thread(move || {
+                    let focused = self.app.run_on_main_thread(move || {
                         if gate.generation() == id {
                             let _ = w.unminimize();
                             let _ = w.set_focus();
                         }
                     });
+                    if focused.is_ok() {
+                        self.control.gate.bind_aux_attempt(
+                            id, existing.serial, &mut existing.phase, AuxPhase::Idle,
+                        );
+                    }
+                    self.sync_activation_policy();
                     return;
                 }
             }
         }
-        let old_aux = self.aux.take();
-        if !self.active(id) {
-            self.retire_aux(old_aux);
-            return;
-        }
-        self.serial += 1;
-        let label = if page == "install.html" {
-            "install".to_string()
-        } else {
-            format!("aux-{}", self.serial)
-        };
-        let path = format!("/{page}");
-        let retry = (page == "upgrade.html").then(|| self.control.clone());
-        let (width, height) = aux_window_size(page);
-        let builder =
-            WebviewWindowBuilder::new(&self.app, label.clone(), WebviewUrl::App(page.into()))
-                .title("qbase")
-                .inner_size(width, height)
-                .center()
-                .background_color(tauri::webview::Color(245, 247, 250, 255))
-                .visible(false)
-                .on_new_window(|_, _| NewWindowResponse::Deny)
-                .on_navigation(move |url| {
-                    if let Some(control) = &retry {
-                        if auxiliary_url(url.as_str(), "/retry.html") {
-                            control.send(Event::Retry);
-                            return false;
-                        }
-                    }
-                    auxiliary_url(url.as_str(), &path)
-                });
-        let Ok(w) = builder.build() else {
-            self.retire_aux(old_aux);
-            if self.control.allows_connection() {
-                self.status("建窗失败，请重试");
-            }
+        let label = if page == "install.html" { "install" } else { "aux" };
+        let Some((serial, w, old_aux)) =
+            self.replace_aux(label, |shell| shell.build_aux(id, page, label))
+        else {
             return;
         };
-        if !self.active(id) {
-            let _ = w.destroy();
-            self.retire_aux(old_aux);
-            return;
-        }
-        if matches!(w.theme(), Ok(tauri::Theme::Dark)) {
-            let _ = w.set_background_color(Some(tauri::webview::Color(16, 20, 25, 255)));
-        }
-        let retiring = Arc::new(AtomicBool::new(false));
-        let control = self.control.clone();
-        let event_label = label.clone();
-        let event_retiring = retiring.clone();
-        w.on_window_event(move |event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                if !event_retiring.load(Ordering::SeqCst) {
-                    control.send(Event::Close(WindowTarget::Aux(event_label.clone())));
-                }
-            }
-        });
-        if let Some(old) = &old_aux {
-            old.retiring.store(true, Ordering::SeqCst);
-        }
-        self.aux = Some(AuxWindow {
-            window: w.clone(),
-            retiring,
-            waiting: page == "wait.html",
-        });
-        self.sync_activation_policy();
         let gate = self.control.gate.clone();
         let cleanup = self.control.clone();
-        let cleanup_label = label.clone();
-        let main_cleanup_label = label;
         let old_aux_for_main = old_aux.clone();
         if self
             .app
@@ -886,8 +917,9 @@ impl Shell {
                 if should_commit_handoff(gate.generation(), id, shown) {
                     let _ = w.set_focus();
                 } else {
+                    cleanup.gate.retire_aux(serial);
                     let _ = w.destroy();
-                    cleanup.send_cleanup(WindowTarget::Aux(main_cleanup_label));
+                    cleanup.send_cleanup(WindowTarget::Aux(serial));
                 }
                 if let Some(old) = old_aux_for_main {
                     let _ = old.window.destroy();
@@ -895,9 +927,92 @@ impl Shell {
             })
             .is_err()
         {
-            self.destroy_aux_matching(&cleanup_label);
+            self.destroy_aux_matching(serial);
             self.retire_aux(old_aux);
         }
+    }
+    fn build_aux(
+        &mut self,
+        id: u64,
+        page: &str,
+        label: &'static str,
+    ) -> Option<(u64, WebviewWindow, Option<AuxWindow>)> {
+        let old_aux = self.aux.take();
+        if !self.active(id) {
+            self.dispose_aux(old_aux);
+            return None;
+        }
+        self.serial += 1;
+        let serial = self.serial;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while self.app.get_webview_window(label).is_some() {
+            if !self.active(id) || Instant::now() >= deadline {
+                self.dispose_aux(old_aux);
+                if self.active(id) {
+                    self.status("窗口仍在关闭，请重试");
+                }
+                return None;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let path = format!("/{page}");
+        let actions = self.control.clone();
+        let (width, height) = aux_window_size(page);
+        let sizing = self
+            .app
+            .state::<crate::window_sizing::WindowSizing>()
+            .begin(label);
+        let builder =
+            WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App(page.into()))
+                .title("qbase")
+                .inner_size(width, height)
+                .prevent_overflow()
+                .center()
+                .background_color(tauri::webview::Color(245, 247, 250, 255))
+                .visible(false)
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .on_navigation(move |url| {
+                    if let Some(action) = recovery(&path, url.as_str()) {
+                        actions.send(Event::Recover(serial, action));
+                        return false;
+                    }
+                    auxiliary_url(url.as_str(), &path)
+                });
+        let Ok(w) = builder.build() else {
+            self.dispose_aux(old_aux);
+            if self.control.allows_connection() {
+                self.status("建窗失败，请重试");
+            }
+            return None;
+        };
+        if !self.active(id) {
+            let _ = w.destroy();
+            self.dispose_aux(old_aux);
+            return None;
+        }
+        if matches!(w.theme(), Ok(tauri::Theme::Dark)) {
+            let _ = w.set_background_color(Some(tauri::webview::Color(16, 20, 25, 255)));
+        }
+        crate::window_sizing::watch(&w, sizing);
+        let waiting = page == "wait.html";
+        if !self.control.gate.activate_aux(id, serial, waiting) {
+            let _ = w.destroy();
+            self.dispose_aux(old_aux);
+            return None;
+        }
+        let control = self.control.clone();
+        w.on_window_event(move |event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                control.send(Event::Close(WindowTarget::Aux(serial)));
+            }
+        });
+        self.aux = Some(AuxWindow {
+            serial,
+            window: w.clone(),
+            phase: if waiting { AuxPhase::Waiting } else { AuxPhase::Idle },
+        });
+        Some((serial, w, old_aux))
     }
     fn show_surface(&mut self, id: u64, surface: Surface, session: Session) {
         let old_aux = self.aux.take();
@@ -1008,7 +1123,7 @@ impl Shell {
             let _ = w.set_position(pos);
         }
         if let Some(old) = &old_aux {
-            old.retiring.store(true, Ordering::SeqCst);
+            self.control.gate.retire_aux(old.serial);
         }
         self.slot_mut(surface).window = Some(w.clone());
         self.sync_activation_policy();
@@ -1062,8 +1177,8 @@ impl Shell {
     fn connect(&mut self, id: u64, event: Event) {
         self.connect_attempt(id, event);
         // All exits, including update yields and control publication failures.
-        // Successful handoffs already took the wait window or replaced it.
-        if self.aux.as_ref().is_some_and(|aux| aux.waiting) {
+        // A handoff consumes the source. Refocusing install returns it to Idle.
+        if self.aux.as_ref().is_some_and(|aux| aux.phase.cleanup_after_attempt()) {
             self.destroy_aux();
         }
     }
@@ -1163,10 +1278,8 @@ impl Shell {
                         self.status("等待更新完成");
                         return;
                     }
-                    thread::sleep(Duration::from_millis(350));
-                    continue;
-                }
-                if let Ok(file) = paths::launcher() {
+                    // Foreground attempts still reach the wait-window check below.
+                } else if let Ok(file) = paths::launcher() {
                     started = true;
                     self.starting = self
                         .control
@@ -1233,8 +1346,8 @@ impl Shell {
                 && should_show_wait_window(
                     boot,
                     browser,
-                    wait_shown,
-                    self.has_any_window(),
+                    wait_shown || self.aux.as_ref().is_some_and(|aux| aux.phase == AuxPhase::Waiting),
+                    self.main.window.is_some() || self.settings.window.is_some(),
                     started_at.elapsed(),
                 )
             {
@@ -1264,18 +1377,34 @@ impl Shell {
                         Event::Guide | Event::Open(_) if !self.control.allows_connection() => {
                             self.show_page("upgrade.html");
                         }
-                        Event::Retry if !self.control.allows_connection() => {
-                            self.control.upgrading.store(false, Ordering::SeqCst);
-                            self.destroy_aux();
-                            self.apply_tray_menu(None);
-                            self.connect(id, Event::Open(Surface::Main));
+                        Event::Recover(source, action) => {
+                            let Some(aux) = self.aux.as_mut().filter(|aux| aux.serial == source) else {
+                                continue;
+                            };
+                            match action {
+                                Recovery::Repair => self.show_aux(id, "install.html"),
+                                Recovery::Website => {
+                                    let _ = open::that_detached("https://qbase.zgq.me/");
+                                }
+                                Recovery::Retry => {
+                                    if !self.control.gate.bind_aux_attempt(
+                                        id, source, &mut aux.phase, AuxPhase::Retrying,
+                                    ) {
+                                        continue;
+                                    }
+                                    if self.control.upgrading.swap(false, Ordering::SeqCst) {
+                                        self.apply_tray_menu(None);
+                                    }
+                                    self.connect(id, Event::Open(Surface::Main));
+                                }
+                            }
                         }
                         ref event if self.control.exit_desktop_only(event) => {
                             self.destroy_all();
                             self.app.exit(0);
                             return;
                         }
-                        Event::Guide | Event::Retry => {}
+                        Event::Guide => {}
                         Event::QuitForUpdate(reply) => {
                             let mut closed = false;
                             let mut active =
@@ -1308,7 +1437,7 @@ impl Shell {
                             self.destroy_surface_matching(surface, &label);
                             self.refresh_tray_menu_if_running();
                         }
-                        Event::Close(WindowTarget::Aux(label)) => self.destroy_aux_matching(&label),
+                        Event::Close(WindowTarget::Aux(serial)) => self.destroy_aux_matching(serial),
                         Event::RefreshTray => {
                             if tray_interaction_due(
                                 self.control.mode(),
@@ -1643,8 +1772,10 @@ pub fn run() {
     tauri::Builder::default()
         .manage(main_trust)
         .manage(settings_trust)
+        .manage(crate::window_sizing::WindowSizing::default())
         .invoke_handler(tauri::generate_handler![
             bootstrap_managed_core,
+            crate::window_sizing::set_window_content_size,
             get_autostart_status,
             set_autostart_enabled,
             pick_vault_directory
@@ -1775,6 +1906,82 @@ pub fn run() {
 mod recovery_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn namesake_replacement_publishes_only_the_final_activation_policy() {
+        struct Host {
+            label: Option<&'static str>,
+            policies: std::cell::RefCell<Vec<bool>>,
+        }
+        impl AuxiliaryHost for Host {
+            fn discard_namesake(&mut self, label: &str) {
+                assert_eq!(self.label.take(), Some(label));
+            }
+            fn sync_activation_policy(&self) {
+                self.policies.borrow_mut().push(self.label.is_some());
+            }
+        }
+        for success in [true, false] {
+            let mut host = Host { label: Some("aux"), policies: Default::default() };
+            host.replace_aux("aux", |host| {
+                assert!(host.label.is_none());
+                assert!(host.policies.borrow().is_empty());
+                if success {
+                    host.label = Some("aux");
+                }
+            });
+            assert_eq!(host.policies.into_inner(), vec![success]);
+        }
+    }
+
+    #[test]
+    fn delayed_wait_close_cannot_cancel_a_replacement() {
+        let (control, rx) = Control::channel();
+        let id = control.gate.generation();
+        assert!(control.gate.activate_aux(id, 1, true));
+        let callback = control.clone();
+        let (ready, entered) = mpsc::channel();
+        let (resume, resumed) = mpsc::channel();
+        let close = thread::spawn(move || {
+            ready.send(()).unwrap();
+            resumed.recv().unwrap();
+            callback.send(Event::Close(WindowTarget::Aux(1)));
+        });
+        entered.recv().unwrap();
+        control.gate.retire_aux(1);
+        control.gate.cancel();
+        let next = control.gate.generation();
+        assert!(control.gate.activate_aux(next, 2, false));
+        resume.send(()).unwrap();
+        close.join().unwrap();
+        assert!(rx.try_recv().is_err());
+        assert_eq!(control.gate.generation(), next);
+
+        control.send(Event::Close(WindowTarget::Aux(2)));
+        assert!(matches!(rx.try_recv(), Ok((_, Event::Close(WindowTarget::Aux(2))))));
+        assert_eq!(control.gate.generation(), next);
+        assert!(control.gate.activate_aux(next, 3, true));
+        control.send(Event::Close(WindowTarget::Aux(3)));
+        control.send(Event::Close(WindowTarget::Aux(3)));
+        assert_eq!(control.gate.generation(), next + 1);
+        assert!(matches!(rx.try_recv(), Ok((_, Event::Close(WindowTarget::Aux(3))))));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn wait_token_is_bound_to_the_attempt_even_before_retirement() {
+        let gate = Gate::default();
+        assert!(gate.activate_aux(0, 1, true));
+        gate.cancel();
+        assert!(!gate.activate_aux(0, 2, true));
+        assert_eq!(gate.close_aux(1), Some(1));
+        assert_eq!(gate.generation(), 1);
+        assert!(gate.activate_aux(1, 3, true));
+        assert!(gate.activate_aux(1, 4, true));
+        gate.retire_aux(3);
+        assert_eq!(gate.close_aux(3), None);
+        assert_eq!(gate.close_aux(4), Some(2));
+    }
 
     struct Host {
         control: Control,

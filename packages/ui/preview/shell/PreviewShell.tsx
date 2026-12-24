@@ -219,13 +219,36 @@ export function PreviewShell() {
       if (!source || !frame) return;
       const data = event.data;
       if (!data || typeof data !== "object") return;
-      if (isDirectoryRequest(data)) {
+      if (data.type === "qbase-preview:fit-window-content") {
+        const surface = frame.dataset.previewSurface;
+        if (!surface || !Object.hasOwn(SHELL_PAGES, surface) ||
+            !Number.isFinite(data.height) || data.height <= 0) return;
+        if (showWindowFrame) {
+          store.fitContentHeight(surface as keyof typeof SHELL_PAGES, data.height);
+        } else if (config.viewport.startsWith("aux-")) {
+          frame.style.height = Math.max(200, Math.min(760, data.height)) + "px";
+        }
+        // Read the iframe after React has committed the new outer rect.
+        requestAnimationFrame(() => {
+          if (!frame.isConnected || frame.contentWindow !== source) return;
+          source.postMessage({
+            type: "qbase-preview:window-content-sized",
+            width: frame.clientWidth,
+            height: frame.clientHeight,
+          } satisfies ParentToIframeMessage, window.location.origin);
+        });
+      } else if (isDirectoryRequest(data)) {
         const request = { frame, source, requestId: data.requestId };
         if (!owner) setOwner(request);
         else if (owner.source !== source || owner.requestId !== request.requestId)
           replyToPicker(request, null);
-      } else if (data.type === "qbase-preview:navigate-surface" && data.surface === "shell-retry") {
-        handleSurfaceChange("shell-retry");
+      } else if (data.type === "qbase-preview:navigate-surface" &&
+        (data.surface === "shell-wait" || data.surface === "shell-install")) {
+        const from = frame.dataset.previewSurface;
+        if (from !== "shell-upgrade" && from !== "shell-retry" &&
+            !(from === "shell-install" && data.surface === "shell-wait")) return;
+        store.close(from);
+        handleSurfaceChange(data.surface);
       } else if (data.type === "qbase-preview:theme-changed" && VALID_THEMES.has(data.theme)) {
         setConfig((prev) => (prev.theme === data.theme ? prev : { ...prev, theme: data.theme }));
       } else if (data.type === "qbase-preview:open-settings") {
@@ -239,7 +262,7 @@ export function PreviewShell() {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [handleSurfaceChange, owner]);
+  }, [handleSurfaceChange, owner, store, showWindowFrame, config.viewport]);
 
   function postToIframe(message: Exclude<ParentToIframeMessage, DirectoryResult>) {
     document

@@ -18,6 +18,7 @@ import {
 } from "@qbase/core/daemon-protocol";
 import {
   DEFAULT_PREVIEW_CONFIG,
+  VIEWPORT_PRESETS,
   isDirectoryRequest,
   matchesDirectoryResult,
   parsePreviewConfig,
@@ -376,11 +377,11 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
 test("production dist contains zero preview/mock contamination and preview copy obeys public guardrails", () => {
   const outputs = ["../dist/", "../../../site/"];
   const forbiddenInProd =
-    /shell-pages|preview-shell-shim|shellInstallOutcome|qbase 预览|qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|qbase-preview:|preview-chrome-macos|preview-chrome-windows|preview-chrome-browser|preview-module-loader|慢加载模拟|slow=1|["']slow["']/;
+    /shell-pages|preview-shell-shim|window-fit\.js|invoke\(["']set_window_content_size["']|shellInstallOutcome|qbase 预览|qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|qbase-preview:|preview-chrome-macos|preview-chrome-windows|preview-chrome-browser|preview-module-loader|慢加载模拟|slow=1|["']slow["']/;
   for (const output of outputs) {
     const assetsDir = fileURLToPath(new URL(output, import.meta.url));
     for (const entry of readdirSync(assetsDir, { recursive: true, withFileTypes: true })) {
-      assert.doesNotMatch(entry.name, /shell-pages|preview-shell-shim|dist-preview|mock-client/);
+      assert.doesNotMatch(entry.name, /shell-pages|preview-shell-shim|window-fit\.js|dist-preview|mock-client/);
       if (!entry.isFile()) continue;
       const name = join(entry.parentPath, entry.name);
       assert.doesNotMatch(readFileSync(name, "utf8"), forbiddenInProd, `Preview/mock code leaked into ${name}`);
@@ -493,13 +494,19 @@ test("shell pages preserve the native sources except for the isolated preview tr
   for (const file of ["install.html", "wait.html", "retry.html", "upgrade.html"]) {
     const source = native(file);
     const html = emitted(file);
-    assert.match(html, /script-src 'self'/);
+    assert.match(source, /default-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self';/);
+    assert.doesNotMatch(source, /<style| style=|<script(?! src="(?:install|window-fit)\.js")|桌面壳|视图层|Tauri|Loopback Web/);
+    assert.match(source, /<svg class="brand-mark"/);
+    assert.match(source, /script-src 'self'; connect-src ipc: http:\/\/ipc\.localhost;/);
+    assert.ok(source.includes('<script src="window-fit.js"></script>'));
     const tag = '<script src="./preview-shell-shim.js"></script>\n';
     assert.ok(html.includes(tag));
     const restored = html.replace(tag, "");
-    assert.equal(source.includes("script-src") ? restored : restored.replace(" script-src 'self';", ""), source);
+    assert.equal(restored, source);
   }
   assert.equal(emitted("local.css"), native("local.css"));
+  assert.match(native("window-fit.js"), /window !== window.top \|\|/);
+  assert.equal(emitted("window-fit.js"), native("window-fit.js").replace("window !== window.top || ", ""));
   assert.match(native("install.js"), /window !== window.top \|\| button.disabled/);
   assert.equal(emitted("install.js"), native("install.js").replace("window !== window.top || ", ""));
   assert.equal(emitted("preview-shell-shim.js"),
@@ -510,7 +517,7 @@ test("shell and upgrade links preserve presets, overrides and outcomes", () => {
   for (const surface of ["shell-install", "shell-wait", "shell-retry", "shell-upgrade"]) {
     const config = parsePreviewConfig("surface=" + surface);
     assert.equal(config.surface, surface);
-    assert.equal(config.viewport, surface === "shell-install" ? "aux-install" : "aux-notice");
+    assert.equal(config.viewport, surface === "shell-wait" ? "aux-notice" : surface.replace("shell-", "aux-"));
     assert.deepEqual(parsePreviewConfig(serializePreviewConfig(config)), config);
   }
   for (const shellInstallOutcome of ["success", "error", "slow"]) {
@@ -581,14 +588,64 @@ test("desktop preserves iframe order while focusing, minimizing, closing and reo
   assert.equal(current("main").rect.width, 430);
 });
 
+test("auxiliary height fitting preserves position and respects work area and manual sizing", () => {
+  const store = createDesktopWindowStore();
+  store.setBounds(1200, 900);
+  const surface = "shell-install";
+  const rect = () => store.getSnapshot()[0].rect;
+  const fit = height => store.fitContentHeight(surface, height);
+  store.open(surface);
+  const initial = rect();
+  fit(477);
+  assert.deepEqual(rect(), { ...initial, height: 512 });
+  fit(425);
+  assert.deepEqual(rect(), initial);
+  fit(900);
+  assert.deepEqual(rect(), { ...initial, height: 900 - initial.y });
+  store.transform(surface, rect(), "move", 30, -500);
+  const moved = rect();
+  fit(900);
+  assert.deepEqual(rect(), { ...moved, height: 765 });
+  fit(100);
+  assert.deepEqual(rect(), { ...moved, height: 235 });
+  for (const invalid of [NaN, Infinity, -1, 0]) fit(invalid);
+  assert.equal(rect().height, 235);
+  store.toggleMaximize(surface);
+  fit(500);
+  store.toggleMaximize(surface);
+  store.minimize(surface);
+  fit(500);
+  store.open(surface);
+  assert.equal(rect().height, 235);
+  for (const edge of ["e", "s", "se"]) {
+    store.reset(surface);
+    store.transform(surface, rect(), edge, 40, 60);
+    const manual = rect();
+    fit(500);
+    assert.deepEqual(rect(), manual);
+    store.toggleMaximize(surface);
+    fit(300);
+    assert.deepEqual(rect(), { x: 0, y: 0, width: 1200, height: 900 });
+    store.toggleMaximize(surface);
+    fit(477);
+    assert.deepEqual(rect(), manual);
+  }
+  store.reset("main");
+  const main = rect();
+  store.fitContentHeight("main", 200);
+  assert.deepEqual(rect(), main);
+});
+
 test("desktop clamps drag and all eight resize handles with anchored opposite edges", () => {
   const store = createDesktopWindowStore();
   store.setBounds(1600, 1000);
   for (const [surface, width, height, minW, minH] of [
     ["main", 1200, 780, 380, 480],
     ["settings", 680, 560, 520, 440],
-    ["shell-install", 560, 440, 460, 360],
-    ...["shell-wait", "shell-retry", "shell-upgrade"].map(key => [key, 520, 340, 400, 280]),
+    ["shell-install", 520, 425 + 35, 320, 235],
+    ["shell-wait", 520, 252 + 35, 320, 235],
+    ["shell-retry", 520, 398 + 35, 320, 235],
+    ["shell-upgrade", 520, 441 + 35, 320, 235],
   ]) {
     store.open(surface);
     const rect = () => store.getSnapshot()[0].rect;
@@ -818,7 +875,7 @@ test("reset drops auxiliary layers and restores a single centered, unminimized s
   assert.equal(entry.minimized, false);
   assert.ok(store.z("bar") < entry.zIndex && entry.zIndex < store.z("dock"));
   store.reset("shell-retry");
-  assert.deepEqual(store.getSnapshot()[0].rect, { x: 540, y: 330, width: 520, height: 340 });
+  assert.deepEqual(store.getSnapshot()[0].rect, { x: 540, y: 283.5, width: 520, height: 433 });
 });
 
 test("toolbar resets moved and resized Chrome windows, reloads only the frame and launches shell pages", async t => {
@@ -990,6 +1047,79 @@ test("frame=0 keeps fixed viewport dimensions and switches to fluid without relo
 // Playwright module entry when using an external browser installation.
 if (process.env.QBASE_PREVIEW_URL) {
   for (const engine of ["chromium", "firefox"]) {
+    test(`${engine} fits auxiliary cards below a fixed title bar`, { timeout: 30000 }, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+      for (const platform of ["macos", "windows"]) {
+        for (const name of ["install", "wait", "retry", "upgrade"]) {
+          const surface = "shell-" + name;
+          const url = new URL(process.env.QBASE_PREVIEW_URL);
+          url.search = new URLSearchParams({ platform, surface, shellInstallOutcome: "error" });
+          await page.goto(url.href);
+          const frame = page.frameLocator("iframe");
+          const main = frame.locator("main");
+          await main.waitFor();
+          const win = page.locator(".os-window");
+          const { x, y } = await win.boundingBox();
+          async function check() {
+            await t.waitFor(async () => {
+              assert.deepEqual(await main.evaluate(el => {
+                const r = el.getBoundingClientRect();
+                return [innerWidth, r.left, r.top, innerWidth - r.right, innerHeight - r.bottom,
+                  document.documentElement.scrollWidth - innerWidth];
+              }), [520, 20, 20, 20, 20, 0]);
+            });
+            const box = await win.boundingBox();
+            assert.deepEqual([box.x, box.y], [x, y]);
+            return box.height;
+          }
+          const initial = await check();
+          assert.equal(initial, VIEWPORT_PRESETS[parsePreviewConfig(url.search).viewport].height + 35);
+          if (name === "wait") continue;
+          await frame.locator("summary").click();
+          assert.ok(await check() > initial);
+          await frame.locator("summary").click();
+          assert.equal(await check(), initial);
+          if (name !== "install") continue;
+          await frame.locator("button").click();
+          await frame.locator(".progress").waitFor();
+          assert.ok(await check() > initial);
+          await frame.locator("output.error").waitFor();
+          assert.ok(await check() > initial);
+          await page.locator('select:has(option[value="success"])').selectOption("success");
+          await frame.locator("button").click();
+          await frame.locator("a").waitFor();
+          assert.ok(await check() < initial);
+        }
+      }
+    });
+
+    test(`${engine} keeps install failure visible and keyboard retry focused at 320x420`, { timeout: 30000 }, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 320, height: 420 } });
+      await page.goto(new URL("shell-pages/install.html?shellInstallOutcome=error", process.env.QBASE_PREVIEW_URL).href);
+      const button = page.locator("button");
+      await button.focus();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await page.keyboard.press("Enter");
+        await page.locator("button:disabled").waitFor();
+        await page.locator("output.error").waitFor();
+        assert.equal(await button.evaluate(el => el === document.activeElement), true);
+        assert.equal(await button.evaluate(el => {
+          const output = document.getElementById(el.getAttribute("aria-describedby"));
+          if (!output?.matches("output.error")) return false;
+          return [el, output].every(node => {
+            const r = node.getBoundingClientRect();
+            return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth;
+          });
+        }), true);
+      }
+    });
+
     test(`${engine} scrolls workspace headings with content and restores each tab`, { timeout: 30000 }, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();

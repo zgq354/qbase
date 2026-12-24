@@ -1,25 +1,41 @@
 <!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost">
-<title>安装 qbase</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost;">
+<title>安装本地服务 · qbase</title>
 <link rel="stylesheet" href="local.css">
 <main>
-  <header>qbase</header>
+  <header>
+      <svg class="brand-mark" width="18" height="14" viewBox="3 5.5 18 14" fill="none" aria-hidden="true">
+        <rect x="3" y="5.5" width="11" height="3.3" rx="1.65" fill="currentColor" />
+        <rect x="16" y="5.5" width="5" height="3.3" rx="1.65" fill="currentColor" opacity="0.52" />
+        <rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor" />
+        <rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor" />
+      </svg>
+      <strong>qbase</strong>
+  </header>
   <h1>安装本地服务</h1>
-  <p>首次使用需要下载运行环境和界面。已有知识库和备份会保留。</p>
+  <p>首次使用需下载运行环境与本地界面。已有的知识库、笔记、备份和 Skill 都会完整保留。</p>
   <form>
-    <label>更新频道
-      <select name="channel">
+    <label class="choice">
+      <input type="checkbox" name="cli">
+      <span>同时启用 qbase 命令行<small>方便在终端直接使用 qbase。已有的命令行入口会保留。</small></span>
+    </label>
+    <details>
+      <summary>高级选项：更新频道 <strong id="current">preview</strong></summary>
+      <select name="channel" aria-label="更新频道">
         <option value="preview">preview（推荐 · 内测版本）</option>
-        <option value="canary">canary（前沿自测 · 桌面壳更新视平台而定）</option>
+        <option value="canary">canary（前沿自测）</option>
         <option value="stable" disabled>stable（尚未开放）</option>
       </select>
-    </label>
-    <label><input type="checkbox" name="cli"> 同时启用 qbase 命令行</label>
+    </details>
     <button>下载并安装</button>
-    <output role="status"></output>
   </form>
+  <div class="progress" hidden></div>
+  <output id="install-status" role="status"></output>
+  <a class="primary" href="wait.html" hidden>打开 qbase</a>
 </main>
 <script src="install.js"></script>
+<script src="window-fit.js"></script>
 </html>

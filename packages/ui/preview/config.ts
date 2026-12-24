@@ -4,10 +4,10 @@ import type { ThemeMode } from "../src/hooks";
 export type PreviewPlatform = "macos" | "windows";
 export type PreviewHostMode = "desktop" | "browser-rw" | "browser-ro";
 export const SHELL_PAGES = {
-  "shell-install": { label: "首次安装", title: "安装 qbase", viewport: "aux-install" },
+  "shell-install": { label: "安装与修复", title: "安装 qbase", viewport: "aux-install" },
   "shell-wait": { label: "等待连接", title: "qbase", viewport: "aux-notice" },
-  "shell-retry": { label: "连接重试", title: "qbase", viewport: "aux-notice" },
-  "shell-upgrade": { label: "升级指引", title: "升级指引 · qbase", viewport: "aux-notice" },
+  "shell-retry": { label: "连接重试", title: "qbase", viewport: "aux-retry" },
+  "shell-upgrade": { label: "升级指引", title: "升级指引 · qbase", viewport: "aux-upgrade" },
 } as const;
 export type PreviewSurface = "main" | "settings" | keyof typeof SHELL_PAGES;
 
@@ -27,7 +27,7 @@ export type PreviewScenario =
   | "upgrade-required"
   | "disconnected";
 export type PreviewAutostartMode = "enabled" | "disabled" | "pending_approval";
-export type PreviewViewport = "desktop" | "standard" | "narrow" | "settings" | "aux-install" | "aux-notice" | "fluid";
+export type PreviewViewport = "desktop" | "standard" | "narrow" | "settings" | "aux-retry" | "aux-upgrade" | "aux-install" | "aux-notice" | "fluid";
 export type PreviewDisconnectMode = "expired" | "sse-429";
 export type PreviewChannelSkewMode = "not_published" | "unavailable" | "available";
 
@@ -83,8 +83,10 @@ export const VIEWPORT_PRESETS: Record<
   standard: { label: "标准 1040×720", width: 1040, height: 720 },
   narrow: { label: "窄屏抽屉 430×780", width: 430, height: 780 },
   settings: { label: "设置窗 680×560", width: 680, height: 560 },
-  "aux-install": { label: "安装窗 560×440", width: 560, height: 440 },
-  "aux-notice": { label: "提示窗 520×340", width: 520, height: 340 },
+  "aux-install": { label: "安装窗 520×425", width: 520, height: 425 },
+  "aux-retry": { label: "恢复窗 520×398", width: 520, height: 398 },
+  "aux-upgrade": { label: "恢复窗 520×441", width: 520, height: 441 },
+  "aux-notice": { label: "提示窗 520×252", width: 520, height: 252 },
   fluid: { label: "自适应撑满", width: null, height: null },
 };
 
@@ -231,14 +233,16 @@ export function matchesDirectoryResult(data: ParentToIframeMessage, requestId: s
 }
 
 export type ParentToIframeMessage =
+  | { type: "qbase-preview:window-content-sized"; width: number; height: number }
   | DirectoryResult
   | { type: "qbase-preview:set-shell-install-outcome"; outcome: PreviewConfig["shellInstallOutcome"] }
   | { type: "qbase-preview:set-theme"; theme: ThemeMode }
   | { type: "qbase-preview:set-autostart"; autostart: PreviewAutostartMode };
 
 export type IframeToParentMessage =
+  | { type: "qbase-preview:fit-window-content"; height: number }
   | DirectoryRequest
-  | { type: "qbase-preview:navigate-surface"; surface: "shell-retry" }
+  | { type: "qbase-preview:navigate-surface"; surface: "shell-wait" | "shell-install" }
   | { type: "qbase-preview:theme-changed"; theme: ThemeMode }
   | { type: "qbase-preview:open-settings" }
   | { type: "qbase-preview:autostart-changed"; autostart: PreviewAutostartMode };

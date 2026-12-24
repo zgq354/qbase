@@ -1,0 +1,7 @@
+{
+  "identifier": "aux-window-sizing",
+  "description": "Allow local auxiliary windows to fit their own content height.",
+  "local": true,
+  "windows": ["install", "aux"],
+  "permissions": ["allow-set-window-content-size"]
+}

@@ -18,6 +18,14 @@
 | `settings-*` | `settings-autostart` + Rust 活跃设置窗门禁 | `get_autostart_status`、`set_autostart_enabled` | 仅限 `http://127.0.0.1:*/*`，精确匹配活跃会话 origin 与请求体字段；会话过期或排空时立即撤销 |
 | `main-*` | `main-directory-picker` + `MainTrust` 代次门禁 | `pick_vault_directory` | 打开对话框前后双重校验活跃代次、标签、会话 origin 与空请求体 `{}`；仅返回规范化目录路径或取消，不执行仓库业务逻辑，经 `host_capabilities.directory_picker` 先扩后收暴露 |
 | `install` | `install-bootstrap`（仅本地安装页） | `bootstrap_managed_core` | 仅接受 `channel` 与 `enable_cli`；安装页清晰标注各通道差异，校验 v2 组件与 UI 后提交内部入口并按需启用外部 CLI |
+| `install`、`aux` | 独立本地 `aux-window-sizing` | `set_window_content_size` | 仅调整调用窗口自身的内容尺寸。安装页权限不向其他辅助页传递。 |
+
+### 1.1 窗口内容尺寸
+
+- 唯一参数为 `request: { width?: number, height?: number }`，至少提供一个有限正数，拒绝未知字段。返回 `{ width, height, clamped }`，尺寸均为逻辑像素的窗口内尺寸。任一请求值受限或被忽略而与目标值不同，`clamped` 为真。调用方不能指定窗口、位置、路径或 URL。
+- `WindowSizingPolicy` 按标签和当前页面精确匹配。只认 `tauri://localhost` 与 `http://tauri.localhost`，拒绝查询及片段。`install` 只认 `/install.html`，`aux` 只认 `/wait.html`、`/retry.html`、`/upgrade.html`。标签复用时按独立实例序号过滤旧窗口事件。
+- 两项策略均只允许高度，范围为 200–760。当前逻辑内宽按窗口缩放因子从物理内宽换算，忽略请求宽度。外高不能超过当前显示器逻辑工作区高度的 85%，可获取窗口位置时还需限制在窗口顶边至工作区底边的剩余空间内。扣除窗框高度后得到内高上限，小屏上限优先。窗口管理器应用尺寸时保留原位置。
+- 新增宿主窗口须显式声明能力、精确页面信任条件、允许维度及上下限。主窗、设置页和生产 `HostBridge` 未接入此命令。
 
 ---
 
@@ -51,7 +59,7 @@
 - 先核验 `daemon.json` 的端点和安装归属。若 `ipc_protocol_version` 超出支持区间，立即停止，不发送 `health`。健康检查发现版本不符，或 `health`、`http.issue_session`、`http.issue_ticket`、`tray.menu`、`tray.action` 返回 `UPGRADE_REQUIRED` 时也进入此终态。失败帧同时携带 `code` 与非空字符串 `error`，接收方按错误码判断。
 - 工作线程立即取消连接尝试，清除保活重试时限，撤销窗口授权并销毁 `main` 和 `settings`。业务请求遭拒时，后台复核会话签发实例，仅在核验通过后发送注销请求。发现阶段协议不兼容时不向对端发送会话凭据。终态暂停业务 IPC、监视重连与自动拉起。仅在用户主动选择「重新连接」时退出终态并重新核验。
 - 清空两代动态动作，使尚未提交的菜单刷新失效。菜单按模式和修订号共同去重。升级菜单仅含禁用状态行「版本不兼容，需升级」、「查看升级指引」和「仅退出桌面端」。
-- 前台打开或已有窗口时，辅助窗直接加载随包的 `pages/upgrade.html`，替换 `wait.html`。页面无需网络或 HTTP 会话，说明本地文件不受影响，并给出命令行和官网恢复路径。后台静默启动维持零窗口，已排队的前台打开请求仍显示指引。连接尝试结束时清除残留的等待窗。
+- 前台打开或已有窗口时，辅助窗直接加载随包的 `pages/upgrade.html`，替换 `wait.html`。页面无需网络或 HTTP 会话，说明本地文件不受影响，并提供重新安装、官网下载与主动重连，命令行更新说明默认折叠。后台静默启动维持零窗口，已排队的前台打开请求仍显示指引。连接尝试结束时清除残留的等待窗。
 - 控制通道保持可用。`status` 使用已核验的缓存实例信息，终态下返回空实例。`quit_for_update` 取消当前尝试。任何已退场会话的注销尚未确认时，返回 `session_revoked: false` 并保留桌面端。控制请求超时后工作线程继续处理事件。
 
 ---
@@ -92,4 +100,6 @@
 - **协议区间与 UI 能力字段组合核验**：桌面壳在发现记录或 `health` 返回的 `ipc_protocol_version` 超出支持区间时 Fail-Closed 并给出明确升级指引，不依据通道名或 `semver` 猜测功能；壳侧对 `ui_mode`、`ui_version`、`api_compat`、`max_scope` 等 UI 能力字段执行组合核验，全部缺失时平滑回退兼容旧版只读注入。
 - **`gui_update` 缓存绑定与失效**：壳侧后台刷新缓存的 `gui_update` 提示必须匹配当前本地服务的 `(channel, release_id)`；发生 `(channel, release_id)` 失配、冷启动尚未刷新、缺少受管启动器，或网络、超时、清单与版本解析失败时统一归为 `unavailable`。
 - **通道未发布与切轨兼容**：目标通道 v2 清单未发布本平台桌面壳时的 `not_published_on_channel` 判定与切轨保留桌面壳策略由 [distribution-and-update.md](distribution-and-update.md) §6 持有；设置界面据此以中性信息横幅展示兼容模式说明。
-- **桌面端首装引导**：无受管本地服务时拉起本地 `install` 窗口，按 §1 `install-bootstrap` ACL 执行首装引导。
+- **桌面端安装与修复**：无受管本地服务时拉起本地 `install` 窗口。首装与修复共用 §1 的 `install-bootstrap` ACL，默认选择 preview，命令行选项默认不勾选，保留已有入口。按分发规范先取 `preview.install.lock` 再取 SQLite 更新锁，避让未结束的更新。新版本独立落盘并通过 UI 校验后才发布。缺失的内部入口可补建，已有入口须完整匹配受管模板，迁移标记须符合既有格式。拒绝链接及不明入口。逐文件原子替换，失败在锁内回滚，保留旧版本，不清理知识库、备份、注册表或 Skill。安装不强停旧进程。
+- **本地辅助窗口**：安装、等待、重试、升级窗口首帧内尺寸分别为 520×425、520×252、520×398、520×441。四边固定留白 20px，卡片最大宽度 520px，水平居中、顶部锚定。`ResizeObserver` 首次加载及内容变化时将卡片高度与上下留白相加并向上取整，按 §1.1 请求调整高度，相同高度不重复请求。高度受限或宿主不可用时允许页面滚动。页面跟随系统配色，尊重减少动态效果设置。默认拒绝资源、嵌套、对象、基础 URL 与表单提交，只允许本地样式、本地脚本和必要的本地 IPC 连接。
+- **恢复动作**：仅通过当前辅助窗口的导航拦截分发，精确匹配 `tauri://localhost` 或 `http://tauri.localhost` 与固定路径，拒绝查询和片段。重试、升级页可请求 `/install.html`，由宿主另建授权安装窗口。仅升级页可请求 `/website.html`，由系统浏览器打开固定的 `https://qbase.zgq.me/`。重试、升级页和安装完成页可请求 `/wait.html`，走主窗口的完整探测流程与等待延迟。切换到安装页不会解除版本不兼容终态，点击「打开 qbase」属于主动重连。恢复动作不依赖尺寸命令，外部目标由宿主固定。

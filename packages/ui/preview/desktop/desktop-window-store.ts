@@ -1,5 +1,5 @@
 import { createLayerStore } from "../../src/platform/layers/LayerStore.ts";
-import { defaultViewport, VIEWPORT_PRESETS, type PreviewSurface, type PreviewViewport } from "../config.ts";
+import { shellPage, defaultViewport, VIEWPORT_PRESETS, type PreviewSurface, type PreviewViewport } from "../config.ts";
 
 export type Rect = { x: number; y: number; width: number; height: number };
 export type DesktopEntry = {
@@ -13,13 +13,15 @@ export type DesktopEntry = {
 export const directions = ["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const;
 export type Gesture = (typeof directions)[number] | "move";
 
+// Both simulated desktop title bars include their bottom border.
+const auxiliaryChrome = 35;
 const minimum: Record<PreviewSurface, [number, number]> = {
   main: [380, 480],
   settings: [520, 440],
-  "shell-install": [460, 360],
-  "shell-wait": [400, 280],
-  "shell-retry": [400, 280],
-  "shell-upgrade": [400, 280],
+  "shell-install": [320, 200 + auxiliaryChrome],
+  "shell-wait": [320, 200 + auxiliaryChrome],
+  "shell-retry": [320, 200 + auxiliaryChrome],
+  "shell-upgrade": [320, 200 + auxiliaryChrome],
 };
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -45,7 +47,8 @@ export function createDesktopWindowStore() {
   function fit(surface: PreviewSurface, rect: Rect) {
     const [w, h] = minimum[surface];
     const width = clamp(rect.width, w, area.width);
-    const height = clamp(rect.height, h, area.height);
+    const minHeight = shellPage(surface) ? Math.min(h, Math.floor(area.height * 0.85)) : h;
+    const height = clamp(rect.height, minHeight, area.height);
     return {
       width,
       height,
@@ -67,7 +70,8 @@ export function createDesktopWindowStore() {
       const viewport = preset ?? defaultViewport(surface);
       const size = VIEWPORT_PRESETS[viewport];
       const width = size.width ?? area.width,
-        height = size.height ?? area.height;
+        height = size.height === null ? area.height :
+          size.height + (shellPage(surface) && viewport.startsWith("aux-") ? auxiliaryChrome : 0);
       const main = snapshot.find((w) => w.surface === "main" && !w.minimized)?.rect;
       const x =
         surface === "settings" && main
@@ -108,6 +112,20 @@ export function createDesktopWindowStore() {
     z,
     open,
     transform,
+    fitContentHeight(surface: PreviewSurface, contentHeight: number) {
+      const entry = entries.get(surface);
+      if (!entry || !shellPage(surface) || entry.minimized || entry.maximized ||
+          !entry.preset?.startsWith("aux-") || !Number.isFinite(contentHeight) || contentHeight <= 0) return;
+      const rect = fit(surface, entry.rect);
+      const height = Math.min(
+        clamp(contentHeight, 200, 760) + auxiliaryChrome,
+        Math.floor(area.height * 0.85),
+        area.height - rect.y,
+      );
+      if (rect.height === height) return;
+      entry.rect = { ...rect, height };
+      publish();
+    },
     reset(surface: PreviewSurface, preset?: PreviewViewport) {
       for (const id of entries.keys()) layers.unregister(id);
       entries.clear();

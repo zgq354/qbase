@@ -94,7 +94,7 @@ fn socket(dir: &Path, tmp: &Path, scope: &str) -> PathBuf {
         Path::new("/tmp").join(short)
     }
 }
-fn plain(path: &Path, dir: bool) -> Result<fs::Metadata> {
+pub(crate) fn plain(path: &Path, dir: bool) -> Result<fs::Metadata> {
     let m = fs::symlink_metadata(path)?;
     ensure!(if dir { m.is_dir() } else { m.is_file() });
     #[cfg(windows)]
@@ -122,7 +122,7 @@ pub fn template(name: &str, path: &str, windows: bool) -> String {
     }
     format!("#!/bin/sh\n# qbase-preview\ndir=\"{path}\"\nexec \"$dir/bin/node\" \"$dir/cli.mjs\" \"$@\"\n")
 }
-fn release(name: &str) -> bool {
+pub(crate) fn release(name: &str) -> bool {
     name.strip_prefix("release.").is_some_and(|s| {
         !s.is_empty()
             && s.bytes()
@@ -169,6 +169,35 @@ fn channel(
         }
     }
 }
+pub(crate) fn shell_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('$', "\\$")
+        .replace('`', "\\`")
+}
+
+pub(crate) fn read_launcher(path: &Path) -> Result<String> {
+    let metadata = plain(path, false)?;
+    ensure!(metadata.len() < 16384);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(metadata.uid() == unsafe { libc::getuid() } && metadata.mode() & 0o7777 == 0o755);
+    }
+    Ok(fs::read_to_string(path)?)
+}
+
+pub(crate) fn matches_launcher(root: &Path, name: &str, text: &str) -> bool {
+    if !release(name) {
+        return false;
+    }
+    let escaped = shell_path(&root.join(name));
+    let home = format!("$HOME/.local/share/qbase/preview/{name}");
+    text == template(name, &escaped, cfg!(windows))
+        || (!cfg!(windows) && text == template(name, &home, false))
+}
+
 pub fn launcher() -> Result<Launcher> {
     let root = dunce::canonicalize(preview())?;
     match fs::symlink_metadata(root.join("bin")) {
@@ -192,30 +221,14 @@ pub fn launcher() -> Result<Launcher> {
             }
         }
     };
-    ensure!(plain(&file, false)?.len() < 16384);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        ensure!(fs::metadata(&file)?.permissions().mode() & 0o7777 == 0o755);
-    }
-    let text = fs::read_to_string(&file)?;
+    let text = read_launcher(&file)?;
     for entry in fs::read_dir(&root)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if !release(&name) || !entry.file_type()?.is_dir() {
             continue;
         }
-        let escaped = entry
-            .path()
-            .to_string_lossy()
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('$', "\\$")
-            .replace('`', "\\`");
-        let home = format!("$HOME/.local/share/qbase/preview/{name}");
-        if text == template(&name, &escaped, cfg!(windows))
-            || (!cfg!(windows) && text == template(&name, &home, false))
-        {
+        if matches_launcher(&root, &name, &text) {
             plain(&entry.path(), true)?;
             let dir = dunce::canonicalize(entry.path())?;
             ensure!(dir.parent() == Some(root.as_path()));

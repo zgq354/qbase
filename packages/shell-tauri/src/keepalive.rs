@@ -249,7 +249,7 @@ pub fn decide_auto_reconnect(
     }
 }
 
-fn state_file_in_progress(path: &Path) -> bool {
+pub(crate) fn state_file_in_progress(path: &Path) -> bool {
     match fs::read(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(_) => true,

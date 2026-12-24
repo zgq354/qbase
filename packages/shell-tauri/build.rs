@@ -4,6 +4,7 @@ fn main() {
         let attributes = tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
                 "bootstrap_managed_core",
+                "set_window_content_size",
                 "get_autostart_status",
                 "set_autostart_enabled",
                 "pick_vault_directory",

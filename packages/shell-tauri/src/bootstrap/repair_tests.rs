@@ -1,0 +1,366 @@
+use super::*;
+use std::path::PathBuf;
+
+struct Installation {
+    home: PathBuf,
+    root: PathBuf,
+    internal: PathBuf,
+    external: PathBuf,
+    state: PathBuf,
+}
+
+impl Drop for Installation {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.home);
+    }
+}
+
+impl Installation {
+    fn new() -> Result<Self> {
+        let home = dunce::canonicalize(std::env::temp_dir())?.join(nonce()?);
+        let root = home
+            .join(".local")
+            .join("share")
+            .join("qbase")
+            .join("preview");
+        fs::create_dir_all(root.join("bin"))?;
+        fs::create_dir_all(home.join(".local/bin"))?;
+        let root = dunce::canonicalize(root)?;
+        let internal = root
+            .join("bin")
+            .join(if cfg!(windows) { "qbase.cmd" } else { "qbase" });
+        let external = home.join(".local/bin/qbase");
+        let state = root.join("update-state.json");
+        let fixture = Self {
+            home,
+            root,
+            internal,
+            external,
+            state,
+        };
+        fixture.install("release.active", false, || Ok(()))?;
+        Ok(fixture)
+    }
+
+    fn install(&self, name: &str, enable: bool, finish: impl FnOnce() -> Result<()>) -> Result<()> {
+        let stage = self.home.join(nonce()?).join("stage");
+        fs::create_dir_all(&stage)?;
+        fs::write(
+            stage.join("preview.json"),
+            r#"{"schema_version":1,"version":"1.0.0"}"#,
+        )?;
+        let _guard = lock(&self.root)?;
+        let mut db = rusqlite::Connection::open(self.root.join("update.lock.sqlite"))?;
+        let _tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        commit_release(
+            &self.root,
+            &stage,
+            name,
+            &json!(name),
+            cfg!(unix).then_some((self.external.as_path(), enable)),
+            |_| Ok(()),
+            finish,
+        )
+    }
+
+    fn transaction(&self, committed: bool) -> Result<Value> {
+        let active = self.root.join("release.active");
+        let other = self.root.join("release.other");
+        let (from, to) = if committed {
+            (other, active)
+        } else {
+            (active, other)
+        };
+        Ok(json!({
+            "schema_version":1, "transaction_id":"test", "from_version":"1", "to_version":"2",
+            "state":if committed {"committed"} else {"rolled_back"},
+            "from_release":from, "to_release":to, "launcher_path":self.internal,
+            "started_at":"2026-01-01T00:00:00.000Z", "finished_at":"2026-01-01T00:00:01Z",
+            "daemon_was_running":true, "old_daemon_restored":!committed,
+            "previous_launcher":paths::template(from.file_name().unwrap().to_str().unwrap(), &paths::shell_path(&from), cfg!(windows))
+        }))
+    }
+}
+
+#[test]
+fn terminal_state_is_retired_and_restored_on_late_failure() -> Result<()> {
+    for committed in [true, false] {
+        let f = Installation::new()?;
+        let bytes = serde_json::to_vec_pretty(&f.transaction(committed)?)?;
+        fs::write(&f.state, &bytes)?;
+        let marker = f.root.join("v2-migrated.json");
+        let old_marker = fs::read(&marker)?;
+        let old_launcher = fs::read(&f.internal)?;
+        let err = f
+            .install("release.new", true, || {
+                assert!(!f.state.exists());
+                assert_ne!(fs::read(&f.internal)?, old_launcher);
+                anyhow::bail!("late failure")
+            })
+            .unwrap_err();
+        assert_eq!(err.to_string(), "late failure");
+        assert_eq!(fs::read(&f.state)?, bytes);
+        assert_eq!(fs::read(&marker)?, old_marker);
+        assert_eq!(fs::read(&f.internal)?, old_launcher);
+        assert!(!f.external.exists());
+        f.install("release.new", true, || Ok(()))?;
+        assert!(!f.state.exists());
+        assert!(f.root.join("release.active").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_or_unreconciled_state_never_publishes() -> Result<()> {
+    for missing in [false, true] {
+        check_invalid_state(missing)?;
+    }
+    Ok(())
+}
+
+fn check_invalid_state(missing: bool) -> Result<()> {
+    let f = Installation::new()?;
+    if missing {
+        fs::remove_file(&f.internal)?;
+    }
+    let original = fs::read(&f.internal).ok();
+    let reject = |bytes: &[u8]| -> Result<()> {
+        fs::write(&f.state, bytes)?;
+        assert!(f.install("release.new", false, || Ok(())).is_err());
+        assert_eq!(fs::read(&f.state)?, bytes);
+        assert_eq!(fs::read(&f.internal).ok(), original);
+        assert!(!f.root.join("release.new").exists());
+        Ok(())
+    };
+    reject(b"{")?;
+    let mut absent = f.transaction(true)?;
+    absent["to_release"] = json!(f.root.join("release.absent"));
+    reject(&serde_json::to_vec(&absent)?)?;
+    #[cfg(unix)]
+    {
+        let link = f.root.join("release.link");
+        std::os::unix::fs::symlink(&f.home, &link)?;
+        absent["to_release"] = json!(link);
+        reject(&serde_json::to_vec(&absent)?)?;
+    }
+    for (committed, field) in [(true, "to_release"), (false, "from_release")] {
+        let mut tx = f.transaction(committed)?;
+        tx[field] = json!(f.root.join("release.ACTIVE"));
+        tx["daemon_was_running"] = json!(false);
+        tx.as_object_mut().unwrap().remove("previous_launcher");
+        reject(tx.to_string().as_bytes())?;
+    }
+    for field in ["started_at", "finished_at"] {
+        for bad in [
+            "2026-01-01X00:00:00Z",
+            "2016-12-31T23:59:60Z",
+            "2026-02-29T00:00:00Z",
+            "2026-01-01T00:00:00.z",
+            "2026-01-01T00:00:00+24:00",
+            "2026-01-01T00:00:00",
+        ] {
+            let mut tx = f.transaction(true)?;
+            tx[field] = json!(bad);
+            reject(&serde_json::to_vec_pretty(&tx)?)?;
+        }
+    }
+    for field in ["previous_launcher", "old_daemon_restored"] {
+        let mut tx = f.transaction(false)?;
+        tx.as_object_mut().unwrap().remove(field);
+        reject(&serde_json::to_vec(&tx)?)?;
+    }
+    for patch in [
+        json!({"old_daemon_restored":false}),
+        json!({"previous_launcher":"foreign"}),
+        json!({"state":"swapping"}),
+        json!({"state":"verifying"}),
+        json!({"state":"unknown"}),
+        json!({"state":"recovery_required"}),
+        json!({"state":"committed"}),
+        json!({"started_at":"bad"}),
+        json!({"schema_version":2}),
+        json!({"child_pid":-1}),
+        json!({"daemon_was_running":0}),
+        json!({"launcher_path":f.state}),
+        json!({"to_release":f.home.join("release.other")}),
+    ] {
+        let mut tx = f.transaction(false)?;
+        tx.as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        reject(&serde_json::to_vec(&tx)?)?;
+    }
+    let mut tx = f.transaction(true)?;
+    tx.as_object_mut().unwrap().remove("finished_at");
+    reject(&serde_json::to_vec(&tx)?)?;
+    let mut tx = f.transaction(false)?;
+    tx["started_at"] = json!("2024-02-29T23:59:59.123456+08:00");
+    tx["daemon_was_running"] = json!(false);
+    tx.as_object_mut().unwrap().remove("previous_launcher");
+    tx.as_object_mut().unwrap().remove("old_daemon_restored");
+    fs::write(&f.state, tx.to_string())?;
+    f.install("release.new", false, || Ok(()))
+}
+
+#[test]
+fn missing_internal_launcher_is_rebuilt_after_terminal_update() -> Result<()> {
+    for committed in [true, false] {
+        for forwarder in [false, true] {
+            if forwarder && !cfg!(unix) {
+                continue;
+            }
+            let f = Installation::new()?;
+            let saved = serde_json::to_vec_pretty(&f.transaction(committed)?)?;
+            fs::write(&f.state, &saved)?;
+            if forwarder {
+                publish(&f.external, repair::FORWARDER)?;
+            }
+            fs::remove_file(&f.internal)?;
+            let err = f
+                .install("release.new", false, || {
+                    assert!(!f.state.exists() && f.internal.is_file());
+                    anyhow::bail!("late failure")
+                })
+                .unwrap_err();
+            assert_eq!(err.to_string(), "late failure");
+            assert_eq!(fs::read(&f.state)?, saved);
+            assert!(!f.internal.exists());
+            f.install("release.new", false, || Ok(()))?;
+            assert!(!f.state.exists());
+            assert!(paths::matches_launcher(
+                &f.root,
+                "release.new",
+                &paths::read_launcher(&f.internal)?
+            ));
+            if forwarder {
+                assert_eq!(paths::read_launcher(&f.external)?, repair::FORWARDER);
+            } else {
+                assert!(!f.external.exists());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_transaction_paths_handle_mixed_separators_case_and_verbatim_prefixes() -> Result<()> {
+    for verbatim in [false, true] {
+        let f = Installation::new()?;
+        let mut tx = f.transaction(true)?;
+        for key in ["launcher_path", "from_release", "to_release"] {
+            let raw = tx[key].as_str().unwrap();
+            let raw = raw.trim_start_matches(r"\\?\");
+            let variant = if verbatim {
+                format!(r"\\?\{raw}")
+            } else {
+                raw.replace('\\', "/").replacen("preview", "PREVIEW", 1)
+            };
+            tx[key] = json!(variant);
+        }
+        fs::write(&f.state, tx.to_string())?;
+        f.install("release.new", false, || Ok(()))?;
+        assert!(!f.state.exists());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn migrates_direct_entries_and_preserves_both_forwarder_formats() -> Result<()> {
+    for enable in [true, false] {
+        let f = Installation::new()?;
+        fs::rename(&f.internal, &f.external)?;
+        if enable {
+            let absolute = paths::shell_path(&f.root.join("release.active"));
+            fs::write(
+                &f.external,
+                paths::template("release.active", &absolute, false),
+            )?;
+        }
+        let original = fs::read(&f.external)?;
+        let mut tx = f.transaction(true)?;
+        tx["launcher_path"] = json!(f.external);
+        fs::write(&f.state, tx.to_string())?;
+        let err = f
+            .install("release.new", enable, || {
+                assert_eq!(paths::read_launcher(&f.external)?, repair::FORWARDER);
+                anyhow::bail!("late failure")
+            })
+            .unwrap_err();
+        assert_eq!(err.to_string(), "late failure");
+        assert_eq!(fs::read(&f.external)?, original);
+        assert!(!f.internal.exists());
+        assert_eq!(fs::read_to_string(&f.state)?, tx.to_string());
+        f.install("release.new", enable, || Ok(()))?;
+        assert_eq!(paths::read_launcher(&f.external)?, repair::FORWARDER);
+        f.install("release.next", enable, || Ok(()))?;
+        let absolute = repair::FORWARDER.replace("$HOME", &paths::shell_path(&f.home));
+        fs::write(&f.external, &absolute)?;
+        f.install("release.last", enable, || Ok(()))?;
+        assert_eq!(paths::read_launcher(&f.external)?, absolute);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_unsafe_internal_and_external_launchers() -> Result<()> {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    for external in [true, false] {
+        let f = Installation::new()?;
+        let path = if external { &f.external } else { &f.internal };
+        if external {
+            publish(path, repair::FORWARDER)?;
+        }
+        let original = fs::read(path)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o775))?;
+        assert!(f.install("release.new", false, || Ok(())).is_err());
+        assert_eq!(fs::read(path)?, original);
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+        fs::write(path, "foreign")?;
+        assert!(f.install("release.new", true, || Ok(())).is_err());
+        assert_eq!(fs::read_to_string(path)?, "foreign");
+        fs::remove_file(path)?;
+        symlink(&f.state, path)?;
+        assert!(f.install("release.new", true, || Ok(())).is_err());
+        assert!(path.is_symlink());
+    }
+    Ok(())
+}
+
+// Run after pnpm build. Exercise the actual runtime up to its first network step.
+#[test]
+#[ignore = "requires built runtime-node and Node 24"]
+fn runtime_accepts_repaired_release() -> Result<()> {
+    for committed in [true, false] {
+        let f = Installation::new()?;
+        let saved = f.transaction(committed)?.to_string();
+        fs::write(&f.state, &saved)?;
+        let check = |release: &str, stale: bool| -> Result<()> {
+            let status = Command::new("node")
+                .args(["--input-type=module", "-e", r#"
+                    import assert from "node:assert/strict";
+                    import { runSelfUpdate } from "../runtime-node/dist/distribution/distribution.js";
+                    const [installDir, launcherPath, stale] = process.argv.slice(1);
+                    const host = { acquireStartupGate: async () => ({ close() {} }) };
+                    const onStep = () => { throw Error("passed recovery"); };
+                    await assert.rejects(runSelfUpdate(host, { installDir, launcherPath, onStep }),
+                      stale === "true" ? /Invalid update-state/ : /passed recovery/);
+                "#])
+                .arg(f.root.join(release)).arg(&f.internal).arg(stale.to_string())
+                .env("HOME", &f.home).env("USERPROFILE", &f.home).status()?;
+            ensure!(status.success());
+            Ok(())
+        };
+        check("release.active", false)?;
+        if committed {
+            fs::remove_file(&f.internal)?;
+        }
+        f.install("release.new", false, || Ok(()))?;
+        check("release.new", false)?;
+        fs::write(&f.state, saved)?;
+        check("release.new", true)?;
+    }
+    Ok(())
+}
