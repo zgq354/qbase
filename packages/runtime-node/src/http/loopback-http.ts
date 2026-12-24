@@ -193,11 +193,11 @@ const routes = {
   open: "vault.open",
 } as const;
 
-async function body(request: Request) {
-  if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers.get("content-type") ?? ""))
-    return fail("CONTENT_TYPE");
+async function body(request: Request, { optional = false } = {}) {
+  const json = /^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers.get("content-type") ?? "");
+  if (!json && !optional) return fail("CONTENT_TYPE");
   const reader = request.body?.getReader();
-  if (!reader) return fail("BAD_REQUEST");
+  if (!reader) return optional ? {} : fail("BAD_REQUEST");
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
@@ -208,7 +208,10 @@ async function body(request: Request) {
     chunks.push(value);
   }
   try {
-    const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+    const raw = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+    if (optional && raw.trim() === "") return {};
+    if (!json) return fail("CONTENT_TYPE");
+    const data = JSON.parse(raw);
     if (data && typeof data === "object" && !Array.isArray(data)) return data as Record<string, unknown>;
   } catch {}
   return fail("BAD_REQUEST");
@@ -516,7 +519,7 @@ export async function application(
   if (registration) {
     if (!post) return fail("METHOD");
     if (session.scope !== "read_write") return fail("FORBIDDEN");
-    const input = !request.body || request.headers.get("content-length") === "0" ? {} : await body(request);
+    const input = await body(request, { optional: true });
     if (input instanceof Response) return input;
     if (Object.keys(input).some(key => key !== "open") ||
         (input.open !== undefined && typeof input.open !== "boolean")) return fail("BAD_REQUEST");
@@ -548,6 +551,7 @@ export async function application(
     const match = /^\?vaultKey=(vk_[a-f0-9]{16})$/.exec(search);
     if (search && !match) return fail("BAD_REQUEST");
     const entry = match ? await resolveRegisteredVaultStrict(match[1]!).catch(() => undefined) : undefined;
+    if (request.signal.aborted) return fail("DRAINING");
     if (match && !entry) return fail("CONFLICT");
     if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
     const maxStreams = session.kind === "browser" ? 4 : 8;

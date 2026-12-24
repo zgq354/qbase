@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -55,7 +55,10 @@ test("running, unknown process state, or concurrent external changes never overw
   await writeFile(configPath, "{}");
   for (const startAt of [1, 2]) {
     let n = 0;
-    ctx.isObsidianRunningFn = async () => ++n >= startAt;
+    ctx.isObsidianRunningFn = async () => {
+      assert.deepEqual(await readdir(dir), ["obsidian.json"]);
+      return ++n >= startAt;
+    };
     assert.deepEqual(await register(), { status: "obsidian_running", opened: false });
     assert.equal(await readFile(configPath, "utf8"), "{}");
     assert.deepEqual(await readdir(dir), ["obsidian.json"]);
@@ -66,6 +69,56 @@ test("running, unknown process state, or concurrent external changes never overw
   await assert.rejects(register(), /changed/);
   assert.equal(await readFile(configPath, "utf8"), '{"other":true}');
   assert.deepEqual(launches, []);
+});
+
+test("same-content replacement or timestamp change aborts registration and removes staged files", async t => {
+  const { homeDir, configPath, ctx, register } = await fixture(t);
+  const dir = join(homeDir, "obsidian");
+  await mkdir(dir);
+  await writeFile(configPath, "{}");
+  for (const replace of [false, true]) {
+    const time = new Date(1700000000000);
+    await utimes(configPath, time, time);
+    let checks = 0;
+    ctx.isObsidianRunningFn = async () => {
+      if (++checks === 2) {
+        if (replace) {
+          const other = join(dir, "replacement");
+          await writeFile(other, "{}");
+          await utimes(other, time, time);
+          await rename(other, configPath);
+        } else {
+          const newer = new Date(time.getTime() + 10000);
+          await utimes(configPath, newer, newer);
+        }
+      }
+      return false;
+    };
+    await assert.rejects(register(), /config changed/);
+    assert.equal(await readFile(configPath, "utf8"), "{}");
+    assert.deepEqual(await readdir(dir), ["obsidian.json"]);
+  }
+});
+
+test("a replaced staging file cannot become obsidian.json", async t => {
+  const { homeDir, configPath, register } = await fixture(t);
+  const dir = join(homeDir, "obsidian");
+  await mkdir(dir);
+  await writeFile(configPath, "{}");
+  const handle = await open(configPath, "r");
+  const proto = Object.getPrototypeOf(handle);
+  await handle.close();
+  const sync = proto.sync;
+  t.mock.method(proto, "sync", async function (this: typeof handle) {
+    await sync.call(this);
+    const name = (await readdir(dir)).find(name => name.endsWith(".tmp"))!;
+    const temp = join(dir, name);
+    await rename(temp, join(dir, "original"));
+    await writeFile(temp, '{"replacement":true}');
+  });
+  await assert.rejects(register(), /temporary file changed/);
+  assert.equal(await readFile(configPath, "utf8"), "{}");
+  assert.deepEqual((await readdir(dir)).sort(), ["obsidian.json", "original"]);
 });
 
 test("missing config requires installation and parallel requests do not lose vaults", async t => {

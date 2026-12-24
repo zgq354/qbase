@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { constants, type BigIntStats } from "node:fs";
 import { promisify } from "node:util";
 import { mkdir, open, rename, unlink, lstat, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -350,28 +351,34 @@ async function obsidianRunning(ctx: ConnectorProbeContext) {
   }
 }
 
+function sameRevision(a: BigIntStats, b: BigIntStats) {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs;
+}
+
 // Unlike discovery, a write must never interpret a corrupt or inaccessible file as empty.
 async function readRegistrationFile(path: string) {
   await rejectLinks(path);
-  const info = await lstat(path).catch((err) => {
+  const info = await lstat(path, { bigint: true }).catch((err) => {
     if (err.code !== "ENOENT") throw err;
     return null;
   });
   if (!info) return null;
   if (!info.isFile() || info.size > MAX_OBSIDIAN_CONFIG_BYTES) throw Error("Unsafe Obsidian config");
-  const file = await open(path, "r");
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const current = await file.stat();
-    if (!current.isFile() || current.dev !== info.dev || current.ino !== info.ino) throw Error("Config changed");
-    const bytes = Buffer.alloc(info.size + 1);
+    const current = await file.stat({ bigint: true });
+    if (!current.isFile() || !sameRevision(current, info)) throw Error("Obsidian config changed");
+    const size = Number(info.size);
+    const bytes = Buffer.alloc(size + 1);
     let offset = 0;
     while (offset < bytes.length) {
       const { bytesRead } = await file.read(bytes, offset, bytes.length - offset);
       if (!bytesRead) break;
       offset += bytesRead;
     }
-    if (offset !== info.size) throw Error("Obsidian config changed");
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, offset));
+    const latest = await lstat(path, { bigint: true });
+    if (offset !== size || !latest.isFile() || !sameRevision(latest, info)) throw Error("Obsidian config changed");
+    return { info, bytes: bytes.subarray(0, offset) };
   } finally {
     await file.close();
   }
@@ -404,7 +411,9 @@ async function register(
   const parent = dirname(path);
   if (isUnsafeRemoteOrRelativePath(path, ctx.platform) || resolve(path) !== path) throw Error("Invalid config path");
   const original = await readRegistrationFile(path);
-  const config: unknown = original === null ? {} : JSON.parse(original);
+  const config: unknown = original === null
+    ? {}
+    : JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(original.bytes));
   if (!isRecord(config)) throw Error("Invalid Obsidian config");
   const vaults = config.vaults === undefined ? {} : config.vaults;
   if (!isRecord(vaults)) throw Error("Invalid Obsidian vaults");
@@ -438,22 +447,36 @@ async function register(
 
   await rejectLinks(parent);
   await mkdir(parent, { recursive: true, mode: 0o700 });
+  if (await obsidianRunning(ctx)) return running;
+  await reverifyVaultDirectory(vaultCtx);
   await rejectLinks(parent);
   const temp = join(parent, `.obsidian-${randomBytes(12).toString("hex")}.tmp`);
-  const file = await open(temp, "wx", 0o600);
+  const flags = constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW;
+  const file = await open(temp, flags, 0o600);
   try {
+    let created: BigIntStats;
     try {
+      created = await file.stat({ bigint: true });
       await file.writeFile(content);
       await file.sync();
     } finally {
       await file.close();
     }
-    if (await obsidianRunning(ctx)) return running;
-    await reverifyVaultDirectory(vaultCtx);
-    if (await readRegistrationFile(path) !== original) throw Error("Obsidian config changed");
+    const current = await readRegistrationFile(path);
+    const unchanged = original && current
+      ? sameRevision(original.info, current.info) && original.bytes.equals(current.bytes)
+      : original === current;
+    if (!unchanged) throw Error("Obsidian config changed");
+    const staged = await lstat(temp, { bigint: true });
+    if (!staged.isFile() || staged.dev !== created.dev || staged.ino !== created.ino) {
+      throw Error("Obsidian temporary file changed");
+    }
     await rename(temp, path);
-  } finally {
-    await unlink(temp).catch(() => {});
+  } catch (error) {
+    await unlink(temp).catch(err => {
+      if (err.code !== "ENOENT") throw err;
+    });
+    throw error;
   }
   return finish("registered", id);
 }

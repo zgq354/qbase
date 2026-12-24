@@ -212,13 +212,18 @@ export function MainWindowSurface({
 
   useEffect(() => {
     if (!drawerOpen) return;
+    const narrow = window.matchMedia("(max-width: 720px)");
+    const closeDrawer = () => useAppStore.getState().setDrawerOpen(false);
+    if (!narrow.matches) return closeDrawer();
+    narrow.addEventListener("change", closeDrawer);
     drawerClose.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") useAppStore.getState().setDrawerOpen(false);
+      if (e.key === "Escape") closeDrawer();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
+      narrow.removeEventListener("change", closeDrawer);
       drawerToggle.current?.focus();
     };
   }, [drawerOpen]);
@@ -613,7 +618,7 @@ export function MainWindowSurface({
         </div>
       </aside>
 
-      <div className="workspace-pane">
+      <div className="workspace-pane" inert={drawerOpen}>
         <header className="page-header">
           <div className="page-heading">
             <button

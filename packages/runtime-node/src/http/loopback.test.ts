@@ -27,7 +27,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { decodeBootstrap, decodeEvent, decodeReply } from "@qbase/core/daemon-protocol";
 import { tryForwardToDaemon, sendIpcRequest, getDaemonStatus, stopDaemon, requestHttp, startDaemonServer } from "../runtime/daemon.js";
-import { Loopback } from "./loopback-http.js";
+import { application, Loopback } from "./loopback-http.js";
 
 const home = await mkdtemp(join(tmpdir(), "qbase-http-"));
 process.env.QBASE_DATA_HOME = home;
@@ -424,6 +424,36 @@ test("only accepted vault SSE subscriptions promote a cached vault", async (t) =
     await stream.body?.cancel();
   }
   assert.deepEqual(accessed, keys);
+});
+
+test("cancelling SSE during vault resolution cannot promote the previous vault", async t => {
+  const entry = await vault("watch-cancelled");
+  const accessed: string[] = [];
+  const context = {
+    health: () => ({}),
+    outcome: () => null,
+    onVaultAccessed: (key: string) => accessed.push(key),
+    async execute(): Promise<never> { throw Error("unexpected exec"); },
+  };
+  const http = new Loopback(new VaultEvents(), context, () => {});
+  t.after(async () => {
+    http.drain();
+    await http.finish();
+    await unregisterVault(entry.vaultKey);
+  });
+  const grant = await http.issue("http.issue_session", "read", true);
+  assert.ok("session_token" in grant);
+  const abort = new AbortController();
+  const request = new Request(grant.origin + "/v1/events?vaultKey=" + entry.vaultKey, {
+    headers: { Authorization: "Bearer " + grant.session_token },
+    signal: abort.signal,
+  });
+  // Cancel at the first await, without depending on socket close timing.
+  const pending = application(request, { ...context, credentials: http["credentials"], events: http.events });
+  abort.abort();
+  assert.equal((await pending).status, 503);
+  assert.deepEqual(accessed, []);
+  assert.equal(http.events.size, 0);
 });
 
 test("SSE survives normal GET completion, logout and FIFO revoke all streams", { timeout: 15000 }, async (t) => {
@@ -1299,7 +1329,7 @@ test("Obsidian registration requires a writable session and strict vault, tracks
       assert.ok(tracked);
       assert.equal(vault.vaultRoot, entry.path);
       calls.push(options?.open !== false);
-      const status = (["obsidian_running", "registered", "already_registered"] as const)[calls.length - 1]!;
+      const status = calls.length === 1 ? "obsidian_running" : calls.length === 2 ? "registered" : "already_registered";
       return { status, opened: status === "already_registered", vaultId: "private", configPath: "private" };
     },
   }, () => {}, new StaticUi(resolveInstallIdentity(await stageUi(home))));
@@ -1327,5 +1357,18 @@ test("Obsidian registration requires a writable session and strict vault, tracks
     if (status === "obsidian_running") assert.equal(changed, 0);
   }
   assert.equal(changed, 2);
-  assert.deepEqual(calls, [true, false, true]);
+  const grant = await http.issue("http.issue_session", "read_write", true);
+  assert.ok("session_token" in grant);
+  for (const chunk of ["", "2\r\n \t\r\n"]) {
+    const socket = createConnection(Number(new URL(grant.origin).port), "127.0.0.1");
+    socket.write([
+      "POST " + path + " HTTP/1.1", "Host: " + grant.origin.slice(7), "Authorization: Bearer " + grant.session_token,
+      "Transfer-Encoding: chunked", "Connection: close", "", chunk + "0", "", "",
+    ].join("\r\n"));
+    let raw = "";
+    for await (const data of socket) raw += data;
+    assert.match(raw, /^HTTP\/1.1 200/);
+    assert.match(raw, /"status":"already_registered"/);
+  }
+  assert.deepEqual(calls, [true, false, true, true, true]);
 });

@@ -985,6 +985,27 @@ test("frame=0 keeps fixed viewport dimensions and switches to fluid without relo
 // Playwright module entry when using an external browser installation.
 if (process.env.QBASE_PREVIEW_URL) {
   for (const engine of ["chromium", "firefox"]) {
+    test(`${engine} keeps the workspace inert only while the narrow drawer is open`, { timeout: 30000 }, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 430, height: 720 } });
+      await page.goto(new URL("app.html", process.env.QBASE_PREVIEW_URL).href);
+      const toggle = page.locator(".drawer-toggle");
+      await toggle.click();
+      await page.locator(".drawer-close:focus").waitFor();
+      assert.equal(await page.locator(".workspace-pane").evaluate(node => node.inert), true);
+      for (let i = 0; i < 12; i++) {
+        await page.keyboard.press("Tab");
+        assert.equal(await page.locator(".workspace-pane:focus-within").count(), 0);
+      }
+      await page.keyboard.press("Escape");
+      await page.locator(".drawer-toggle:focus").waitFor();
+      await toggle.click();
+      await page.setViewportSize({ width: 1040, height: 720 });
+      await page.locator(".workspace-pane:not([inert])").waitFor();
+    });
+
     test(`${engine} shows the selected vault on the first tray paint`, { timeout: 30000 }, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();
