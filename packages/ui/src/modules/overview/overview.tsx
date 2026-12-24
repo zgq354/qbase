@@ -1,5 +1,5 @@
 import { StarterChecklist } from "./starter-checklist";
-import { ObsidianGuide } from "../integrations/obsidian-guide";
+import { ObsidianRegisterButton } from "../integrations/obsidian-guide";
 import { DEFAULT_SKELETON_REVEAL_DELAY_MS, ModuleSkeleton } from "../../components/ModuleSkeleton";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Outcome, Vault, VaultOpenMode, VaultSummary } from "@qbase/core/daemon-protocol";
@@ -8,6 +8,7 @@ import { StableCopyLabel } from "../../components/StableCopyLabel";
 import { toast } from "../../components/Toaster";
 import { Tooltip } from "../../components/Tooltip";
 import {
+  useInstallSkillMutation,
   useIntegrationsStatusQuery,
   useOpenVaultMutation,
   useVaultBackupsQuery,
@@ -22,6 +23,7 @@ import {
   AI_STARTER_PROMPT,
   buildCodexTerminalCommand,
   hasCopyLaunchCommandCapability,
+  overviewSkillActions,
   hasDetectedAiAgent,
   resolveOverviewAiLaunchers,
 } from "../integrations/integration-clients";
@@ -141,8 +143,6 @@ export default function OverviewHealthModule({
   const [showRawReport, setShowRawReport] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
-  const obsidianStep = useRef<HTMLDivElement>(null);
-  const [showObsidianGuide, setShowObsidianGuide] = useState(false);
   const [aiMenuOpen, setAiMenuOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const copyTimerRef = useRef<number | undefined>(undefined);
@@ -182,15 +182,6 @@ export default function OverviewHealthModule({
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
-
-  useEffect(() => {
-    if (!showObsidianGuide) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setShowObsidianGuide(false);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [showObsidianGuide]);
 
   useEffect(() => {
     if (!aiMenuOpen) return;
@@ -276,8 +267,8 @@ export default function OverviewHealthModule({
     } catch (err) {
       const code = err instanceof Error ? err.message : "";
       if (target === "obsidian" && code === "CONFLICT") {
-        setShowObsidianGuide(true);
-        toast.warning("该知识库尚未在 Obsidian 中登记，请按引导打开");
+        void summary.refetch();
+        toast.warning("该知识库尚未在 Obsidian 中登记，请重试。");
       } else {
         toast.error(
           target === "obsidian"
@@ -405,6 +396,8 @@ export default function OverviewHealthModule({
     () => resolveOverviewAiLaunchers(integrations.data, preferredAiId),
     [integrations.data, preferredAiId],
   );
+  const installSkill = useInstallSkillMutation(client, vault.vaultKey);
+  const skillActions = overviewSkillActions(integrations.data, primaryAi);
   const integrationsLoading = !integrations.data && !integrationsError;
   const hasAnyAiAgent = useMemo(() => hasDetectedAiAgent(integrations.data), [integrations.data]);
   const aiMenuAvailable = Boolean(primaryAi || hasAnyAiAgent || integrationsError);
@@ -432,6 +425,25 @@ export default function OverviewHealthModule({
       aria-label="AI 助手操作"
       onKeyDown={handleAiMenuKeyDown}
     >
+      {skillActions.map(({ target, title }) => (
+        <button
+          key={target}
+          type="button"
+          className="action-menu-item"
+          role="menuitem"
+          disabled={!canOpenVault || installSkill.isPending}
+          onClick={() => installSkill.mutate(target, {
+            onSuccess: () => {
+              setAiMenuOpen(false);
+              aiMenuTriggerRef.current?.focus();
+              toast.success(`${title}成功`);
+            },
+            onError: error => toast.error(`${title}失败：${error.message}`),
+          })}
+        >
+          {installSkill.isPending && installSkill.variables === target ? "正在安装…" : title}
+        </button>
+      ))}
       {aiLaunchers.map((launcher) => (
         <button
           key={`open:${launcher.id}`}
@@ -459,6 +471,14 @@ export default function OverviewHealthModule({
           </button>
         ))}
       {aiLaunchers.length > 0 && <div className="action-menu-sep" role="separator" />}
+      {!primaryAi && sum && (
+        <button type="button" className="action-menu-item" role="menuitem" onClick={() => {
+          setAiMenuOpen(false);
+          handleCopyPath(sum.canonicalPath ?? sum.displayPath);
+        }}>
+          复制目录路径
+        </button>
+      )}
       {canCopyLaunchCommand && codexTerminalCmd && (
         <button
           type="button"
@@ -622,19 +642,9 @@ export default function OverviewHealthModule({
                 </Tooltip>
               )}
 
-              {obsidianState === "installed_unregistered" && (
-                <button
-                  type="button"
-                  className="compact-btn"
-                  aria-expanded={handoffPending ? undefined : showObsidianGuide}
-                  onClick={() => {
-                    if (handoffPending) {
-                      obsidianStep.current?.querySelector("button")?.focus();
-                    } else setShowObsidianGuide((v) => !v);
-                  }}
-                >
-                  Obsidian 打开
-                </button>
+              {obsidianState === "installed_unregistered" && sum && (
+                <ObsidianRegisterButton key={vault.vaultKey} client={client} vaultKey={vault.vaultKey}
+                  summary={sum} canOpen={canOpenVault} className="compact-btn" label="Obsidian 打开" />
               )}
 
               <div className="split-btn-wrap" ref={aiMenuRef}>
@@ -673,14 +683,9 @@ export default function OverviewHealthModule({
                     </button>
                   </Tooltip>
                 ) : !hasAnyAiAgent && !integrationsError ? (
-                  <Tooltip
-                    content="未检测到已安装的 AI 助手，请先安装 Codex、WorkBuddy 或其他受支持工具"
-                    disabledTrigger
-                  >
-                    <button type="button" className="compact-btn" disabled>
-                      AI 助手打开
-                    </button>
-                  </Tooltip>
+                  <button type="button" className="compact-btn" onClick={onNavigateIntegrations}>
+                    连接 AI 助手
+                  </button>
                 ) : (
                   <button
                     ref={aiMenuTriggerRef}
@@ -734,28 +739,11 @@ export default function OverviewHealthModule({
             </button>
           </div>
         )}
-
-        {showObsidianGuide && !handoffPending && sum && obsidianState === "installed_unregistered" && (
-          <div className="obsidian-guide" role="region" aria-label="Obsidian 接入引导">
-            <div className="obsidian-guide-head">
-              <strong>在 Obsidian 中打开此知识库</strong>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="关闭引导"
-                onClick={() => setShowObsidianGuide(false)}
-              >
-                ×
-              </button>
-            </div>
-            <ObsidianGuide key={vault.vaultKey} client={client} vaultKey={vault.vaultKey} summary={sum} canOpen={canOpenVault} />
-          </div>
-        )}
       </section>
 
       {handoffPending && sum && (
         <StarterChecklist key={vault.vaultKey} client={client} vaultKey={vault.vaultKey}
-          summary={sum} integrations={integrations.data} canOpen={canOpenVault} obsidianStep={obsidianStep}
+          summary={sum} integrations={integrations.data} canOpen={canOpenVault}
           detectionFailed={Boolean(integrations.error)}
           onNavigateIntegrations={onNavigateIntegrations} />
       )}

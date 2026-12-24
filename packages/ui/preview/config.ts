@@ -31,7 +31,16 @@ export type PreviewViewport = "desktop" | "standard" | "narrow" | "settings" | "
 export type PreviewDisconnectMode = "expired" | "sse-429";
 export type PreviewChannelSkewMode = "not_published" | "unavailable" | "available";
 
+export const TOOL_ENVS = {
+  full: "完整桌面 AI（已装 Skill）",
+  "no-skill": "桌面 AI 未装 Skill",
+  "cli-only": "仅 CLI/IDE 工具",
+  "no-ai": "未装任何 AI 助手",
+  "obsidian-running": "Obsidian 运行中",
+} as const;
+
 export type PreviewConfig = {
+  env: keyof typeof TOOL_ENVS;
   platform: PreviewPlatform;
   host: PreviewHostMode;
   surface: PreviewSurface;
@@ -49,6 +58,7 @@ export type PreviewConfig = {
 };
 
 export const DEFAULT_PREVIEW_CONFIG: PreviewConfig = {
+  env: "full",
   platform: "macos",
   host: "desktop",
   surface: "main",
@@ -150,6 +160,7 @@ export function parsePreviewConfig(search: string): PreviewConfig {
     surface,
     shellInstallOutcome: outcome === "error" || outcome === "slow" ? outcome : "success",
     upgradeTarget: params.get("upgradeTarget") === "daemon" ? "daemon" : "ui",
+    env: (Object.keys(TOOL_ENVS) as PreviewConfig["env"][]).find(key => key === params.get("env")) ?? "full",
     scenario: VALID_SCENARIOS.has(rawScenario)
       ? (rawScenario as PreviewScenario)
       : DEFAULT_PREVIEW_CONFIG.scenario,
@@ -177,6 +188,7 @@ export function serializePreviewConfig(config: PreviewConfig, includeNonce = fal
   params.set("surface", config.surface);
   if (config.surface === "shell-install") params.set("shellInstallOutcome", config.shellInstallOutcome);
   if (config.scenario === "upgrade-required") params.set("upgradeTarget", config.upgradeTarget);
+  params.set("env", config.env);
   params.set("scenario", config.scenario);
   params.set("theme", config.theme);
   params.set("viewport", config.viewport);

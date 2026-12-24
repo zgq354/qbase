@@ -35,6 +35,24 @@ const loaders = {
   onboarding: () => import("../modules/onboarding/onboarding"),
 };
 
+export async function prepareFirstOverview(queryClient: ReturnType<typeof useQueryClient>, client: Client, key: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const results = await Promise.race([
+      Promise.allSettled([
+        queryClient.refetchQueries({ queryKey: qbaseKeys.vaults }),
+        loadLazyModule(loaders.overview),
+        prefetchSectionQueries(queryClient, client, key, "overview"),
+      ]),
+      new Promise<undefined>(resolve => { timer = setTimeout(resolve, 1800); }),
+    ]);
+    const chunk = results?.[1];
+    return chunk?.status === "fulfilled" ? chunk.value.default : undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function preloadMain(hint: Client["shellHint"], routeNav: NavKey) {
   if (hint === "welcome") startLazyModule(loaders.onboarding);
   else startLazyModule(loaders[routeNav]);
@@ -133,7 +151,7 @@ export function MainWindowSurface({
   const drawerClose = useRef<HTMLButtonElement>(null);
   const switcherRef = useRef<HTMLDivElement>(null);
   const switcherTriggerRef = useRef<HTMLButtonElement>(null);
-  const [pendingNavigateVaultKey, setPendingNavigateVaultKey] = useState<string | null>(null);
+  const [pendingVault, setPendingVault] = useState<{ key: string; fromWelcome: boolean } | null>(null);
 
   const activeSession = !sessionExpired && client.isActive();
   const list = useVaultsQuery(client, activeSession);
@@ -142,6 +160,7 @@ export function MainWindowSurface({
   const vault = list.data?.find((v) => v.vaultKey === routeVaultKey) ?? list.data?.[0];
   const health = useDaemonHealthQuery(client, activeSession && client.scope === "read_write");
   const unregister = useUnregisterVault(client, activeSession, list.data, health.data, routeVaultKey);
+  const [enteringVault, setEnteringVault] = useState(false);
   const isZeroVaultWelcome = Boolean(list.data && list.data.length === 0 && !list.error);
   const routeNav = routeVaultKey && list.data && routeVaultKey !== vault?.vaultKey ? "overview" : requestedNav;
   useEffect(() => {
@@ -191,18 +210,18 @@ export function MainWindowSurface({
     void prefetchSectionQueries(queryClient, client, "", "onboarding");
   }, [activeSession, queryClient, client, onboardingDialogOpen]);
 
+  const waitingForVault = pendingVault && activeSession && !list.error &&
+    !list.data?.some(v => v.vaultKey === pendingVault.key);
   useEffect(() => {
-    if (pendingNavigateVaultKey && list.data?.some((v) => v.vaultKey === pendingNavigateVaultKey)) {
-      setPendingNavigateVaultKey(null);
-    }
-  }, [pendingNavigateVaultKey, list.data]);
+    if (pendingVault && !waitingForVault) setPendingVault(null);
+  }, [pendingVault, waitingForVault]);
 
   useEffect(() => {
-    if (pendingNavigateVaultKey) return;
+    if (pendingVault || enteringVault) return;
     if (list.data && routeVaultKey !== (vault?.vaultKey ?? "")) {
       onNavigate(vault?.vaultKey ?? "", routeNav, true);
     }
-  }, [list.data, vault, routeVaultKey, routeNav, onNavigate, pendingNavigateVaultKey]);
+  }, [list.data, vault, routeVaultKey, routeNav, onNavigate, pendingVault, enteringVault]);
 
   const refresh = useCallback(() => {
     if (!useAppStore.getState().sessionExpired && client.isActive()) {
@@ -345,19 +364,26 @@ export function MainWindowSurface({
 
   const handleOnboardingCompleted = useCallback(
     async (result: { vaultKey: string; name: string; path: string; alreadyRegistered?: boolean }) => {
-      setPendingNavigateVaultKey(result.vaultKey);
+      setPendingVault({ key: result.vaultKey, fromWelcome: isZeroVaultWelcome });
       useAppStore.getState().setOnboardingDialogOpen(false);
       if (result.alreadyRegistered) toast.success("已切换至已有知识库");
       else useAppStore.getState().markVaultHandoffPending(result.vaultKey);
       try {
-        await queryClient.refetchQueries({ queryKey: qbaseKeys.vaults });
+        if (isZeroVaultWelcome) {
+          setEnteringVault(true);
+          const overview = await prepareFirstOverview(queryClient, client, result.vaultKey);
+          if (overview) setBootModules(current => ({ ...(current ?? lazyModules), overview }));
+        } else {
+          await queryClient.refetchQueries({ queryKey: qbaseKeys.vaults });
+        }
       } catch {
         // Fallback: SSE or next query will reconcile.
       }
       void queryClient.invalidateQueries({ queryKey: qbaseKeys.onboardingContext });
       onNavigate(result.vaultKey, "overview");
+      setEnteringVault(false);
     },
-    [queryClient, onNavigate],
+    [queryClient, client, isZeroVaultWelcome, onNavigate],
   );
 
   const activeTitle = navItems.find((n) => n.key === routeNav)?.label ?? "概览";
@@ -412,27 +438,32 @@ export function MainWindowSurface({
       },
       {
         key: "versions",
+        fallback: <ModuleSkeleton preset="cards" section="versions" label="正在加载版本历史" />,
         render: () => <modules.versions client={client} vault={vault} showHeader={false} />,
       },
       {
         key: "backup",
+        fallback: <ModuleSkeleton preset="cards" section="backup" label="正在加载备份与同步" />,
         render: () => <modules.backup client={client} vault={vault} showHeader={false} onSubmit={submit} />,
       },
       {
         key: "integrations",
+        fallback: <ModuleSkeleton preset="cards" section="integrations" label="正在加载应用接入" />,
         render: () => <modules.integrations client={client} vault={vault} showHeader={false} />,
       },
     ];
   }, [vault, key, client, refresh, submit, onNavigate, modules]);
 
+  if (enteringVault || (pendingVault?.fromWelcome && waitingForVault)) {
+    return <BootScreen label="正在进入知识库…" />;
+  }
   if (bootPending) return <BootScreen />;
 
   if (isZeroVaultWelcome) {
     return (
       <div className="welcome-shell">
-        <header className="welcome-topbar">
-          <Brand />
-          <div className="topbar-actions">
+        <main className="welcome-main">
+          <div className="topbar-actions welcome-actions">
             {connectionStatus}
             <button type="button" className="mini-btn" onClick={onOpenSettings}>
               设置
@@ -443,14 +474,12 @@ export function MainWindowSurface({
               </button>
             )}
           </div>
-        </header>
-        {sessionExpired && (
-          <div className="session-notice" role="status">
-            <span>{expiredMessage}</span>
-            {!desktop && <CopyCommandButton command="qbase ui" idleLabel="复制 qbase ui" />}
-          </div>
-        )}
-        <main className="welcome-main">
+          {sessionExpired && (
+            <div className="session-notice" role="status">
+              <span>{expiredMessage}</span>
+              {!desktop && <CopyCommandButton command="qbase ui" idleLabel="复制 qbase ui" />}
+            </div>
+          )}
           <Suspense fallback={<ModuleSkeleton preset="onboarding" label="正在加载引导页" />}>
             <modules.onboarding client={client} mode="welcome" onCompleted={handleOnboardingCompleted} />
           </Suspense>

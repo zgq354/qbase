@@ -45,31 +45,9 @@ export const WORKBUDDY_STARTER_PROMPT =
   "请先阅读当前知识库的 AGENTS.md 了解目录结构与协作约定，然后帮我看看有哪些待整理的内容或记录今天的笔记。";
 
 // WorkBuddy Desktop 5.13.2 requires a prompt payload on `workbuddy://task?action=start` to bind
-// `cwd` into a new conversation. Passing an empty text block alongside `skills=qbase-vault` causes
-// WorkBuddy to run `prepare-input` and then asynchronously `insert-blocks`, inserting a leading
-// space before the skill chip. Using a `resource_link` skill block directly in `promptContentBlocks`
-// (without repeating `skills=qbase-vault`) renders the chip cleanly with zero leading space; when
-// `qbase-vault` is not installed (or the URI would exceed 4096 chars), degrade to the blank text block.
-// See docs/spec/runtime-and-ipc.md §8.3 for the vendor-private contract and degradation rules.
+// `cwd` into a new conversation, even when the user requests a blank task.
 export const WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED =
   "%5B%7B%22type%22%3A%22text%22%2C%22text%22%3A%22%22%7D%5D";
-export const WORKBUDDY_SKILL_CHIP_CONTENT_BLOCKS_ENCODED = encodeURIComponent(
-  JSON.stringify([
-    {
-      type: "resource_link",
-      uri: "skill://qbase-vault",
-      name: "qbase-vault",
-      _meta: {
-        displayAsPhrase: true,
-        displayText: "qbase-vault",
-        type: "skill",
-        mentionType: "skill",
-        icon: "skill",
-      },
-    },
-  ]),
-);
-
 const WORKBUDDY_SESSION_SCAN_LIMIT = 200;
 const MAX_WORKBUDDY_CWD_STATS = 50;
 
@@ -280,41 +258,26 @@ export async function findLatestWorkBuddySessionForVault(
   return exactFallbackId;
 }
 
-export interface BuildWorkBuddyOpenUriOptions {
-  attachSkillChip?: boolean;
-}
-
 function buildWorkBuddyBlankTaskUri(vaultRoot: string): string {
   return `workbuddy://task?action=start&cwd=${encodeURIComponent(vaultRoot)}&promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}&promptAnimation=none`;
-}
-
-function buildWorkBuddySkillChipTaskUri(vaultRoot: string): string {
-  const withChip = `workbuddy://task?action=start&cwd=${encodeURIComponent(vaultRoot)}&promptContentBlocks=${WORKBUDDY_SKILL_CHIP_CONTENT_BLOCKS_ENCODED}&promptAnimation=none`;
-  if (withChip.length > MAX_WORKBUDDY_URI_LENGTH) {
-    return buildWorkBuddyBlankTaskUri(vaultRoot);
-  }
-  return withChip;
 }
 
 export function buildWorkBuddyOpenUri(
   vaultRoot: string,
   sessionId: string | null,
   mode: VaultOpenMode = "default",
-  options?: BuildWorkBuddyOpenUriOptions,
 ): string {
-  const attachSkillChip = options?.attachSkillChip ?? true;
   if (mode === "new") {
-    return attachSkillChip ? buildWorkBuddySkillChipTaskUri(vaultRoot) : buildWorkBuddyBlankTaskUri(vaultRoot);
+    return buildWorkBuddyBlankTaskUri(vaultRoot);
   }
   if (sessionId && WORKBUDDY_SESSION_ID_PATTERN.test(sessionId)) {
     return `workbuddy://chat/${encodeURIComponent(sessionId)}`;
   }
-  const skillsParam = attachSkillChip ? "&skills=qbase-vault" : "";
   const withStarter = `workbuddy://task?action=start&cwd=${encodeURIComponent(vaultRoot)}&prompt=${encodeURIComponent(
     WORKBUDDY_STARTER_PROMPT,
-  )}${skillsParam}&promptAnimation=none`;
+  )}&promptAnimation=none`;
   if (withStarter.length > MAX_WORKBUDDY_URI_LENGTH) {
-    return attachSkillChip ? buildWorkBuddySkillChipTaskUri(vaultRoot) : buildWorkBuddyBlankTaskUri(vaultRoot);
+    return buildWorkBuddyBlankTaskUri(vaultRoot);
   }
   return withStarter;
 }
@@ -324,7 +287,6 @@ const WORKBUDDY_TASK_ALLOWED_PARAMS = new Set([
   "cwd",
   "prompt",
   "promptContentBlocks",
-  "skills",
   "promptAnimation",
 ]);
 
@@ -548,18 +510,7 @@ export const workbuddyConnector: AppConnector = {
               ...(workbuddyOpts.dbPath !== undefined ? { dbPath: workbuddyOpts.dbPath } : {}),
             });
 
-    let attachSkillChip = false;
-    if (mode === "new" || sessionId === null) {
-      try {
-        const skillOutcome = await probeSkillClientDetailed("workbuddy", ctx);
-        attachSkillChip =
-          !skillOutcome.probeError && Boolean(skillOutcome.client.skillInstalled || skillOutcome.client.linkedExternal);
-      } catch {
-        attachSkillChip = false;
-      }
-    }
-
-    const uri = buildWorkBuddyOpenUri(vaultCtx.vaultRoot, sessionId, mode, { attachSkillChip });
+    const uri = buildWorkBuddyOpenUri(vaultCtx.vaultRoot, sessionId, mode);
     assertValidWorkBuddyUri(uri);
 
     // Reverify vault directory identity and app bundle/executable immediately before invoking

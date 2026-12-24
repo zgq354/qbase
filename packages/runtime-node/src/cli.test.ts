@@ -260,6 +260,8 @@ test("backup distinguishes an unborn branch, a missing repository and target fai
   assert.equal((await runBackupSync(vault))[0]?.status, "failed");
   await execFileAsync("git", ["init", "-b", "main"], { cwd: vault });
   assert.equal((await runBackupSync(vault))[0]?.status, "no-commits");
+  const manifest = JSON.parse(await readFile(join(broken, "backup-manifest.json"), "utf8"));
+  assert.equal(manifest.latest_commit, null);
   await runInit(vault, { skipBackup: true });
   await runBackupAdd(vault, join(sandbox, "healthy"));
   const image = join(sandbox, "image.png");
@@ -346,7 +348,7 @@ test("default local-data backup, custom bound backup, offline skip, and bare rep
     assert.equal(truncatedStats.repoBytes, null);
     assert.equal(truncatedStats.snapshotCount, null);
     assert.equal(truncatedStats.noteFileCount, null);
-    assert.equal(truncatedStats.lastBackupAt, null);
+    assert.equal(truncatedStats.lastBackupAt, usbTarget.stats.lastBackupAt);
 
     // Symlinked ancestor inside backup target must be rejected instead of traversing outside directory
     const outsideDir = join(sandbox, "outside-secret");
@@ -375,7 +377,7 @@ test("default local-data backup, custom bound backup, offline skip, and bare rep
         assert.equal(failedStats.totalBytes, null);
         assert.equal(failedStats.blobBytes, null);
         assert.equal(failedStats.blobCount, null);
-        assert.equal(failedStats.lastBackupAt, null);
+        assert.equal(failedStats.lastBackupAt, usbTarget.stats.lastBackupAt);
       } finally {
         await chmod(lockedSub, 0o700);
         await rm(lockedSub, { recursive: true, force: true });

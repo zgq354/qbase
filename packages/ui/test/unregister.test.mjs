@@ -125,7 +125,7 @@ test("read-only sessions cannot unregister in settings or switcher", async t => 
   await until(() => button("新建或接入知识库"));
   assert.ok(!button("取消跟踪当前知识库") && !button("取消跟踪此知识库"));
   await router.navigate({ to: "/settings" });
-  await until(() => document.body.textContent.includes("已跟踪的知识库"));
+  await until(() => document.body.textContent.includes("正在跟踪的知识库"));
   assert.ok(!button("取消跟踪"));
 });
 
@@ -153,7 +153,9 @@ test("standalone settings observes external removal and retries a failed focus r
   await until(() => button("取消跟踪"));
   const [a, b] = list();
   await client.unregisterVault(a.vaultKey);
-  await until(() => list().length === 1 && document.querySelectorAll(".setting-row .pill").length === 1);
+  await until(() => list().length === 1 && !document.body.textContent.includes(a.name) &&
+    document.body.textContent.includes(b.name));
+  assert.equal(document.querySelectorAll(".setting-row .pill").length, 0);
   const read = client.read;
   client.read = async (path, ...args) => {
     if (path === "vaults") throw new Error("offline");

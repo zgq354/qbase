@@ -36,6 +36,8 @@ import type {
   ObsidianDetectionResult,
   WorkBuddyAppDetectionOptions,
 } from "./connectors/types.js";
+import { antigravityHomes } from "../distribution/skill-files.js";
+import { rejectLinks } from "../vault/pinned-root.js";
 import { skillClientHomes } from "./skill-installation.js";
 import { git, hasGitHead } from "../vault/git.js";
 import { checkDerived } from "../vault/pinned-root.js";
@@ -140,8 +142,9 @@ export async function detectInstalledSkills(
   const clientHomes = options?.clientHomes ?? skillClientHomes();
   const sharedSkillsDir = options?.sharedSkillsDir ?? join(homedir(), ".agents", "skills");
 
-  const candidates: Array<{ name: string; skillFile: string }> = Object.entries(clientHomes).map(
-    ([name, dir]) => ({ name, skillFile: join(dir, "skills", "qbase-vault", "SKILL.md") }),
+  const candidates: Array<{ name: string; skillFile: string }> = Object.entries(clientHomes).flatMap(
+    ([name, dir]) => (name === "agy" && !options?.clientHomes ? antigravityHomes() : [dir])
+      .map(home => ({ name, skillFile: join(home, "skills", "qbase-vault", "SKILL.md") })),
   );
   candidates.push({ name: "agents", skillFile: join(sharedSkillsDir, "qbase-vault", "SKILL.md") });
 
@@ -149,10 +152,11 @@ export async function detectInstalledSkills(
   await Promise.all(
     candidates.map(async ({ name, skillFile }) => {
       try {
+        if (name === "agy") await rejectLinks(skillFile);
         const info = await stat(skillFile);
         if (info.isFile()) {
           await access(skillFile, constants.R_OK);
-          installedClients.push(name);
+          if (!installedClients.includes(name)) installedClients.push(name);
         }
       } catch {
         // Not installed, points to a directory, or unreadable.

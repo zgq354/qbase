@@ -139,7 +139,7 @@ export function parseConfigYaml(source: string): QbaseConfig {
   if (/[\\:\0]/.test(blobsDir) || blobsDir.split("/").some(part => !part || part === "." || part === ".." || /[ .]$/.test(part))) {
     throw new Error("Invalid assets.blobs_dir: expected a safe relative path");
   }
-  if (/^(?:\.git|\.qbase|repo\.git)(?:\/|$)/i.test(blobsDir)) {
+  if (/^(?:\.git|\.qbase|repo\.git|backup-manifest\.json|\.qbase-backup\.lock)(?:\/|$)/i.test(blobsDir)) {
     throw new Error("Invalid assets.blobs_dir: reserved vault or backup directory");
   }
   return {

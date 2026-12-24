@@ -4,7 +4,7 @@ import { prefetchSectionQueries, qbaseKeys } from "../data/queries";
 import { loadLazyModule, startLazyModule } from "../platform/module-loader";
 import { Suspense, lazy, useEffect } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
-import type { Client } from "../client";
+import { useHostBridge, type Client } from "../platform/runtime";
 import { CopyCommandButton } from "../components/CopyCommandButton";
 import type { ThemeMode } from "../hooks";
 import { useAppStore } from "../store/app-store";
@@ -33,6 +33,7 @@ export function SettingsWindowSurface({
 }: SettingsWindowSurfaceProps) {
   const sessionExpired = useAppStore((s) => s.sessionExpired);
   const queryClient = useQueryClient();
+  const host = useHostBridge();
   const active = !sessionExpired && client.isActive();
   useEffect(() => {
     if (!active) return;
@@ -64,9 +65,6 @@ export function SettingsWindowSurface({
               ← 返回主界面
             </button>
           </div>
-          <div className="topbar-actions">
-            <span className="muted-copy">浏览器工作台 · 设置</span>
-          </div>
         </header>
       )}
       {sessionExpired && (
@@ -84,8 +82,10 @@ export function SettingsWindowSurface({
       )}
       <main className="content-scroll">
         <div className="settings-content">
-          <Suspense fallback={<ModuleSkeleton preset="settings" label="正在加载设置" />}>
+          <div className="module-head"><h1>设置</h1></div>
+          <Suspense fallback={<ModuleSkeleton preset="settings" showAutostart={desktop && host.autostart.supported} label="正在加载设置" />}>
             <SettingsModule
+              showHeader={false}
               client={client}
               active={active}
               theme={theme}

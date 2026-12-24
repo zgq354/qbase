@@ -1,4 +1,4 @@
-import { existsSync, constants } from "node:fs";
+import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -48,11 +48,31 @@ export async function skillDigest(): Promise<string> {
   return checksum(manifest.skill.sha256);
 }
 
+export function antigravityHomes(home = homedir(), env = process.env): string[] {
+  if (env.AGY_HOME) return [env.AGY_HOME];
+  return ["antigravity", "antigravity-cli"].map(name => join(home, ".gemini", name));
+}
+
+// Keep linked candidates visible so a write cannot silently skip a managed path.
+export async function existingHomes(candidates: string[]): Promise<string[]> {
+  const homes: string[] = [];
+  for (const home of candidates) {
+    try {
+      await rejectLinks(home);
+      if ((await lstat(home)).isDirectory()) homes.push(home);
+    } catch (error) {
+      if (error instanceof LinkedPathError) homes.push(home);
+      else if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  return homes;
+}
+
 export function skillClientHomes(): Record<string, string> {
   return {
     codex: process.env.CODEX_HOME || join(homedir(), ".codex"),
     claude: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
-    agy: process.env.AGY_HOME || join(homedir(), ".gemini", "antigravity-cli"),
+    agy: antigravityHomes()[0]!,
     pi: process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"),
     dsh: process.env.DSH_HOME || join(homedir(), ".dsh"),
     workbuddy: process.env.WORKBUDDY_HOME || join(homedir(), ".workbuddy"),
@@ -63,8 +83,18 @@ export function clients(): Record<string, string> {
   return skillClientHomes();
 }
 
-export function detected() {
-  return Object.entries(clients()).filter(([, path]) => existsSync(path));
+export async function detected(onUnavailable?: (name: string) => void) {
+  const groups: [string, string[]][] = [];
+  for (const [name, home] of Object.entries(clients())) {
+    // Discovery can skip one inaccessible client. Explicit writes still check every candidate.
+    try {
+      const homes = await existingHomes(name === "agy" ? antigravityHomes() : [home]);
+      if (homes.length) groups.push([name, homes]);
+    } catch {
+      onUnavailable?.(name);
+    }
+  }
+  return groups;
 }
 
 export class SkillInstallError extends Error {

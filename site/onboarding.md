@@ -41,7 +41,7 @@
 1. **操作系统与架构**：macOS (Apple Silicon) / Linux (x64) / Windows (x64)。
 2. **是否已有 `qbase` CLI**：运行 `qbase --version`（若找不到，检查 `~/.local/bin/qbase` 或 Windows 对应路径）。
 3. **已安装的 AI 客户端目录**（仅探测存在性，用于后续 `qbase skill install`）：
-   - Codex (`~/.codex`)、Claude Code (`~/.claude`)、Antigravity (`~/.gemini/antigravity-cli`)、Pi (`~/.pi`)、DSH (`~/.dsh`)、WorkBuddy (`~/.workbuddy`)，或用户指定的其他目录。
+   - Codex (`~/.codex`)、Claude Code (`~/.claude`)、Antigravity（桌面 `~/.gemini/antigravity`、命令行 `~/.gemini/antigravity-cli`，同时存在时一并安装，设置 `AGY_HOME` 时仅使用指定目录）、Pi (`~/.pi`)、DSH (`~/.dsh`)、WorkBuddy (`~/.workbuddy`)，或用户指定的其他目录。
 
 ---
 

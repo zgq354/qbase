@@ -1,3 +1,4 @@
+import { hasDetectedAiAgent, overviewSkillActions, resolveOverviewAiLaunchers, statusPillInfo } from "../src/modules/integrations/integration-clients.ts";
 import assert from "node:assert/strict";
 import { initialTrayVaults, updateTrayVaults } from "../preview/tray-vaults.ts";
 import { createDesktopWindowStore } from "../preview/desktop/desktop-window-store.ts";
@@ -1104,7 +1105,16 @@ test("preview registration waits for Obsidian to exit, updates summary and opens
 test("Obsidian guide supports manual-only services and safe retry, then invalidates cached views", async t => {
   const { vite, root, createElement, flushSync } = await mountPreviewDom(t);
   const { QueryClientProvider, QueryClient } = await import("@tanstack/react-query");
-  const { ObsidianGuide } = await vite.ssrLoadModule("/src/modules/integrations/obsidian-guide.tsx");
+  for (const key of ["HTMLElement", "HTMLInputElement", "Element", "Node", "NodeFilter", "MutationObserver", "CustomEvent", "getComputedStyle"]) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else delete globalThis[key];
+    });
+  }
+  const { LayerProvider } = await vite.ssrLoadModule("/src/platform/layers/LayerProvider.tsx");
+  const { ObsidianRegisterButton } = await vite.ssrLoadModule("/src/modules/integrations/obsidian-guide.tsx");
   const { qbaseKeys } = await vite.ssrLoadModule("/src/data/queries.ts");
   const qc = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { gcTime: Infinity } } });
   let running = true;
@@ -1114,29 +1124,50 @@ test("Obsidian guide supports manual-only services and safe retry, then invalida
   });
   const { vaultKey } = await client.createVault({ name: "demo", layout: "standard" });
   const summary = await client.read(`vaults/${vaultKey}/summary`, decodeVaultSummary, new AbortController().signal);
-  const manual = "打开 Obsidian，点击左下角「仓库切换器 → 管理仓库 → 打开本地仓库」，选择目录 " + summary.displayPath;
+  const add = "添加到 Obsidian 并打开";
+  const register = t.mock.method(client, "registerObsidianVault");
+  const manual = "点击左下角「仓库切换器 → 管理仓库 → 打开本地仓库」，选择目录：";
   function render(capabilities) {
     qc.setQueryData(qbaseKeys.health, { ...client.initialHealth, capabilities });
     flushSync(() => root.render(createElement(QueryClientProvider, { client: qc },
-      createElement(ObsidianGuide, { client, vaultKey, summary, canOpen: true }))));
+      createElement(LayerProvider, null, createElement(ObsidianRegisterButton, {
+        client, vaultKey, summary, canOpen: true, className: "mini-btn", label: add, key: capabilities.length,
+      })))));
   }
   const button = label => [...document.querySelectorAll("button")].find(b => b.textContent === label);
-  const add = "一键添加到 Obsidian 并打开";
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const retry = "已退出，立即添加";
   render([]);
-  assert.ok(document.body.textContent.includes(manual));
-  assert.equal(button(add), undefined);
+  assert.equal(dialog(), null);
+  flushSync(() => button(add).click());
+  assert.ok(dialog().textContent.includes(manual));
+  assert.equal(dialog().querySelector("code").textContent, summary.displayPath);
+  assert.equal(button(retry), undefined);
+  assert.equal(register.mock.callCount(), 0);
   render(["obsidian.register"]);
   const keys = [qbaseKeys.summary(vaultKey), qbaseKeys.integrationsStatus, qbaseKeys.onboardingContext];
   for (const key of keys) qc.setQueryData(key, {});
   button(add).click();
-  const retry = "已关闭 Obsidian，重新添加并打开";
   await t.waitFor(() => assert.ok(button(retry)));
-  assert.ok(document.body.textContent.includes(manual));
-  assert.ok(button("打开文件夹"));
+  assert.ok(dialog().textContent.includes(manual));
+  assert.ok(button("在访达中定位"));
   assert.equal(qc.getQueryState(keys[0]).isInvalidated, false);
+  button(retry).click();
+  await t.waitFor(() => assert.match(dialog().textContent, /仍检测到 Obsidian 正在运行，请完全退出后重试/));
   running = false;
   button(retry).click();
   await t.waitFor(() => assert.ok(keys.every(key => qc.getQueryState(key).isInvalidated)));
+  await t.waitFor(() => assert.equal(dialog(), null));
+  button(add).click();
+  await t.waitFor(() => assert.equal(register.mock.callCount(), 4));
+  assert.equal(dialog(), null);
+  await t.waitFor(() => assert.ok(button(add) && !button(add).disabled));
+  register.mock.mockImplementationOnce(async () => { throw Error("EXEC_FAILED"); });
+  button(add).click();
+  await t.waitFor(() => assert.ok(dialog()?.textContent.includes(manual)));
+  assert.equal(button(retry), undefined);
+  assert.ok(button("在访达中定位"));
+  assert.ok(dialog().textContent.includes("复制路径"));
 });
 
 test("starter checklist installs inline and continues into a new desktop conversation", async t => {
@@ -1236,4 +1267,44 @@ test("onboarding suggests free names, blocks duplicate creation and switches reg
   button("切换到该知识库").click();
   await t.waitFor(() => assert.equal(completed?.alreadyRegistered, true));
   assert.equal(completed.vaultKey, existing.vaultKey);
+});
+
+test("shared tool presets retain launcher, Skill actions and Obsidian registration behavior", async () => {
+  const signal = new AbortController().signal;
+  assert.equal(parsePreviewConfig("?env=unknown").env, "full");
+  for (const env of ["full", "no-skill", "cli-only", "no-ai", "obsidian-running"]) {
+    const config = parsePreviewConfig(serializePreviewConfig({ ...DEFAULT_PREVIEW_CONFIG, env }));
+    assert.equal(config.env, env);
+    const client = createMockClient({ config });
+    const status = await client.read("integrations/status", decodeIntegrationsStatus, signal);
+    const { primary } = resolveOverviewAiLaunchers(status);
+    const actions = overviewSkillActions(status, primary);
+    assert.equal(hasDetectedAiAgent(status), env !== "no-ai");
+    assert.equal(primary?.id, ["no-ai", "cli-only"].includes(env) ? undefined : "codex");
+    for (const c of status.clients) {
+      const connector = status.connectors.find(item => item.id === c.target);
+      const pill = statusPillInfo({ ...connector, connector, client: c });
+      assert.equal(pill.label, !c.detected ? "未安装" : c.outdated ? "待更新" : c.skillInstalled ? "已接入" : "未装 Skill");
+    }
+    if (env === "no-skill") {
+      for (const id of ["codex", "workbuddy"]) {
+        const selected = resolveOverviewAiLaunchers(status, id).primary;
+        assert.equal(overviewSkillActions(status, selected)[0].title, `为 ${selected.label} 安装 Skill`);
+      }
+      const installed = await client.installIntegrationSkill("codex");
+      assert.deepEqual(overviewSkillActions(installed, primary), []);
+      installed.clients.find(c => c.target === "codex").outdated = true;
+      assert.equal(overviewSkillActions(installed, primary)[0].title, "更新 Codex Skill");
+    } else if (env === "cli-only") {
+      assert.deepEqual(actions.map(a => a.title), ["为 Antigravity 安装 Skill", "更新 Claude Code Skill"]);
+      const updated = await client.installIntegrationSkill("claude");
+      assert.deepEqual(overviewSkillActions(updated).map(a => a.target), ["agy"]);
+    } else {
+      assert.deepEqual(actions, []);
+    }
+    if (env === "obsidian-running") {
+      const [vault] = await client.read("vaults", decodeVaults, signal);
+      assert.equal((await client.registerObsidianVault(vault.vaultKey)).status, "obsidian_running");
+    }
+  }
 });

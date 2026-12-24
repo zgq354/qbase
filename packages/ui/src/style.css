@@ -493,6 +493,11 @@ body,
   flex-wrap: wrap;
 }
 
+.settings-content > .module-head {
+  padding: 20px clamp(20px, 4vw, 48px) 0;
+}
+.settings-content > .module-stack { padding-top: 16px; }
+
 .module-head {
   display: flex;
   align-items: center;
@@ -1020,6 +1025,67 @@ h2 {
   border-radius: 4px;
 }
 
+.skeleton-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.skeleton-autostart,
+.skeleton-vaults,
+.skeleton-health,
+.skeleton-versions,
+.skeleton-action,
+.skeleton-integrations,
+.skeleton-backup {
+  padding: 0;
+}
+
+.skeleton-autostart .skeleton-row { min-height: 42px; }
+.skeleton-details { gap: 15px; }
+.skeleton-vaults { gap: 12px; }
+.skeleton-vaults .skeleton-row { min-height: 25px; }
+.skeleton-action .skeleton-row { min-height: 32px; }
+.skeleton-health { gap: 8px; }
+.skeleton-health .skeleton-row {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 16px;
+  min-height: 20px;
+}
+
+.skeleton-health .skeleton-row:nth-child(4) { min-height: 26px; }
+.skeleton-versions { gap: 6px; }
+.skeleton-versions .skeleton-row {
+  min-height: 42px;
+  border-top: 1px solid var(--line);
+}
+.skeleton-versions .skeleton-row:first-child { border: 0; }
+
+.skeleton-integrations .skeleton-row,
+.skeleton-backup .skeleton-row {
+  min-height: 68px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.skeleton-integrations { gap: 12px; }
+.skeleton-integrations .skeleton-row:nth-of-type(5) { margin-top: 40px; }
+
+.skeleton-backup .skeleton-row {
+  min-height: 208px;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 16px;
+}
+
+.skeleton-backup .skeleton-row .skeleton-bar:nth-child(2) { height: 56px; }
+
+.backup-summary-placeholder { display: inline-block; width: 140px; }
+
 .skeleton-bar.wide {
   width: 64%;
 }
@@ -1479,24 +1545,6 @@ h2 {
 .accumulation-feedback {
   padding-top: 4px;
   border-top: 1px solid var(--line);
-}
-
-.obsidian-guide {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 8px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  font-size: 13px;
-}
-
-.obsidian-guide-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
 }
 
 .skill-guide-bar {
@@ -2187,32 +2235,39 @@ body.ds-dialog-open {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  overflow-y: auto;
+  padding: 16px 20px;
   background: var(--bg);
 }
 
-.welcome-topbar {
+.welcome-main {
+  flex: none;
+  width: 100%;
+  max-width: 640px;
+  margin: auto;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 14px 20px;
-  flex-shrink: 0;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.welcome-main {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  padding: 40px 20px;
+.welcome-main .session-notice { flex-wrap: wrap; }
+
+@media (min-width: 780px) {
+  .welcome-shell { padding-inline: 112px; }
+
+  .welcome-actions {
+    position: fixed;
+    top: 16px;
+    right: 20px;
+    max-width: max(80px, 50vw - 352px);
+  }
+
+  .welcome-actions .conn-pill { white-space: normal; }
+  .welcome-actions .mini-btn { background: color-mix(in srgb, var(--paper) 90%, transparent); }
 }
 
 .onboarding-welcome-inner {
   width: 100%;
-  max-width: 600px;
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
@@ -2615,12 +2670,10 @@ body.ds-dialog-open {
 }
 
 .starter-footer { color: var(--ok-text); }
-.starter-manual { flex-basis: 100%; padding-left: var(--step-indent); }
-.obsidian-guide-inline code { overflow-wrap: anywhere; }
 
 @media (max-width: 540px) {
   .starter-label { flex-basis: 100%; }
-  .starter-step-row > :not(.starter-label, .starter-manual) { margin-left: var(--step-indent); }
+  .starter-step-row > :not(.starter-label) { margin-left: var(--step-indent); }
 }
 
 /* ---------- Integrations Module ---------- */
@@ -2721,14 +2774,53 @@ body.ds-dialog-open {
   color: var(--muted);
 }
 
-.obsidian-guide-inline {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.obsidian-register {
+  --dialog-width-md: 460px;
 }
 
-.obsidian-guide-inline p {
+.obsidian-register .ds-dialog-description {
+  text-wrap: balance;
+}
+
+.obsidian-option {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.obsidian-option.recommended {
+  margin-bottom: 12px;
+  background: color-mix(in srgb, var(--accent) 58%, var(--paper));
+  border-color: color-mix(in srgb, var(--primary) 32%, var(--line));
+}
+
+.obsidian-option h3 {
   margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.obsidian-option p {
+  margin: 0;
+  color: var(--muted);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.obsidian-option code {
+  width: 100%;
+  padding: 7px 10px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  user-select: text;
 }

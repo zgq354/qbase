@@ -1,3 +1,4 @@
+import { launchSystemDirectory } from "./connectors/primitives.js";
 import { VaultEvents } from "../runtime/vault-events.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -59,7 +60,6 @@ import {
   WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED,
   WORKBUDDY_MACOS_BUNDLE_IDS,
   WORKBUDDY_SESSION_ID_PATTERN,
-  WORKBUDDY_SKILL_CHIP_CONTENT_BLOCKS_ENCODED,
   WORKBUDDY_STARTER_PROMPT,
   WorkBuddyAppNotInstalledError,
   workbuddyConnector,
@@ -1064,7 +1064,7 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
     assert.equal(launchedUris[1]!.includes("&prompt="), false);
     assert.equal(launchedUris[1]!.includes("&skills="), false);
 
-    // Installed qbase-vault skill: mode="new" emits resource_link skill chip block without &skills=
+    // Installed qbase-vault skill: mode="new" still emits a blank text block without &skills=
     const wbSkillDir = join(wbClientHome, "skills", "qbase-vault");
     await mkdir(wbSkillDir, { recursive: true });
     await writeFile(join(wbSkillDir, "SKILL.md"), "---\nname: qbase-vault\n---\n", "utf8");
@@ -1080,7 +1080,7 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
     );
     assert.equal(
       launchedUris[2],
-      `workbuddy://task?action=start&cwd=${encodeURIComponent(canonicalVault)}&promptContentBlocks=${WORKBUDDY_SKILL_CHIP_CONTENT_BLOCKS_ENCODED}&promptAnimation=none`,
+      `workbuddy://task?action=start&cwd=${encodeURIComponent(canonicalVault)}&promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}&promptAnimation=none`,
     );
     assert.equal(launchedUris[2]!.includes("&prompt="), false);
     assert.equal(launchedUris[2]!.includes("&skills="), false);
@@ -1090,27 +1090,9 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
     const firstDefaultUri = buildWorkBuddyOpenUri(canonicalVault, null, "default");
     assert.ok(firstDefaultUri.startsWith("workbuddy://task?action=start&cwd="));
     assert.ok(firstDefaultUri.includes(`&prompt=${encodeURIComponent(WORKBUDDY_STARTER_PROMPT)}`));
-    assert.ok(firstDefaultUri.includes("&skills=qbase-vault"));
+    assert.equal(firstDefaultUri.includes("&skills="), false);
+    assert.equal(buildWorkBuddyOpenUri(canonicalVault, "existing", "new"), launchedUris[2]);
 
-    const firstDefaultNoSkillUri = buildWorkBuddyOpenUri(canonicalVault, null, "default", { attachSkillChip: false });
-    assert.ok(firstDefaultNoSkillUri.includes(`&prompt=${encodeURIComponent(WORKBUDDY_STARTER_PROMPT)}`));
-    assert.equal(firstDefaultNoSkillUri.includes("&skills="), false);
-
-    // mode="new" direct URI builder: default attaches skill chip without &skills=; overlong degrades to empty text block
-    const newWithSkillUri = buildWorkBuddyOpenUri(canonicalVault, null, "new");
-    assert.equal(
-      newWithSkillUri,
-      `workbuddy://task?action=start&cwd=${encodeURIComponent(canonicalVault)}&promptContentBlocks=${WORKBUDDY_SKILL_CHIP_CONTENT_BLOCKS_ENCODED}&promptAnimation=none`,
-    );
-    assert.equal(newWithSkillUri.includes("&skills="), false);
-    const newWithoutSkillUri = buildWorkBuddyOpenUri(canonicalVault, null, "new", { attachSkillChip: false });
-    assert.equal(
-      newWithoutSkillUri,
-      `workbuddy://task?action=start&cwd=${encodeURIComponent(canonicalVault)}&promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}&promptAnimation=none`,
-    );
-    assert.equal(newWithoutSkillUri.includes("&skills="), false);
-
-    // Overlong default URI & overlong skill-chip URI auto-degrade cleanly within 4096 chars
     const longVaultPath = "/" + "a".repeat(3800);
     const degradedWbUri = buildWorkBuddyOpenUri(longVaultPath, null, "default");
     assert.ok(degradedWbUri.length <= MAX_WORKBUDDY_URI_LENGTH);
@@ -1118,12 +1100,6 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
     assert.equal(degradedWbUri.includes("&skills="), false);
     assert.ok(degradedWbUri.includes(`promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}`));
     assertValidWorkBuddyUri(degradedWbUri);
-
-    const degradedNewSkillUri = buildWorkBuddyOpenUri(longVaultPath, null, "new", { attachSkillChip: true });
-    assert.ok(degradedNewSkillUri.length <= MAX_WORKBUDDY_URI_LENGTH);
-    assert.equal(degradedNewSkillUri.includes("&skills="), false);
-    assert.ok(degradedNewSkillUri.includes(`promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}`));
-    assertValidWorkBuddyUri(degradedNewSkillUri);
 
     // Non-/Applications/ bundle with failed offline codesign is rejected
     await assert.rejects(
@@ -1348,8 +1324,7 @@ test("loopback HTTP POST /v1/vaults/:vk/open validates workbuddy target/mode whi
     assert.equal(launchedUris.length, 2);
     assert.ok(launchedUris[0]!.includes(`&prompt=${encodeURIComponent(WORKBUDDY_STARTER_PROMPT)}`));
     assert.ok(
-      launchedUris[1]!.includes(`promptContentBlocks=${WORKBUDDY_SKILL_CHIP_CONTENT_BLOCKS_ENCODED}`) ||
-        launchedUris[1]!.includes(`promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}`),
+      launchedUris[1]!.includes(`promptContentBlocks=${WORKBUDDY_EMPTY_PROMPT_CONTENT_BLOCKS_ENCODED}`),
     );
     assert.equal(launchedUris[1]!.includes("&prompt="), false);
     assert.equal(launchedUris[1]!.includes("&skills="), false);
@@ -1785,5 +1760,20 @@ test("all six Skill connectors gate uninstall on an installed, unlinked file", a
       await symlink(file + ".original", file);
     }
     await check(false);
+  }
+});
+
+test("system folder reveal selects the vault where supported", async () => {
+  for (const [platform, path, args] of [
+    ["darwin", "/notes", ["-R", "/notes"]],
+    ["linux", "/notes", ["/notes"]],
+    ["win32", "C:\\My Notes", ["/select,C:\\My Notes"]],
+    ["win32", "D:\\", ["D:\\"]],
+    ["win32", "C:\\a,b", ["C:\\a,b"]],
+  ] as const) {
+    await launchSystemDirectory(path, platform, { SystemRoot: "C:\\Windows" }, async (cmd, actual) => {
+      assert.match(cmd, platform === "win32" ? /explorer\.exe$/ : platform === "darwin" ? /\/open$/ : /\/xdg-open$/);
+      assert.deepEqual(actual, args);
+    });
   }
 });

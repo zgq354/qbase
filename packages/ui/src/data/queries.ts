@@ -1,4 +1,4 @@
-import { QueryClient, queryOptions, useQueryClient, useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { QueryClient, queryOptions, useQueryClient, useIsMutating, useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import {
   CAPABILITIES,
   hasDaemonCapability,
@@ -279,7 +279,10 @@ export function useRegisterObsidianMutation(client: Client, vaultKey: string) {
   const health = useDaemonHealthQuery(client, client.isActive());
   const supported = client.scope === "read_write" &&
     hasDaemonCapability(health.data, CAPABILITIES.OBSIDIAN_REGISTER);
+  const mutationKey = ["obsidian.register", vaultKey] as const;
+  const busy = useIsMutating({ mutationKey }) > 0;
   const mutation = useMutation({
+    mutationKey,
     mutationFn: async () => {
       if (!supported || !client.isActive()) throw Error("Obsidian registration unavailable");
       return client.registerObsidianVault(vaultKey);
@@ -293,7 +296,7 @@ export function useRegisterObsidianMutation(client: Client, vaultKey: string) {
       ]);
     },
   });
-  return { supported, mutation };
+  return { supported, mutation, busy: busy || mutation.isPending };
 }
 
 export function useOnboardingContextQuery(

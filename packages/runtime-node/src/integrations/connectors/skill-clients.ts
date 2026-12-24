@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { stat } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { bundled, cliDirectory } from "../../distribution/cli-directory.js";
 import type {
@@ -7,7 +7,8 @@ import type {
   IntegrationClientStatus,
   SkillClientTarget,
 } from "@qbase/core/daemon-protocol";
-import { installSkill, uninstallSkill, SkillTargetLinkedError, skillClientHomes, readSkillFile } from "../skill-installation.js";
+import { antigravityHomes, existingHomes } from "../../distribution/skill-files.js";
+import { installSkillDirectories, uninstallSkillDirectories, SkillTargetLinkedError, skillClientHomes, readSkillFile } from "../skill-installation.js";
 import { LinkedPathError, rejectLinks } from "../../vault/pinned-root.js";
 import type { AppConnector, ConnectorProbeContext, ConnectorProbeDetailedResult } from "./types.js";
 
@@ -85,7 +86,7 @@ export async function resolveBundledSkillReference(
 
 async function dirExists(p: string): Promise<boolean> {
   try {
-    const info = await stat(p);
+    const info = await lstat(p);
     return info.isDirectory();
   } catch {
     return false;
@@ -124,9 +125,26 @@ export async function probeSkillClientDetailed(
   ctx: ConnectorProbeContext,
   reference?: BundledSkillReference,
 ): Promise<SkillClientProbeOutcome> {
-  const homes = ctx.clientHomes ?? skillClientHomes();
   const ref = reference ?? (await resolveBundledSkillReference(ctx.expectedSkillVersion, ctx.expectedSkillSha256));
-  const dir = homes[target] ?? "";
+  const homes = candidateHomes(target, ctx);
+  const probes = await Promise.all(homes.map(dir => probeHome(target, dir, ref)));
+  const blocked = probes.find(p => p.client.linkedExternal) ?? probes.find(p => p.probeError);
+  if (blocked) return blocked;
+  const existing = probes.filter(p => p.client.detected);
+  const installed = existing.find(p => p.client.skillInstalled);
+  const result = installed ?? existing[0] ?? probes[0]!;
+  if (target === "agy") {
+    result.client.outdated = existing.some(p => !p.client.skillInstalled || p.client.outdated);
+  }
+  return result;
+}
+
+function candidateHomes(target: SkillClientTarget, ctx: ConnectorProbeContext) {
+  if (target === "agy" && !ctx.clientHomes) return antigravityHomes(ctx.homeDir, ctx.env);
+  return [(ctx.clientHomes ?? skillClientHomes())[target] ?? ""];
+}
+
+async function probeHome(target: SkillClientTarget, dir: string, ref: BundledSkillReference): Promise<SkillClientProbeOutcome> {
   const installCommand = `qbase skill install --target ${target}`;
 
   if (!dir) {
@@ -220,12 +238,16 @@ export async function probeSkillClient(
   return (await probeSkillClientDetailed(target, ctx, reference)).client;
 }
 
-async function checkedSkillsDirectory(
+async function checkedSkillsDirectories(
   target: SkillClientTarget,
   ctx: ConnectorProbeContext,
-): Promise<string> {
-  const homes = ctx.clientHomes ?? skillClientHomes();
-  const clientHome = homes[target];
+): Promise<string[]> {
+  const candidates = candidateHomes(target, ctx);
+  const homes = target === "agy" ? await existingHomes(candidates.filter(Boolean)) : [];
+  return Promise.all((homes.length ? homes : [candidates[0]!]).map(home => checkedSkillsDirectory(target, home)));
+}
+
+async function checkedSkillsDirectory(target: SkillClientTarget, clientHome: string) {
   if (!clientHome) {
     throw new Error("Missing client home for target");
   }
@@ -248,15 +270,15 @@ async function checkedSkillsDirectory(
 }
 
 export async function uninstallSkillForTarget(target: SkillClientTarget, ctx: ConnectorProbeContext): Promise<void> {
-  const skillsDir = await checkedSkillsDirectory(target, ctx);
+  const dirs = await checkedSkillsDirectories(target, ctx);
   if (ctx.uninstallSkillFn) await ctx.uninstallSkillFn(["--target", target]);
-  else await uninstallSkill(["--dir", skillsDir]);
+  else await uninstallSkillDirectories(dirs);
 }
 
 export async function installSkillForTarget(target: SkillClientTarget, ctx: ConnectorProbeContext): Promise<void> {
-  const skillsDir = await checkedSkillsDirectory(target, ctx);
+  const dirs = await checkedSkillsDirectories(target, ctx);
   if (ctx.installSkillFn) await ctx.installSkillFn(["--target", target]);
-  else await installSkill(["--dir", skillsDir]);
+  else await installSkillDirectories(dirs);
 }
 
 export function createSkillClientConnector(

@@ -35,6 +35,8 @@ export function BootScreen({ label = "正在读取知识库" }: { label?: string
 
 type ModuleSkeletonProps = {
   preset?: "overview" | "cards" | "settings" | "onboarding";
+  section?: "versions" | "backup" | "integrations";
+  showAutostart?: boolean;
   label?: string;
   revealDelayMs?: number;
   mode?: "welcome" | "dialog";
@@ -42,6 +44,8 @@ type ModuleSkeletonProps = {
 
 export function ModuleSkeleton({
   preset = "cards",
+  section = "versions",
+  showAutostart = false,
   label = "正在加载页面内容",
   revealDelayMs = DEFAULT_SKELETON_REVEAL_DELAY_MS,
   mode = "welcome",
@@ -66,18 +70,30 @@ export function ModuleSkeleton({
             <div className="skeleton-bar wide" />
             <div className="skeleton-bar narrow" />
           </>
+        ) : preset === "settings" ? (
+          <>
+            <SkeletonCard layout="vaults" />
+            {showAutostart && <SkeletonCard layout="autostart" />}
+            <SkeletonCard layout="action" />
+            <SkeletonCard layout="health" />
+            <SkeletonCard layout="text" />
+          </>
+        ) : preset === "overview" ? (
+          <>
+            <section className="card accumulation-card">
+              <div className="accumulation-skeleton">
+                <div className="skeleton-bar narrow" />
+                <div className="skeleton-bar wide" />
+              </div>
+            </section>
+            <SkeletonCard layout="text" />
+            <SkeletonCard layout="text" />
+          </>
         ) : (
           <>
-            {preset === "overview" && (
-              <section className="card accumulation-card">
-                <div className="accumulation-skeleton">
-                  <div className="skeleton-bar narrow" />
-                  <div className="skeleton-bar wide" />
-                </div>
-              </section>
-            )}
-            <SkeletonCard />
-            {preset === "settings" ? <SkeletonCard compact /> : <SkeletonCard />}
+            <SkeletonCard layout={section} />
+            <SkeletonCard layout={section === "versions" ? "details" : "text"} />
+            {section !== "versions" && <SkeletonCard layout="text" />}
           </>
         )}
       </div>
@@ -85,17 +101,37 @@ export function ModuleSkeleton({
   );
 }
 
-function SkeletonCard({ compact = false }) {
+const rowCounts = {
+  vaults: 2, health: 6, versions: 6, integrations: 6, backup: 2,
+  action: 1, autostart: 1, text: 2, details: 5,
+};
+type RowLayout = keyof typeof rowCounts;
+
+export function SkeletonRows({ layout, label }: { layout: RowLayout; label?: string }) {
+  return (
+    <div className={`skeleton-stack skeleton-${layout}`}
+      role={label ? "status" : undefined} aria-busy={label ? true : undefined} aria-label={label}>
+      {layout === "integrations" && <span className="skeleton-bar narrow" />}
+      {Array.from({ length: rowCounts[layout] }, (_, i) => (
+        <div key={i} className="skeleton-row" aria-hidden="true">
+          <span className={`skeleton-bar ${i % 2 ? "narrow" : "wide"}`} />
+          {layout === "backup" && <span className="skeleton-bar" />}
+          {(layout === "health" || layout === "backup") && <span className="skeleton-bar wide" />}
+          {layout !== "text" && layout !== "details" && layout !== "health" && <span className="skeleton-pill" />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SkeletonCard({ layout }: { layout: RowLayout }) {
   return (
     <section className="card">
       <div className="card-head">
         <span className="skeleton-bar narrow" />
-        <span className="skeleton-pill" />
       </div>
-      <div className="skeleton-stack">
-        <div className="skeleton-bar wide" />
-        {!compact && <div className="skeleton-bar narrow" />}
-      </div>
+      {(layout === "backup" || layout === "integrations") && <span className="skeleton-bar wide" />}
+      <SkeletonRows layout={layout} />
     </section>
   );
 }

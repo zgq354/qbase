@@ -6,6 +6,7 @@ import { OsDesktopChrome } from "../desktop/OsDesktopChrome";
 import { useCallback, useEffect, useLayoutEffect, useSyncExternalStore, useRef, useState } from "react";
 import { useResolvedTheme, type ThemeMode } from "../../src/hooks";
 import {
+  TOOL_ENVS,
   defaultViewport,
   isDirectoryRequest,
   type DirectoryResult,
@@ -41,7 +42,7 @@ const SCENARIO_OPTIONS: Array<{ value: PreviewScenario; label: string; shortLabe
 ];
 
 const HOST_OPTIONS: Array<{ value: PreviewHostMode; label: string }> = [
-  { value: "desktop", label: "桌面壳（Tauri）" },
+  { value: "desktop", label: "桌面应用" },
   { value: "browser-rw", label: "浏览器可写（qbase ui）" },
   { value: "browser-ro", label: "浏览器只读（--read-only）" },
 ];
@@ -149,6 +150,7 @@ export function PreviewShell() {
   const fixtureKey = [
     platform,
     host,
+    config.env,
     scenario,
     upgradeTarget,
     disconnectMode,
@@ -433,6 +435,19 @@ export function PreviewShell() {
                       <option key={opt.value} value={opt.value}>
                         {opt.label}
                       </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="preview-control-group">
+                  <span className="preview-label">工具环境</span>
+                  <select className="preview-select" style={{ maxWidth: 154 }} value={config.env}
+                    onChange={e => {
+                      const env = e.target.value as PreviewConfig["env"];
+                      setConfig(prev => ({ ...prev, env }));
+                    }}>
+                    {Object.entries(TOOL_ENVS).map(([value, label]) => (
+                      <option key={value} value={value}>{label}</option>
                     ))}
                   </select>
                 </label>
