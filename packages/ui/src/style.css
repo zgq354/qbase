@@ -1481,24 +1481,6 @@ h2 {
   border-top: 1px solid var(--line);
 }
 
-.obsidian-guide {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 8px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  font-size: 13px;
-}
-
-.obsidian-guide-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .skill-guide-bar {
   display: flex;
   align-items: center;
@@ -2615,12 +2597,10 @@ body.ds-dialog-open {
 }
 
 .starter-footer { color: var(--ok-text); }
-.starter-manual { flex-basis: 100%; padding-left: var(--step-indent); }
-.obsidian-guide-inline code { overflow-wrap: anywhere; }
 
 @media (max-width: 540px) {
   .starter-label { flex-basis: 100%; }
-  .starter-step-row > :not(.starter-label, .starter-manual) { margin-left: var(--step-indent); }
+  .starter-step-row > :not(.starter-label) { margin-left: var(--step-indent); }
 }
 
 /* ---------- Integrations Module ---------- */
@@ -2721,14 +2701,53 @@ body.ds-dialog-open {
   color: var(--muted);
 }
 
-.obsidian-guide-inline {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.obsidian-register {
+  --dialog-width-md: 460px;
 }
 
-.obsidian-guide-inline p {
+.obsidian-register .ds-dialog-description {
+  text-wrap: balance;
+}
+
+.obsidian-option {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.obsidian-option.recommended {
+  margin-bottom: 12px;
+  background: color-mix(in srgb, var(--accent) 58%, var(--paper));
+  border-color: color-mix(in srgb, var(--primary) 32%, var(--line));
+}
+
+.obsidian-option h3 {
   margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.obsidian-option p {
+  margin: 0;
+  color: var(--muted);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.obsidian-option code {
+  width: 100%;
+  padding: 7px 10px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  user-select: text;
 }

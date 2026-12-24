@@ -8,7 +8,7 @@ import type {
 } from "@qbase/core/daemon-protocol";
 import type { Client } from "../../client";
 import { CopyCommandButton } from "../../components/CopyCommandButton";
-import { ObsidianGuide } from "./obsidian-guide";
+import { ObsidianRegisterButton } from "./obsidian-guide";
 import { toast } from "../../components/Toaster";
 import {
   useInstallSkillMutation,
@@ -350,8 +350,10 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
             </button>
           </div>
         ) : obsidianState === "installed_unregistered" && summary.data ? (
-          <ObsidianGuide key={vault.vaultKey} client={client} vaultKey={vault.vaultKey}
-            summary={summary.data} canOpen={canOpenVault} />
+          <div className="action-row">
+            <ObsidianRegisterButton key={vault.vaultKey} client={client} vaultKey={vault.vaultKey}
+              summary={summary.data} canOpen={canOpenVault} className="btn-primary btn-sm" label="添加到 Obsidian 并打开" />
+          </div>
         ) : obsidianInstalled ? (
           <p className="muted-copy">请刷新知识库状态后重试。</p>
         ) : (

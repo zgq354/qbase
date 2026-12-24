@@ -106,7 +106,10 @@ test("OverviewHealthModule respects copy redlines, deduplicated top actions, AI 
   assert.match(src, /useIntegrationsStatusQuery/);
   assert.match(src, /className="split-btn"/);
   assert.match(src, /className="action-menu"/);
-  assert.match(src, /Obsidian 打开/);
+  const checklist = readFileSync(resolve(uiRoot, "src/modules/overview/starter-checklist.tsx"), "utf8");
+  assert.match(src, /<ObsidianRegisterButton[^>]+label="Obsidian 打开"/);
+  assert.match(checklist, /<ObsidianRegisterButton[^>]+label="添加并打开"/);
+  assert.doesNotMatch(src + checklist, /obsidianStep|showObsidianGuide|<ObsidianGuide|starter-manual/);
   assert.match(src, /\{primaryAi\.label\} 打开/);
   assert.match(src, /hasDetectedAiAgent/);
   assert.match(src, /AI 助手打开/);

@@ -231,9 +231,12 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   const integrationsSrc = readFileSync(new URL("../src/modules/integrations/integrations.tsx", import.meta.url), "utf8");
   const integrationsHelpersSrc = readFileSync(new URL("../src/modules/integrations/integration-clients.ts", import.meta.url), "utf8");
   const guide = readFileSync(new URL("../src/modules/integrations/obsidian-guide.tsx", import.meta.url), "utf8");
-  assert.match(integrationsSrc, /<ObsidianGuide/);
+  assert.match(integrationsSrc, /<ObsidianRegisterButton[^>]+label="添加到 Obsidian 并打开"/);
+  assert.match(guide, /<DialogHeader title="添加到 Obsidian"/);
+  assert.match(guide, /summary.platform === "darwin" \? "在访达中定位" : "打开文件夹"/);
+  assert.doesNotMatch(integrationsSrc, /obsidian-guide-inline|<ObsidianGuide/);
   assert.match(guide, /canonicalPath/);
-  assert.match(guide, /打开 Obsidian，点击左下角「仓库切换器 → 管理仓库 → 打开本地仓库」，选择目录/);
+  assert.match(guide.replaceAll("<wbr />", ""), /点击左下角「仓库切换器 → 管理仓库 → 打开本地仓库」，选择目录/);
   for (const pending of ["isInstalling", "isUninstalling"]) {
     assert.ok(integrationsSrc.includes(`aria-busy={${pending} || undefined}`));
     assert.ok(integrationsSrc.includes(`{${pending} && <span className="btn-spinner" aria-hidden="true" />}`));

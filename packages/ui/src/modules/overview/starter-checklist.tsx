@@ -1,4 +1,4 @@
-import { useRef, type RefObject } from "react";
+import { useRef } from "react";
 import type { IntegrationsStatus, VaultSummary } from "@qbase/core/daemon-protocol";
 import type { Client } from "../../client";
 import { CopyTextButton } from "../../components/CopyTextButton";
@@ -6,7 +6,7 @@ import { toast } from "../../components/Toaster";
 import { useInstallSkillMutation, useOpenVaultMutation } from "../../data/queries";
 import { useAppStore } from "../../store/app-store";
 import { AI_STARTER_PROMPT, resolveStarterAction } from "../integrations/integration-clients";
-import { ObsidianGuide } from "../integrations/obsidian-guide";
+import { ObsidianRegisterButton } from "../integrations/obsidian-guide";
 
 type Props = {
   client: Client;
@@ -15,12 +15,11 @@ type Props = {
   integrations: IntegrationsStatus | undefined;
   canOpen: boolean;
   detectionFailed: boolean;
-  obsidianStep: RefObject<HTMLDivElement | null>;
   onNavigateIntegrations: (() => void) | undefined;
 };
 
 export function StarterChecklist({
-  client, vaultKey, summary, integrations, canOpen, onNavigateIntegrations, detectionFailed, obsidianStep,
+  client, vaultKey, summary, integrations, canOpen, onNavigateIntegrations, detectionFailed,
 }: Props) {
   const install = useInstallSkillMutation(client, vaultKey);
   const open = useOpenVaultMutation(client, vaultKey);
@@ -101,10 +100,10 @@ export function StarterChecklist({
         {(!started || action?.kind === "copy") && assistantActions()}
       </div>
       {(needsObsidian || added) && (
-        <div className="starter-step-row" ref={obsidianStep}>
+        <div className="starter-step-row">
           <StepLabel number={2} done={added} title="Obsidian 浏览（可选）" subtitle="用双向链接和关系图谱探索笔记" />
           {added ? <span className="starter-pill">已添加到 Obsidian</span> : (
-            <ObsidianGuide checklist client={client} vaultKey={vaultKey} summary={summary} canOpen={canOpen} />
+            <ObsidianRegisterButton className="mini-btn" label="添加并打开" client={client} vaultKey={vaultKey} summary={summary} canOpen={canOpen} />
           )}
         </div>
       )}
