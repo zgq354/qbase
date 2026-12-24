@@ -548,7 +548,7 @@ test("desktop preserves iframe order while focusing, minimizing, closing and reo
   assert.ok(store.z("settings") > store.z("main"));
   store.open("main");
   assert.deepEqual(store.getSnapshot().map(w => w.surface), ["main", "settings"]);
-  const layers = ["wallpaper", "settings", "main", "chrome", "menu", "directory", "toast"].map(store.z);
+  const layers = ["wallpaper", "bar", "settings", "main", "dock", "backdrop", "menu", "directory", "toast"].map(store.z);
   assert.ok(layers.every((z, i) => z > (layers[i - 1] ?? 0)));
   store.toggleMaximize("settings");
   assert.deepEqual(current("settings").rect, { x: 0, y: 0, width: 2048, height: 1000 });
@@ -564,7 +564,7 @@ test("desktop preserves iframe order while focusing, minimizing, closing and reo
   store.close("main");
   assert.deepEqual(store.getSnapshot(), []);
   assert.equal(store.z("main"), 0);
-  assert.ok(store.z("chrome") > 0);
+  assert.ok(store.z("bar") > 0);
   store.open("main", "standard");
   assert.equal(current("main").rect.width, 1040);
   store.open("main", "narrow");
@@ -629,7 +629,7 @@ test("directory dialog stays above OS chrome and popovers when a window regains 
   store.open("main");
   store.open("settings");
   store.open("main");
-  for (const id of ["main", "settings", "chrome", "menu"]) {
+  for (const id of ["main", "settings", "bar", "dock", "backdrop", "menu"]) {
     assert.ok(store.z(id) > 0 && store.z(id) < store.z("directory"), id);
   }
   assert.ok(store.z("directory") < store.z("toast"));
@@ -745,9 +745,11 @@ test("desktop placeholder apps and contextual tray menus dispatch distinct actio
     ["windows", ["文件资源管理器", "Edge", "终端", "记事本"], "任务栏设置"],
   ]) {
     const opened = [];
+    const store = createDesktopWindowStore();
+    store.open("main");
     flushSync(() => root.render(createElement(OsDesktopChrome, {
       key: platform, config: { ...DEFAULT_PREVIEW_CONFIG, platform },
-      store: createDesktopWindowStore(), windows: [], vaults: initialTrayVaults("active-workspace"),
+      store, windows: store.getSnapshot(), vaults: initialTrayVaults("active-workspace"),
       open: surface => opened.push(surface),
     })));
     const apps = [...document.querySelectorAll(".placeholder-app")];
@@ -761,6 +763,9 @@ test("desktop placeholder apps and contextual tray menus dispatch distinct actio
     assert.deepEqual(opened, []);
     rightClick(".tray-icon");
     assert.ok(find(".tray-menu"));
+    assert.equal(Number(find(".menu-bar, .taskbar").style.zIndex), store.z("bar"));
+    if (platform === "macos") assert.equal(Number(find(".dock").style.zIndex), store.z("dock"));
+    assert.equal(Number(find(".tray-backdrop").style.zIndex), store.z("backdrop"));
     assert.doesNotMatch(find(".tray-menu").textContent, /桌面壳窗口|首次安装|等待连接|连接重试|升级指引/);
     rightClick(".system-status");
     assert.ok(find(".notification-menu"));
@@ -801,7 +806,7 @@ test("reset drops auxiliary layers and restores a single centered, unminimized s
   assert.deepEqual(entry.rect, { x: 460, y: 220, width: 680, height: 560 });
   assert.equal(entry.maximized, false);
   assert.equal(entry.minimized, false);
-  assert.ok(entry.zIndex < store.z("chrome"));
+  assert.ok(store.z("bar") < entry.zIndex && entry.zIndex < store.z("dock"));
   store.reset("shell-retry");
   assert.deepEqual(store.getSnapshot()[0].rect, { x: 540, y: 330, width: 520, height: 340 });
 });

@@ -58,7 +58,6 @@ export function OsDesktopChrome({ config, store, windows, open, vaults }: Props)
     };
   }, [sub, mac, vaults]);
   const [toast, setToast] = useState("");
-  const chrome = { zIndex: store.z("chrome") };
   function showMenu(next: typeof menu) {
     setMenu(next);
     setSub("");
@@ -183,9 +182,9 @@ export function OsDesktopChrome({ config, store, windows, open, vaults }: Props)
   }
   return (
     <>
-      {menu && <div className="tray-backdrop" style={chrome} />}
+      {menu && <div className="tray-backdrop" style={{ zIndex: store.z("backdrop") }} />}
       {mac && (
-        <div className="menu-bar glass" style={chrome}>
+        <div className="menu-bar glass" style={{ zIndex: store.z("bar") }}>
           <svg width="15" height="18" viewBox="0 0 16 19" fill="currentColor" aria-label="Apple">
             <path d="M8 4Q8 1 12 0Q12 3 8 4M8 5C3 2 -2 7 2 14S6 17 8 17S12 21 15 13Q10 10 14 6Q12 3 8 5" />
           </svg>
@@ -194,7 +193,7 @@ export function OsDesktopChrome({ config, store, windows, open, vaults }: Props)
           {tray}
         </div>
       )}
-      <div className={mac ? "dock glass" : "taskbar glass"} style={chrome}>
+      <div className={mac ? "dock glass" : "taskbar glass"} style={{ zIndex: store.z(mac ? "dock" : "bar") }}>
         {!mac && <i className="start-mark" />}
         {apps}
         {!mac && tray}

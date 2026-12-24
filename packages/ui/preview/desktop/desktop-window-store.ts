@@ -30,7 +30,9 @@ export function frontWindow(windows: DesktopEntry[]) {
 export function createDesktopWindowStore() {
   const layers = createLayerStore();
   layers.register("wallpaper", "content", 0);
-  layers.register("chrome", "floating-dock", 0);
+  layers.register("bar", "content", 1);
+  layers.register("dock", "floating-dock", 0);
+  layers.register("backdrop", "drawer-backdrop", 0);
   layers.register("menu", "popover", 0);
   layers.register("directory", "dialog", 0);
   layers.register("toast", "toast", 0);

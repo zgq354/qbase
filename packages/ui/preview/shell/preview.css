@@ -251,8 +251,14 @@
   --ridge: #18263e;
   --mist: #53687b;
 }
+.tray-backdrop {
+  position: absolute;
+  inset: 28px 0 0;
+}
+[data-platform="windows"] .tray-backdrop {
+  inset: 0 0 44px;
+}
 .wallpaper,
-.tray-backdrop,
 .iframe-shield {
   position: absolute;
   inset: 0;
@@ -302,6 +308,9 @@
     0 0 0 1px #0002,
     0 9px 24px #08101a26;
   background: var(--pw-chrome-bg);
+}
+.os-window:focus {
+  outline: none;
 }
 .os-window:not([hidden]) {
   display: flex;
@@ -588,8 +597,6 @@
 }
 .menu-bar,
 .taskbar {
-  box-sizing: border-box;
-  box-shadow: none;
   left: 0;
   right: 0;
   padding: 0 18px;
@@ -597,11 +604,9 @@
 }
 .menu-bar {
   top: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--pw-border) 85%, transparent);
 }
 .taskbar {
   bottom: 0;
-  border-top: 1px solid color-mix(in srgb, var(--pw-border) 85%, transparent);
   height: 44px;
   gap: 10px;
   padding-left: max(12px, min(50% - 105px, 100% - 510px));
