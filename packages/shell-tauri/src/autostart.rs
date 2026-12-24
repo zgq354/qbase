@@ -1,24 +1,35 @@
 use serde_json::{json, Value};
+#[cfg(any(target_os = "macos", windows, test))]
 use std::path::Path;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::path::PathBuf;
 
+#[cfg(any(target_os = "macos", test))]
 pub const MACOS_LAUNCH_AGENT_LABEL: &str = "me.zgq.qbase.tray";
+#[cfg(windows)]
 pub const WINDOWS_RUN_VALUE_NAME: &str = "qbase";
 pub const BACKGROUND_ARG: &str = "--background";
+#[cfg(any(windows, test))]
 pub const WINDOWS_RUN_MAX_UTF16_LEN: usize = 260;
 
+#[cfg(any(target_os = "macos", test))]
 pub const SM_APP_SERVICE_STATUS_NOT_REGISTERED: isize = 0;
+#[cfg(any(target_os = "macos", test))]
 pub const SM_APP_SERVICE_STATUS_ENABLED: isize = 1;
+#[cfg(any(target_os = "macos", test))]
 pub const SM_APP_SERVICE_STATUS_REQUIRES_APPROVAL: isize = 2;
+#[cfg(any(target_os = "macos", test))]
 pub const SM_APP_SERVICE_STATUS_NOT_FOUND: isize = 3;
 
 /// Apple Event constants from macOS SDK `AppleEvents.h` / `AERegistry.h`:
 /// - `kAEOpenApplication = 'oapp'` (`0x6f617070`)
 /// - `keyAEPropData = 'prdt'` (`0x70726474`)
 /// - `keyAELaunchedAsLogInItem = 'lgit'` (`0x6c676974`, `AERegistry.h:1045`)
+#[cfg(any(target_os = "macos", test))]
 pub const K_AE_OPEN_APPLICATION: u32 = u32::from_be_bytes(*b"oapp");
+#[cfg(any(target_os = "macos", test))]
 pub const KEY_AE_PROP_DATA: u32 = u32::from_be_bytes(*b"prdt");
+#[cfg(any(target_os = "macos", test))]
 pub const KEY_AE_LAUNCHED_AS_LOGIN_ITEM: u32 = u32::from_be_bytes(*b"lgit");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +89,7 @@ pub fn trusted_settings_window(
 }
 
 /// Validate that the current executable path is eligible for OS autostart registration.
+#[cfg(any(target_os = "macos", windows, test))]
 pub fn check_executable_eligibility(path: &Path) -> Result<(), String> {
     let raw = path
         .to_str()
@@ -111,6 +123,7 @@ pub fn check_executable_eligibility(path: &Path) -> Result<(), String> {
 
 /// Resolve macOS `AutostartStatus` from `SMAppServiceStatus` (if available) and
 /// whether a valid legacy `~/Library/LaunchAgents/me.zgq.qbase.tray.plist` exists.
+#[cfg(any(target_os = "macos", test))]
 pub fn resolve_macos_status(sm_status: Option<isize>, has_legacy_plist: bool) -> AutostartStatus {
     match sm_status {
         Some(SM_APP_SERVICE_STATUS_ENABLED) => AutostartStatus {
@@ -155,6 +168,7 @@ pub fn resolve_macos_status(sm_status: Option<isize>, has_legacy_plist: bool) ->
 
 /// Return true only for explicitly recognized `SMAppService.registerAndReturnError:` errors
 /// that correspond to pending user approval or idempotent already-registered state.
+#[cfg(any(target_os = "macos", test))]
 pub fn is_expected_sm_register_error(domain: &str, code: isize, status_after: isize) -> bool {
     if status_after == SM_APP_SERVICE_STATUS_REQUIRES_APPROVAL {
         return code == 1
@@ -171,10 +185,12 @@ pub fn is_expected_sm_register_error(domain: &str, code: isize, status_after: is
 }
 
 /// Match macOS `kAEOpenApplication` + `keyAEPropData == keyAELaunchedAsLogInItem`.
+#[cfg(any(target_os = "macos", test))]
 pub fn is_login_item_apple_event(event_id: u32, prop_enum_code: Option<u32>) -> bool {
     event_id == K_AE_OPEN_APPLICATION && prop_enum_code == Some(KEY_AE_LAUNCHED_AS_LOGIN_ITEM)
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn xml_unescape(input: &str) -> String {
     input
         .replace("&apos;", "'")
@@ -184,6 +200,7 @@ fn xml_unescape(input: &str) -> String {
         .replace("&amp;", "&")
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn take_tag<'a>(input: &'a str, open: &str, close: &str) -> Option<(String, &'a str)> {
     let rest = input.trim_start().strip_prefix(open)?;
     let end = rest.find(close)?;
@@ -194,6 +211,7 @@ fn take_tag<'a>(input: &'a str, open: &str, close: &str) -> Option<(String, &'a 
     Some((xml_unescape(inner), &rest[end + close.len()..]))
 }
 
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, PartialEq, Eq)]
 enum PlistValue {
     String(String),
@@ -201,6 +219,7 @@ enum PlistValue {
     Bool(bool),
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn parse_top_level_plist_dict(xml: &str) -> Option<std::collections::HashMap<String, PlistValue>> {
     if xml.contains("<!--") || xml.contains("-->") {
         return None;
@@ -254,6 +273,7 @@ fn parse_top_level_plist_dict(xml: &str) -> Option<std::collections::HashMap<Str
 }
 
 /// Read-only strict validator for a legacy `me.zgq.qbase.tray.plist` LaunchAgent.
+#[cfg(any(target_os = "macos", test))]
 pub fn is_legacy_macos_plist(xml: &str) -> bool {
     let Some(entries) = parse_top_level_plist_dict(xml) else {
         return false;
@@ -279,7 +299,7 @@ pub fn is_legacy_macos_plist(xml: &str) -> bool {
     )
 }
 
-#[cfg(unix)]
+#[cfg(any(target_os = "macos", all(unix, test)))]
 mod unix_legacy_plist {
     use super::{is_legacy_macos_plist, MACOS_LAUNCH_AGENT_LABEL};
     use std::ffi::{CStr, CString};
@@ -441,9 +461,10 @@ mod unix_legacy_plist {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(target_os = "macos", all(unix, test)))]
 pub use unix_legacy_plist::{cleanup_legacy_macos_plist_in, has_legacy_macos_plist_in};
 
+#[cfg(any(windows, test))]
 pub fn format_windows_run_command(exe_path: &str) -> Result<String, String> {
     if exe_path.is_empty()
         || exe_path.contains('"')
@@ -461,6 +482,7 @@ pub fn format_windows_run_command(exe_path: &str) -> Result<String, String> {
     Ok(cmd)
 }
 
+#[cfg(any(windows, test))]
 pub fn windows_run_command_matches(command: &str, expected_exe: &str) -> bool {
     let trimmed = command.trim();
     if trimmed.encode_utf16().count() > WINDOWS_RUN_MAX_UTF16_LEN {

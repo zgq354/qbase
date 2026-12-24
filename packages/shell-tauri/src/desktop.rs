@@ -1,6 +1,6 @@
 use crate::tray_menu::MenuMode;
 use crate::{
-    daemon::{self, Session, State},
+    daemon::{self, Issuer, Session, State},
     keepalive::{
         decide_auto_reconnect, is_update_in_progress, AutoReconnectDecision, KeepaliveAction,
         KeepalivePolicy, KeepaliveProbe, KEEPALIVE_POLL_INTERVAL,
@@ -26,6 +26,32 @@ use tauri::{
     webview::NewWindowResponse,
     AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
+
+fn auxiliary_url(url: &str, path: &str) -> bool {
+    ["tauri://localhost", "http://tauri.localhost"]
+        .iter()
+        .any(|origin| url.strip_prefix(origin) == Some(path))
+}
+
+#[test]
+fn auxiliary_navigation_requires_exact_url() {
+    for url in [
+        "tauri://localhost/wait.html",
+        "http://tauri.localhost/wait.html",
+    ] {
+        assert!(auxiliary_url(url, "/wait.html"));
+        for suffix in ["?x", "#x", "/extra"] {
+            assert!(!auxiliary_url(&format!("{url}{suffix}"), "/wait.html"));
+        }
+    }
+    for url in [
+        "http://localhost/wait.html",
+        "http://tauri.localhost:8080/wait.html",
+        "tauri://user@localhost/wait.html",
+    ] {
+        assert!(!auxiliary_url(url, "/wait.html"));
+    }
+}
 
 const TRAY_MENU_REFRESH_INTERVAL: Duration = Duration::from_secs(15);
 
@@ -175,6 +201,34 @@ enum Event {
     Quit,
 }
 
+struct RetiredSession {
+    session: Arc<Session>,
+    in_flight: bool,
+}
+
+#[derive(Default)]
+struct Retirements {
+    // Lost issuance replies have no token to retry. One entry per issuer suffices.
+    uncertain: std::collections::HashSet<String>,
+    sessions: Vec<RetiredSession>,
+}
+
+impl Retirements {
+    fn is_empty(&self) -> bool {
+        self.uncertain.is_empty() && self.sessions.is_empty()
+    }
+
+    fn finish(&mut self, session: &Arc<Session>, confirmed: bool) {
+        self.sessions.retain_mut(|entry| {
+            if !Arc::ptr_eq(&entry.session, session) {
+                return true;
+            }
+            entry.in_flight = false;
+            !confirmed
+        });
+    }
+}
+
 #[derive(Clone)]
 struct Control {
     gate: Gate,
@@ -182,7 +236,9 @@ struct Control {
     tray_actions: Arc<Mutex<tray_menu::ActionRegistry>>,
     has_window: Arc<AtomicBool>,
     upgrading: Arc<AtomicBool>,
-    unconfirmed_sessions: Arc<AtomicU64>,
+    retirements: Arc<Mutex<Retirements>>,
+    probe_issuer: fn() -> Issuer,
+    revoke_session: Arc<dyn Fn(&Session) -> bool + Send + Sync>,
     tx: Sender<(u64, Event)>,
 }
 
@@ -195,7 +251,9 @@ impl Control {
             menu_apply_seq: Arc::default(),
             has_window: Arc::default(),
             upgrading: Arc::default(),
-            unconfirmed_sessions: Arc::default(),
+            retirements: Arc::default(),
+            probe_issuer: daemon::probe_issuer,
+            revoke_session: Arc::new(Session::revoke),
             tx,
         };
         (control, rx)
@@ -240,38 +298,119 @@ impl Control {
         should_process_attempt(self.gate.generation(), id, urgent || foreground)
     }
 
-    // Count failed and pending revocations across explicit reconnects. Only a
-    // verified receipt clears a session. Slow issuers must not block the worker.
-    fn retire_session(
-        &self,
-        reverify: bool,
-        revoke: impl FnOnce() -> bool + Send + 'static,
-    ) -> Option<thread::JoinHandle<()>> {
-        let pending = self.unconfirmed_sessions.clone();
-        pending.fetch_add(1, Ordering::SeqCst);
+    // The worker registers each retirement before starting background IPC.
+    // A late receipt can only complete that exact session, never a replacement.
+    fn track(&self, session: Session, in_flight: bool) -> Arc<Session> {
+        let session = Arc::new(session);
+        self.retirements
+            .lock()
+            .unwrap()
+            .sessions
+            .push(RetiredSession {
+                session: session.clone(),
+                in_flight,
+            });
+        session
+    }
+
+    fn retire_session(&self, session: Session, reverify: bool) -> Option<thread::JoinHandle<()>> {
+        let session = self.track(session, reverify);
         if !reverify {
+            // Discovery already found an incompatible peer. Do not send credentials.
             return None;
         }
-        thread::Builder::new()
-            .spawn(move || {
-                if revoke() {
-                    pending.fetch_sub(1, Ordering::SeqCst);
-                }
-            })
-            .ok()
+        let pending = self.retirements.clone();
+        let probe = self.probe_issuer;
+        let revoke = self.revoke_session.clone();
+        let retry = session.clone();
+        let job = thread::Builder::new().spawn(move || {
+            let confirmed = match probe() {
+                Issuer::Gone => true,
+                Issuer::Running(id) => id != session.instance || revoke(&session),
+                Issuer::Unknown => false,
+            };
+            pending.lock().unwrap().finish(&session, confirmed);
+        });
+        if job.is_err() {
+            self.retirements.lock().unwrap().finish(&retry, false);
+        }
+        job.ok()
+    }
+
+    fn uncertain_issue(&self, issuer: &str) {
+        self.retirements
+            .lock()
+            .unwrap()
+            .uncertain
+            .insert(issuer.to_owned());
+    }
+
+    fn logout(&self, session: Session) {
+        self.track(session, false);
+        self.resolve_sessions(&mut []);
+    }
+
+    // Only the worker adds sessions. Background jobs may finish while probing;
+    // never hold the tracking lock across discovery or revocation IPC.
+    fn resolve_sessions(&self, active: &mut [Option<Session>]) -> bool {
+        let has_active = active.iter().any(Option::is_some);
+        if !has_active && self.retirements.lock().unwrap().is_empty() {
+            return true;
+        }
+        let issuer = (self.probe_issuer)();
+        let mut pending = self.retirements.lock().unwrap();
+        let id = match issuer {
+            Issuer::Unknown => return !has_active && pending.is_empty(),
+            Issuer::Gone => {
+                *pending = Retirements::default();
+                return true;
+            }
+            Issuer::Running(id) => id,
+        };
+        // Sessions live only in the issuing process's memory.
+        pending.uncertain.retain(|issuer| *issuer == id);
+        pending
+            .sessions
+            .retain(|entry| entry.session.instance == id);
+        let retries: Vec<_> = pending
+            .sessions
+            .iter()
+            .filter(|entry| !entry.in_flight)
+            .map(|entry| entry.session.clone())
+            .collect();
+        drop(pending);
+        for session in retries {
+            if (self.revoke_session)(&session) {
+                self.retirements.lock().unwrap().finish(&session, true);
+            }
+        }
+        if !self.retirements.lock().unwrap().is_empty() {
+            return false;
+        }
+
+        // The worker may receive quit before reconnect replaces a stale window.
+        // Do not retry an already confirmed slot if the other one fails.
+        for slot in active.iter_mut() {
+            if slot
+                .as_ref()
+                .is_some_and(|session| session.instance != id || (self.revoke_session)(session))
+            {
+                *slot = None;
+            }
+        }
+        active.iter().all(Option::is_none)
     }
 
     // Called on the worker, after any in-flight transition has retired its windows.
     fn quit_for_update(
         &self,
         reply: crate::control::Reply,
-        revoke: impl FnOnce() -> bool,
+        active: &mut [Option<Session>],
         close: impl FnOnce(),
     ) -> bool {
         let window = self.has_window.load(Ordering::SeqCst);
         let upgrading = !self.allows_connection();
-        let revoked =
-            self.unconfirmed_sessions.load(Ordering::SeqCst) == 0 && (upgrading || revoke());
+        let revoked = self.resolve_sessions(active);
         if revoked {
             close();
         }
@@ -309,7 +448,7 @@ struct WindowSlot {
 }
 
 impl WindowSlot {
-    fn destroy(&mut self) {
+    fn destroy(&mut self, control: &Control) {
         if let Some(w) = self.window.take() {
             if let (Ok(pos), Ok(size)) = (w.outer_position(), w.inner_size()) {
                 self.geometry = Some((pos, size))
@@ -317,7 +456,7 @@ impl WindowSlot {
             let _ = w.destroy();
         }
         if let Some(s) = self.session.take() {
-            s.logout();
+            control.logout(s);
         }
     }
 }
@@ -422,9 +561,7 @@ impl UpgradeHost for Shell {
     }
     fn retire(&mut self, surface: Surface, reverify: bool) {
         if let Some(session) = self.slot_mut(surface).session.take() {
-            let _ = self
-                .control
-                .retire_session(reverify, move || session.revoke());
+            let _ = self.control.retire_session(session, reverify);
         }
         self.destroy_surface(surface);
     }
@@ -620,7 +757,8 @@ impl Shell {
             Surface::Main => self.main_trust.0.lock().unwrap().revoke(),
             Surface::Settings => *self.settings_trust.0.lock().unwrap() = None,
         }
-        self.slot_mut(surface).destroy();
+        let control = self.control.clone();
+        self.slot_mut(surface).destroy(&control);
         self.sync_activation_policy();
     }
     fn destroy_surface_matching(&mut self, surface: Surface, label: &str) {
@@ -631,8 +769,8 @@ impl Shell {
     fn destroy_all(&mut self) {
         self.main_trust.0.lock().unwrap().revoke();
         *self.settings_trust.0.lock().unwrap() = None;
-        self.main.destroy();
-        self.settings.destroy();
+        self.main.destroy(&self.control);
+        self.settings.destroy(&self.control);
         if let Some(old) = self.aux.take() {
             old.retiring.store(true, Ordering::SeqCst);
             let _ = old.window.destroy();
@@ -678,16 +816,13 @@ impl Shell {
                 .visible(false)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_navigation(move |url| {
-                    if !matches!(url.host_str(), Some("localhost" | "tauri.localhost")) {
-                        return false;
-                    }
                     if let Some(control) = &retry {
-                        if url.path() == "/retry.html" {
+                        if auxiliary_url(url.as_str(), "/retry.html") {
                             control.send(Event::Retry);
                             return false;
                         }
                     }
-                    url.path() == path
+                    auxiliary_url(url.as_str(), &path)
                 });
         let Ok(w) = builder.build() else {
             self.retire_aux(old_aux);
@@ -752,7 +887,8 @@ impl Shell {
     }
     fn show_surface(&mut self, id: u64, surface: Surface, session: Session) {
         let old_aux = self.aux.take();
-        self.slot_mut(surface).destroy();
+        let control = self.control.clone();
+        self.slot_mut(surface).destroy(&control);
         self.slot_mut(surface).session = Some(session);
         if !self.active(id) {
             self.destroy_surface(surface);
@@ -785,7 +921,9 @@ impl Shell {
                     .unwrap()
                     .authorize(label.clone(), s.origin.clone());
             }
-            Surface::Settings => *self.settings_trust.0.lock().unwrap() = Some((label.clone(), s.origin.clone())),
+            Surface::Settings => {
+                *self.settings_trust.0.lock().unwrap() = Some((label.clone(), s.origin.clone()))
+            }
         }
         let target = format!("{}/", s.origin);
         let settings_trigger = format!("{}/#surface=settings", s.origin);
@@ -1042,8 +1180,9 @@ impl Shell {
                     self.refresh_tray_menu_from(&d);
                     return;
                 }
-                let issued = d.issue(browser, || {
-                    self.control.unconfirmed_sessions.fetch_add(1, Ordering::SeqCst);
+                let issued = d.issue(browser, |session| match session {
+                    Some(session) => self.control.logout(session),
+                    None => self.control.uncertain_issue(d.instance_id()),
                 });
                 let Some(issued) = self.accept_ipc(issued, self.active(id)) else {
                     return;
@@ -1051,7 +1190,7 @@ impl Shell {
                 if let Ok(s) = issued {
                     if !self.active(id) {
                         if !browser {
-                            s.logout()
+                            self.control.logout(s)
                         }
                         return;
                     }
@@ -1063,13 +1202,13 @@ impl Shell {
                         } else if let Some(surface) = target_surface {
                             self.show_surface(id, surface, s);
                         } else {
-                            s.logout();
+                            self.control.logout(s);
                         }
                         self.refresh_tray_menu_from(&d);
                         return;
                     }
                     if !browser {
-                        s.logout()
+                        self.control.logout(s)
                     }
                 }
             }
@@ -1122,25 +1261,30 @@ impl Shell {
                         Event::Guide | Event::Retry => {}
                         Event::QuitForUpdate(reply) => {
                             let mut closed = false;
-                            let main = self.main.session.take();
-                            let settings = self.settings.session.take();
-                            if self.control.clone().quit_for_update(
-                                reply,
-                                || {
-                                    let main_ok = main.as_ref().is_none_or(|s| s.revoke());
-                                    let settings_ok = settings.as_ref().is_none_or(|s| s.revoke());
-                                    main_ok && settings_ok
-                                },
-                                || {
+                            let mut active =
+                                [self.main.session.take(), self.settings.session.take()];
+                            if self
+                                .control
+                                .clone()
+                                .quit_for_update(reply, &mut active, || {
                                     closed = true;
                                     self.destroy_all();
-                                },
-                            ) {
+                                })
+                            {
                                 return;
                             }
                             if !closed {
-                                self.main.session = main;
-                                self.settings.session = settings;
+                                // A partial failure must not leave an authorized window
+                                // whose session has already been revoked.
+                                for (surface, session) in
+                                    [Surface::Main, Surface::Settings].into_iter().zip(active)
+                                {
+                                    if session.is_none() && self.slot(surface).window.is_some() {
+                                        self.destroy_surface(surface);
+                                    } else {
+                                        self.slot_mut(surface).session = session;
+                                    }
+                                }
                             }
                         }
                         Event::Close(WindowTarget::Surface(surface, label)) => {
@@ -1159,8 +1303,9 @@ impl Shell {
                                 && !is_update_in_progress(&paths::preview())
                                 && daemon::probe().incompatible()
                             {
-                                self.main.session = None;
-                                self.settings.session = None;
+                                for surface in [Surface::Main, Surface::Settings] {
+                                    self.retire(surface, false);
+                                }
                                 self.destroy_all();
                                 self.app.exit(0);
                                 return;
@@ -1234,7 +1379,9 @@ impl Shell {
                                 if stale {
                                     match surface {
                                         Surface::Main => self.main_trust.0.lock().unwrap().revoke(),
-                                        Surface::Settings => *self.settings_trust.0.lock().unwrap() = None,
+                                        Surface::Settings => {
+                                            *self.settings_trust.0.lock().unwrap() = None
+                                        }
                                     }
                                     if self.active(id) {
                                         match decide_auto_reconnect(
@@ -1326,7 +1473,7 @@ impl Shell {
                 if !is_update_in_progress(&paths::preview())
                     && self.keepalive.record_start_failure(now)
                 {
-                    self.status("后台服务异常，请点击 打开 qbase 重试");
+                    self.status("本地服务异常，请从托盘选择「打开 qbase」重试");
                 }
             }
             return;
@@ -1390,7 +1537,7 @@ impl Shell {
                 }
             }
             KeepaliveAction::CircuitTripped => {
-                self.status("后台服务异常，请点击 打开 qbase 重试");
+                self.status("本地服务异常，请从托盘选择「打开 qbase」重试");
             }
             KeepaliveAction::StartDaemon => {
                 // Recheck update activity immediately before spawning.
@@ -1401,14 +1548,15 @@ impl Shell {
                     match paths::start(file) {
                         Ok(child) => {
                             self.starting = Some(child);
+                            self.keepalive.record_spawn();
                             self.keepalive_starting = Some(now);
-                            self.status("正在恢复后台服务");
+                            self.status("正在恢复本地服务");
                         }
                         Err(_) => {
                             if !is_update_in_progress(&paths::preview())
                                 && self.keepalive.record_start_failure(now)
                             {
-                                self.status("后台服务异常，请点击 打开 qbase 重试");
+                                self.status("本地服务异常，请从托盘选择「打开 qbase」重试");
                             }
                         }
                     }
@@ -1498,9 +1646,7 @@ pub fn run() {
             let mut tray = TrayIconBuilder::with_id("main");
             #[cfg(target_os = "macos")]
             {
-                tray = tray
-                    .icon(tauri::include_image!("tray-icon.png"))
-                    .icon_as_template(true);
+                tray = tray.icon_templated(tauri::include_image!("tray-icon.png"));
             }
             #[cfg(target_os = "windows")]
             let windows_light_tray = windows_taskbar_uses_light_theme().unwrap_or(false);
@@ -1727,12 +1873,156 @@ mod recovery_tests {
     fn update_receipt(control: &Control) -> bool {
         let (tx, rx) = mpsc::channel();
         let mut closed = false;
-        let exit =
-            control.quit_for_update(tx, || panic!("no new IPC during upgrade"), || closed = true);
+        let exit = control.quit_for_update(tx, &mut [], || closed = true);
         let receipt = rx.try_recv().unwrap();
         assert_eq!(exit, receipt.revoked);
         assert_eq!(closed, receipt.revoked);
         receipt.revoked
+    }
+
+    #[test]
+    fn only_uncertain_session_requests_block_update_exit() {
+        let refused = json!({"id":"tray","ok":false,"code":"DAEMON_UNAVAILABLE"});
+        for (browser, response, expected) in [
+            (false, Ok(refused.to_string().into_bytes()), true),
+            (
+                false,
+                Ok(br#"{"id":"tray","ok":true,"data":"#.to_vec()),
+                false,
+            ),
+            (
+                false,
+                Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()),
+                false,
+            ),
+            (
+                true,
+                Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()),
+                true,
+            ),
+        ] {
+            let (mut control, _) = Control::channel();
+            control.probe_issuer = || Issuer::Running("test".into());
+            assert!(daemon::issuance_response(response, browser, || {
+                control.uncertain_issue("test");
+            })
+            .is_err());
+            let (tx, rx) = mpsc::channel();
+            assert_eq!(control.quit_for_update(tx, &mut [], || {}), expected);
+            assert_eq!(rx.recv().unwrap().revoked, expected);
+        }
+    }
+
+    fn test_session() -> Session {
+        Session::missing_issuer("http://127.0.0.1:1".into())
+    }
+
+    fn failed_window_logout() -> Control {
+        let (mut control, _) = Control::channel();
+        control.probe_issuer = || Issuer::Running("test".into());
+        control.revoke_session = Arc::new(|_| false);
+        let mut slot = WindowSlot {
+            session: Some(test_session()),
+            ..WindowSlot::default()
+        };
+        slot.destroy(&control);
+        assert!(slot.session.is_none());
+        assert_eq!(control.retirements.lock().unwrap().sessions.len(), 1);
+        control
+    }
+
+    #[test]
+    fn replacement_clears_failed_logout_and_lost_issue_reply() {
+        let mut control = failed_window_logout();
+        control.uncertain_issue("test");
+        control.probe_issuer = || Issuer::Running("replacement".into());
+        control.revoke_session = Arc::new(|_| panic!("never send a token to the replacement"));
+        assert!(update_receipt(&control));
+        assert!(control.retirements.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn live_issuer_still_rejects_logout() {
+        let control = failed_window_logout();
+        assert!(!update_receipt(&control));
+        assert!(!update_receipt(&control));
+    }
+
+    #[test]
+    fn live_issuer_confirms_retry_after_transient_failure() {
+        let mut control = failed_window_logout();
+        control.revoke_session = Arc::new(|session| {
+            assert_eq!(session.instance, "test");
+            assert_eq!(session.token, "a".repeat(64));
+            true
+        });
+        assert!(update_receipt(&control));
+        assert!(control.retirements.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn unknown_issuer_blocks_until_verified_gone() {
+        let mut control = failed_window_logout();
+        control.probe_issuer = || Issuer::Unknown;
+        control.revoke_session = Arc::new(|_| panic!("issuer not verified"));
+        assert!(!update_receipt(&control));
+        control.probe_issuer = || Issuer::Gone;
+        assert!(update_receipt(&control));
+    }
+
+    #[test]
+    fn replacement_only_clears_the_previous_issuer() {
+        let mut control = failed_window_logout();
+        control.probe_issuer = || Issuer::Running("new".into());
+        control.uncertain_issue("new");
+        control.revoke_session = Arc::new(|_| panic!("issuer replaced"));
+        control.logout(test_session());
+        assert!(control.retirements.lock().unwrap().sessions.is_empty());
+        assert!(!update_receipt(&control));
+    }
+
+    #[test]
+    fn update_before_reconnect_skips_stale_window_and_retries_live_one() {
+        let (mut control, _) = Control::channel();
+        control.probe_issuer = || Issuer::Running("new".into());
+        control.revoke_session = Arc::new(|session| {
+            assert_eq!(session.instance, "new");
+            false
+        });
+        let mut live = test_session();
+        live.instance = "new".into();
+        let mut active = [Some(test_session()), Some(live)];
+        let (tx, rx) = mpsc::channel();
+        assert!(!control.quit_for_update(tx.clone(), &mut active, || panic!("still live")));
+        assert!(!rx.recv().unwrap().revoked);
+        assert!(active[0].is_none() && active[1].is_some());
+        control.revoke_session = Arc::new(|_| true);
+        assert!(control.quit_for_update(tx, &mut active, || {}));
+        assert!(rx.recv().unwrap().revoked);
+    }
+
+    #[test]
+    fn late_failure_cannot_restore_a_replaced_issuer() {
+        let (mut control, _) = Control::channel();
+        control.probe_issuer = || Issuer::Running("test".into());
+        let (started, ready) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let wait = Mutex::new(wait);
+        control.revoke_session = Arc::new(move |_| {
+            started.send(()).unwrap();
+            wait.lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap();
+            false
+        });
+        let job = control.retire_session(test_session(), true).unwrap();
+        ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        control.probe_issuer = || Issuer::Running("new".into());
+        assert!(update_receipt(&control));
+        release.send(()).unwrap();
+        job.join().unwrap();
+        assert!(control.retirements.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -1742,20 +2032,31 @@ mod recovery_tests {
             assert!(shell.accept_ipc(rejected(), false).is_none());
             assert_eq!(shell.reverify, [true, true]);
             let (tx, rx) = mpsc::channel();
+            let rx = Mutex::new(rx);
+            shell.control.probe_issuer = || Issuer::Running("test".into());
+            shell.control.revoke_session = Arc::new(move |_| {
+                rx.lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(2))
+                    .unwrap()
+            });
             let job = shell
                 .control
-                .retire_session(shell.reverify[0], move || rx.recv().unwrap())
+                .retire_session(test_session(), shell.reverify[0])
                 .unwrap();
             assert!(!update_receipt(&shell.control));
             tx.send(success).unwrap();
             job.join().unwrap();
+            shell.control.revoke_session = Arc::new(|_| false);
             assert_eq!(update_receipt(&shell.control), success);
         }
         let mut shell = host();
         shell.require_upgrade(false, false);
+        shell.control.probe_issuer = || Issuer::Unknown;
+        shell.control.revoke_session = Arc::new(|_| panic!("unverified issuer"));
         assert!(shell
             .control
-            .retire_session(false, || panic!("unverified issuer"))
+            .retire_session(test_session(), false)
             .is_none());
         assert!(!update_receipt(&shell.control));
     }
@@ -1765,7 +2066,7 @@ mod recovery_tests {
         let (control, _) = Control::channel();
         let (tx, rx) = mpsc::channel();
         drop(rx);
-        assert!(!control.quit_for_update(tx, || true, || {}));
+        assert!(!control.quit_for_update(tx, &mut [], || {}));
     }
 
     #[test]
@@ -1784,7 +2085,7 @@ mod recovery_tests {
             panic!("quit must be delivered immediately");
         };
         let mut closed = false;
-        assert!(control.quit_for_update(reply, || panic!("no peer IPC"), || closed = true));
+        assert!(control.quit_for_update(reply, &mut [], || closed = true));
         assert!(closed && replies.try_recv().unwrap().revoked);
     }
 }

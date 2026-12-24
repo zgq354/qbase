@@ -78,6 +78,7 @@ impl KeepalivePolicy {
         self.running_since = None;
     }
 
+    #[cfg(test)]
     pub fn is_tripped(&self) -> bool {
         self.tripped
     }
@@ -90,6 +91,7 @@ impl KeepalivePolicy {
         self.pending_boot
     }
 
+    #[cfg(test)]
     pub fn consecutive_failures(&self) -> u8 {
         self.consecutive_failures
     }
@@ -158,7 +160,6 @@ impl KeepalivePolicy {
                         return KeepaliveAction::Idle;
                     }
                     self.next_attempt_at = None;
-                    self.in_recovery_probation = true;
                     return KeepaliveAction::StartDaemon;
                 }
                 KeepaliveAction::Idle
@@ -186,11 +187,14 @@ impl KeepalivePolicy {
                     return KeepaliveAction::Idle;
                 }
                 self.next_attempt_at = None;
-                self.in_recovery_probation = true;
                 KeepaliveAction::StartDaemon
             }
             KeepaliveProbe::Running | KeepaliveProbe::Draining => unreachable!(),
         }
+    }
+
+    pub fn record_spawn(&mut self) {
+        self.in_recovery_probation = true;
     }
 
     /// Record a failed keepalive start attempt.
@@ -394,12 +398,27 @@ mod tests {
     }
 
     #[test]
+    fn update_before_spawn_does_not_consume_retry() {
+        let mut policy = KeepalivePolicy::default();
+        let now = Instant::now();
+        policy.observe_running(now);
+        for _ in 0..2 {
+            assert_eq!(
+                policy.evaluate(now, KeepaliveProbe::ConfirmedDead, false),
+                KeepaliveAction::StartDaemon
+            );
+            // Final update check vetoes the spawn.
+            assert_eq!(policy.consecutive_failures(), 0);
+        }
+    }
+
+    #[test]
     fn short_lived_restart_counts_as_failure_and_trips_breaker_while_consuming_wakeup() {
         let mut policy = KeepalivePolicy::default();
         let t0 = Instant::now();
         policy.observe_running(t0);
 
-        // Crash #0 -> StartDaemon consumes next_attempt_at and enters recovery probation
+        // Crash #0 -> StartDaemon consumes next_attempt_at before spawn
         assert_eq!(
             policy.evaluate(t0, KeepaliveProbe::ConfirmedDead, false),
             KeepaliveAction::StartDaemon
@@ -407,6 +426,7 @@ mod tests {
         assert_eq!(policy.next_wakeup(t0), None);
 
         // Daemon briefly comes up (< 30s stable window), then crashes again -> counts failure #1 (5s backoff)
+        policy.record_spawn();
         policy.observe_running(t0 + Duration::from_secs(2));
         assert_eq!(policy.next_wakeup(t0 + Duration::from_secs(2)), None);
         assert_eq!(
@@ -427,6 +447,7 @@ mod tests {
         );
         assert_eq!(policy.next_wakeup(t1), None);
         // Short-lived again -> failure #2 (15s backoff)
+        policy.record_spawn();
         policy.observe_running(t1 + Duration::from_secs(1));
         assert_eq!(
             policy.evaluate(t1 + Duration::from_secs(3), KeepaliveProbe::ConfirmedDead, false),
@@ -440,6 +461,7 @@ mod tests {
             policy.evaluate(t2, KeepaliveProbe::ConfirmedDead, false),
             KeepaliveAction::StartDaemon
         );
+        policy.record_spawn();
         policy.observe_running(t2 + Duration::from_secs(1));
         assert_eq!(
             policy.evaluate(t2 + Duration::from_secs(3), KeepaliveProbe::ConfirmedDead, false),
@@ -453,6 +475,7 @@ mod tests {
             policy.evaluate(t3, KeepaliveProbe::ConfirmedDead, false),
             KeepaliveAction::StartDaemon
         );
+        policy.record_spawn();
         policy.observe_running(t3 + Duration::from_secs(1));
         assert_eq!(
             policy.evaluate(t3 + Duration::from_secs(3), KeepaliveProbe::ConfirmedDead, false),
@@ -468,6 +491,7 @@ mod tests {
             policy.evaluate(t4, KeepaliveProbe::ConfirmedDead, false),
             KeepaliveAction::StartDaemon
         );
+        policy.record_spawn();
         policy.observe_running(t4 + Duration::from_secs(1));
         policy.observe_running(t4 + Duration::from_secs(1) + KEEPALIVE_STABLE_WINDOW);
         assert_eq!(policy.consecutive_failures(), 0);

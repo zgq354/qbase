@@ -49,13 +49,12 @@ pub fn nonce() -> Result<String> {
     getrandom::fill(&mut buf).map_err(|_| anyhow::anyhow!("random unavailable"))?;
     Ok(format!("{:x}", Sha256::digest(buf)))
 }
-fn platform() -> &'static str {
-    if cfg!(windows) {
-        "win32-x64"
-    } else if cfg!(target_os = "macos") {
-        "darwin-arm64"
-    } else {
-        "linux-x64"
+fn platform(os: &str, arch: &str) -> Result<&'static str> {
+    match (os, arch) {
+        ("windows", "x86_64") => Ok("win32-x64"),
+        ("macos", "aarch64") => Ok("darwin-arm64"),
+        ("linux", "x86_64") => Ok("linux-x64"),
+        _ => anyhow::bail!("暂不支持在 {os} ({arch}) 上安装本地服务"),
     }
 }
 fn fetch(path: &str, seconds: u64) -> Result<impl Read> {
@@ -203,14 +202,12 @@ pub fn evaluate_gui_hint(
 }
 
 fn refresh_once() -> bool {
+    let Ok(platform) = platform(std::env::consts::OS, std::env::consts::ARCH) else {
+        return false;
+    };
     match paths::launcher().and_then(|file| manifest(&file.channel).map(|v| (file, v))) {
         Ok((file, v)) => {
-            let value = evaluate_gui_hint(
-                &v,
-                &file.channel,
-                platform(),
-                env!("CARGO_PKG_VERSION"),
-            );
+            let value = evaluate_gui_hint(&v, &file.channel, platform, env!("CARGO_PKG_VERSION"));
             *HINT.lock().unwrap() = Some(CachedHint {
                 channel: file.channel,
                 release_id: file.release_id,
@@ -376,27 +373,30 @@ fn unpack(part: &str, file: File, dir: &Path) -> Result<()> {
 }
 fn publish(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension(nonce()?);
-    let mut f = File::create_new(&tmp)?;
-    f.write_all(text.as_bytes())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        f.set_permissions(fs::Permissions::from_mode(0o755))?;
-    }
-    f.sync_all()?;
-    drop(f);
-    fs::hard_link(&tmp, path)?;
-    fs::remove_file(tmp)?;
-    Ok(())
+    let f = File::create_new(&tmp)?;
+    let result = (|mut f: File| -> Result<()> {
+        f.write_all(text.as_bytes())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(fs::Permissions::from_mode(0o755))?;
+        }
+        f.sync_all()?;
+        Ok(())
+    })(f)
+    .and_then(|_| fs::hard_link(&tmp, path).map_err(Into::into));
+    let _ = fs::remove_file(tmp);
+    result
 }
 pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
+    let platform = platform(std::env::consts::OS, std::env::consts::ARCH)?;
     let root = paths::preview();
     let m = manifest(channel)?;
     let id = nonce()?;
     let temp = root.parent().unwrap().join(format!("download.{id}"));
-    fs::create_dir_all(&temp)?;
+    fs::create_dir_all(root.parent().unwrap())?;
+    fs::create_dir(&temp)?;
     let result = (|| -> Result<()> {
-        let platform = platform();
         let mut preview = json!({"schema_version":1,"version":m["version"],"channel":channel});
         let ui = &m["components"]["ui"];
         let mut receipt = json!({"schema_version":2,"version":m["version"],"channel":channel,"release_plan_id":m["release_plan_id"],
@@ -433,59 +433,176 @@ pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
             fs::create_dir_all(external.parent().unwrap())?;
         }
         let name = format!("release.{id}");
-        let dir = root.join(&name);
+
         fs::write(stage.join("preview.json"), preview.to_string())?;
         fs::write(stage.join("release-v2.json"), receipt.to_string())?;
         fs::write(stage.join("install.json"),json!({"schema_version":1,"install_kind":"managed","channel":channel,"install_root":root}).to_string())?;
-        fs::rename(stage, &dir)?;
-        let probe = Command::new(dir.join(if cfg!(windows) {
-            "node.exe"
-        } else {
-            "bin/node"
-        }))
-        .arg(dir.join("cli.mjs"))
-        .arg("--verify-ui")
-        .env_remove("NODE_OPTIONS")
-        .env_remove("NODE_PATH")
-        .output()?;
-        let check: Value = serde_json::from_slice(&probe.stdout)?;
-        ensure!(
-            probe.status.success()
-                && check["ui_mode"] == "full"
-                && check["ui_version"] == ui["ui_version"]
-        );
-        fs::create_dir(root.join("bin"))?;
-        fs::write(
-            root.join("v2-migrated.json"),
-            json!({"schema_version":1,"release_plan_id":m["release_plan_id"],"release":name})
-                .to_string(),
-        )?;
-        let target = root.join(if cfg!(windows) {
-            "bin/qbase.cmd"
-        } else {
-            "bin/qbase"
-        });
-        publish(
-            &target,
-            &paths::template(
-                &name,
-                &format!("$HOME/.local/share/qbase/preview/{name}"),
-                cfg!(windows),
-            ),
-        )?;
-        if enable_cli {
-            #[cfg(unix)] publish(&external,"#!/bin/sh\n# qbase-preview-forwarder\nexec \"$HOME/.local/share/qbase/preview/bin/qbase\" \"$@\"\n")?;
-            #[cfg(windows)]
-            ensure!(Command::new("powershell.exe").args(["-NoProfile","-Command","$ErrorActionPreference='Stop';$p=[Environment]::GetEnvironmentVariable('Path','User');if (($p -split ';') -notcontains $env:QBASE_BIN){[Environment]::SetEnvironmentVariable('Path',($p+';'+$env:QBASE_BIN),'User')}"]).env("QBASE_BIN",root.join("bin")).status()?.success());
-        }
-        Ok(())
+        commit_release(
+            &root,
+            &stage,
+            &name,
+            &m["release_plan_id"],
+            |dir| {
+                let probe = Command::new(dir.join(if cfg!(windows) {
+                    "node.exe"
+                } else {
+                    "bin/node"
+                }))
+                .arg(dir.join("cli.mjs"))
+                .arg("--verify-ui")
+                .env_remove("NODE_OPTIONS")
+                .env_remove("NODE_PATH")
+                .output()?;
+                let check: Value = serde_json::from_slice(&probe.stdout)?;
+                ensure!(
+                    probe.status.success()
+                        && check["ui_mode"] == "full"
+                        && check["ui_version"] == ui["ui_version"]
+                );
+                Ok(())
+            },
+            || {
+                if enable_cli {
+                    #[cfg(unix)] publish(&external,"#!/bin/sh\n# qbase-preview-forwarder\nexec \"$HOME/.local/share/qbase/preview/bin/qbase\" \"$@\"\n")?;
+                    #[cfg(windows)]
+                    ensure!(Command::new("powershell.exe").args(["-NoProfile","-Command","$ErrorActionPreference='Stop';$p=[Environment]::GetEnvironmentVariable('Path','User');if (($p -split ';') -notcontains $env:QBASE_BIN){[Environment]::SetEnvironmentVariable('Path',($p+';'+$env:QBASE_BIN),'User')}"]).env("QBASE_BIN",root.join("bin")).status()?.success());
+                }
+                Ok(())
+            },
+        )
     })();
     let _ = fs::remove_dir_all(temp);
     result
 }
+// Caller holds the installation and update locks until rollback completes.
+fn commit_release(
+    root: &Path,
+    stage: &Path,
+    name: &str,
+    plan: &Value,
+    verify: impl FnOnce(&Path) -> Result<()>,
+    finish: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let dir = root.join(name);
+    let bin = root.join("bin");
+    let marker = root.join("v2-migrated.json");
+    let target = bin.join(if cfg!(windows) { "qbase.cmd" } else { "qbase" });
+    let mut created_bin = false;
+    let mut created_marker = false;
+    let mut created_launcher = false;
+    ensure!(!dir.is_symlink() && !dir.try_exists()?);
+    fs::rename(stage, &dir)?;
+    let result = (|| -> Result<()> {
+        verify(&dir)?;
+        fs::create_dir(&bin)?;
+        created_bin = true;
+        let mut file = File::create_new(&marker)?;
+        created_marker = true;
+        file.write_all(
+            json!({"schema_version":1,"release_plan_id":plan,"release":name})
+                .to_string()
+                .as_bytes(),
+        )?;
+        drop(file);
+        publish(
+            &target,
+            &paths::template(
+                name,
+                &format!("$HOME/.local/share/qbase/preview/{name}"),
+                cfg!(windows),
+            ),
+        )?;
+        created_launcher = true;
+        finish()
+    })();
+    if let Err(error) = result {
+        let mut failures = Vec::new();
+        let mut rollback = |result: io::Result<()>| {
+            if let Err(e) = result {
+                failures.push(e.to_string());
+            }
+        };
+        if created_launcher {
+            rollback(fs::remove_file(target));
+        }
+        if created_marker {
+            rollback(fs::remove_file(marker));
+        }
+        if created_bin {
+            rollback(fs::remove_dir(bin));
+        }
+        rollback(fs::rename(dir, stage));
+        if !failures.is_empty() {
+            return Err(error.context(format!("安装回滚失败：{}", failures.join(", "))));
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn supported_platforms_are_explicit() {
+        assert_eq!(platform("windows", "x86_64").unwrap(), "win32-x64");
+        assert_eq!(platform("macos", "aarch64").unwrap(), "darwin-arm64");
+        assert_eq!(platform("linux", "x86_64").unwrap(), "linux-x64");
+        assert!(platform("macos", "x86_64").is_err());
+        assert!(platform("windows", "aarch64").is_err());
+        assert!(platform("other", "x86_64").is_err());
+    }
+
+    #[test]
+    fn failed_publication_preserves_unowned_files_and_allows_retry() -> Result<()> {
+        for failure in ["rename", "verification", "launcher"] {
+            let temp = std::env::temp_dir().join(nonce()?);
+            let root = temp.join("preview");
+            let stage = temp.join("stage");
+            fs::create_dir_all(&root)?;
+            fs::create_dir(&stage)?;
+            fs::write(stage.join("payload"), "verified")?;
+            fs::write(root.join("cache"), "keep")?;
+            let marker = root.join("v2-migrated.json");
+            let result = commit_release(
+                &root,
+                &stage,
+                "release.test",
+                &json!("plan"),
+                |dir| {
+                    assert!(dir.join("payload").exists());
+                    ensure!(failure != "rename");
+                    if failure == "verification" {
+                        fs::write(&marker, "foreign")?;
+                    }
+                    Ok(())
+                },
+                || {
+                    assert!(root.join("bin").read_dir()?.next().is_some());
+                    anyhow::bail!("launcher")
+                },
+            );
+            assert!(result.is_err());
+            if failure == "verification" {
+                assert_eq!(fs::read_to_string(&marker)?, "foreign");
+                fs::remove_file(&marker)?;
+            }
+            assert_eq!(root.read_dir()?.count(), 1);
+            assert_eq!(fs::read_to_string(root.join("cache"))?, "keep");
+            commit_release(
+                &root,
+                &stage,
+                "release.test",
+                &json!("plan"),
+                |_| Ok(()),
+                || Ok(()),
+            )?;
+            assert!(marker.exists());
+            fs::remove_dir_all(temp)?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn isolation() {
         assert!(trusted("install", "tauri://localhost/install.html"));

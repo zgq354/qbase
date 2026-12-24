@@ -64,8 +64,8 @@ impl Gate {
 }
 fn host_capabilities(surface: &str, picker: bool, autostart: bool) -> serde_json::Value {
     serde_json::json!({
-        "autostart": surface == "settings" && autostart,
-        "directory_picker": surface == "main" && picker
+        (crate::capabilities::HOST_AUTOSTART.trim_start_matches("host.")): surface == "settings" && autostart,
+        (crate::capabilities::HOST_DIRECTORY_PICKER.trim_start_matches("host.")): surface == "main" && picker
     })
 }
 

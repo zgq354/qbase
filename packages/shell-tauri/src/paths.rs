@@ -53,12 +53,15 @@ pub fn install() -> Result<Option<String>> {
 }
 pub fn runtime() -> Result<PathBuf> {
     let dir = data()?.join("runtime");
-    let mut builder = fs::DirBuilder::new();
+    #[cfg(windows)]
+    let builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let builder = {
         use std::os::unix::fs::DirBuilderExt;
+        let mut builder = fs::DirBuilder::new();
         builder.mode(0o700);
-    }
+        builder
+    };
     if let Err(e) = builder.create(&dir) {
         ensure!(e.kind() == std::io::ErrorKind::AlreadyExists);
     }

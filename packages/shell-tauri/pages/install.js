@@ -11,7 +11,7 @@ form.addEventListener("submit", async event => {
       channel: form.elements.channel.value,
       enable_cli: form.elements.cli.checked,
     });
-    statusText.textContent = "安装完成。从托盘选择 Open qbase 开始使用。";
+    statusText.textContent = "安装完成。从托盘选择 打开 qbase 开始使用。";
   } catch (error) {
     statusText.textContent = "安装失败，请检查网络和已有安装。" + String(error);
     button.disabled = false;
