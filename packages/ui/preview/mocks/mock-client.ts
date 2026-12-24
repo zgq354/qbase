@@ -242,6 +242,7 @@ export type PreviewHostController = {
 export type CreatePreviewHostOptions = {
   config: PreviewConfig;
   onOpenSettings?: () => void;
+  onInstall?: () => void;
   onAutostartChanged?: (nextMode: PreviewAutostartMode) => void;
   onPickDirectory?: () => Promise<string | null>;
 };
@@ -249,6 +250,7 @@ export type CreatePreviewHostOptions = {
 export function createPreviewHost({
   config,
   onOpenSettings,
+  onInstall,
   onAutostartChanged,
   onPickDirectory,
 }: CreatePreviewHostOptions): PreviewHostController {
@@ -269,6 +271,15 @@ export function createPreviewHost({
           : { state: "not_published_on_channel", channel: "preview" }
       : { state: "up_to_date", channel: "preview" };
 
+  const supported = isDesktop && config.cli !== "legacy";
+  let state = config.cli;
+  const cliStatus = (): Awaited<ReturnType<HostBridge["cliLauncher"]["getStatus"]>> =>
+    !supported || state === "legacy" ? { supported: false } : {
+      supported: true, state,
+      path: config.platform === "windows" ? "%LOCALAPPDATA%\\qbase\\preview\\bin\\qbase.cmd" : "~/.local/bin/qbase",
+      in_path: config.platform === "windows",
+    };
+
   const host: HostBridge = {
     desktop: isDesktop,
     platform: config.platform,
@@ -283,6 +294,23 @@ export function createPreviewHost({
       if (typeof location !== "undefined") {
         location.hash = surface === "settings" ? "#/settings" : "";
       }
+    },
+    cliLauncher: {
+      supported,
+      async getStatus() { return cliStatus(); },
+      async setEnabled(enabled) {
+        if (supported && state !== "conflict") state = enabled ? "enabled" : "disabled";
+        return cliStatus();
+      },
+    },
+    serviceLifecycle: {
+      supported,
+      async run(action) {
+        if (!supported) return { supported };
+        await new Promise(resolve => setTimeout(resolve, 650));
+        if (action === "repair" || action === "uninstall") onInstall?.();
+        return { supported };
+      },
     },
     autostart: {
       supported: isDesktop,

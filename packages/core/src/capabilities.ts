@@ -7,6 +7,8 @@ export const CAPABILITIES = {
   HTTP_BOOTSTRAP_V1: "http.bootstrap.v1",
   OBSIDIAN_REGISTER: "obsidian.register",
   HOST_AUTOSTART: "host.autostart",
+  HOST_CLI_LAUNCHER: "host.cli_launcher",
+  HOST_SERVICE_LIFECYCLE: "host.service_lifecycle",
   HOST_DIRECTORY_PICKER: "host.directory_picker",
   OPEN_VAULT: "open_vault",
   INSTALL_SKILL: "install_skill",
@@ -30,6 +32,8 @@ export type HttpCapability = (typeof HTTP_CAPABILITIES)[number];
 
 export const HOST_CAPABILITIES = [
   CAPABILITIES.HOST_AUTOSTART,
+  CAPABILITIES.HOST_CLI_LAUNCHER,
+  CAPABILITIES.HOST_SERVICE_LIFECYCLE,
   CAPABILITIES.HOST_DIRECTORY_PICKER,
 ] as const;
 export type HostCapability = (typeof HOST_CAPABILITIES)[number];
@@ -52,6 +56,8 @@ export const CAPABILITY_CATALOG = [
   {"id":"http.bootstrap.v1","scope":"daemon","consumers":["ui"]},
   {"id":"obsidian.register","scope":"http","consumers":["ui"]},
   {"id":"host.autostart","scope":"host","consumers":["ui"],"surface":"settings"},
+  {"id":"host.cli_launcher","scope":"host","consumers":["ui"],"surface":"settings"},
+  {"id":"host.service_lifecycle","scope":"host","consumers":["ui"],"surface":"settings"},
   {"id":"host.directory_picker","scope":"host","consumers":["ui"],"surface":"main"},
   {"id":"open_vault","scope":"connector","consumers":["ui"]},
   {"id":"install_skill","scope":"connector","consumers":["ui"]},

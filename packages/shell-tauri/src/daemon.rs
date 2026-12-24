@@ -479,7 +479,7 @@ impl Daemon {
         }
         Ok(session)
     }
-    fn shutdown(&self) -> Result<()> {
+    pub(crate) fn shutdown(&self) -> Result<()> {
         let data = self.call(
             "shutdown",
             json!({"expectedInstanceId":self.0["instance_id"],"drainTimeoutMs":3000}),
@@ -494,6 +494,16 @@ impl Daemon {
         anyhow::bail!("still exiting")
     }
 }
+// A foreign or unverifiable process permits exiting the tray, but never
+// authorizes maintenance of the current installation.
+pub fn maintenance_target() -> Result<Option<Daemon>> {
+    match probe() {
+        State::Running(daemon) => Ok(Some(daemon)),
+        State::Absent | State::ConfirmedDead => Ok(None),
+        State::Unknown(_) => anyhow::bail!("cannot verify daemon ownership"),
+    }
+}
+
 pub fn quit() -> bool {
     quit_state(probe())
 }
@@ -723,6 +733,7 @@ mod tests {
         modified["install_id"] = json!("aaaaaaaaaaaa");
         fs::write(&record, serde_json::to_vec(&modified)?)?;
         ensure!(matches!(probe(), State::Unknown(Unknown::Foreign)));
+        ensure!(maintenance_target().is_err());
         ensure!(quit() && s.reachable());
         modified["install_id"] = d.0["install_id"].clone();
         modified["ipc_path"] = json!("untrusted");
@@ -746,6 +757,30 @@ mod tests {
         fs::rename(&preview, preview.with_extension("removed"))?;
         ensure!(matches!(probe(), State::Unknown(Unknown::Foreign)));
         ensure!(quit());
+        #[cfg(unix)]
+        {
+            use crate::bootstrap::maintenance;
+            let home = dunce::canonicalize(std::env::var("QBASE_SMOKE")?)?;
+            ensure!(home == dunce::canonicalize(std::env::home_dir().unwrap())?);
+            ensure!(home.file_name().unwrap().to_string_lossy().starts_with("smoke-"));
+            fs::rename(preview.with_extension("removed"), &preview)?;
+            ensure!(maintenance::status(Some(true))?["state"] == "enabled");
+            ensure!(maintenance::status(Some(false))?["state"] == "disabled");
+            ensure!(paths::start(paths::launcher()?)?.wait()?.success());
+            let current = maintenance_target()?.unwrap();
+            maintenance::guarded(&preview, || current.shutdown())?;
+            ensure!(paths::start(paths::launcher()?)?.wait()?.success());
+            let restarted = maintenance_target()?.unwrap();
+            ensure!(restarted.instance_id() != current.instance_id());
+            maintenance::status(Some(true))?;
+            let registry = paths::runtime()?.join("registry.yaml");
+            let before = fs::read(&registry)?;
+            maintenance::uninstall(|| restarted.shutdown())?;
+            ensure!(!preview.exists() && !home.join(".local/bin/qbase").exists());
+            ensure!(fs::read(&registry)? == before);
+            ensure!(fs::read_to_string(home.join("notes/change.md"))? == "smoke");
+            ensure!(home.join("work/.git/HEAD").is_file());
+        }
         Ok(())
     }
     #[test]

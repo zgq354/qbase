@@ -143,6 +143,8 @@ impl Gate {
 }
 fn host_capabilities(surface: &str, picker: bool, autostart: bool) -> serde_json::Value {
     serde_json::json!({
+        (crate::capabilities::HOST_CLI_LAUNCHER.trim_start_matches("host.")): surface == "settings",
+        (crate::capabilities::HOST_SERVICE_LIFECYCLE.trim_start_matches("host.")): surface == "settings",
         (crate::capabilities::HOST_AUTOSTART.trim_start_matches("host.")): surface == "settings" && autostart,
         (crate::capabilities::HOST_DIRECTORY_PICKER.trim_start_matches("host.")): surface == "main" && picker
     })
@@ -155,6 +157,7 @@ pub fn script(
     surface: &str,
     modern: bool,
     shell_hint: Option<&str>,
+    service_result: Option<&str>,
 ) -> String {
     let mut grant = if modern {
         serde_json::json!({
@@ -171,6 +174,11 @@ pub fn script(
     } else {
         serde_json::json!(token)
     };
+    if modern && surface == "settings" {
+        if let Some(result @ ("restart" | "update_core" | "failed")) = service_result {
+            grant["service_result"] = serde_json::json!(result);
+        }
+    }
     if modern && surface == "main" {
         if let Some(hint @ ("welcome" | "workspace")) = shell_hint {
             grant["shell_hint"] = serde_json::json!(hint);
@@ -192,7 +200,7 @@ mod tests {
         ] {
             assert_eq!(
                 host_capabilities(surface, true, true),
-                serde_json::json!({"directory_picker": picker, "autostart": autostart})
+                serde_json::json!({"directory_picker": picker, "autostart": autostart, "cli_launcher": autostart, "service_lifecycle": autostart})
             );
         }
     }
@@ -208,10 +216,14 @@ mod tests {
                     surface,
                     modern,
                     Some("welcome"),
+                    Some("restart"),
                 );
+                assert_eq!(js.contains("service_result"), modern && surface == "settings");
+                assert_eq!(js.contains(r#""cli_launcher":true"#), modern && surface == "settings");
+                assert_eq!(js.contains(r#""service_lifecycle":true"#), modern && surface == "settings");
                 assert_eq!(js.contains("shell_hint"), modern && surface == "main");
                 for hint in [None, Some("unknown")] {
-                    let grant = script("origin", "secret", "read", surface, modern, hint);
+                    let grant = script("origin", "secret", "read", surface, modern, hint, None);
                     assert!(!grant.contains("shell_hint"));
                 }
                 assert!(js.contains("window===window.top"));

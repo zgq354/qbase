@@ -1,3 +1,4 @@
+pub mod maintenance;
 mod repair;
 #[cfg(test)]
 mod repair_tests;

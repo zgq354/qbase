@@ -51,6 +51,7 @@ export type PreviewConfig = {
   viewport: PreviewViewport;
   slow: boolean;
   frame: boolean;
+  cli: "enabled" | "disabled" | "conflict" | "legacy";
   autostart: PreviewAutostartMode;
   disconnectMode: PreviewDisconnectMode;
   channelSkewMode: PreviewChannelSkewMode;
@@ -69,6 +70,7 @@ export const DEFAULT_PREVIEW_CONFIG: PreviewConfig = {
   viewport: "desktop",
   slow: false,
   frame: true,
+  cli: "enabled",
   autostart: "enabled",
   disconnectMode: "expired",
   channelSkewMode: "not_published",
@@ -172,6 +174,8 @@ export function parsePreviewConfig(search: string): PreviewConfig {
       : shellPage(surface)?.viewport ?? DEFAULT_PREVIEW_CONFIG.viewport,
     slow: params.get("slow") === "1",
     frame: rawFrame === "0" || rawFrame === "false" ? false : true,
+    cli: params.get("cli") === "legacy" ? "legacy" : params.get("cli") === "conflict" ? "conflict" :
+      params.get("cli") === "disabled" ? "disabled" : "enabled",
     autostart: normalizeAutostartMode(platform, autostartRaw),
     disconnectMode: VALID_DISCONNECT.has(rawDisconnect)
       ? (rawDisconnect as PreviewDisconnectMode)
@@ -199,6 +203,7 @@ export function serializePreviewConfig(config: PreviewConfig, includeNonce = fal
     params.set("frame", "0");
   }
   if (config.host === "desktop") {
+    params.set("cli", config.cli);
     params.set("autostart", normalizeAutostartMode(config.platform, config.autostart));
   }
   if (config.scenario === "disconnected") {

@@ -548,7 +548,8 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
   const { default: Settings } = loadTsx("modules/settings/settings.tsx", id => ({
     react: React,
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
-    "../../platform/runtime": { useHostBridge: () => ({}) },
+    "../../platform/runtime": { useHostBridge: () => ({ serviceLifecycle: { supported: true } }) },
+    "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => {} },
     "../../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
     "../../data/queries": {
       useVaultsQuery: () => ({ data: vaults, isPending: !vaults }),
@@ -574,6 +575,10 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
   assert.match(render("unavailable"), /暂时无法检查桌面端更新/);
   report.needsUpdate = true;
   const updates = render("available");
+  assert.match(updates, /立即更新本地服务/);
+  assert.match(updates, /立即更新桌面端/);
+  assert.equal(updates.match(/或使用命令行更新/g).length, 2);
+  assert.doesNotMatch(render("up_to_date", false), /立即更新|重启本地服务|<details/);
   assert.match(updates, /发现 qbase 新版本：1.1/);
   assert.match(updates, /发现桌面端新版本/);
   assert.match(current, /可在主窗口「应用接入」页查看或同步 AI 助手 Skill。/);

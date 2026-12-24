@@ -1,3 +1,5 @@
+import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
+import type { CliLauncherStatus, ServiceAction } from "../../platform/runtime";
 import { SkeletonRows } from "../../components/ModuleSkeleton";
 import { useEffect, useState } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
@@ -39,6 +41,102 @@ export default function SettingsModule({ client, active, showHeader = true, them
   const [releaseExpanded, setReleaseExpanded] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");
   const [autostart, setAutostart] = useState<AutostartStatus | null>(null);
+  const confirm = useConfirmDialog();
+  const [cli, setCli] = useState<CliLauncherStatus>({ supported: false });
+  const [busy, setBusy] = useState<ServiceAction | "cli" | null>(null);
+  const lifecycle = desktop && host.serviceLifecycle.supported;
+
+  // A new service gets a new origin and a fresh settings window.
+  const result = host.serviceLifecycle.result;
+  useEffect(() => {
+    if (result === "failed") toast.error("操作未完成，已重新连接本地服务。");
+    if (result === "restart") toast.success("本地服务已重启");
+    if (result === "update_core") toast.success("本地服务已更新");
+  }, [result]);
+
+  useEffect(() => {
+    if (!desktop || !host.cliLauncher.supported || busy) return;
+    let live = true;
+    const refresh = () => {
+      void host.cliLauncher.getStatus().then(status => {
+        if (live) setCli(status);
+      }).catch(() => { if (live) setCli({ supported: false }); });
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => { live = false; window.removeEventListener("focus", refresh); };
+  }, [desktop, host, busy]);
+
+  async function toggleCli() {
+    if (!active || busy || !cli.supported || cli.state === "conflict") return;
+    setBusy("cli");
+    try {
+      const next = await host.cliLauncher.setEnabled(cli.state !== "enabled");
+      setCli(next);
+      if (next.supported && next.state !== "conflict") {
+        toast.success(next.state === "enabled" ? "已启用 qbase 命令行" : "已禁用 qbase 命令行");
+      }
+    } catch {
+      toast.error("无法切换命令行，请确认本地服务更新已结束。");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function run(action: ServiceAction) {
+    if (!active || busy || !lifecycle) return;
+    setBusy(action);
+    try {
+      const prompts = {
+        repair: ["修复本地服务", "将关闭当前窗口，重新下载并校验运行环境与界面。知识库、笔记、备份与 Skill 都会完整保留。"],
+        uninstall: ["卸载本地服务", "将移除受管运行环境和受管命令行入口。知识库、笔记、Git 历史、备份、登记簿与 Skill 都会完整保留。卸载后可在首次安装页重新初始化，或退出并移除桌面应用。"],
+        update_gui: ["更新桌面端", "应用将短暂退出并自动重启，本地文件不受影响。"],
+      } as const;
+      if (action !== "restart" && action !== "update_core") {
+        const [label, description] = prompts[action];
+        if (!await confirm({
+          title: label + "？", description, confirmLabel: label,
+          destructive: action === "uninstall",
+        }).result.catch(() => false)) return;
+      }
+      if (!client.isActive()) return;
+      const result = await host.serviceLifecycle.run(action);
+      if (!result.supported) return;
+      if (action === "repair" || action === "uninstall") return;
+      toast.success(action === "restart" ? "本地服务已重启" :
+        action === "update_core" ? "本地服务已更新" : result.started ? "已启动桌面端更新" : "桌面端已更新");
+      void health.refetch();
+      void updateCheck.refetch();
+    } catch (error) {
+      toast.error(typeof error === "string" ? error : "操作未完成，请稍后重试。");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function actionButton(action: ServiceAction, label: string, progress: string) {
+    return <button type="button" disabled={!active || !!busy} onClick={() => void run(action)}
+      className={action === "uninstall" ? "remove-service" : action.startsWith("update") ? "primary" : ""}>
+      {busy === action ? <><span className="btn-spinner" aria-hidden="true" />{progress}…</> : label}
+    </button>;
+  }
+
+  function updateActions(key: "gui" | "core") {
+    const command = key === "gui" ? "qbase gui update" : "qbase update";
+    const copy = <div className="action-row">
+      <code>{command}</code>
+      <button type="button" className="mini-btn" onClick={() => copyText(key, command)}>
+        <StableCopyLabel copied={copiedKey === key} idleLabel="复制命令" />
+      </button>
+    </div>;
+    if (!lifecycle) return copy;
+    return <div className="service-update">
+      {key === "gui" ? actionButton("update_gui", "立即更新桌面端", "正在更新桌面端")
+        : actionButton("update_core", "立即更新本地服务", "正在更新本地服务")}
+      <details><summary>或使用命令行更新</summary>{copy}</details>
+    </div>;
+  }
+
   const [autostartBusy, setAutostartBusy] = useState(false);
 
   useEffect(() => {
@@ -160,12 +258,12 @@ export default function SettingsModule({ client, active, showHeader = true, them
         ))}
       </section>
 
-      {showAutostartRow && autostart && (
+      {(showAutostartRow || cli.supported) && (
         <section className="card">
           <div className="card-head">
             <h2>通用</h2>
           </div>
-          <div className="setting-row">
+          {showAutostartRow && autostart && <div className="setting-row">
             <div>
               <div className="list-title">开机自动启动</div>
               <p className="muted-copy">开机后在系统托盘静默运行，随时一键打开知识库。</p>
@@ -190,7 +288,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
                 className={autostart.enabled ? "switch-btn checked" : "switch-btn"}
                 disabled={
                   !active ||
-                  autostartBusy ||
+                  !!busy || autostartBusy ||
                   (Boolean(autostart.reason) && !autostart.enabled && !autostart.pending_approval)
                 }
                 onClick={() => void handleToggleAutostart()}
@@ -198,7 +296,23 @@ export default function SettingsModule({ client, active, showHeader = true, them
                 <span className="switch-thumb" aria-hidden="true" />
               </button>
             </Tooltip>
-          </div>
+          </div>}
+          {cli.supported && <div className="setting-row cli-setting">
+            <div>
+              <div className="list-title"><code>qbase</code> 命令行</div>
+              <p className="muted-copy">在终端中直接使用 <code>qbase</code> 命令管理知识库与备份。</p>
+              {cli.state === "conflict" && <p className="muted-copy"><code>{cli.path}</code> 已被其他程序占用，为避免覆盖外部文件已暂停自动管理。</p>}
+              {cli.state === "enabled" && cli.in_path === false &&
+                <p className="muted-copy">当前 PATH 未包含 <code>{cli.path}</code> 所在目录，终端可能找不到命令。</p>}
+            </div>
+            <Tooltip content={cli.state === "enabled" ? "禁用命令行" : "启用命令行"}>
+              <button type="button" role="switch" aria-label="qbase 命令行" aria-checked={cli.state === "enabled"}
+                className={cli.state === "enabled" ? "switch-btn checked" : "switch-btn"}
+                disabled={!active || !!busy || cli.state === "conflict"} onClick={() => void toggleCli()}>
+                <span className="switch-thumb" aria-hidden="true" />
+              </button>
+            </Tooltip>
+          </div>}
         </section>
       )}
 
@@ -282,6 +396,11 @@ export default function SettingsModule({ client, active, showHeader = true, them
             <dd>{desktop ? "桌面应用" : "浏览器模式"}</dd>
           </dl>
         )}
+        {lifecycle && <div className="action-row service-actions">
+          {actionButton("restart", "重启本地服务", "正在重启")}
+          {actionButton("repair", "修复本地服务", "正在打开修复页")}
+          {actionButton("uninstall", "卸载本地服务…", "正在卸载")}
+        </div>}
       </section>
 
       <section className="card">
@@ -290,7 +409,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
             <h2>关于</h2>
             <p className="muted-copy">检查 qbase 本地服务与桌面端是否有新版本</p>
           </div>
-          <button type="button" disabled={!active || updateCheck.isFetching} onClick={handleCheckUpdates}>
+          <button type="button" disabled={!active || !!busy || updateCheck.isFetching} onClick={handleCheckUpdates}>
             {updateCheck.isFetching ? "检查中…" : "检查更新"}
           </button>
         </div>
@@ -349,26 +468,16 @@ export default function SettingsModule({ client, active, showHeader = true, them
                     当前 {updateReport.version} · {updateReport.channel} 通道
                   </span>
                 </div>
-                <div className="action-row">
-                  <code>qbase update</code>
-                  <button type="button" className="mini-btn" onClick={() => copyText("core", "qbase update")}>
-                    <StableCopyLabel copied={copiedKey === "core"} idleLabel="复制命令" />
-                  </button>
-                </div>
+                {updateActions("core")}
               </div>
             )}
             {hasGuiUpdate && (
               <div className="update-action-row">
                 <div className="list-main">
                   <span className="list-title">发现桌面端新版本</span>
-                  <span className="muted-copy">运行命令自动升级桌面端</span>
+                  <span className="muted-copy">更新后将自动重启应用</span>
                 </div>
-                <div className="action-row">
-                  <code>qbase gui update</code>
-                  <button type="button" className="mini-btn" onClick={() => copyText("gui", "qbase gui update")}>
-                    <StableCopyLabel copied={copiedKey === "gui"} idleLabel="复制命令" />
-                  </button>
-                </div>
+                {updateActions("gui")}
               </div>
             )}
           </div>

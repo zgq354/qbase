@@ -1,4 +1,7 @@
 import {
+  cliLauncher,
+  runServiceAction,
+  serviceResult,
   desktop,
   expired,
   getAutostartStatus,
@@ -19,6 +22,16 @@ export function createProductionHost(): HostBridge {
     guiUpdate,
     expiredMessage: expired,
     openSurface,
+    cliLauncher: {
+      supported: desktop && initialSurface === "settings" && Boolean(hostCapabilities.cli_launcher && window.__TAURI_INTERNALS__?.invoke),
+      getStatus: () => cliLauncher(),
+      setEnabled: cliLauncher,
+    },
+    serviceLifecycle: {
+      supported: desktop && initialSurface === "settings" && Boolean(hostCapabilities.service_lifecycle && window.__TAURI_INTERNALS__?.invoke),
+      run: runServiceAction,
+      result: serviceResult,
+    },
     autostart: {
       supported: desktop && Boolean(hostCapabilities.autostart),
       getStatus: getAutostartStatus,

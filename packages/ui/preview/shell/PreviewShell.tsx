@@ -154,6 +154,7 @@ export function PreviewShell() {
     scenario,
     upgradeTarget,
     disconnectMode,
+    config.cli,
     channelSkewMode,
     slow,
     nonce,
@@ -245,6 +246,12 @@ export function PreviewShell() {
       } else if (data.type === "qbase-preview:navigate-surface" &&
         (data.surface === "shell-wait" || data.surface === "shell-install")) {
         const from = frame.dataset.previewSurface;
+        if (from === "settings" && config.host === "desktop" && data.surface === "shell-install") {
+          store.close("main");
+          store.close("settings");
+          handleSurfaceChange("shell-install");
+          return;
+        }
         if (from !== "shell-upgrade" && from !== "shell-retry" &&
             !(from === "shell-install" && data.surface === "shell-wait")) return;
         store.close(from);
@@ -262,7 +269,7 @@ export function PreviewShell() {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [handleSurfaceChange, owner, store, showWindowFrame, config.viewport]);
+  }, [handleSurfaceChange, owner, store, showWindowFrame, config.viewport, config.host]);
 
   function postToIframe(message: Exclude<ParentToIframeMessage, DirectoryResult>) {
     document
@@ -486,6 +493,22 @@ export function PreviewShell() {
                       <option value="enabled">已开启</option>
                       <option value="disabled">已关闭</option>
                       {config.platform === "macos" && <option value="pending_approval">待系统批准</option>}
+                    </select>
+                  </label>
+                )}
+
+                {config.host === "desktop" && (
+                  <label className="preview-control-group">
+                    <span className="preview-label">命令行</span>
+                    <select className="preview-select" value={config.cli}
+                      onChange={e => {
+                        const cli = e.target.value as PreviewConfig["cli"];
+                        setConfig(prev => ({ ...prev, cli }));
+                      }}>
+                      <option value="enabled">已启用</option>
+                      <option value="disabled">已禁用</option>
+                      <option value="conflict">外部占用</option>
+                      <option value="legacy">旧版桌面端</option>
                     </select>
                   </label>
                 )}

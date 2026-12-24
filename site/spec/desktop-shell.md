@@ -15,6 +15,7 @@
 
 | 窗口槽位 | Capability Identifier / 门禁 | 允许命令 | 作用域与撤销条件 |
 |---|---|---|---|
+| `settings-*` | `settings-lifecycle` + `SettingsTrust` | `get_cli_launcher_status`、`set_cli_launcher_enabled`、`run_service_action` | 仅限活跃设置窗的精确回环地址，入队与执行前均复核授权 |
 | `settings-*` | `settings-autostart` + Rust 活跃设置窗门禁 | `get_autostart_status`、`set_autostart_enabled` | 仅限 `http://127.0.0.1:*/*`，精确匹配活跃会话 origin 与请求体字段；会话过期或排空时立即撤销 |
 | `main-*` | `main-directory-picker` + `MainTrust` 代次门禁 | `pick_vault_directory` | 打开对话框前后双重校验活跃代次、标签、会话 origin 与空请求体 `{}`；仅返回规范化目录路径或取消，不执行仓库业务逻辑，经 `host_capabilities.directory_picker` 先扩后收暴露 |
 | `install` | `install-bootstrap`（仅本地安装页） | `bootstrap_managed_core` | 仅接受 `channel` 与 `enable_cli`；安装页清晰标注各通道差异，校验 v2 组件与 UI 后提交内部入口并按需启用外部 CLI |
@@ -26,6 +27,14 @@
 - `WindowSizingPolicy` 按标签和当前页面精确匹配。只认 `tauri://localhost` 与 `http://tauri.localhost`，拒绝查询及片段。`install` 只认 `/install.html`，`aux` 只认 `/wait.html`、`/retry.html`、`/upgrade.html`。标签复用时按独立实例序号过滤旧窗口事件。
 - 两项策略均只允许高度，范围为 200–760。当前逻辑内宽按窗口缩放因子从物理内宽换算，忽略请求宽度。外高不能超过当前显示器逻辑工作区高度的 85%，可获取窗口位置时还需限制在窗口顶边至工作区底边的剩余空间内。扣除窗框高度后得到内高上限，小屏上限优先。窗口管理器应用尺寸时保留原位置。
 - 新增宿主窗口须显式声明能力、精确页面信任条件、允许维度及上下限。主窗、设置页和生产 `HostBridge` 未接入此命令。
+
+### 1.2 设置窗口维护
+
+- 仅为现代设置窗注入 `host_capabilities.cli_launcher` 和 `host_capabilities.service_lifecycle`。浏览器、旧版授权和未声明能力的宿主隐藏相应控件，直接提供更新命令复制。支持更新时将命令折叠。
+- 查询只接受 `{}`，切换只接受 `{ enabled: boolean }`，均返回 `{ supported: true, state, path, in_path?, reason? }`。状态为 `enabled`、`disabled` 或 `conflict`。窗口重新获焦时刷新，冲突时停用开关。入口归属见[分发规范 §8.3](distribution-and-update.md#83-首装守卫与显式卸载)。
+- 服务操作只接受 `{ request: { action } }`。各层拒绝未知字段、显式空值、数组和类型错误。路径、参数和通道由宿主或已安装程序确定。所有维护命令均不提供仓库业务能力。
+- 工作线程串行处理请求。`restart`、`repair`、`uninstall` 拒绝外来或无法确认的服务，撤销窗口授权和会话后按实例请求排空，确认进程退出。重启使用已验证的内部入口并恢复原有窗口。修复和卸载须先确认，关闭业务窗后仅打开本地 `install.html`，由原安装流程负责校验、发布、重试与重新连接。
+- `update_core` 通过内部入口执行固定参数 `update`，完成后重连活跃窗口。重建的设置窗可从一次性内存授权的 `service_result` 得知 `restart`、`update_core` 或 `failed`。`update_gui` 经用户确认后独立启动 `gui update`，保留工作线程响应 `quit_for_update`。两者均先检查更新互斥，再释放预检锁交由原更新器取锁并执行事务。
 
 ---
 

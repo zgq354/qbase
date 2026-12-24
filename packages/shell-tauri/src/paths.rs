@@ -24,7 +24,7 @@ fn local() -> PathBuf {
 pub fn preview() -> PathBuf {
     local().join("qbase").join("preview")
 }
-fn data() -> Result<PathBuf> {
+pub(crate) fn data() -> Result<PathBuf> {
     let path = setting("QBASE_DATA_HOME").unwrap_or_else(|| {
         let base = if cfg!(target_os = "macos") {
             env::home_dir().unwrap().join("Library/Application Support")
@@ -265,8 +265,13 @@ pub fn launcher() -> Result<Launcher> {
     anyhow::bail!("unmanaged launcher")
 }
 pub fn start(file: Launcher) -> Result<std::process::Child> {
+    launch(file, &["daemon", "start"])
+}
+pub fn launch(file: Launcher, args: &[&str]) -> Result<std::process::Child> {
     let mut cmd = Command::new(file.launcher_path);
-    cmd.env_remove("QBASE_UI_DIR");
+    cmd.env_remove("QBASE_UI_DIR")
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -278,7 +283,7 @@ pub fn start(file: Launcher) -> Result<std::process::Child> {
         cmd.process_group(0);
     }
     Ok(cmd
-        .args(["daemon", "start"])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(if cfg!(test) {

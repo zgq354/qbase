@@ -1438,3 +1438,25 @@ test("shared tool presets retain launcher, Skill actions and Obsidian registrati
     }
   }
 });
+
+test("settings maintenance respects launcher conflicts, legacy hosts and browser isolation", async () => {
+  let installs = 0;
+  const make = query => createPreviewHost({
+    config: parsePreviewConfig("?surface=settings&" + query),
+    onInstall: () => { installs++; },
+  }).host;
+  for (const query of ["host=browser-ro", "host=browser-rw", "host=desktop&cli=legacy"]) {
+    const host = make(query);
+    assert.equal(host.serviceLifecycle.supported, false);
+    assert.deepEqual(await host.cliLauncher.getStatus(), { supported: false });
+    assert.deepEqual(await host.serviceLifecycle.run("uninstall"), { supported: false });
+  }
+  assert.equal(installs, 0);
+  const conflict = make("host=desktop&cli=conflict");
+  assert.equal((await conflict.cliLauncher.setEnabled(true)).state, "conflict");
+  const host = make("host=desktop&cli=disabled");
+  assert.equal((await host.cliLauncher.setEnabled(true)).state, "enabled");
+  assert.equal((await host.cliLauncher.setEnabled(false)).state, "disabled");
+  for (const action of ["repair", "uninstall"]) await host.serviceLifecycle.run(action);
+  assert.equal(installs, 2);
+});

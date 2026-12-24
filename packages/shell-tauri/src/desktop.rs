@@ -1,3 +1,4 @@
+mod service;
 use crate::tray_menu::MenuMode;
 use crate::{
     daemon::{self, Issuer, Session, State},
@@ -254,6 +255,7 @@ enum WindowTarget {
 }
 
 enum Event {
+    Maintenance(service::Job),
     Boot,
     Guide,
     Recover(u64, Recovery),
@@ -569,6 +571,8 @@ struct Shell {
     dev_mode: bool,
     main: WindowSlot,
     settings: WindowSlot,
+    service_result: Option<&'static str>,
+    gui_updating: Arc<AtomicBool>,
     main_trust: MainTrust,
     settings_trust: SettingsTrust,
     aux: Option<AuxWindow>,
@@ -1070,6 +1074,7 @@ impl Shell {
                 surface.as_str(),
                 s.modern,
                 s.shell_hint,
+                self.service_result,
             ))
             .on_new_window(move |req_url, _| {
                 if surface == Surface::Main && req_url.as_str() == settings_trigger.as_str() {
@@ -1374,6 +1379,7 @@ impl Shell {
             match rx.recv_timeout(timeout) {
                 Ok((id, event)) if self.control.process_event(id, &event) => {
                     match event {
+                        Event::Maintenance(job) => self.maintenance(id, job),
                         Event::Guide | Event::Open(_) if !self.control.allows_connection() => {
                             self.show_page("upgrade.html");
                         }
@@ -1582,6 +1588,9 @@ impl Shell {
                             }
                         }
                     }
+                    if self.aux.as_ref().is_some_and(|a| a.window.label() == "install") {
+                        continue;
+                    }
                     self.poll_keepalive(due_for_retry);
                     if !is_update_in_progress(&paths::preview())
                         && !self.keepalive.is_user_stopped()
@@ -1770,12 +1779,16 @@ pub fn run() {
     let settings_trust = SettingsTrust::default();
     let settings_trust_for_shell = settings_trust.clone();
     tauri::Builder::default()
+        .manage(control.clone())
         .manage(main_trust)
         .manage(settings_trust)
         .manage(crate::window_sizing::WindowSizing::default())
         .invoke_handler(tauri::generate_handler![
             bootstrap_managed_core,
             crate::window_sizing::set_window_content_size,
+            service::get_cli_launcher_status,
+            service::set_cli_launcher_enabled,
+            service::run_service_action,
             get_autostart_status,
             set_autostart_enabled,
             pick_vault_directory
@@ -1872,6 +1885,8 @@ pub fn run() {
                 dev_mode,
                 main: WindowSlot::default(),
                 settings: WindowSlot::default(),
+                service_result: None,
+                gui_updating: Arc::default(),
                 main_trust: main_trust_for_shell,
                 settings_trust: settings_trust_for_shell,
                 aux: None,

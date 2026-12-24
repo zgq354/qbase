@@ -364,3 +364,98 @@ fn runtime_accepts_repaired_release() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn settings_switch_preserves_conflicts_and_migrates_owned_launchers() -> Result<()> {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let f = Installation::new()?;
+    let status = |set| maintenance::status_at(&f.root, &f.external, set);
+    assert_eq!(status(None)?["state"], "disabled");
+    assert_eq!(status(Some(true))?["state"], "enabled");
+    assert_eq!(fs::read_to_string(&f.external)?, repair::FORWARDER);
+    assert_eq!(status(Some(false))?["state"], "disabled");
+    fs::copy(&f.internal, &f.external)?;
+    assert_eq!(status(Some(true))?["state"], "enabled");
+    assert_eq!(fs::read_to_string(&f.external)?, repair::FORWARDER);
+    fs::set_permissions(&f.external, fs::Permissions::from_mode(0o700))?;
+    assert_eq!(status(Some(false))?["state"], "conflict");
+    fs::remove_file(&f.external)?;
+    symlink(&f.internal, &f.external)?;
+    for set in [None, Some(true), Some(false)] {
+        assert_eq!(status(set)?["state"], "conflict");
+        assert!(f.external.is_symlink());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_uninstall_requires_both_locks_and_terminal_evidence() -> Result<()> {
+    let f = Installation::new()?;
+    let rejected = || {
+        assert!(
+            maintenance::remove(&f.root, &f.external, &f.home, || panic!("unexpected stop"))
+                .is_err()
+        );
+        assert!(f.internal.exists());
+    };
+    let install = lock(&f.root)?;
+    rejected();
+    drop(install);
+    let db = rusqlite::Connection::open(f.root.join("update.lock.sqlite"))?;
+    db.execute_batch("BEGIN IMMEDIATE")?;
+    rejected();
+    drop(db);
+    fs::write(&f.state, "{")?;
+    rejected();
+    let mut tx = f.transaction(false)?;
+    tx["old_daemon_restored"] = json!(false);
+    fs::write(&f.state, tx.to_string())?;
+    rejected();
+    tx["state"] = json!("switching");
+    fs::write(&f.state, tx.to_string())?;
+    rejected();
+    fs::write(&f.state, f.transaction(true)?.to_string())?;
+    assert!(maintenance::remove(&f.root, &f.external, &f.root, || panic!("data overlap")).is_err());
+    assert!(
+        maintenance::remove(&f.root, &f.external, &f.home, || anyhow::bail!("foreign")).is_err()
+    );
+    assert!(f.internal.exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_uninstall_only_removes_managed_files() -> Result<()> {
+    for owned in [true, false] {
+        let f = Installation::new()?;
+        let assets = [
+            "vault/note.md",
+            "vault/.git/HEAD",
+            "backups/archive",
+            "runtime/registry.yaml",
+            "skills/qbase/SKILL.md",
+        ];
+        for file in assets {
+            let path = f.home.join(file);
+            fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(path, "keep")?;
+        }
+        publish(
+            &f.external,
+            if owned { repair::FORWARDER } else { "external" },
+        )?;
+        fs::write(&f.state, f.transaction(true)?.to_string())?;
+        maintenance::remove(&f.root, &f.external, &f.home, || Ok(()))?;
+        assert!(!f.root.exists());
+        assert_eq!(f.external.exists(), !owned);
+        if !owned {
+            assert_eq!(fs::read_to_string(&f.external)?, "external");
+        }
+        for file in assets {
+            assert_eq!(fs::read_to_string(f.home.join(file))?, "keep");
+        }
+    }
+    Ok(())
+}
