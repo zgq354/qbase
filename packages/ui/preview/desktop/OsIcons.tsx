@@ -89,6 +89,7 @@ export function SystemStatus({ mac }: { mac: boolean }) {
     <svg
       className="system-status"
       aria-hidden="true"
+      viewBox={mac ? "0 0 78 18" : "0 0 44 18"}
       width={mac ? 78 : 44}
       height="18"
       fill="none"

@@ -18,7 +18,7 @@ function Clock({ mac }: { mac: boolean }) {
     return () => clearInterval(timer);
   }, []);
   return (
-    <time>
+    <time className="tray-clock">
       {now.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}
       {!mac && (
         <>

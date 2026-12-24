@@ -292,8 +292,7 @@
   cursor: pointer;
   padding: 0;
 }
-.os-desktop button:hover,
-.tray-icon[aria-expanded="true"] {
+.os-desktop button:where(:hover) {
   background: var(--pw-win-hover);
 }
 .os-window {
@@ -348,9 +347,9 @@
   border-radius: 50%;
   box-shadow: inset 0 0 0 1px #0001;
   color: transparent;
-  font: bold 10px Arial;
 }
-.lights:hover button {
+.lights:hover button,
+.lights button:focus-visible {
   color: #0009;
 }
 .lights button.os-close {
@@ -372,8 +371,12 @@
   border-top-right-radius: 8px;
 }
 .win-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 46px;
-  font: 16px Arial;
+  height: 100%;
+  border-radius: 0;
 }
 .win-controls .os-close:hover {
   background: #c42b1c;
@@ -503,9 +506,6 @@
   font-size: 19px;
 }
 @container (max-width: 480px) {
-  .chrome-tab-strip .win-controls button {
-    width: 36px;
-  }
   .preview-chrome-browser {
     gap: 1px;
     padding-inline: 4px;
@@ -601,11 +601,6 @@
   height: 44px;
   gap: 10px;
   padding-left: max(12px, min(50% - 105px, 100% - 510px));
-}
-.glass time {
-  text-align: right;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 .start-mark {
   flex: none;
@@ -720,17 +715,44 @@
   align-items: center;
   height: 100%;
   margin-left: auto;
-  gap: 10px;
+  gap: 4px;
   white-space: nowrap;
 }
-.notification-area:hover {
-  background: var(--pw-win-hover);
+.notification-area > * {
+  height: 22px;
   border-radius: 5px;
 }
-.tray-icon {
+.menu-bar .tray-icon {
+  min-width: 28px;
+  padding: 0 7px;
+}
+.system-status {
+  padding: 0 7px;
+}
+.tray-clock {
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.taskbar .notification-area > * {
+  height: 34px;
+  border-radius: 4px;
+}
+.taskbar .tray-icon {
   width: 32px;
-  height: 100%;
-  border-radius: 5px;
+}
+.taskbar .system-status {
+  padding: 0 8px;
+}
+.taskbar .tray-clock {
+  line-height: 1.2;
+}
+.notification-area > :hover,
+.tray-icon[aria-expanded="true"] {
+  background: var(--pw-win-hover);
 }
 .os-menu,
 .flyout,
@@ -828,7 +850,7 @@
     gap: 8px;
   }
   .notification-area {
-    gap: 6px;
+    gap: 2px;
   }
 }
 @media (max-width: 340px) {

@@ -19,6 +19,34 @@ export function Brand() {
   );
 }
 
+type CaptionAction = "close" | "minimize" | "maximize" | "restore";
+
+function CaptionIcon({ action, mac }: { action: CaptionAction; mac: boolean }) {
+  const size = mac ? 7 : 10;
+  return (
+    <svg
+      aria-hidden="true"
+      width={size}
+      height={size}
+      viewBox="0 0 10 10"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={mac ? 1.5 : 1.15}
+    >
+      {action === "close" && <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" />}
+      {action === "minimize" && <path d="M1 5.5h8" />}
+      {action === "maximize" &&
+        (mac ? <path d="M1 5h8M5 1v8" /> : <rect x="1" y="1" width="8" height="8" rx="1" />)}
+      {action === "restore" && (
+        <>
+          <path d="M3 3V1.5h5.5V7H7" />
+          <rect x="1.5" y="3" width="5.5" height="5.5" rx="0.6" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 type Props = {
   config: PreviewConfig;
   entry: DesktopEntry;
@@ -57,17 +85,17 @@ export function DesktopWindow({ config, entry, store, active, shield, onGesture,
   const toggle = () => store.toggleMaximize(surface);
   const close = (
     <button className="os-close" aria-label="关闭" onClick={() => store.close(surface)}>
-      ×
+      <CaptionIcon mac={mac} action="close" />
     </button>
   );
   const minimize = (
     <button className="os-min" aria-label="最小化" onClick={() => store.minimize(surface)}>
-      —
+      <CaptionIcon mac={mac} action="minimize" />
     </button>
   );
   const maximize = (
     <button className="os-max" aria-label={maximized ? "还原" : "最大化"} onClick={toggle}>
-      {maximized ? "❐" : "□"}
+      <CaptionIcon mac={mac} action={maximized ? "restore" : "maximize"} />
     </button>
   );
   return (
