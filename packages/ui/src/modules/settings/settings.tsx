@@ -226,7 +226,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
 
       <section className="card">
         <div className="card-head">
-          <h2>版本与环境</h2>
+          <h2>运行状态</h2>
           {client.scope === "read" && <span className="pill">只读</span>}
         </div>
         {health.error && (
@@ -286,7 +286,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
       <section className="card">
         <div className="card-head">
           <div>
-            <h2>关于与更新</h2>
+            <h2>关于</h2>
             <p className="muted-copy">检查 qbase 本地服务与桌面端是否有新版本</p>
           </div>
           <button type="button" disabled={!active || updateCheck.isFetching} onClick={handleCheckUpdates}>

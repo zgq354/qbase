@@ -561,7 +561,7 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
   vaults = [];
   const browser = render("up_to_date", false, "read");
   assert.match(browser, /暂无正在跟踪的知识库/);
-  assert.match(browser, /版本与环境<\/h2><span class="pill">只读<\/span>/);
+  assert.match(browser, /运行状态<\/h2><span class="pill">只读<\/span>/);
   assert.match(browser, /浏览器模式/);
   assert.doesNotMatch(browser, /Skill/);
 });
