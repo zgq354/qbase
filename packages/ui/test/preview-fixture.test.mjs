@@ -703,6 +703,7 @@ async function mountPreviewDom(t) {
   const dom = new Window({ url: "http://localhost/", settings: { disableIframePageLoading: true } });
   globalThis.window = dom;
   globalThis.document = dom.document;
+  globalThis.ResizeObserver = dom.ResizeObserver;
   const { createRoot } = await import("react-dom/client");
   const { flushSync } = await import("react-dom");
   const root = createRoot(document.body);
@@ -711,6 +712,7 @@ async function mountPreviewDom(t) {
     await new Promise(resolve => setImmediate(resolve));
     delete globalThis.window;
     delete globalThis.document;
+    delete globalThis.ResizeObserver;
     dom.close();
   });
 
@@ -728,6 +730,14 @@ test("desktop placeholder apps and contextual tray menus dispatch distinct actio
     flushSync(() => find(selector).dispatchEvent(event));
     assert.ok(event.defaultPrevented);
     assert.equal(document.querySelectorAll(".os-menu").length, 1);
+    const buttons = document.querySelectorAll(".os-menu button");
+    buttons[0].focus();
+    for (const shiftKey of [true, false]) {
+      const tab = new dom.KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+      flushSync(() => document.activeElement.dispatchEvent(tab));
+      assert.ok(tab.defaultPrevented);
+      assert.ok(document.activeElement === buttons[shiftKey ? buttons.length - 1 : 0]);
+    }
   }
 
   for (const [platform, names, simulated] of [
@@ -804,8 +814,6 @@ test("toolbar resets moved and resized Chrome windows, reloads only the frame an
   // Happy DOM has no layout engine. Supply work-area dimensions before the first measure.
   t.mock.getter(dom.HTMLElement.prototype, "clientWidth", () => 1600);
   t.mock.getter(dom.HTMLElement.prototype, "clientHeight", () => 1000);
-  globalThis.ResizeObserver = dom.ResizeObserver;
-  t.after(() => { delete globalThis.ResizeObserver; });
   flushSync(() => root.render(createElement(PreviewShell)));
   const win = find(".browser-window");
   assert.equal(find(".chrome-tab-strip .chrome-tab span").textContent, "qbase");
@@ -847,4 +855,78 @@ test("toolbar resets moved and resized Chrome windows, reloads only the frame an
     assert.equal(active.querySelector(".chrome-tab-strip"), null);
     assert.ok(active.querySelector("iframe").src.includes("/shell-pages/"));
   }
+});
+
+test("main client snapshots replace stale tray entries, including after reload into an empty fixture", async () => {
+  let tray = initialTrayVaults("active-workspace");
+  const config = { ...DEFAULT_PREVIEW_CONFIG, scenario: "zero-vault", slow: true };
+  const onVaultChange = change => { tray = updateTrayVaults(tray, change); };
+  const first = createMockClient({ config, onVaultChange });
+  first.publishVaultSnapshot();
+  assert.deepEqual(tray, []);
+  const { vaultKey } = await first.createVault({ name: "temporary", layout: "standard" });
+  first.publishVaultSnapshot();
+  assert.deepEqual(tray, [{ vaultKey, name: "temporary" }]);
+  createMockClient({ config: { ...config, surface: "settings" }, onVaultChange }).publishVaultSnapshot();
+  assert.equal(tray[0].vaultKey, vaultKey);
+  createMockClient({ config, onVaultChange }).publishVaultSnapshot();
+  assert.deepEqual(tray, []);
+  createMockClient({ config: DEFAULT_PREVIEW_CONFIG, onVaultChange }).publishVaultSnapshot();
+  assert.deepEqual(tray, initialTrayVaults("active-workspace"));
+  assert.equal(updateTrayVaults(tray, { action: "snapshot", vaults: [null] }), tray);
+  assert.equal(updateTrayVaults(tray, { action: "snapshot", vaults: [tray[0], tray[0]] }), tray);
+});
+
+test("shell accepts main snapshots, isolates modal focus and resets hidden windows while unframed", async t => {
+  const { vite, dom, root, createElement, flushSync } = await mountPreviewDom(t);
+  const { PreviewShell } = await vite.ssrLoadModule("/preview/shell/PreviewShell.tsx");
+  flushSync(() => root.render(createElement(PreviewShell)));
+  const find = selector => document.querySelector(selector);
+  const click = node => flushSync(() => node.click());
+  const control = label => [...document.querySelectorAll(".preview-toolbar label")]
+    .find(node => node.textContent.includes(label)).querySelector("input");
+  const select = find('option[value="settings"]').closest("select");
+  select.value = "settings";
+  flushSync(() => select.dispatchEvent(new dom.Event("change", { bubbles: true })));
+  assert.equal(document.querySelectorAll(".os-window").length, 2);
+  function sender(surface) {
+    const iframe = find('[data-preview-surface="' + surface + '"]');
+    const source = new dom.EventTarget();
+    source.postMessage = t.mock.fn();
+    Object.defineProperty(iframe, "contentWindow", { value: source, configurable: true });
+    return (data, origin = dom.location.origin) => flushSync(() =>
+      dom.dispatchEvent(new dom.MessageEvent("message", { source, origin, data })));
+  }
+  const main = sender("main");
+  const settings = sender("settings");
+  const empty = { type: "qbase-preview:vaults-changed", change: { action: "snapshot", vaults: [] } };
+  click(find(".tray-icon"));
+  main(empty, "https://example.org");
+  settings(empty);
+  assert.equal(find(".tray-menu small").textContent, "my-qbase");
+  main(empty);
+  assert.equal(find(".tray-menu small"), null);
+  click(find(".tray-icon"));
+  main({ type: "qbase-preview:pick-directory-request", requestId: "picker" });
+  assert.ok(find(".directory-picker"));
+  assert.ok(find(".work-area").hasAttribute("inert"));
+  for (const frame of document.querySelectorAll("iframe")) {
+    assert.ok(frame.hasAttribute("inert"));
+    assert.equal(frame.tabIndex, -1);
+  }
+  control("慢加载模拟").focus();
+  flushSync(() => dom.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape" })));
+  assert.equal(find(".directory-picker"), null);
+  assert.equal(find(".work-area").hasAttribute("inert"), false);
+  assert.equal(find('[data-preview-surface="settings"]').tabIndex, 0);
+  click(control("慢加载模拟"));
+  click(find(".tray-icon"));
+  assert.equal(find(".tray-menu small").textContent, "my-qbase");
+  click(find(".tray-icon"));
+  click(control("显示窗口框"));
+  assert.ok(find(".preview-frame-fluid"));
+  click([...document.querySelectorAll(".preview-toolbar button")].find(node => node.textContent === "重置场景"));
+  click(control("显示窗口框"));
+  assert.equal(document.querySelectorAll(".os-window").length, 1);
+  assert.equal(find(".os-window").dataset.surface, "settings");
 });

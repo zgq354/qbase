@@ -199,7 +199,9 @@ export function serializePreviewConfig(config: PreviewConfig, includeNonce = fal
   return params.toString();
 }
 
+export type TrayVault = { vaultKey: string; name: string };
 export type VaultChange =
+  | { action: "snapshot"; vaults: TrayVault[] }
   | { action: "register"; vaultKey: string; name: string }
   | { action: "remove" | "activate"; vaultKey: string };
 

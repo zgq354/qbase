@@ -619,6 +619,8 @@ function probePath(
   });
 }
 
+type MockClient = Client & { publishVaultSnapshot(): void };
+
 export function createMockClient({
   config,
   now = () => new Date(),
@@ -626,7 +628,7 @@ export function createMockClient({
   onNativeAction,
   onDisconnect,
   getUpgradeRequired,
-}: CreateMockClientOptions): Client {
+}: CreateMockClientOptions): MockClient {
   const paths = buildPlatformPaths(config.platform);
   const scope: Scope = config.host === "browser-ro" ? "read" : "read_write";
   let active = true;
@@ -1034,7 +1036,14 @@ export function createMockClient({
     throw new Error(`NOT_FOUND: ${path}`);
   }
 
-  const client: Client = {
+  const client: MockClient = {
+    publishVaultSnapshot() {
+      if (config.surface !== "main") return;
+      onVaultChange?.({
+        action: "snapshot",
+        vaults: Array.from(vaultsMap.values(), ({ vault }) => ({ vaultKey: vault.vaultKey, name: vault.name })),
+      });
+    },
     initialHealth,
     shellHint: config.host === "desktop" && config.surface === "main" ? (vaultsMap.size ? "workspace" : "welcome") : undefined,
     async readBootstrap(vaultKey, signal = new AbortController().signal) {

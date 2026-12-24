@@ -144,10 +144,21 @@ export function PreviewShell() {
     document.title = `qbase · 界面预览 · ${platformLabel} · ${page?.label ?? scenarioShort}`;
   }, [config.platform, config.scenario, page]);
 
+  const { platform, host, scenario, upgradeTarget, disconnectMode, channelSkewMode, slow, nonce } = config;
+  const fixtureKey = [
+    platform,
+    host,
+    scenario,
+    upgradeTarget,
+    disconnectMode,
+    channelSkewMode,
+    slow,
+    nonce,
+  ].join("/");
   const [vaults, setVaults] = useState(() => initialTrayVaults(config.scenario));
   useLayoutEffect(() => {
     setVaults(initialTrayVaults(config.scenario));
-  }, [config.scenario, config.platform, config.nonce, config.host]);
+  }, [fixtureKey, config.scenario]);
 
   const [owner, setOwner] = useState<PickerOwner | null>(null);
   // A keyed frame is removed on close, reset or fixture changes. Reload also
@@ -163,14 +174,21 @@ export function PreviewShell() {
     return () => owner.source.removeEventListener("pagehide", dismiss);
   }, [owner]);
 
+  const restoreFocus = useRef<HTMLIFrameElement | null>(null);
+  useLayoutEffect(() => {
+    if (owner || !restoreFocus.current) return;
+    restoreFocus.current.focus();
+    restoreFocus.current = null;
+  }, [owner]);
+
   const picker = owner && (
     <OsDirectoryPicker
       platform={config.platform}
       zIndex={store.z("directory")}
       onResult={(path) => {
         replyToPicker(owner, path);
+        restoreFocus.current = owner.frame;
         setOwner(null);
-        owner.frame.focus();
       }}
     />
   );
@@ -187,6 +205,7 @@ export function PreviewShell() {
       const data = event.data;
       if (!data || typeof data !== "object") return;
       if (data.type === "qbase-preview:vaults-changed") {
+        if (data.change?.action === "snapshot" && frame.dataset.previewSurface !== "main") return;
         setVaults((previous) => updateTrayVaults(previous, data.change));
       } else if (isDirectoryRequest(data)) {
         const request = { frame, source, requestId: data.requestId };
@@ -222,22 +241,10 @@ export function PreviewShell() {
   );
 
   function frame(surface: PreviewSurface) {
-    const { platform, host, scenario, upgradeTarget, disconnectMode, channelSkewMode, slow, nonce } = config;
-    const key = [
-      surface,
-      platform,
-      host,
-      scenario,
-      upgradeTarget,
-      disconnectMode,
-      channelSkewMode,
-      slow,
-      nonce,
-    ].join("/");
     return (
       <PreviewFrame
-        active={!showWindowFrame || front === surface}
-        key={key}
+        active={!owner && (!showWindowFrame || front === surface)}
+        key={surface + "/" + fixtureKey}
         config={{ ...config, surface }}
         shortcut={shortcut}
       />
@@ -279,12 +286,12 @@ export function PreviewShell() {
 
   const handleReset = () => {
     const viewport = defaultViewport(config.surface);
-    if (showWindowFrame) store.reset(config.surface, viewport);
+    store.reset(config.surface, viewport);
     setOwner(null);
     setBusy(false);
     setConfig((prev) => ({
       ...prev,
-      viewport: showWindowFrame ? viewport : prev.viewport,
+      viewport: prev.viewport === "fluid" ? "fluid" : viewport,
       nonce: prev.nonce + 1,
     }));
   };
@@ -579,7 +586,7 @@ export function PreviewShell() {
       {showWindowFrame ? (
         <main className="os-desktop" data-platform={config.platform}>
           <div className="wallpaper" style={{ zIndex: store.z("wallpaper") }} />
-          <div className="work-area" ref={area}>
+          <div className="work-area" ref={area} inert={Boolean(owner)}>
             {windows.map((entry) => (
               <DesktopWindow
                 key={entry.surface}
@@ -640,6 +647,7 @@ function PreviewFrame({
     <iframe
       inert={!active}
       tabIndex={active ? 0 : -1}
+      data-preview-surface={config.surface}
       className="preview-iframe"
       src={src}
       title={"qbase UI Fixture Preview · " + config.surface}

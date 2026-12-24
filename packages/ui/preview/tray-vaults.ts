@@ -1,6 +1,5 @@
-import type { PreviewScenario, VaultChange } from "./config.ts";
+import type { PreviewScenario, TrayVault, VaultChange } from "./config.ts";
 
-export type TrayVault = { vaultKey: string; name: string };
 export const seedVaults = [
   { vaultKey: "vk_1000000000000001", name: "my-qbase" },
   { vaultKey: "vk_2000000000000002", name: "work-notes" },
@@ -10,10 +9,29 @@ export function initialTrayVaults(scenario: PreviewScenario): TrayVault[] {
   return scenario === "zero-vault" ? [] : [...seedVaults];
 }
 
-// Each surface owns an isolated mock client. Apply just the mutation so opening
-// settings cannot replace vaults registered in the main window with its seed list.
+// Only the main fixture supplies snapshots. Other windows contribute mutations.
 export function updateTrayVaults(vaults: TrayVault[], change: VaultChange): TrayVault[] {
-  if (!change || typeof change.vaultKey !== "string" || !change.vaultKey) return vaults;
+  if (!change) return vaults;
+  if (change.action === "snapshot") {
+    if (!Array.isArray(change.vaults)) return vaults;
+    const next: TrayVault[] = [];
+    const keys = new Set<string>();
+    for (const item of change.vaults) {
+      if (
+        !item ||
+        typeof item.vaultKey !== "string" ||
+        !item.vaultKey ||
+        keys.has(item.vaultKey) ||
+        typeof item.name !== "string" ||
+        !item.name.trim()
+      )
+        return vaults;
+      keys.add(item.vaultKey);
+      next.push({ vaultKey: item.vaultKey, name: item.name });
+    }
+    return next;
+  }
+  if (typeof change.vaultKey !== "string" || !change.vaultKey) return vaults;
   const { vaultKey } = change;
   const rest = vaults.filter((vault) => vault.vaultKey !== vaultKey);
   if (change.action === "remove") return rest;

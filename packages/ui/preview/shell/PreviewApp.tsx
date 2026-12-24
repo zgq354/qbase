@@ -96,6 +96,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
 
   useEffect(() => {
     if (config.surface !== "main") return;
+    client.publishVaultSnapshot();
     return useAppStore.subscribe(({ watchedVaultKey }, previous) => {
       if (watchedVaultKey && watchedVaultKey !== previous.watchedVaultKey) {
         postToParent({
@@ -104,7 +105,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
         });
       }
     });
-  }, [config.surface]);
+  }, [client, config.surface]);
 
   const [hydrated, setHydrated] = useState(config.surface !== "main");
   useEffect(() => {

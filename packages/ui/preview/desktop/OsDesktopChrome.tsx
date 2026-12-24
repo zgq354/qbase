@@ -1,6 +1,5 @@
-import type { TrayVault } from "../tray-vaults";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { SHELL_PAGES, type PreviewConfig, type PreviewSurface } from "../config";
+import { SHELL_PAGES, type TrayVault, type PreviewConfig, type PreviewSurface } from "../config";
 import { PlaceholderApps, SystemStatus } from "./OsIcons";
 import { Brand } from "./DesktopWindow";
 import type { DesktopEntry, DesktopStore } from "./desktop-window-store";
@@ -64,18 +63,32 @@ export function OsDesktopChrome({ config, store, windows, open, vaults }: Props)
     setMenu(next);
     setSub("");
   }
-  useEffect(() => {
+  const menuPanel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
     if (!menu) return;
+    const panel = menuPanel.current!;
+    panel.querySelector("button")?.focus({ preventScroll: true });
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") showMenu(null);
+      if (e.isComposing) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        showMenu(null);
+        panel.closest(".os-desktop")?.querySelector<HTMLButtonElement>(".tray-icon")?.focus();
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        const buttons = Array.from(panel.querySelectorAll<HTMLButtonElement>("button:not([disabled])"));
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        const next = index < 0 ? (e.shiftKey ? -1 : 0) : index + (e.shiftKey ? -1 : 1);
+        buttons[(next + buttons.length) % buttons.length]?.focus();
+      }
     };
     const outside = (e: PointerEvent) => {
       if (!(e.target as Element).closest(".os-menu,.tray-icon")) showMenu(null);
     };
-    document.addEventListener("keydown", key);
+    document.addEventListener("keydown", key, true);
     document.addEventListener("pointerdown", outside, true);
     return () => {
-      document.removeEventListener("keydown", key);
+      document.removeEventListener("keydown", key, true);
       document.removeEventListener("pointerdown", outside, true);
     };
   }, [menu]);
@@ -188,6 +201,7 @@ export function OsDesktopChrome({ config, store, windows, open, vaults }: Props)
       </div>
       {menu && (
         <div
+          ref={menuPanel}
           className={menu === "qbase" ? "os-menu tray-menu glass" : "os-menu notification-menu glass"}
           style={{ zIndex: store.z("menu") }}
         >
