@@ -46,7 +46,7 @@ async function bundle(ref, folder) {
 }
 
 test("historical updater migration, installer exclusion and live bidirectional channel changes", async t => {
-  const root = realpathSync(mkdtempSync(join(win ? tmpdir() : "/tmp", "qb-")));
+  const root = realpathSync.native(mkdtempSync(join(win ? tmpdir() : "/tmp", "qb-")));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
   await t.test("isolated migration fixtures", scope => migrate(scope, root));
 });
@@ -82,22 +82,29 @@ async function migrate(t, root) {
       if (url.includes("/channels/v2/") && !existsSync(new URL("." + new URL(url).pathname, import.meta.url))) return new Response(null,{status:404});
       return new Response(readFileSync(new URL("." + new URL(url).pathname, import.meta.url)));
     };`);
+  function registerShutdown(scope, env) {
+    const metadata = join(env.QBASE_DATA_HOME, "runtime/daemon.json");
+    scope.after(async () => {
+      // An update can replace both the original process and its installed CLI.
+      if (existsSync(metadata)) {
+        await runAsync(process.execPath, [join(root, "current/cli.mjs"), "daemon", "stop"], { env, timeout: 15000 });
+      }
+    });
+  }
+
   async function startHistorical(scope, env, dir) {
     const runtime = join(env.QBASE_DATA_HOME, "runtime");
     if (!win) assert.ok(Buffer.byteLength(join(runtime, "daemon.sock")) <= 96);
     const metadata = join(runtime, "daemon.json");
     const node = join(dir, win ? "node.exe" : "bin/node");
     const args = ["--import", pathToFileURL(mock).href, join(dir, "cli.mjs"), "daemon"];
+    registerShutdown(scope, env);
     const child = spawn(node, [...args, "start", "--foreground"], { env, stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
     child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-4096); });
     child.on("error", error => { stderr = error.message; });
     const closed = new Promise(resolve => child.once("close", resolve));
     scope.after(async () => {
-      // An update may already have replaced the foreground process in this scope.
-      if (existsSync(metadata)) {
-        await runAsync(process.execPath, [join(root, "current/cli.mjs"), "daemon", "stop"], { env, timeout: 15000 }).catch(() => {});
-      }
       if (child.exitCode === null && !child.signalCode) {
         child.kill("SIGKILL");
         await Promise.race([closed, delay(3000, undefined, { ref: false })]);
@@ -177,6 +184,10 @@ async function migrate(t, root) {
     });
   }
   for (const ref of refs) {
+    await t.test(`migration from ${ref}`, scope => migrateRef(scope, ref));
+  }
+
+  async function migrateRef(scope, ref) {
     const home = join(root, "home " + ref);
     const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
     const managed = join(home, win ? "qbase/preview" : ".local/share/qbase/preview");
@@ -190,6 +201,10 @@ async function migrate(t, root) {
     const invoke = (dir, ...command) => execFileSync(join(dir, win ? "node.exe" : "bin/node"),
       ["--import", pathToFileURL(mock).href, join(dir, "cli.mjs"), ...command], { env, encoding: "utf8", stdio: "pipe", timeout: 90000 });
     const cli = (...command) => invoke(active(), ...command);
+    const startBackground = () => {
+      registerShutdown(scope, env);
+      cli("daemon", "start");
+    };
     publish(ref);
     execFileSync(installer, historicalArgs, { env });
     assertWindowsLauncher();
@@ -203,8 +218,8 @@ async function migrate(t, root) {
       execFileSync(installer, args, { env });
     } else {
       assert.match(spawnSync(installer, args, { env, encoding: "utf8", timeout: 30000 }).stderr, /qbase update/);
-      if (ref === "48c5b86") await startHistorical(t, env, old);
-      else cli("daemon", "start");
+      if (ref === "48c5b86") await startHistorical(scope, env, old);
+      else startBackground();
       if (ref === "b69c2fd") cli("daemon", "stop");
       // Keep the event loop free to reap the foreground PID while the updater waits for exit.
       const update = await runAsync(join(old, win ? "node.exe" : "bin/node"),
@@ -255,7 +270,7 @@ async function migrate(t, root) {
         rmSync(pointer);
         assert.throws(()=>cli("update","check"),/404/);
       } finally { cli("daemon","stop"); }
-      continue;
+      return;
     }
     if (ref === "c889898") {
       // Same-version component refresh: both check and update must notice a changed Git receipt.
@@ -274,7 +289,7 @@ async function migrate(t, root) {
         assert.ok(!existsSync(launcher) && !existsSync(managed));
       };
       const runtime = join(env.QBASE_DATA_HOME, "runtime");
-      cli("daemon", "start");
+      startBackground();
       assert.ok(existsSync(join(runtime, "daemon.json")));
       const keep = ["data/backups/snapshot", "data/runtime/registry.yaml", "vault/wiki/note.md",
         ".agents/skills/qbase-vault/SKILL.md", "data/config"].map(name => join(home, name));
@@ -311,7 +326,7 @@ async function migrate(t, root) {
         // Desktop-first installs can coexist with an unrelated executable on PATH.
         const unrelated = '#!/bin/sh\ntouch "$HOME/external-invoked"\n';
         writeFileSync(launcher, unrelated);
-        cli("daemon", "start");
+        startBackground();
         const info = join(runtime, "daemon.json");
         assert.ok(existsSync(info));
         const result = runInstaller(uninstall);
@@ -363,10 +378,10 @@ async function migrate(t, root) {
       execFileSync(installer, args, { env });
       assert.match(cli("--version"), /preview.d1d/);
       for (const file of keep) assert.equal(readFileSync(file, "utf8"), "keep");
-      continue;
+      return;
     }
     try {
-      if (ref === "b69c2fd") cli("daemon", "start");
+      if (ref === "b69c2fd") startBackground();
       const status = () => JSON.parse(cli("daemon", "status", "--json"));
       let before = status();
       assert.equal(before.channel, "preview");

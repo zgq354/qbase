@@ -169,19 +169,26 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
   // Exercise the real shell authorization against an isolated clean checkout.
   const work = mkdtempSync(join(tmpdir(), "qbase-shell-"));
   t.after(() => rmSync(work, { recursive: true, force: true }));
+  function setEnv(key, value) {
+    const previous = process.env[key];
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) setEnv(key, undefined);
   const git = (...args) => execFileSync("git", args, { cwd: work, encoding: "utf8", timeout: 10000 }).trim();
   git("init", "-q");
   git("-c", "user.name=qbase", "-c", "user.email=qbase@localhost", "-c", "commit.gpgsign=false",
     "commit", "--allow-empty", "-qm", "test: shell release");
   const env = {
-    GIT_DIR: join(work, ".git"), GIT_WORK_TREE: work,
     GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: "zgq354/qbase", GITHUB_REF: "refs/heads/main",
     GITHUB_WORKFLOW_REF: "zgq354/qbase/.github/workflows/release-macos-shell.yml@refs/heads/main",
     GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_SHA: git("rev-parse", "HEAD"),
   };
-  const previous = process.env;
-  t.after(() => { process.env = previous; });
-  process.env = { ...previous, ...env };
+  for (const [key, value] of Object.entries(env)) setEnv(key, value);
 
   const { objects, one, v1 } = legacyStore();
   let interrupt;
@@ -197,7 +204,14 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
     const writer = await open();
     const bytes = Buffer.from("tray " + gui_version);
     const ref = { ...reference("gui", bytes, "zip"), gui_version, bundle_id: "me.zgq.qbase.tray" };
-    return writer.commit(writer.base, new Map(), { gitOnly: true, gui: { ref, bytes } });
+    // Authorize against the same HEAD as the fixture SHA, independent of the PR checkout.
+    const cwd = process.cwd();
+    process.chdir(work);
+    try {
+      return await writer.commit(writer.base, new Map(), { gitOnly: true, gui: { ref, bytes } });
+    } finally {
+      process.chdir(cwd);
+    }
   }
   const initial = await (await open()).commit(v1);
   const first = await publishGui("1.0.0");
