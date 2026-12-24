@@ -3,6 +3,7 @@
   let outcome = params.get("shellInstallOutcome");
 
   let pending;
+  const sizes = [];
   function setTheme(theme) {
     document.documentElement.style.colorScheme =
       theme === "dark" || theme === "light" ? theme : "light dark";
@@ -10,6 +11,7 @@
   setTheme(params.get("theme"));
   window.addEventListener("message", ({ origin, source, data }) => {
     if (origin !== window.location.origin || source !== parent) return;
+    if (data?.type === "qbase-preview:window-content-sized") sizes.shift()?.(data);
     if (data?.type === "qbase-preview:set-theme") setTheme(data.theme);
     if (data?.type === "qbase-preview:set-shell-install-outcome") {
       if (outcome === data.outcome) return;
@@ -22,6 +24,27 @@
 
   window.__TAURI_INTERNALS__ = {
     async invoke(command, payload) {
+      if (command === "set_window_content_size") {
+        const request = payload?.request;
+        if (!request || Object.keys(payload).length !== 1 ||
+            !Object.keys(request).length || Object.entries(request).some(([key, value]) =>
+              !["height", "width"].includes(key) || !Number.isFinite(value) || value <= 0)) {
+          throw new Error("Invalid content size");
+        }
+        const { height, width } = request;
+        let actual = { width: innerWidth, height: innerHeight };
+        if (parent !== window && height !== undefined) {
+          actual = await new Promise(resolve => {
+            sizes.push(resolve);
+            parent.postMessage({ type: "qbase-preview:fit-window-content", height }, location.origin);
+          });
+        }
+        return {
+          width: actual.width, height: actual.height,
+          clamped: (width !== undefined && actual.width !== width) ||
+            (height !== undefined && actual.height !== height),
+        };
+      }
       if (command !== "bootstrap_managed_core") throw new Error("Unsupported command");
       await new Promise(resolve => {
         let timer;

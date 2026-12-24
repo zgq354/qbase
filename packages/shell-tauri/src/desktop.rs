@@ -22,7 +22,7 @@ use std::{
 };
 use tauri::{
     menu::MenuItem, tray::TrayIconBuilder, webview::NewWindowResponse, AppHandle, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 fn auxiliary_url(url: &str, path: &str) -> bool {
@@ -250,13 +250,13 @@ impl Surface {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum WindowTarget {
     Surface(Surface, String),
-    Aux(String),
+    Aux(u64),
 }
 
 enum Event {
     Boot,
     Guide,
-    Recover(String, Recovery),
+    Recover(u64, Recovery),
     ExitDesktop,
     QuitForUpdate(crate::control::Reply),
     Open(Surface),
@@ -530,6 +530,7 @@ impl WindowSlot {
 
 #[derive(Clone)]
 struct AuxWindow {
+    serial: u64,
     window: WebviewWindow,
     retiring: Arc<AtomicBool>,
     waiting: bool,
@@ -814,8 +815,8 @@ impl Shell {
         let old = self.aux.take();
         self.retire_aux(old);
     }
-    fn destroy_aux_matching(&mut self, label: &str) {
-        if label_matches(self.aux.as_ref().map(|aux| aux.window.label()), label) {
+    fn destroy_aux_matching(&mut self, serial: u64) {
+        if self.aux.as_ref().is_some_and(|aux| aux.serial == serial) {
             self.destroy_aux();
         }
     }
@@ -860,32 +861,45 @@ impl Shell {
                 }
             }
         }
-        let old_aux = self.aux.take();
+        let mut old_aux = self.aux.take();
         if !self.active(id) {
             self.retire_aux(old_aux);
             return;
         }
         self.serial += 1;
-        let label = if page == "install.html" {
-            "install".to_string()
-        } else {
-            format!("aux-{}", self.serial)
-        };
+        let serial = self.serial;
+        let label = if page == "install.html" { "install" } else { "aux" };
+        // ACL labels are stable. The worker waits for Tauri to unregister a
+        // destroyed namesake, while queued events use the unique serial.
+        if old_aux.as_ref().is_some_and(|old| old.window.label() == label) {
+            self.retire_aux(old_aux.take());
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while self.app.get_webview_window(label).is_some() {
+            if !self.active(id) || Instant::now() >= deadline {
+                self.retire_aux(old_aux);
+                if self.active(id) {
+                    self.status("窗口仍在关闭，请重试");
+                }
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
         let path = format!("/{page}");
         let actions = self.control.clone();
-        let source = label.clone();
         let (width, height) = aux_window_size(page);
         let builder =
-            WebviewWindowBuilder::new(&self.app, label.clone(), WebviewUrl::App(page.into()))
+            WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App(page.into()))
                 .title("qbase")
                 .inner_size(width, height)
+                .prevent_overflow()
                 .center()
                 .background_color(tauri::webview::Color(245, 247, 250, 255))
                 .visible(false)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_navigation(move |url| {
                     if let Some(action) = recovery(&path, url.as_str()) {
-                        actions.send(Event::Recover(source.clone(), action));
+                        actions.send(Event::Recover(serial, action));
                         return false;
                     }
                     auxiliary_url(url.as_str(), &path)
@@ -907,13 +921,12 @@ impl Shell {
         }
         let retiring = Arc::new(AtomicBool::new(false));
         let control = self.control.clone();
-        let event_label = label.clone();
         let event_retiring = retiring.clone();
         w.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 if !event_retiring.load(Ordering::SeqCst) {
-                    control.send(Event::Close(WindowTarget::Aux(event_label.clone())));
+                    control.send(Event::Close(WindowTarget::Aux(serial)));
                 }
             }
         });
@@ -921,6 +934,7 @@ impl Shell {
             old.retiring.store(true, Ordering::SeqCst);
         }
         self.aux = Some(AuxWindow {
+            serial,
             window: w.clone(),
             retiring,
             waiting: page == "wait.html",
@@ -928,8 +942,6 @@ impl Shell {
         self.sync_activation_policy();
         let gate = self.control.gate.clone();
         let cleanup = self.control.clone();
-        let cleanup_label = label.clone();
-        let main_cleanup_label = label;
         let old_aux_for_main = old_aux.clone();
         if self
             .app
@@ -939,7 +951,7 @@ impl Shell {
                     let _ = w.set_focus();
                 } else {
                     let _ = w.destroy();
-                    cleanup.send_cleanup(WindowTarget::Aux(main_cleanup_label));
+                    cleanup.send_cleanup(WindowTarget::Aux(serial));
                 }
                 if let Some(old) = old_aux_for_main {
                     let _ = old.window.destroy();
@@ -947,7 +959,7 @@ impl Shell {
             })
             .is_err()
         {
-            self.destroy_aux_matching(&cleanup_label);
+            self.destroy_aux_matching(serial);
             self.retire_aux(old_aux);
         }
     }
@@ -1320,7 +1332,7 @@ impl Shell {
                             if !self
                                 .aux
                                 .as_ref()
-                                .is_some_and(|aux| aux.window.label() == source)
+                                .is_some_and(|aux| aux.serial == source)
                             {
                                 continue;
                             }
@@ -1376,7 +1388,7 @@ impl Shell {
                             self.destroy_surface_matching(surface, &label);
                             self.refresh_tray_menu_if_running();
                         }
-                        Event::Close(WindowTarget::Aux(label)) => self.destroy_aux_matching(&label),
+                        Event::Close(WindowTarget::Aux(serial)) => self.destroy_aux_matching(serial),
                         Event::RefreshTray => {
                             if tray_interaction_due(
                                 self.control.mode(),
@@ -1713,6 +1725,7 @@ pub fn run() {
         .manage(settings_trust)
         .invoke_handler(tauri::generate_handler![
             bootstrap_managed_core,
+            crate::window_sizing::set_window_content_size,
             get_autostart_status,
             set_autostart_enabled,
             pick_vault_directory

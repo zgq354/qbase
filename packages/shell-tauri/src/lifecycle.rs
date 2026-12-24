@@ -18,10 +18,10 @@ pub fn should_show_wait_window(
 
 pub fn aux_window_size(page: &str) -> (f64, f64) {
     match page {
-        "install.html" => (560.0, 580.0),
-        "upgrade.html" => (580.0, 600.0),
-        "retry.html" => (540.0, 500.0),
-        _ => (520.0, 340.0),
+        "install.html" => (520.0, 425.0),
+        "upgrade.html" => (520.0, 441.0),
+        "retry.html" => (520.0, 398.0),
+        _ => (520.0, 252.0),
     }
 }
 
@@ -226,9 +226,10 @@ mod tests {
 
     #[test]
     fn aux_window_uses_compact_explicit_sizes() {
-        assert_eq!(aux_window_size("install.html"), (560.0, 580.0));
-        assert_eq!(aux_window_size("wait.html"), (520.0, 340.0));
-        assert_eq!(aux_window_size("retry.html"), (540.0, 500.0));
+        assert_eq!(aux_window_size("install.html"), (520.0, 425.0));
+        assert_eq!(aux_window_size("upgrade.html"), (520.0, 441.0));
+        assert_eq!(aux_window_size("wait.html"), (520.0, 252.0));
+        assert_eq!(aux_window_size("retry.html"), (520.0, 398.0));
     }
 
     #[test]

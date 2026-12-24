@@ -7,22 +7,22 @@
   --muted: light-dark(#536274, #b1bdcb);
   color: light-dark(#192636, #edf3fa);
   background: var(--canvas);
-  font: 14px/1.65 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font: 14px/23px system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
   accent-color: var(--accent);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none; }
-html { scrollbar-gutter: stable both-edges; }
 body {
   display: flex;
   flex-direction: column;
   align-items: center;
   min-height: 100vh;
   margin: 0;
-  padding: clamp(16px, 6vh, 44px) clamp(12px, 4vw, 24px) clamp(18px, 4vw, 28px);
+  padding: 20px;
 }
 main {
-  width: min(100%, 472px);
+  width: 100%;
+  max-width: 520px;
   margin: 0;
   padding: clamp(18px, 5vw, 30px);
   background: var(--surface);
@@ -31,9 +31,9 @@ main {
   box-shadow: 0 8px 28px #091f3610, 0 2px 4px #091f3608;
   overflow-wrap: anywhere;
 }
-header { display: flex; align-items: center; gap: 8px; font-size: 17px; }
+header { display: flex; align-items: center; gap: 8px; font-size: 17px; line-height: 28px; }
 svg, a, summary strong { color: var(--accent); }
-h1 { margin: 20px 0 8px; font-size: clamp(19px, 4vw, 23px); line-height: 1.4; }
+h1 { margin: 20px 0 8px; font-size: clamp(19px, 4vw, 23px); line-height: 29px; }
 p { margin: 0 0 22px; color: var(--muted); }
 a, button, select, .choice, summary { cursor: pointer; font: inherit; }
 a, button {
@@ -59,9 +59,9 @@ a:not(.primary):not(.secondary):hover { text-decoration: underline; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .choice { display: flex; gap: 10px; padding: 14px; background: var(--canvas); border-radius: 10px; font-weight: 600; }
 input { flex: none; width: 16px; height: 16px; margin: 4px 0; }
-small { display: block; font-size: 13px; color: var(--muted); font-weight: 400; margin-top: 3px; }
+small { display: block; font-size: 13px; line-height: 21px; color: var(--muted); font-weight: 400; margin-top: 3px; }
 details { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
-summary { color: var(--muted); font-size: 13px; }
+summary { min-height: 22px; color: var(--muted); font-size: 13px; line-height: 21px; }
 summary:hover { color: var(--accent); }
 form details { padding: 0 0 10px; border: none; }
 summary strong { margin-left: 6px; }

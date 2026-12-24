@@ -83,10 +83,10 @@ export const VIEWPORT_PRESETS: Record<
   standard: { label: "标准 1040×720", width: 1040, height: 720 },
   narrow: { label: "窄屏抽屉 430×780", width: 430, height: 780 },
   settings: { label: "设置窗 680×560", width: 680, height: 560 },
-  "aux-install": { label: "安装窗 560×580", width: 560, height: 580 },
-  "aux-retry": { label: "恢复窗 540×500", width: 540, height: 500 },
-  "aux-upgrade": { label: "恢复窗 580×600", width: 580, height: 600 },
-  "aux-notice": { label: "提示窗 520×340", width: 520, height: 340 },
+  "aux-install": { label: "安装窗 520×425", width: 520, height: 425 },
+  "aux-retry": { label: "恢复窗 520×398", width: 520, height: 398 },
+  "aux-upgrade": { label: "恢复窗 520×441", width: 520, height: 441 },
+  "aux-notice": { label: "提示窗 520×252", width: 520, height: 252 },
   fluid: { label: "自适应撑满", width: null, height: null },
 };
 
@@ -233,12 +233,14 @@ export function matchesDirectoryResult(data: ParentToIframeMessage, requestId: s
 }
 
 export type ParentToIframeMessage =
+  | { type: "qbase-preview:window-content-sized"; width: number; height: number }
   | DirectoryResult
   | { type: "qbase-preview:set-shell-install-outcome"; outcome: PreviewConfig["shellInstallOutcome"] }
   | { type: "qbase-preview:set-theme"; theme: ThemeMode }
   | { type: "qbase-preview:set-autostart"; autostart: PreviewAutostartMode };
 
 export type IframeToParentMessage =
+  | { type: "qbase-preview:fit-window-content"; height: number }
   | DirectoryRequest
   | { type: "qbase-preview:navigate-surface"; surface: "shell-wait" | "shell-install" }
   | { type: "qbase-preview:theme-changed"; theme: ThemeMode }

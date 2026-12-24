@@ -12,6 +12,7 @@ mod paths;
 mod picker;
 mod transport;
 mod tray_menu;
+mod window_sizing;
 fn main() {
     #[cfg(feature = "desktop")]
     desktop::run()

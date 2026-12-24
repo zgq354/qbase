@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost;">
 <title>正在连接本地服务 · qbase</title>
 <link rel="stylesheet" href="local.css">
 <main>
@@ -19,4 +19,5 @@
   <p>如果服务正在启动或更新，完成后会自动进入主窗口。你也可以直接关闭此窗口取消等待。</p>
   <div class="progress" role="progressbar" aria-label="正在连接"></div>
 </main>
+<script src="window-fit.js"></script>
 </html>
