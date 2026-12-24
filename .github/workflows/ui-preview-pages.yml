@@ -17,12 +17,14 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: ui-preview-pages-${{ github.head_ref || github.ref_name }}
+  group: ui-preview-pages-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('ref-{0}', github.ref_name) }}
   cancel-in-progress: true
 
 jobs:
   preview:
     runs-on: ubuntu-latest
+    env:
+      HAS_PAGES_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,11 +41,16 @@ jobs:
       - name: Build production UI for isolation checks
         run: pnpm --filter @qbase/ui build
       - run: node --test packages/ui/test/preview-fixture.test.mjs
+      - name: Report skipped Pages deployment
+        if: env.HAS_PAGES_TOKEN != 'true'
+        run: echo "::notice::Skipping Pages deployment because CLOUDFLARE_PAGES_API_TOKEN is unavailable for this run."
       - name: Deploy preview workbench
         id: deploy
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        if: >-
+          env.HAS_PAGES_TOKEN == 'true' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           BRANCH: ${{ github.head_ref || github.ref_name }}
         shell: bash

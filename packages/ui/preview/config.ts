@@ -85,9 +85,9 @@ const VALID_SCENARIOS = new Set<string>([
   "upgrade-required",
   "disconnected",
 ]);
-const VALID_THEMES = new Set<string>(["light", "dark", "system"]);
+export const VALID_THEMES: ReadonlySet<string> = new Set(["light", "dark", "system"]);
 const VALID_VIEWPORTS = new Set<string>(Object.keys(VIEWPORT_PRESETS));
-const VALID_AUTOSTART = new Set<string>(["enabled", "disabled", "pending_approval"]);
+export const VALID_AUTOSTART: ReadonlySet<string> = new Set(["enabled", "disabled", "pending_approval"]);
 const VALID_DISCONNECT = new Set<string>(["expired", "sse-429"]);
 const VALID_CHANNEL_SKEW = new Set<string>(["not_published", "unavailable", "available"]);
 

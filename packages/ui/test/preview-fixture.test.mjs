@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -468,11 +468,11 @@ test("mock client exposes the initial health and respects terminal upgrade state
 
 test("shell pages preserve the native sources except for the isolated preview transformations", async () => {
   const output = new URL("../dist-preview/", import.meta.url);
-  // A clean pnpm verify builds only the production UI.
-  if (!existsSync(output)) {
-    const { build } = await import("vite");
-    await build({ configFile: fileURLToPath(new URL("../vite.preview.config.ts", import.meta.url)), logLevel: "error" });
-  }
+  const { build } = await import("vite");
+  await build({
+    configFile: fileURLToPath(new URL("../vite.preview.config.ts", import.meta.url)),
+    logLevel: "error",
+  });
   const native = file => readFileSync(new URL("../../shell-tauri/pages/" + file, import.meta.url), "utf8");
   const emitted = file => readFileSync(new URL("shell-pages/" + file, output), "utf8");
   for (const file of ["install.html", "wait.html", "retry.html", "upgrade.html"]) {
