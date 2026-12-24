@@ -75,7 +75,7 @@ export function DesktopWindow({ config, entry, store, active, shield, onGesture,
       ref={frame}
       tabIndex={-1}
       aria-label={title}
-      className="os-window"
+      className={browser ? "os-window browser-window" : "os-window"}
       data-surface={surface}
       data-active={active}
       hidden={entry.minimized}
@@ -92,22 +92,44 @@ export function DesktopWindow({ config, entry, store, active, shield, onGesture,
       onPointerCancel={end}
     >
       <header
-        className={mac ? "os-title preview-chrome-macos" : "os-title preview-chrome-windows"}
+        className={
+          browser
+            ? "os-title chrome-tab-strip"
+            : mac
+              ? "os-title preview-chrome-macos"
+              : "os-title preview-chrome-windows"
+        }
         onPointerDown={(e) => begin(e, "move")}
         onDoubleClick={(e) => {
           if (!(e.target as Element).closest("button")) toggle();
         }}
       >
-        {mac ? (
+        {mac && (
           <div className="lights" inert={!active}>
             {close}
             {minimize}
             {maximize}
           </div>
-        ) : (
-          <Brand />
         )}
-        <span>{title}</span>
+        {browser ? (
+          <>
+            <div className="chrome-tab">
+              <Brand />
+              <span>{title}</span>
+              <button aria-label="关闭标签页" inert={!active} onClick={() => store.close(surface)}>
+                ×
+              </button>
+            </div>
+            <span className="chrome-new-tab" aria-hidden="true">
+              +
+            </span>
+          </>
+        ) : (
+          <>
+            {!mac && <Brand />}
+            <span>{title}</span>
+          </>
+        )}
         {!mac && (
           <div className="win-controls" inert={!active}>
             {minimize}
@@ -118,16 +140,44 @@ export function DesktopWindow({ config, entry, store, active, shield, onGesture,
       </header>
       {browser && (
         <div className="preview-chrome-browser" inert={!active}>
+          <button disabled aria-label="后退">
+            ←
+          </button>
+          <button disabled aria-label="前进">
+            →
+          </button>
           <button
             aria-label="重新加载"
-            onClick={(e) =>
-              e.currentTarget.closest("section")?.querySelector("iframe")?.contentWindow?.location.reload()
-            }
+            onClick={() => frame.current?.querySelector("iframe")?.contentWindow?.location.reload()}
           >
             ↻
           </button>
-          <code>http://127.0.0.1:54321/{surface === "settings" ? "#/settings" : ""}</code>
-          {config.host === "browser-ro" ? "浏览器只读" : "浏览器可写"}
+          <div className="chrome-omnibox">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              stroke="currentColor"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path d="M2 5h12M2 11h12" />
+              <g fill="var(--chrome-surface)">
+                <circle cx="6" cy="5" r="2" />
+                <circle cx="10" cy="11" r="2" />
+              </g>
+            </svg>
+            <span className="chrome-address">
+              http://127.0.0.1:54321/{surface === "settings" ? "#/settings" : ""}
+            </span>
+            <span className="chrome-mode">{config.host === "browser-ro" ? "只读" : "可写"}</span>
+            <span className="chrome-star" aria-hidden="true">
+              ☆
+            </span>
+          </div>
+          <span className="chrome-more" aria-hidden="true">
+            ⋮
+          </span>
         </div>
       )}
       <div className="os-body">

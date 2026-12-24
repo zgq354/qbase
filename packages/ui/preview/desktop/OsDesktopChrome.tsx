@@ -225,14 +225,6 @@ export function OsDesktopChrome({ config, store, windows, open, vaults }: Props)
                 )}
                 <button onClick={() => launch("main")}>打开 qbase</button>
                 <button onClick={() => launch("settings")}>设置...</button>
-                {submenu(
-                  "桌面壳窗口",
-                  Object.entries(SHELL_PAGES).map(([key, page]) => (
-                    <button key={key} onClick={() => launch(key as PreviewSurface)}>
-                      {page.label}
-                    </button>
-                  )),
-                )}
                 <hr />
                 <button onClick={() => simulate("已模拟退出桌面端")}>退出桌面端</button>
               </>

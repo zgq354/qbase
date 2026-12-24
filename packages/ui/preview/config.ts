@@ -15,6 +15,10 @@ export function shellPage(surface: PreviewSurface) {
   return surface === "main" || surface === "settings" ? undefined : SHELL_PAGES[surface];
 }
 
+export function defaultViewport(surface: PreviewSurface): PreviewViewport {
+  return shellPage(surface)?.viewport ?? (surface === "settings" ? "settings" : "desktop");
+}
+
 export type PreviewScenario =
   | "active-workspace"
   | "zero-vault"

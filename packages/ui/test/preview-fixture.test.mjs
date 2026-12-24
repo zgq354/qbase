@@ -689,7 +689,7 @@ test("resizing settings with main presets keeps focus and respects the settings 
   }
 });
 
-test("desktop placeholder apps and contextual tray menus dispatch distinct actions on both platforms", async t => {
+async function mountPreviewDom(t) {
   const { createServer } = await import("vite");
   const { Window } = await import("happy-dom");
   const { createElement } = await import("react");
@@ -700,8 +700,7 @@ test("desktop placeholder apps and contextual tray menus dispatch distinct actio
     server: { middlewareMode: true, hmr: false },
   });
   t.after(() => vite.close());
-  const { OsDesktopChrome } = await vite.ssrLoadModule("/preview/desktop/OsDesktopChrome.tsx");
-  const dom = new Window();
+  const dom = new Window({ url: "http://localhost/", settings: { disableIframePageLoading: true } });
   globalThis.window = dom;
   globalThis.document = dom.document;
   const { createRoot } = await import("react-dom/client");
@@ -715,6 +714,12 @@ test("desktop placeholder apps and contextual tray menus dispatch distinct actio
     dom.close();
   });
 
+  return { vite, dom, root, createElement, flushSync };
+}
+
+test("desktop placeholder apps and contextual tray menus dispatch distinct actions on both platforms", async t => {
+  const { vite, dom, root, createElement, flushSync } = await mountPreviewDom(t);
+  const { OsDesktopChrome } = await vite.ssrLoadModule("/preview/desktop/OsDesktopChrome.tsx");
   const find = selector => document.querySelector(selector);
   const click = label => flushSync(() =>
     [...document.querySelectorAll(".os-menu button")].find(button => button.textContent === label).click());
@@ -746,6 +751,7 @@ test("desktop placeholder apps and contextual tray menus dispatch distinct actio
     assert.deepEqual(opened, []);
     rightClick(".tray-icon");
     assert.ok(find(".tray-menu"));
+    assert.doesNotMatch(find(".tray-menu").textContent, /桌面壳窗口|首次安装|等待连接|连接重试|升级指引/);
     rightClick(".system-status");
     assert.ok(find(".notification-menu"));
     click("显示 qbase 托盘菜单");
@@ -766,5 +772,79 @@ test("desktop placeholder apps and contextual tray menus dispatch distinct actio
     click("打开设置...");
     assert.deepEqual(opened, ["main", "settings"]);
     assert.equal(find(".os-menu"), null);
+  }
+});
+
+test("reset drops auxiliary layers and restores a single centered, unminimized surface", () => {
+  const store = createDesktopWindowStore();
+  store.setBounds(1600, 1000);
+  store.open("main");
+  store.open("settings");
+  store.open("shell-install");
+  store.toggleMaximize("settings");
+  store.minimize("settings");
+  store.reset("settings");
+  assert.equal(store.z("main"), 0);
+  assert.equal(store.z("shell-install"), 0);
+  assert.equal(store.getSnapshot().length, 1);
+  const [entry] = store.getSnapshot();
+  assert.deepEqual(entry.rect, { x: 460, y: 220, width: 680, height: 560 });
+  assert.equal(entry.maximized, false);
+  assert.equal(entry.minimized, false);
+  assert.ok(entry.zIndex < store.z("chrome"));
+  store.reset("shell-retry");
+  assert.deepEqual(store.getSnapshot()[0].rect, { x: 540, y: 330, width: 520, height: 340 });
+});
+
+test("toolbar resets moved and resized Chrome windows, reloads only the frame and launches shell pages", async t => {
+  const { vite, dom, root, createElement, flushSync } = await mountPreviewDom(t);
+  const { PreviewShell } = await vite.ssrLoadModule("/preview/shell/PreviewShell.tsx");
+  const find = selector => document.querySelector(selector);
+  dom.history.replaceState(null, "", "/?host=browser-ro&viewport=standard");
+  // Happy DOM has no layout engine. Supply work-area dimensions before the first measure.
+  t.mock.getter(dom.HTMLElement.prototype, "clientWidth", () => 1600);
+  t.mock.getter(dom.HTMLElement.prototype, "clientHeight", () => 1000);
+  globalThis.ResizeObserver = dom.ResizeObserver;
+  t.after(() => { delete globalThis.ResizeObserver; });
+  flushSync(() => root.render(createElement(PreviewShell)));
+  const win = find(".browser-window");
+  assert.equal(find(".chrome-tab-strip .chrome-tab span").textContent, "qbase");
+  assert.equal(find(".chrome-omnibox .chrome-address").textContent, "http://127.0.0.1:54321/");
+  assert.equal(find(".chrome-mode").textContent, "只读");
+  const iframe = find("iframe");
+  const reload = t.mock.fn();
+  Object.defineProperty(iframe, "contentWindow", { value: { location: { reload } }, configurable: true });
+  flushSync(() => find('button[aria-label="重新加载"]').click());
+  assert.equal(reload.mock.callCount(), 1);
+  assert.equal(find("iframe"), iframe);
+
+  function drag(selector, clientX, clientY) {
+    const target = find(selector);
+    target.setPointerCapture = () => {};
+    for (const type of ["pointerdown", "pointermove", "pointerup"]) {
+      const coords = type === "pointerdown" ? {} : { clientX, clientY };
+      flushSync(() => target.dispatchEvent(new dom.PointerEvent(type, {
+        bubbles: true, button: 0, pointerId: 1, isPrimary: true, ...coords,
+      })));
+    }
+  }
+  const rect = () => [win.style.left, win.style.top, win.style.width, win.style.height];
+  drag(".chrome-tab-strip", 40, 50);
+  drag('[data-edge="se"]', -80, -60);
+  assert.deepEqual(rect(), ["320px", "190px", "960px", "660px"]);
+  flushSync(() => [...document.querySelectorAll(".preview-toolbar button")]
+    .find(button => button.textContent === "重置场景").click());
+  assert.deepEqual(rect(), ["200px", "110px", "1200px", "780px"]);
+  assert.notEqual(find("iframe"), iframe);
+  assert.equal(new URL(dom.location.href).searchParams.get("viewport"), "desktop");
+
+  const select = find('.preview-toolbar option[value="shell-install"]').closest("select");
+  for (const surface of ["shell-install", "shell-wait", "shell-retry", "shell-upgrade"]) {
+    select.value = surface;
+    flushSync(() => select.dispatchEvent(new dom.Event("change", { bubbles: true })));
+    const active = find('.os-window[data-active="true"]');
+    assert.equal(active.dataset.surface, surface);
+    assert.equal(active.querySelector(".chrome-tab-strip"), null);
+    assert.ok(active.querySelector("iframe").src.includes("/shell-pages/"));
   }
 });

@@ -1,5 +1,5 @@
 import { createLayerStore } from "../../src/platform/layers/LayerStore.ts";
-import { shellPage, VIEWPORT_PRESETS, type PreviewSurface, type PreviewViewport } from "../config.ts";
+import { defaultViewport, VIEWPORT_PRESETS, type PreviewSurface, type PreviewViewport } from "../config.ts";
 
 export type Rect = { x: number; y: number; width: number; height: number };
 export type DesktopEntry = {
@@ -62,8 +62,7 @@ export function createDesktopWindowStore() {
   function open(surface: PreviewSurface, preset?: PreviewViewport) {
     const existing = entries.get(surface);
     if (!existing || preset) {
-      const viewport =
-        preset ?? shellPage(surface)?.viewport ?? (surface === "settings" ? "settings" : "desktop");
+      const viewport = preset ?? defaultViewport(surface);
       const size = VIEWPORT_PRESETS[viewport];
       const width = size.width ?? area.width,
         height = size.height ?? area.height;
@@ -107,6 +106,13 @@ export function createDesktopWindowStore() {
     z,
     open,
     transform,
+    reset(surface: PreviewSurface, preset?: PreviewViewport) {
+      for (const id of entries.keys()) layers.unregister(id);
+      entries.clear();
+      // Forget the old main rect before positioning a standalone settings window.
+      snapshot = [];
+      open(surface, preset);
+    },
     applyPreset(viewport: PreviewViewport, fallback: PreviewSurface) {
       open(frontWindow(snapshot)?.surface ?? fallback, viewport);
     },

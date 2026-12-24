@@ -6,6 +6,7 @@ import { OsDesktopChrome } from "../desktop/OsDesktopChrome";
 import { useCallback, useEffect, useLayoutEffect, useSyncExternalStore, useRef, useState } from "react";
 import { useResolvedTheme, type ThemeMode } from "../../src/hooks";
 import {
+  defaultViewport,
   isDirectoryRequest,
   type DirectoryResult,
   VALID_THEMES,
@@ -102,10 +103,7 @@ export function PreviewShell() {
       setConfig((prev) => ({
         ...prev,
         surface,
-        viewport:
-          showWindowFrame || prev.viewport === "fluid"
-            ? prev.viewport
-            : (shellPage(surface)?.viewport ?? (surface === "settings" ? "settings" : "desktop")),
+        viewport: showWindowFrame || prev.viewport === "fluid" ? prev.viewport : defaultViewport(surface),
       }));
     },
     [store, showWindowFrame],
@@ -280,7 +278,15 @@ export function PreviewShell() {
   };
 
   const handleReset = () => {
-    setConfig((prev) => ({ ...prev, nonce: prev.nonce + 1 }));
+    const viewport = defaultViewport(config.surface);
+    if (showWindowFrame) store.reset(config.surface, viewport);
+    setOwner(null);
+    setBusy(false);
+    setConfig((prev) => ({
+      ...prev,
+      viewport: showWindowFrame ? viewport : prev.viewport,
+      nonce: prev.nonce + 1,
+    }));
   };
 
   const handleCopyShareUrl = async () => {
