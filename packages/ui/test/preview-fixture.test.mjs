@@ -630,6 +630,12 @@ test("auxiliary height fitting preserves position and respects work area and man
     fit(477);
     assert.deepEqual(rect(), manual);
   }
+  store.reset(surface);
+  store.transform(surface, rect(), "move", 0, 5000);
+  fit(477);
+  assert.deepEqual(rect(), { ...initial, y: 864, height: 512 });
+  fit(332);
+  assert.deepEqual(rect(), { ...initial, y: 864 });
   store.reset("main");
   const main = rect();
   store.fitContentHeight("main", 200);
@@ -652,7 +658,11 @@ test("desktop clamps drag and all eight resize handles with anchored opposite ed
     const start = rect();
     assert.deepEqual([start.width, start.height], [width, height]);
     store.transform(surface, start, "move", -5000, 5000);
-    assert.deepEqual(rect(), { x: 0, y: 1000 - height, width, height });
+    assert.deepEqual(rect(), { x: 120 - width, y: 964, width, height });
+    store.transform(surface, start, "move", 5000, -5000);
+    assert.deepEqual(rect(), { x: 1480, y: 0, width, height });
+    store.reset(surface);
+    assert.deepEqual(rect(), start);
     for (const dir of ["n", "ne", "e", "se", "s", "sw", "w", "nw"]) {
       const west = dir.includes("w"), east = dir.includes("e");
       const north = dir.includes("n"), south = dir.includes("s");
@@ -1047,6 +1057,36 @@ test("frame=0 keeps fixed viewport dimensions and switches to fluid without relo
 // Playwright module entry when using an external browser installation.
 if (process.env.QBASE_PREVIEW_URL) {
   for (const engine of ["chromium", "firefox"]) {
+    test(`${engine} keeps terminal help collapsed and the restart spinner round`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+      const url = new URL(process.env.QBASE_PREVIEW_URL);
+      url.search = "surface=settings&host=desktop&platform=macos";
+      await page.goto(url.href);
+      const frame = page.frameLocator('[data-preview-surface="settings"]');
+      const cli = frame.locator(".cli-setting");
+      const color = title => frame.getByText(title, { exact: true }).evaluate(el => getComputedStyle(el).color);
+      assert.equal(await color("qbase 命令行"), await color("开机自动启动"));
+      assert.doesNotMatch(await cli.innerText(), /export PATH/);
+      const summary = cli.locator("summary");
+      await summary.evaluate(el => el.scrollIntoView({ block: "center" }));
+      const row = cli.locator(".setting-row");
+      const before = await row.boundingBox();
+      await summary.click();
+      assert.equal(await cli.locator("code").innerText(), 'export PATH="$HOME/.local/bin:$PATH"');
+      assert.deepEqual(await row.boundingBox(), before);
+      await summary.click();
+      assert.deepEqual(await row.boundingBox(), before);
+      await frame.getByRole("button", { name: "重启本地服务" }).click();
+      assert.deepEqual(await frame.locator(".btn-spinner").evaluate(el => {
+        const { width, height } = el.getBoundingClientRect();
+        const { gap, alignItems } = getComputedStyle(el.parentElement);
+        return [width, height, gap, alignItems];
+      }), [12, 12, "6px", "center"]);
+    });
+
     test(`${engine} keeps component titles and actions fixed when toggling update commands`, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();

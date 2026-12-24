@@ -379,6 +379,10 @@
   overflow: hidden;
   border-top-right-radius: 8px;
 }
+/* Leave a drag target beside the caption buttons at the 120px left limit. */
+.os-window[data-left-clipped] .win-controls button {
+  width: 30px;
+}
 .win-controls button {
   display: flex;
   align-items: center;

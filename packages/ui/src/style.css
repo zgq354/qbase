@@ -1250,11 +1250,28 @@ h2 {
   border-radius: 5px;
 }
 
+button:has(.btn-spinner) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
 .btn-spinner {
-  box-sizing: border-box;
+  display: inline-block;
+  vertical-align: middle;
   flex: none;
   width: 12px;
   height: 12px;
+}
+
+/* Rotate the ring without rotating the button's layout box. */
+.btn-spinner::before {
+  content: "";
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
   border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
   border-top-color: currentColor;
   border-radius: 50%;
@@ -1266,7 +1283,7 @@ h2 {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .btn-spinner {
+  .btn-spinner::before {
     animation: none;
   }
 }
@@ -2812,11 +2829,13 @@ body.ds-dialog-open {
 }
 
 .cli-setting {
+  overflow-wrap: anywhere;
+}
+.cli-setting .setting-row {
   flex-wrap: nowrap;
 }
-.cli-setting > div {
+.cli-setting .setting-row > div {
   min-width: 0;
-  overflow-wrap: anywhere;
 }
 .setting-row + .cli-setting,
 .service-actions {
@@ -2827,6 +2846,7 @@ body.ds-dialog-open {
 .service-actions .remove-service {
   color: var(--err-text);
 }
+.cli-setting summary,
 .service-update summary {
   margin: 8px 0;
   cursor: pointer;
@@ -2862,7 +2882,7 @@ body.ds-dialog-open {
   overflow-anchor: none;
 }
 @media (max-width: 480px) {
-  .cli-setting { flex-wrap: wrap; }
+  .cli-setting .setting-row { flex-wrap: wrap; }
   .cli-status { display: flex; align-items: center; }
   .kv-grid { grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 }

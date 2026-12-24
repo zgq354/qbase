@@ -330,24 +330,30 @@ export default function SettingsModule({ client, active, showHeader = true, them
               </button>
             </Tooltip>
           </div>}
-          {cli.supported && <div className="setting-row cli-setting">
-            <div>
-              <div className="list-title"><code>qbase</code> 命令行</div>
-              <p className="muted-copy">随本地服务自动配置，供终端与 AI 助手调用。</p>
-              {cli.state === "conflict" && <p className="muted-copy"><code>{cli.path}</code> 已被占用。为避免覆盖外部文件已保留原文件，AI 助手仍可使用本地服务自带的命令行入口。</p>}
-              {cli.state === "enabled" && cli.in_path === false && host.platform !== "windows" &&
-                <div className="muted-copy">当前 PATH 未包含命令行目录。AI 助手可自动使用本地服务自带的命令行入口。如需在终端使用，请运行
-                  <div className="action-row">
-                    <code>{pathCommand}</code>
-                    <CopyTextButton text={pathCommand} label="复制命令" />
-                  </div>
-                </div>}
+          {cli.supported && <div className="cli-setting">
+            <div className="setting-row">
+              <div>
+                <div className="list-title">qbase 命令行</div>
+                <p className="muted-copy">
+                  {cli.state === "enabled" ? "随本地服务自动配置，供终端与 AI 助手使用。"
+                    : cli.state === "disabled" ? "补齐后即可在终端使用 qbase。"
+                    : `${cli.path} 已被占用，已保留原文件。`}
+                </p>
+              </div>
+              <div className="cli-status muted-copy">
+                {{ enabled: "已就绪", disabled: "未配置", conflict: "路径冲突" }[cli.state]}
+                {cli.state === "disabled" && <button type="button" className="mini-btn"
+                  disabled={!active || !!busy} onClick={() => void ensureCli()}>补齐命令行入口</button>}
+              </div>
             </div>
-            <div className="cli-status muted-copy">
-              {{ enabled: "已就绪", disabled: "未配置", conflict: "路径冲突" }[cli.state]}
-              {cli.state === "disabled" && <button type="button" className="mini-btn"
-                disabled={!active || !!busy} onClick={() => void ensureCli()}>补齐命令行入口</button>}
-            </div>
+            {cli.state === "enabled" && cli.in_path === false && host.platform !== "windows" &&
+              <details>
+                <summary>在终端找不到 qbase？</summary>
+                <div className="action-row">
+                  <code>{pathCommand}</code>
+                  <CopyTextButton text={pathCommand} label="复制命令" />
+                </div>
+              </details>}
           </div>}
         </section>
       )}
