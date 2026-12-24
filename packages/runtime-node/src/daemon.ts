@@ -26,6 +26,7 @@ import {
 import { resolveInstallIdentity, parseChannel, type Channel, version as CLI_VERSION } from "./install-identity.js";
 import {
   runAssetCheckout,
+  assertSessionId,
   runAssetCommit,
   runEject,
   runWorkspaceArchive,
@@ -426,7 +427,8 @@ async function executeVaultCommandInDaemon(
         data = await runAssetCheckout(cwd, String(args.assetId ?? ""));
         break;
       case "asset.commit":
-        data = await runAssetCommit(cwd, String(args.sessionId ?? ""));
+        assertSessionId(args.sessionId);
+        data = await runAssetCommit(cwd, args.sessionId);
         break;
       case "check": {
         const res = await runCheck(cwd, {

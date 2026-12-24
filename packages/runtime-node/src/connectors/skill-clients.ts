@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { access, lstat, readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -8,12 +7,12 @@ import type {
   IntegrationClientStatus,
   SkillClientTarget,
 } from "@qbase/core/daemon-protocol";
-import { installSkill, uninstallSkill, SkillTargetLinkedError, skillClientHomes } from "../distribution.js";
+import { installSkill, uninstallSkill, SkillTargetLinkedError, skillClientHomes, readSkillFile } from "../skill-installation.js";
 import { LinkedPathError, rejectLinks } from "../pinned-root.js";
 import type { AppConnector, ConnectorProbeContext, ConnectorProbeDetailedResult } from "./types.js";
 
 export const SKILL_CLIENT_TARGETS = ["codex", "agy", "workbuddy", "claude", "pi", "dsh"] as const;
-export const MAX_SKILL_FILE_BYTES = 256 * 1024; // 256 KiB
+export { MAX_SKILL_FILE_BYTES } from "../skill-installation.js";
 
 export const CLIENT_LABELS: Record<SkillClientTarget, string> = {
   codex: "Codex",
@@ -67,7 +66,8 @@ export async function resolveBundledSkillReference(
     ];
     for (const candidate of candidates) {
       try {
-        const bytes = await readFile(candidate);
+        const bytes = await readSkillFile(candidate);
+        if (!bytes) continue;
         const content = bytes.toString("utf8");
         return {
           version: parseSkillVersionFromMarkdown(content) ?? null,
@@ -182,11 +182,9 @@ export async function probeSkillClientDetailed(
   let installedSha256: string | undefined;
 
   try {
-    const info = await lstat(skillFile);
-    if (!info.isSymbolicLink() && info.isFile() && info.size <= MAX_SKILL_FILE_BYTES) {
-      await access(skillFile, constants.R_OK);
+    const bytes = await readSkillFile(skillFile);
+    if (bytes) {
       skillInstalled = true;
-      const bytes = await readFile(skillFile);
       installedSha256 = sha256Hex(bytes);
       installedVersion = parseSkillVersionFromMarkdown(bytes.toString("utf8"));
     }

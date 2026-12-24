@@ -1,4 +1,4 @@
-import { SkillLocalChangesError } from "./distribution.js";
+import { SkillInstallError } from "./skill-installation.js";
 import { StaticUi } from "./static-ui.js";
 import { verifiedEntry, vaults, businessCode, compatible } from "./http-business.js";
 import { VaultEvents } from "./vault-events.js";
@@ -18,7 +18,6 @@ import {
   installIntegrationSkill,
   uninstallIntegrationSkill,
   isSkillClientTarget,
-  SkillTargetLinkedError,
 } from "./integrations.js";
 import { parseVaultOpenArgs } from "./vault-summary.js";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -265,7 +264,7 @@ export async function application(
     if (post) return fail("METHOD");
     credentials.touch(session);
     try {
-      const { checkUpdates } = await import("./distribution.js");
+      const { checkUpdates } = await import("./update-check.js");
       const report = await checkUpdates();
       return success({
         version: report.version,
@@ -496,8 +495,7 @@ export async function application(
       return success(updated);
     } catch (err) {
       if (context.health().draining) return fail("DRAINING");
-      if (err instanceof SkillLocalChangesError) return fail(compatible("CONFLICT", session.negotiatedApiCompat), err.message);
-      if (err instanceof SkillTargetLinkedError) return fail("BAD_REQUEST", err.message);
+      if (err instanceof SkillInstallError) return fail(compatible(err.code, session.negotiatedApiCompat), err.message);
       return fail("EXEC_FAILED", err instanceof Error ? err.message : undefined);
     }
   }

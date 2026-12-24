@@ -57,9 +57,9 @@ async function checkGitStorage(dir: string, budget?: { visited: number; limit: n
   }
 }
 
-async function checkRepository(dir: string, env: NodeJS.ProcessEnv, maxEntries?: number): Promise<void> {
+async function checkRepository(dir: string, env: NodeJS.ProcessEnv, kind: "local" | "mirror", maxEntries?: number): Promise<void> {
   if (!(await lstat(dir)).isDirectory()) throw new Error("Expected a local Git directory");
-  if (pinnedRoot.getStore()) {
+  if (kind === "mirror" || pinnedRoot.getStore()) {
     await checkGitStorage(dir, maxEntries === undefined ? undefined : { visited: 0, limit: maxEntries });
   }
   for (const name of ["commondir", "objects/info/alternates", "config.worktree"]) {
@@ -99,13 +99,13 @@ export async function git(cwd: string, args: string[], envOverrides?: NodeJS.Pro
     }
     return execute(executable, [...args, "--template="], { cwd, env });
   }
-  await checkRepository(dir, env);
+  await checkRepository(dir, env, "local");
   return execute(executable, [`--git-dir=${dir}`, `--work-tree=${cwd}`, ...args], { cwd, env, maxBuffer: 32 * 1024 * 1024 });
 }
 
 export async function pushMirror(cwd: string, mirror: string): Promise<void> {
   checkLocalPath(mirror);
-  await checkRepository(mirror, environment());
+  await checkRepository(mirror, environment(), "mirror");
   await git(cwd, ["push", "--quiet", "--no-verify", "--receive-pack=git -c core.hooksPath=/dev/null receive-pack",
     "--", mirror, "HEAD:refs/heads/main"]);
 }
@@ -135,7 +135,7 @@ export async function inspectBareRepo(
   try {
     checkLocalPath(mirror);
     const env = environment();
-    await checkRepository(mirror, env, maxEntries);
+    await checkRepository(mirror, env, "mirror", maxEntries);
     const countRes = await execute(
       executable,
       [`--git-dir=${mirror}`, "rev-list", "--count", "refs/heads/main"],

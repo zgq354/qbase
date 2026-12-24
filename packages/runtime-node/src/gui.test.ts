@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   classifyGuiManifestAvailability,
+  guiExitCode,
   compareStrictSemver,
   decide,
   formatGuiStatusLines,
@@ -10,6 +11,11 @@ import {
 } from "./gui.js";
 import { codesignRequirement, hasArm64MachO, mac } from "./gui-native.js";
 import { component } from "./manifest-v2.js";
+
+test("GUI rollback is an unsuccessful CLI outcome", () => {
+  assert.equal(guiExitCode({ state: "rolled_back" }), 1);
+  assert.equal(guiExitCode({ state: "committed" }), 0);
+});
 
 test("GUI recovery follows verified disk content and positive process absence", () => {
   const tx: GuiTransaction = {

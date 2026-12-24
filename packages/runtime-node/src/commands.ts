@@ -29,6 +29,7 @@ import {
 } from "./backup.js";
 import { withVaultWriteLock } from "./vault-lock.js";
 import {
+  checkedMarkdownPath,
   findQbaseRoot,
   generateAssetId,
   generateVaultId,
@@ -206,7 +207,6 @@ export async function runInit(
     skipGit?: boolean;
     skipBackup?: boolean;
     layout?: "full" | "standard" | "minimal";
-    stageOnlySeeded?: boolean;
   },
 ): Promise<InitResult> {
   const absRoot = resolve(targetDir);
@@ -300,31 +300,46 @@ export async function runInit(
     }
 
     if (!(await hasGitHead(absRoot))) {
-      if (options?.stageOnlySeeded) {
-        const toStage = [...createdFiles];
-        if (toStage.length > 0) {
-          // Use an isolated temporary GIT_INDEX_FILE so pre-staged user files in an
-          // unborn Git repository are never swept into the initial metadata commit.
-          const tempIndex = join(absRoot, ".qbase/local", `init-index-${randomUUID()}.tmp`);
-          const isolatedEnv = { GIT_INDEX_FILE: tempIndex };
-          try {
-            await git(absRoot, ["add", "-f", "--", ...toStage], isolatedEnv);
-            await git(absRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"], isolatedEnv);
-            await git(absRoot, ["commit", "-m", "qbase: initial vault snapshot"], isolatedEnv);
-          } finally {
-            await rm(tempIndex, { force: true }).catch(() => {});
-          }
-          // Sync the newly committed metadata into the real index while preserving any pre-staged user files.
-          await git(absRoot, ["add", "-f", "--", ...toStage]);
-          await git(absRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"]);
+      const paths = filesToSeed.map(([path]) => path);
+      const staged = new Set((await git(absRoot, ["ls-files", "-z", "--", ...paths])).stdout.split("\0"));
+      const toStage = createdFiles.filter(path => !staged.has(path));
+      if (!createdFiles.includes(QBASE_CONFIG_REL)) {
+        // Retry after --skip-git. Recognize unchanged seeds without claiming user-authored
+        // files at the same paths or replacing a user's pre-staged index entries.
+        const existing = await loadConfig(absRoot);
+        for (const [path, template] of filesToSeed) {
+          if (createdFiles.includes(path) || staged.has(path)) continue;
+          const file = join(absRoot, path);
+          const info = await stat(file);
+          if (!info.isFile() || info.size > BINARY_GUARD_MAX_BYTES) continue;
+          const bytes = await readFile(file);
+          let expected = template;
+          if (path === QBASE_CONFIG_REL) expected = serializeConfigYaml(existing);
+          if (path === "README.md") expected = createWelcomeReadme(existing.name);
+          const date = /^updated: (\d{4}-\d{2}-\d{2})$/m.exec(bytes.toString())?.[1];
+          if (date && path === "wiki/index.md") expected = createDefaultWikiIndex(date);
+          if (date && path === "wiki/log.md") expected = createDefaultWikiLog(date);
+          if (bytes.equals(Buffer.from(expected))) toStage.push(path);
         }
-      } else {
-        await git(absRoot, ["add", "-A"]);
-        await git(absRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"]);
-        await git(absRoot, ["commit", "-m", "qbase: initial vault snapshot"]);
       }
-      const { stdout } = await git(absRoot, ["rev-parse", "--short", "HEAD"]);
-      initialCommit = stdout.trim();
+      if (toStage.length > 0) {
+        // Use an isolated temporary GIT_INDEX_FILE so pre-staged user files in an
+        // unborn Git repository are never swept into the initial metadata commit.
+        const tempIndex = join(absRoot, ".qbase/local", `init-index-${randomUUID()}.tmp`);
+        const isolatedEnv = { GIT_INDEX_FILE: tempIndex };
+        try {
+          await git(absRoot, ["add", "-f", "--", ...toStage], isolatedEnv);
+          await git(absRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"], isolatedEnv);
+          await git(absRoot, ["commit", "-m", "qbase: initial vault snapshot"], isolatedEnv);
+        } finally {
+          await rm(tempIndex, { force: true }).catch(() => {});
+        }
+        // Sync the newly committed metadata into the real index while preserving any pre-staged user files.
+        await git(absRoot, ["add", "-f", "--", ...toStage]);
+        await git(absRoot, ["rm", "-r", "--cached", "--ignore-unmatch", "--", ".qbase/local"]);
+        const { stdout } = await git(absRoot, ["rev-parse", "--short", "HEAD"]);
+        initialCommit = stdout.trim();
+      }
     }
   }
 
@@ -511,7 +526,7 @@ export async function runAssetIngest(cwd: string, options?: { dryRun?: boolean }
 
     if (mdChanged && !dryRun) {
       out += md.content.slice(cursor);
-      await writeFile(join(repoRoot, md.relPath), out, "utf8");
+      await writeFile(await checkedMarkdownPath(repoRoot, md.relPath), out, "utf8");
     }
   }
 
@@ -562,7 +577,7 @@ export async function runCheck(
         config.assets.blobsDir,
       );
       if (rewrites.length > 0) {
-        await writeFile(join(repoRoot, md.relPath), updatedContent, "utf8");
+        await writeFile(await checkedMarkdownPath(repoRoot, md.relPath), updatedContent, "utf8");
         md.content = updatedContent;
         fixedLinks.push(...rewrites);
       }

@@ -223,6 +223,12 @@ const STRONG_CODE_MARKERS = [
   "CMakeLists.txt",
 ] as const;
 
+async function hasVaultConfig(root: string): Promise<boolean> {
+  const path = join(root, ".qbase", "config.yaml");
+  await checkNotSymlinkChain(path);
+  return existsReadable(path);
+}
+
 async function checkNotSymlinkChain(targetPath: string): Promise<void> {
   try {
     await rejectLinks(targetPath);
@@ -274,7 +280,7 @@ export async function getOnboardingContext(
 
   const obsidianVaults: ObsidianDiscoveredVault[] = await Promise.all(
     obsidian.vaults.map(async (v) => {
-      const isQbase = await existsReadable(join(v.path, ".qbase", "config.yaml"));
+      const isQbase = await hasVaultConfig(v.path).catch(() => false);
       let isRegistered = false;
       for (const r of registered) {
         if (await samePathOrInode(v.path, r.path, platform)) {
@@ -351,7 +357,7 @@ export async function probeVaultPath(
   }
 
   const canonical = await realpath(absPath);
-  const hasQbase = await existsReadable(join(canonical, ".qbase", "config.yaml"));
+  const hasQbase = await hasVaultConfig(canonical);
   const hasObsidian = await existsReadable(join(canonical, ".obsidian"));
 
   if (hasQbase) {
@@ -518,6 +524,7 @@ export async function attachVaultFromOnboarding(
   const absPath = validateOnboardingPath(params.path, platform);
   const confirmCodeRepo = params.confirmCodeRepo === true;
 
+  let existingOnly = false;
   // Browser authorization runs BEFORE any directory enumeration.
   if (params.sessionKind === "browser") {
     const obsidian = await listLocalObsidianVaults(effective?.obsidian);
@@ -529,8 +536,9 @@ export async function attachVaultFromOnboarding(
       }
     }
     if (!isKnownObsidian) {
+      existingOnly = true;
       await checkNotSymlinkChain(absPath);
-      const hasExistingQbase = await existsReadable(join(absPath, ".qbase", "config.yaml"));
+      const hasExistingQbase = await hasVaultConfig(absPath);
       if (!hasExistingQbase) {
         throw new OnboardingForbiddenError(
           "浏览器模式仅支持接入已有的 qbase 知识库或本机已验证的 Obsidian 仓库；如需接入任意文件夹，请使用桌面端或终端运行 qbase init。",
@@ -554,6 +562,9 @@ export async function attachVaultFromOnboarding(
   const canonical = await realpath(absPath);
   const probe = await probeVaultPath(canonical, "desktop", effective);
 
+  if (existingOnly && probe.kind !== "existing_qbase") {
+    throw new OnboardingForbiddenError("知识库配置已变化，请重新选择已有知识库");
+  }
   if (probe.kind === "existing_qbase") {
     const config = await loadConfig(canonical);
     const reg = await registerVault(canonical, { explicit: true });
@@ -581,7 +592,6 @@ export async function attachVaultFromOnboarding(
         name: basename(canonical) || "vault",
         layout: "minimal",
         skipGit: false,
-        stageOnlySeeded: true,
       }),
     );
   } catch (err) {

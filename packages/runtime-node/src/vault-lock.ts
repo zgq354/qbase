@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { checkDerived } from "./pinned-root.js";
 
 export const VAULT_WRITE_LOCK_REL = ".qbase/local/write.lock.sqlite";
 export const VAULT_WRITE_LOCK_INFO_REL = ".qbase/local/write.lock.info.json";
@@ -218,6 +219,7 @@ export async function withVaultWriteLock<T>(
   const lockDbPath = join(canonicalRoot, VAULT_WRITE_LOCK_REL);
   const infoPath = join(canonicalRoot, VAULT_WRITE_LOCK_INFO_REL);
 
+  await checkDerived(canonicalRoot, VAULT_WRITE_LOCK_INFO_REL);
   const makeBusyError = async (): Promise<VaultLockBusyError> => {
     const activeHolder = await readDiagnosticInfo(infoPath);
     return new VaultLockBusyError({
@@ -230,6 +232,7 @@ export async function withVaultWriteLock<T>(
 
   const releaseSlot = await acquireInProcessSlot(canonicalRoot, deadline, makeBusyError);
   try {
+    await checkDerived(canonicalRoot, VAULT_WRITE_LOCK_REL);
     await mkdir(dirname(lockDbPath), { recursive: true });
 
     let db: DatabaseSync | undefined;
@@ -237,9 +240,12 @@ export async function withVaultWriteLock<T>(
     while (true) {
       let candidate: DatabaseSync | undefined;
       try {
+        await checkDerived(canonicalRoot, VAULT_WRITE_LOCK_REL);
         candidate = new DatabaseSync(lockDbPath);
         candidate.exec("PRAGMA busy_timeout = 0;");
         candidate.exec("BEGIN IMMEDIATE;");
+        // Recheck after contention, outside the best-effort diagnostic write.
+        await checkDerived(canonicalRoot, VAULT_WRITE_LOCK_INFO_REL);
         db = candidate;
         break;
       } catch (err) {
@@ -285,6 +291,7 @@ export async function withVaultWriteLock<T>(
       return await activeLockStorage.run(ctx, () => fn(ctx));
     } finally {
       try {
+        await checkDerived(canonicalRoot, VAULT_WRITE_LOCK_INFO_REL);
         await rm(infoPath, { force: true });
       } catch {
         // ignore cleanup error

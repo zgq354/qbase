@@ -36,7 +36,7 @@ import type {
   ObsidianDetectionResult,
   WorkBuddyAppDetectionOptions,
 } from "./connectors/types.js";
-import { skillClientHomes } from "./distribution.js";
+import { skillClientHomes } from "./skill-installation.js";
 import { git, hasGitHead } from "./git.js";
 import { checkDerived } from "./pinned-root.js";
 import { findQbaseRoot, loadConfig } from "./repo-fs.js";

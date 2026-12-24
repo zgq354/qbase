@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { chmod, mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
@@ -268,7 +268,7 @@ test("backup distinguishes an unborn branch, a missing repository and target fai
   await writeFile(join(broken, "assets"), "not a directory");
   const [failed, healthy] = await runBackupSync(vault);
   assert.equal(failed?.status, "failed");
-  assert.equal(failed.gitPushed, true);
+  assert.equal(failed.gitPushed, false); // Reject invalid target components before push.
   assert.equal(healthy?.status, "synced");
   assert.equal(healthy.blobsCopied, 1);
 });
@@ -401,6 +401,33 @@ test("default local-data backup, custom bound backup, offline skip, and bare rep
   }
 });
 
+test("init retries after --skip-git commit only the unchanged scaffold", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "qbase-retry-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(join(cwd, "photo.png"), Buffer.from([137, 80, 78, 71, 0]));
+  await runInit(cwd, { skipGit: true, layout: "standard" });
+  await writeFile(join(cwd, "wiki/README.md"), Buffer.from([0, 1, 2]));
+  const retry = await runInit(cwd, { skipBackup: true, layout: "standard" });
+  assert.deepEqual(retry.createdFiles, []);
+  assert.ok(retry.initialCommit);
+  const tracked = (await execFileAsync("git", ["ls-tree", "-r", "--name-only", "HEAD"], { cwd })).stdout.split("\n");
+  for (const path of [".gitignore", ".qbase/config.yaml", "AGENTS.md", "CLAUDE.md", "README.md", "wiki/index.md"]) {
+    assert.ok(tracked.includes(path), path);
+  }
+  assert.ok(!tracked.includes("photo.png") && !tracked.includes("wiki/README.md"));
+  assert.equal((await execFileAsync("git", ["diff", "--cached", "--name-only"], { cwd })).stdout, "");
+});
+
+test("init on populated folders excludes pre-existing attachments from history", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "qbase-populated-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(join(cwd, "photo.png"), Buffer.from([137, 80, 78, 71, 0]));
+  await runInit(cwd, { skipBackup: true });
+  const { stdout } = await execFileAsync("git", ["ls-tree", "-r", "--name-only", "HEAD"], { cwd });
+  assert.match(stdout, /config.yaml/);
+  assert.doesNotMatch(stdout, /photo.png/);
+});
+
 test("asset checkout/commit, workspace lifecycle, and human-readable eject", async () => {
   const sandbox = await mkdtemp(join(tmpdir(), "qbase-ext-"));
   try {
@@ -418,8 +445,38 @@ test("asset checkout/commit, workspace lifecycle, and human-readable eject", asy
 
     const session = await runAssetCheckout(vaultDir, added.assetId);
     assert.ok(session.sessionId.startsWith("chk_"));
+    // A traversal would resolve the session directory to the vault itself.
+    const forged = join(vaultDir, "session.json");
+    await writeFile(forged, JSON.stringify({ ...session, sessionId: "../../..", editPath: srcImg }));
+    await assert.rejects(runAssetCommit(vaultDir, "../../.."), /sessionId/);
+    await stat(forged);
+    await rm(forged);
+    const metadata = join(session.editPath, "..", "session.json");
+    await writeFile(metadata, JSON.stringify({ ...session, editPath: srcImg }));
+    await assert.rejects(runAssetCommit(vaultDir, session.sessionId), /editPath/);
+    assert.equal(await readFile(srcImg, "utf8"), "diagram-v1-bytes");
+    await writeFile(metadata, JSON.stringify(session));
+    if (process.platform !== "win32") {
+      await rm(session.editPath);
+      await symlink(srcImg, session.editPath);
+      await assert.rejects(runAssetCommit(vaultDir, session.sessionId), /editPath/);
+      await rm(session.editPath);
+    }
     await writeFile(session.editPath, Buffer.from("diagram-v2-updated-bytes"));
 
+    if (process.platform !== "win32") {
+      const outside = join(sandbox, "outside");
+      await mkdir(outside);
+      for (const path of ["assets/blobs", "assets"]) {
+        const dir = join(vaultDir, path);
+        await rename(dir, dir + ".saved");
+        await symlink(outside, dir);
+        await assert.rejects(runAssetCommit(vaultDir, session.sessionId), /Linked/);
+        assert.deepEqual(await readdir(outside), []);
+        await rm(dir);
+        await rename(dir + ".saved", dir);
+      }
+    }
     const committed = await runAssetCommit(vaultDir, session.sessionId);
     assert.equal(committed.changed, true);
     assert.notEqual(committed.newSha256, committed.oldSha256);

@@ -1,11 +1,12 @@
+import { launcherFor } from "./managed-launcher.js";
 import {stageUi} from "./ui-fixture.js";
 import {fingerprint} from "./http-business.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -72,6 +73,25 @@ test("Skill installs verify bytes, skip unchanged files and preserve local edits
   const initialCheck = await checkUpdates();
   assert.equal(initialCheck.components["skill:codex"], "current");
   assert.deepEqual(initialCheck.outdatedSkills, []);
+  const assertUnsafe = async () => {
+    const report = await checkUpdates();
+    assert.equal(report.components["skill:codex"], "unavailable");
+    assert.deepEqual(report.outdatedSkills, []);
+  };
+  await writeFile(file, Buffer.alloc(256 * 1024 + 1));
+  await assertUnsafe();
+  await rm(file);
+  await mkdir(file);
+  await assertUnsafe();
+  await rm(file, { recursive: true });
+  if (process.platform !== "win32") {
+    const external = join(root, "external");
+    await writeFile(external, text);
+    await symlink(external, file);
+    await assertUnsafe();
+    await rm(file);
+  }
+  await writeFile(file, text);
   text = "next";
   corrupt = true;
   await assert.rejects(installSkill([]), /SHA-256 mismatch/);
@@ -940,7 +960,7 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
     from_release: prevRelease,
     to_release: activeRelease,
     launcher_path: launcherPath,
-    previous_launcher: launcherBody,
+    previous_launcher: launcherFor(prevRelease),
     daemon_was_running: false,
     started_at: new Date().toISOString(),
     finished_at: new Date().toISOString(),
@@ -957,6 +977,55 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
     if (url.endsWith("/manifest.json")) return new Response(null, { status: 404 });
     return Response.json(activeManifest);
   });
+
+  const update = () => runSelfUpdate({
+    installDir: activeRelease, launcherPath,
+    getDaemonStatus: async () => ({ state: "absent", running: false }),
+  });
+  const statePath = join(previewRoot, "update-state.json");
+  const saved = await readFile(statePath, "utf8");
+  if (process.platform !== "win32") {
+    const internal = join(previewRoot, "bin/qbase");
+    await mkdir(join(previewRoot, "bin"), { recursive: true });
+    await writeFile(internal, launcherBody, { mode: 0o755 });
+    const retry = () => runSelfUpdate({
+      installDir: activeRelease, launcherPath: internal,
+      getDaemonStatus: async () => ({ state: "unknown", running: false }),
+    });
+    const legacy = {
+      ...JSON.parse(saved), launcher_path: join(homedir(), ".local/bin/qbase"),
+      from_release: activeRelease, to_release: prevRelease, previous_launcher: launcherBody,
+      daemon_was_running: true,
+    };
+    for (const state of ["swapping", "verifying", "recovery_required", "rolled_back"]) {
+      await writeFile(statePath, JSON.stringify({ ...legacy, state }));
+      await assert.rejects(retry(), /Invalid update-state/);
+    }
+    await writeFile(statePath, JSON.stringify({ ...legacy, state: "rolled_back", old_daemon_restored: true }));
+    assert.equal((await retry()).updated, false);
+  }
+  for (const invalid of [
+    { from_release: undefined }, { from_release: staleRelease }, { to_release: staleRelease },
+    { finished_at: 123 }, { finished_at: undefined }, { schema_version: 2 }, { launcher_path: "unrelated" },
+  ]) {
+    await writeFile(statePath, JSON.stringify({ ...JSON.parse(saved), ...invalid }));
+    await assert.rejects(update(), /Invalid update-state/);
+    assert.ok(existsSync(prevRelease));
+    assert.ok(existsSync(staleRelease));
+  }
+  await writeFile(statePath, saved);
+  if (process.platform !== "win32") {
+    const external = join(root, "outside");
+    await mkdir(external);
+    const sentinel = join(external, staleHash + "." + ext);
+    await writeFile(sentinel, "preserve");
+    await rename(cacheDir, cacheDir + ".saved");
+    await symlink(external, cacheDir);
+    await assert.rejects(update(), /Linked/);
+    assert.equal(await readFile(sentinel, "utf8"), "preserve");
+    await rm(cacheDir);
+    await rename(cacheDir + ".saved", cacheDir);
+  }
 
   // 1. Unknown daemon state must abort pruning completely
   const resUnknown = await runSelfUpdate({

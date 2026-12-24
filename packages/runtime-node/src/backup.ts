@@ -1,4 +1,5 @@
 import { git, hasGitHead, checkLocalPath, pushMirror, inspectBareRepo } from "./git.js";
+import { constants } from "node:fs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, copyFile, lstat, mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
@@ -58,6 +59,7 @@ export function resolveDefaultBackupDir(vaultName: string, repoRoot: string): st
 
 export async function loadBackupConfig(repoRoot: string): Promise<BackupConfig> {
   try {
+    await checkDerived(repoRoot, QBASE_BACKUP_CONFIG_REL);
     const rawText = await readFile(join(repoRoot, QBASE_BACKUP_CONFIG_REL), "utf8");
     const parsed = parse(rawText) as RawBackupConfig | null;
     if (!parsed || !Array.isArray(parsed.targets)) {
@@ -267,10 +269,8 @@ export async function inspectBackupStats(
   try {
     checkLocalPath(targetPath);
     if (resolve(targetPath) !== targetPath) return undefined;
-    if (pinnedRoot.getStore()) {
-      for (const rel of ["repo.git", "repo.git/HEAD", blobsDir]) {
-        await checkDerived(targetPath, rel);
-      }
+    for (const rel of ["repo.git", "repo.git/HEAD", blobsDir]) {
+      await checkDerived(targetPath, rel);
     }
     const targetInfo = await lstat(targetPath).catch((err: NodeJS.ErrnoException) => {
       if (err.code === "ENOENT") return null;
@@ -380,10 +380,8 @@ export async function runBackupOpen(cwd: string, targetName: string): Promise<{ 
   const target = config.targets.find((t) => t.name === targetName);
   if (!target) throw new BackupTargetNotFound();
   checkLocalPath(target.path);
-  if (pinnedRoot.getStore()) {
-    if (resolve(target.path) !== target.path) throw new Error("Unsafe backup target");
-    await rejectLinks(target.path);
-  }
+  if (resolve(target.path) !== target.path) throw new Error("Unsafe backup target");
+  await rejectLinks(target.path);
   const info = await lstat(target.path);
   if (info.isSymbolicLink() || !info.isDirectory()) {
     throw new Error("Backup directory is unavailable or invalid");
@@ -418,15 +416,18 @@ async function syncBlobsAppendOnly(
 
   async function walk(relDir: string): Promise<void> {
     const absSrcDir = relDir ? join(srcBlobsAbs, relDir) : srcBlobsAbs;
+    await rejectLinks(absSrcDir);
     const entries = await readdir(absSrcDir, { withFileTypes: true });
     for (const entry of entries) {
       const childRel = relDir ? join(relDir, entry.name) : entry.name;
+      if (entry.isSymbolicLink()) throw new Error("Linked backup source");
       if (entry.isDirectory()) {
         await walk(childRel);
       } else if (entry.isFile()) {
         const srcFile = join(srcBlobsAbs, childRel);
         const dstFile = join(dstBlobsAbs, childRel);
-        if (pinnedRoot.getStore()) await rejectLinks(dstFile);
+        await rejectLinks(srcFile);
+        await rejectLinks(dstFile);
         const srcStat = await stat(srcFile);
 
         try {
@@ -441,7 +442,7 @@ async function syncBlobsAppendOnly(
 
         await mkdir(dirname(dstFile), { recursive: true });
         const tmpFile = `${dstFile}.tmp-${process.pid}-${Date.now()}`;
-        await copyFile(srcFile, tmpFile);
+        await copyFile(srcFile, tmpFile, constants.COPYFILE_EXCL);
         await chmod(tmpFile, 0o444);
         await rename(tmpFile, dstFile);
         copied += 1;
@@ -486,11 +487,11 @@ async function syncTarget(repoRoot: string, blobsDir: string, target: BackupTarg
   let stage = "prepare backup";
   try {
     checkBackupTarget(repoRoot, target.path);
-    if (pinnedRoot.getStore()) {
-      if (resolve(target.path) !== target.path) throw Error("Unsafe backup target");
-      checkBackupTarget(target.path, repoRoot);
-      await checkDerived(repoRoot, blobsDir);
-      for (const path of ["repo.git", "repo.git/HEAD", "README.txt", blobsDir]) await checkDerived(target.path, path);
+    if (resolve(target.path) !== target.path) throw Error("Unsafe backup target");
+    checkBackupTarget(target.path, repoRoot);
+    await checkDerived(repoRoot, blobsDir);
+    for (const path of ["repo.git/HEAD", "repo.git/objects", "repo.git/refs", "README.txt", blobsDir]) {
+      await checkDerived(target.path, path);
     }
     if (!target.isDefault && !(await pathExists(target.path)) && !(await pathExists(dirname(target.path)))) {
       return result;

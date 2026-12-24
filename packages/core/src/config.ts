@@ -134,6 +134,14 @@ export function parseConfigYaml(source: string): QbaseConfig {
 
   const vaultId = asNonEmptyString(raw.vault_id, "");
 
+  const configured = raw.assets?.blobs_dir;
+  const blobsDir = configured === undefined ? defaults.assets.blobsDir : asNonEmptyString(configured, "");
+  if (/[\\:\0]/.test(blobsDir) || blobsDir.split("/").some(part => !part || part === "." || part === ".." || /[ .]$/.test(part))) {
+    throw new Error("Invalid assets.blobs_dir: expected a safe relative path");
+  }
+  if (/^(?:\.git|\.qbase|repo\.git)(?:\/|$)/i.test(blobsDir)) {
+    throw new Error("Invalid assets.blobs_dir: reserved vault or backup directory");
+  }
   return {
     protocol,
     ...(vaultId ? { vaultId } : {}),
@@ -148,7 +156,7 @@ export function parseConfigYaml(source: string): QbaseConfig {
       works: asNonEmptyString(roles.works, defaults.roles.works),
     },
     assets: {
-      blobsDir: asNonEmptyString(raw.assets?.blobs_dir, defaults.assets.blobsDir).replace(/^\/+|\/+$/g, ""),
+      blobsDir,
       indexModule: asNonEmptyString(raw.assets?.index_module, defaults.assets.indexModule),
     },
     humanOnlyPaths,

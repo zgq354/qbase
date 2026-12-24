@@ -123,6 +123,10 @@ export function classifyGuiManifestAvailability(
   return { state: cmp > 0 ? "available" : "up_to_date", channel };
 }
 
+export function guiExitCode(result: unknown): number {
+  return result && typeof result === "object" && "state" in result && result.state === "rolled_back" ? 1 : 0;
+}
+
 export interface GuiTransaction {
   schema_version: 1;
   transaction_id: string;

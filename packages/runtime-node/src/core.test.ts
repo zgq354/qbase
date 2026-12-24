@@ -30,6 +30,12 @@ import {
 
 const SAMPLE_SHA = "a".repeat(64);
 
+test("blobs_dir cannot overlap Git, local metadata or the backup mirror", () => {
+  for (const blobs_dir of [".git", ".Git/objects", ".qbase/local", "repo.git", "REPO.GIT/refs"]) {
+    assert.throws(() => parseConfigYaml(JSON.stringify({ protocol: "qbase/v0", assets: { blobs_dir } })), /reserved/);
+  }
+});
+
 test("config YAML round-trips cleanly and rejects unsupported protocol", () => {
   const cfg = createDefaultConfig("demo");
   const yaml = serializeConfigYaml(cfg);
