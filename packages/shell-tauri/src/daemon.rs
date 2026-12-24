@@ -116,6 +116,27 @@ pub fn negotiate_ipc_protocol(version: Option<u64>) -> std::result::Result<(), U
     }
 }
 
+// Only discover() can establish absence under the instance lock or verify
+// the replacement process through its authenticated health response.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Issuer {
+    Gone,
+    Running(String),
+    Unknown,
+}
+
+pub fn probe_issuer() -> Issuer {
+    classify_issuer(probe())
+}
+
+fn classify_issuer(state: State) -> Issuer {
+    match state {
+        State::Absent | State::ConfirmedDead => Issuer::Gone,
+        State::Running(d) => Issuer::Running(d.instance_id().to_owned()),
+        State::Unknown(_) => Issuer::Unknown,
+    }
+}
+
 impl State {
     pub fn incompatible(&self) -> bool {
         matches!(
@@ -333,6 +354,9 @@ impl Session {
     }
 }
 impl Daemon {
+    pub fn instance_id(&self) -> &str {
+        self.0["instance_id"].as_str().unwrap()
+    }
     pub fn instance(&self) -> Value {
         self.0["instance_id"].clone()
     }
@@ -389,7 +413,7 @@ impl Daemon {
             && s.reachable()
             && s.health(true)
     }
-    pub fn issue(&self, browser: bool, unconfirmed: impl Fn()) -> Result<Session> {
+    pub fn issue(&self, browser: bool, unconfirmed: impl Fn(Option<Session>)) -> Result<Session> {
         active(&self.0)?;
         let (modern, writable) = capability(&self.0["health"])?;
         let scope = if writable && !browser {
@@ -401,22 +425,26 @@ impl Daemon {
         for key in ["instance_id", "install_id", "release_id", "channel"] {
             payload[key] = self.0[key].clone()
         }
-        let op = if browser { "http.issue_ticket" } else { "http.issue_session" };
-        let data = issuance_response(self.exchange(op, payload), browser, &unconfirmed)?;
+        let op = if browser {
+            "http.issue_ticket"
+        } else {
+            "http.issue_session"
+        };
+        let data = issuance_response(self.exchange(op, payload), browser, || unconfirmed(None))?;
         let origin = data["origin"].as_str().unwrap_or("");
         let token = data[if browser { "ticket" } else { "session_token" }]
             .as_str()
             .unwrap_or("");
         if data["instance_id"] != self.0["instance_id"] || !valid_origin(origin) || !secret(token) {
             if !browser {
-                unconfirmed();
+                unconfirmed(None);
             }
             anyhow::bail!("invalid issuance response");
         }
         let session = Session {
             origin: origin.into(),
             token: token.into(),
-            instance: self.0["instance_id"].as_str().unwrap().into(),
+            instance: self.instance_id().into(),
             owner: Daemon(self.0.clone()),
             scope: data["scope"].as_str().unwrap_or("").into(),
             modern,
@@ -426,12 +454,13 @@ impl Daemon {
         if current.incompatible() {
             // The token exists but cannot be sent back to an unverified issuer.
             if !browser {
-                unconfirmed();
+                unconfirmed(Some(session));
             }
             return Err(match current {
                 State::Unknown(Unknown::Incompatible(error)) => error,
                 _ => IpcError::ProtocolIncompatible("IPC version changed".into()),
-            }.into());
+            }
+            .into());
         }
         let valid = (session.scope == "read" || session.scope == scope)
             && (browser
@@ -442,10 +471,12 @@ impl Daemon {
                 && d.0["http_origin"] == session.origin && d.0["token"] == self.0["token"]
                 && d.0["health"]["ui_mode"] == self.0["health"]["ui_mode"]
                 && d.0["pid"] == self.0["pid"]);
-        if !valid && !browser && !session.revoke() {
-            unconfirmed();
+        if !valid {
+            if !browser {
+                unconfirmed(Some(session));
+            }
+            anyhow::bail!("session verification failed");
         }
-        ensure!(valid);
         Ok(session)
     }
     fn shutdown(&self) -> Result<()> {
@@ -505,6 +536,23 @@ mod tests {
         )) if target == "shell" && message == "Update desktop"));
         assert!(state.incompatible());
         assert!(quit_state(state));
+    }
+
+    #[test]
+    fn only_verified_discovery_resolves_the_issuer() {
+        assert_eq!(classify_issuer(State::Absent), Issuer::Gone);
+        assert_eq!(classify_issuer(State::ConfirmedDead), Issuer::Gone);
+        let running = State::Running(Daemon(json!({"instance_id":"verified"})));
+        assert_eq!(classify_issuer(running), Issuer::Running("verified".into()));
+        for reason in [
+            Unknown::Unverified,
+            Unknown::Foreign,
+            Unknown::Draining,
+            negotiate_ipc_protocol(Some(2)).unwrap_err(),
+            Unknown::Incompatible(IpcError::ProtocolIncompatible("unsupported".into())),
+        ] {
+            assert_eq!(classify_issuer(State::Unknown(reason)), Issuer::Unknown);
+        }
     }
 
     #[test]
@@ -570,14 +618,14 @@ mod tests {
             anyhow::bail!("daemon disappeared after tray ipc")
         };
         ensure!(still_zero_port.0.get("http_origin").is_none());
-        let s = d.issue(false, || panic!("unconfirmed session"))?;
+        let s = d.issue(false, |_| panic!("unconfirmed session"))?;
         ensure!(s.reachable() && s.modern && s.scope == "read_write");
         let page = http()
             .get(&format!("{}/", s.origin))
             .call()?
             .into_string()?;
         ensure!(page.contains("./assets/"));
-        ensure!(d.issue(true, || unreachable!())?.reachable());
+        ensure!(d.issue(true, |_| unreachable!())?.reachable());
         let get = |path: &str| -> Result<Value> {
             Ok(http()
                 .get(&format!("{}/v1/{path}", s.origin))
@@ -621,7 +669,7 @@ mod tests {
         };
         ensure!(bound.current(&s));
         ensure!(auth().is_ok());
-        let client = d.issue(false, || panic!("unconfirmed session"))?;
+        let client = d.issue(false, |_| panic!("unconfirmed session"))?;
         let (exit, wait) = std::sync::mpsc::channel();
         crate::control::start(
             move |quit, reply| {
@@ -666,7 +714,7 @@ mod tests {
         let State::Running(fallback) = probe() else {
             anyhow::bail!("missing probe")
         };
-        let read = fallback.issue(false, || panic!("unconfirmed session"))?;
+        let read = fallback.issue(false, |_| panic!("unconfirmed session"))?;
         ensure!(read.scope == "read" && read.modern);
         read.revoke();
         let record = paths::runtime()?.join("daemon.json");
