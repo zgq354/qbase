@@ -270,6 +270,7 @@ export async function runAssetCommit(startDir: string, sessionId: string): Promi
       !record.representations.some(r => r.sha256.toLowerCase() === session.baseSha256 && r.ext === session.ext)) {
     throw Error("Checkout metadata does not match asset");
   }
+  await checkDerived(repoRoot, config.assets.blobsDir);
   const { sha256, sizeBytes, bytes } = await hashFileSha256(session.editPath);
   const newBlobRelPath = computeBlobRelativePath(config.assets.blobsDir, sha256, session.ext);
 

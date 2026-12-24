@@ -247,6 +247,11 @@ function verifyDaemon(info: DaemonInfo, dir: string, expected: string) {
   }
 }
 
+function isTerminalUpdate(tx: UpdateTransactionState): boolean {
+  return tx.state === "committed" || (tx.state === "rolled_back" &&
+    (!tx.daemon_was_running || (!!tx.previous_launcher && tx.old_daemon_restored === true)));
+}
+
 function decodeUpdateState(raw: Buffer, root: string, launcher: string, active: string): UpdateTransactionState {
   const validString = (s: unknown): s is string => typeof s === "string" && !!s.trim();
   const timestamp = (s: unknown) => validString(s) && Number.isFinite(Date.parse(s));
@@ -254,11 +259,14 @@ function decodeUpdateState(raw: Buffer, root: string, launcher: string, active: 
     /^release\.[\w-]+$/.test(basename(s)) && canonicalPath(s) === s;
   try {
     const tx: UpdateTransactionState = JSON.parse(raw.toString());
+    // A completed update may predate the move from the external launcher to the managed bin directory.
+    const migrated = !windowsHost && launcher === join(root, "bin/qbase") &&
+      tx.launcher_path === join(homedir(), ".local/bin/qbase") && isTerminalUpdate(tx);
     if (tx.schema_version !== 1 || !validString(tx.transaction_id) ||
         !["recovery_required", "swapping", "verifying", "committed", "rolled_back"].includes(tx.state) ||
         !validString(tx.from_version) || !validString(tx.to_version) ||
         !release(tx.from_release) || !release(tx.to_release) || tx.from_release === tx.to_release ||
-        tx.launcher_path !== launcher || typeof tx.daemon_was_running !== "boolean" ||
+        (tx.launcher_path !== launcher && !migrated) || typeof tx.daemon_was_running !== "boolean" ||
         !timestamp(tx.started_at) || (tx.finished_at !== undefined && !timestamp(tx.finished_at)) ||
         (tx.previous_launcher !== undefined && !validString(tx.previous_launcher)) ||
         (tx.old_daemon_restored !== undefined && typeof tx.old_daemon_restored !== "boolean") ||
@@ -369,8 +377,7 @@ function updateTransaction(root: string, launcher: string, options: SelfUpdateOp
     const tx = decodeUpdateState(raw, root, launcher, active);
     // D1c did not persist launcher bytes. Recheck even optimistic legacy
     // confirmations once, without undoing intentional later shutdowns.
-    if (tx.state === "committed" || (tx.state === "rolled_back" &&
-        (tx.daemon_was_running === false || (tx.previous_launcher && tx.old_daemon_restored === true)))) return;
+    if (isTerminalUpdate(tx)) return;
     try {
       await reconcile(tx, active);
     } catch (error) {

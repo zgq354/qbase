@@ -21,6 +21,26 @@ test("blobs_dir must be relative and traversal-free", () => {
   }
 });
 
+test("backup rejects reserved blob roots before touching the mirror", async () => {
+  const vault = join(root, "reserved");
+  const target = join(root, "mirror");
+  await runInit(vault, { skipBackup: true });
+  await runBackupAdd(vault, target);
+  await runBackupSync(vault);
+  const head = join(target, "repo.git/HEAD");
+  const before = await readFile(head);
+  const config = join(vault, ".qbase/config.yaml");
+  const original = await readFile(config, "utf8");
+  await mkdir(join(vault, "repo.git"));
+  await writeFile(join(vault, "repo.git/HEAD"), "not a valid HEAD");
+  for (const path of ["repo.git", ".qbase/local", ".git"]) {
+    await writeFile(config, original.replace("assets/blobs", path));
+    await assert.rejects(runBackupSync(vault), /reserved/);
+    assert.deepEqual(await readFile(head), before);
+    await assert.rejects(fs.stat(join(target, ".qbase")), { code: "ENOENT" });
+  }
+});
+
 test("local backup rejects linked source and destination components", { skip: process.platform === "win32" }, async () => {
   const vault = join(root, "backup-vault");
   const target = join(root, "backup");

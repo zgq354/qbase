@@ -300,6 +300,27 @@ export async function runInit(
 
     if (!(await hasGitHead(absRoot))) {
       const toStage = [...createdFiles];
+      if (!createdFiles.includes(QBASE_CONFIG_REL)) {
+        // Retry after --skip-git. Recognize unchanged seeds without claiming user-authored
+        // files at the same paths or replacing a user's pre-staged index entries.
+        const existing = await loadConfig(absRoot);
+        const paths = filesToSeed.map(([path]) => path);
+        const staged = new Set((await git(absRoot, ["ls-files", "-z", "--", ...paths])).stdout.split("\0"));
+        for (const [path, template] of filesToSeed) {
+          if (createdFiles.includes(path) || staged.has(path)) continue;
+          const file = join(absRoot, path);
+          const info = await stat(file);
+          if (!info.isFile() || info.size > BINARY_GUARD_MAX_BYTES) continue;
+          const bytes = await readFile(file);
+          let expected = template;
+          if (path === QBASE_CONFIG_REL) expected = serializeConfigYaml(existing);
+          if (path === "README.md") expected = createWelcomeReadme(existing.name);
+          const date = /^updated: (\d{4}-\d{2}-\d{2})$/m.exec(bytes.toString())?.[1];
+          if (date && path === "wiki/index.md") expected = createDefaultWikiIndex(date);
+          if (date && path === "wiki/log.md") expected = createDefaultWikiLog(date);
+          if (bytes.equals(Buffer.from(expected))) toStage.push(path);
+        }
+      }
       if (toStage.length > 0) {
         // Use an isolated temporary GIT_INDEX_FILE so pre-staged user files in an
         // unborn Git repository are never swept into the initial metadata commit.

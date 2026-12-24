@@ -83,6 +83,7 @@ export function generateWorkspaceId(): string {
 }
 
 export async function writeReadOnlyBlob(repoRoot: string, blobRelPath: string, bytes: Buffer): Promise<void> {
+  await checkDerived(repoRoot, blobRelPath);
   const absTarget = join(repoRoot, blobRelPath);
   try {
     await stat(absTarget);

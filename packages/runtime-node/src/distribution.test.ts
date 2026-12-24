@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -984,7 +984,30 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
   });
   const statePath = join(previewRoot, "update-state.json");
   const saved = await readFile(statePath, "utf8");
-  for (const invalid of [{ from_release: undefined }, { from_release: staleRelease }, { to_release: staleRelease }, { finished_at: 123 }]) {
+  if (process.platform !== "win32") {
+    const internal = join(previewRoot, "bin/qbase");
+    await mkdir(join(previewRoot, "bin"), { recursive: true });
+    await writeFile(internal, launcherBody, { mode: 0o755 });
+    const retry = () => runSelfUpdate({
+      installDir: activeRelease, launcherPath: internal,
+      getDaemonStatus: async () => ({ state: "unknown", running: false }),
+    });
+    const legacy = {
+      ...JSON.parse(saved), launcher_path: join(homedir(), ".local/bin/qbase"),
+      from_release: activeRelease, to_release: prevRelease, previous_launcher: launcherBody,
+      daemon_was_running: true,
+    };
+    for (const state of ["swapping", "verifying", "recovery_required", "rolled_back"]) {
+      await writeFile(statePath, JSON.stringify({ ...legacy, state }));
+      await assert.rejects(retry(), /Invalid update-state/);
+    }
+    await writeFile(statePath, JSON.stringify({ ...legacy, state: "rolled_back", old_daemon_restored: true }));
+    assert.equal((await retry()).updated, false);
+  }
+  for (const invalid of [
+    { from_release: undefined }, { from_release: staleRelease }, { to_release: staleRelease },
+    { finished_at: 123 }, { finished_at: undefined }, { schema_version: 2 }, { launcher_path: "unrelated" },
+  ]) {
     await writeFile(statePath, JSON.stringify({ ...JSON.parse(saved), ...invalid }));
     await assert.rejects(update(), /Invalid update-state/);
     assert.ok(existsSync(prevRelease));

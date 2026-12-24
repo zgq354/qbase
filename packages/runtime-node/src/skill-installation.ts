@@ -11,12 +11,18 @@ import { digest, download, replaceFile, site } from "./distribution-io.js";
 export const MAX_SKILL_FILE_BYTES = 256 * 1024;
 
 export async function readSkillFile(path: string): Promise<Buffer | undefined> {
-  await rejectLinks(path);
+  try {
+    await rejectLinks(path);
+  } catch (error) {
+    if (error instanceof LinkedPathError) throw new SkillTargetLinkedError("Linked Skill file");
+    throw error;
+  }
   const info = await lstat(path).catch(error => {
     if (error.code !== "ENOENT") throw error;
   });
   if (!info) return undefined;
-  if (!info.isFile() || info.size > MAX_SKILL_FILE_BYTES) throw Error("Invalid Skill file type or size");
+  if (!info.isFile()) throw new SkillInstallError("BAD_REQUEST", "Expected a regular Skill file");
+  if (info.size > MAX_SKILL_FILE_BYTES) throw new SkillLocalChangesError(path);
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const current = await file.stat();
@@ -131,15 +137,23 @@ async function assertSkillReceiptSafe(receipt: string): Promise<void> {
   }
 }
 
-export class SkillTargetLinkedError extends Error {
-  readonly code = "BAD_REQUEST" as const;
+export class SkillInstallError extends Error {
+  constructor(readonly code: "BAD_REQUEST" | "CONFLICT", message: string) {
+    super(message);
+  }
+}
+
+export class SkillTargetLinkedError extends SkillInstallError {
+  constructor(message: string) {
+    super("BAD_REQUEST", message);
+  }
   override name = "SkillTargetLinkedError";
 }
 
-export class SkillLocalChangesError extends Error {
+export class SkillLocalChangesError extends SkillInstallError {
   override name = "SkillLocalChangesError";
   constructor(file: string) {
-    super(`Local changes in ${file}; move the file aside or pass --force to uninstall`);
+    super("CONFLICT", `Local changes in ${file}; move the file aside or pass --force to uninstall`);
   }
 }
 
@@ -159,7 +173,7 @@ export async function uninstallSkill(args: string[]): Promise<string> {
       if (err.code !== "ENOENT") throw err;
     });
     if (!info) return false;
-    if (!info.isFile()) throw new Error(`Expected a regular file: ${file}`);
+    if (!info.isFile()) throw new SkillInstallError("BAD_REQUEST", `Expected a regular file: ${file}`);
     if (!force) {
       const expected = (await readSkillFile(receipt))?.toString().trim();
       if (!expected || digest((await readSkillFile(file)) ?? "") !== expected) throw new SkillLocalChangesError(file);
