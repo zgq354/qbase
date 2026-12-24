@@ -462,9 +462,8 @@ export function MainWindowSurface({
   if (isZeroVaultWelcome) {
     return (
       <div className="welcome-shell">
-        <header className="welcome-topbar">
-          <Brand />
-          <div className="topbar-actions">
+        <main className="welcome-main">
+          <div className="topbar-actions welcome-actions">
             {connectionStatus}
             <button type="button" className="mini-btn" onClick={onOpenSettings}>
               设置
@@ -475,14 +474,12 @@ export function MainWindowSurface({
               </button>
             )}
           </div>
-        </header>
-        {sessionExpired && (
-          <div className="session-notice" role="status">
-            <span>{expiredMessage}</span>
-            {!desktop && <CopyCommandButton command="qbase ui" idleLabel="复制 qbase ui" />}
-          </div>
-        )}
-        <main className="welcome-main">
+          {sessionExpired && (
+            <div className="session-notice" role="status">
+              <span>{expiredMessage}</span>
+              {!desktop && <CopyCommandButton command="qbase ui" idleLabel="复制 qbase ui" />}
+            </div>
+          )}
           <Suspense fallback={<ModuleSkeleton preset="onboarding" label="正在加载引导页" />}>
             <modules.onboarding client={client} mode="welcome" onCompleted={handleOnboardingCompleted} />
           </Suspense>
