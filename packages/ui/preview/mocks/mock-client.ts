@@ -403,30 +403,31 @@ function buildConnectorsFromIntegrations(
           ? "installed_unregistered"
           : "not_installed";
     if (c.target === "codex") {
-      const detected = c.detected || isMac;
+      const detected = c.detected;
+      const canOpen = detected && isMac;
       const canInstallSkill = !c.linkedExternal && (detected || c.skillInstalled);
       return {
         id: "codex",
         kind: "ai_agent",
         label: c.label,
         detected,
-        state: state === "not_installed" && isMac ? "ready" : state,
+        state,
         capabilities: [
-          ...(isMac ? (["open_vault"] as const) : []),
+          ...(canOpen ? (["open_vault"] as const) : []),
           ...(canInstallSkill ? (["install_skill"] as const) : []),
           "copy_launch_command",
           "copy_starter_prompt",
         ],
         ...(c.skillInstalled && !c.linkedExternal ? { supportsUninstallSkill: true } : {}),
-        ...(isMac ? { supportsNewChat: true } : {}),
+        ...(canOpen ? { supportsNewChat: true } : {}),
         ...(c.linkedExternal
           ? { guidance: { summary: "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。" } }
           : {}),
       };
     }
     if (c.target === "workbuddy") {
-      const canOpen = platform === "macos" || platform === "windows";
-      const detected = c.detected || canOpen;
+      const canOpen = c.detected;
+      const detected = c.detected;
       const canInstallSkill = !c.linkedExternal && (detected || c.skillInstalled);
       return {
         id: "workbuddy",
@@ -462,7 +463,7 @@ function buildConnectorsFromIntegrations(
   return [folderConnector, obsidianConnector, ...aiConnectors];
 }
 
-function buildInitialIntegrations(platform: PreviewPlatform): IntegrationsStatus {
+function buildInitialIntegrations({ platform, env }: PreviewConfig): IntegrationsStatus {
   const clients: IntegrationsStatus["clients"] = [
     {
       target: "codex",
@@ -522,10 +523,20 @@ function buildInitialIntegrations(platform: PreviewPlatform): IntegrationsStatus
       installCommand: "qbase skill install --target dsh",
     },
   ];
+  for (const client of clients) {
+    const desktop = client.target === "codex" || client.target === "workbuddy";
+    if (env === "cli-only") client.detected = client.target === "agy" || client.target === "claude";
+    if (env === "no-ai" || env === "no-skill") client.detected = env === "no-skill" && desktop;
+    if (!client.detected || env === "no-skill") {
+      client.skillInstalled = false;
+      client.outdated = false;
+      delete client.installedVersion;
+    }
+  }
   const obsidian = { installed: true, vaultCount: 3 };
   return decodeIntegrationsStatus({
     clients,
-    codexApp: { installed: platform === "macos" },
+    codexApp: { installed: platform === "macos" && clients.some(c => c.target === "codex" && c.detected) },
     obsidian,
     connectors: buildConnectorsFromIntegrations(platform, clients, obsidian),
   });
@@ -633,7 +644,7 @@ export function createMockClient({
   let nextVaultSeq = 3;
   let commitSeq = 100;
 
-  const integrations: IntegrationsStatus = buildInitialIntegrations(config.platform);
+  const integrations: IntegrationsStatus = buildInitialIntegrations(config);
   const installedClientsSummary = () => {
     const installed = integrations.clients.filter((c) => c.skillInstalled).map((c) => c.target);
     return { installedCount: installed.length, installedClients: installed };
@@ -687,7 +698,7 @@ export function createMockClient({
         noteCount: 128,
         blobCount: 34,
         platform: paths.summaryPlatform,
-        obsidian: { state: "registered" },
+        obsidian: { state: config.env === "obsidian-running" ? "installed_unregistered" : "registered" },
         skills: installedClientsSummary(),
       },
       snapshots: snapshots1,
@@ -1121,7 +1132,7 @@ export function createMockClient({
       const state = vaultsMap.get(key);
       if (!state) throw Error("NOT_FOUND");
       const registered = state.summary.obsidian.state === "registered";
-      if (!registered && isObsidianRunning?.()) return { status: "obsidian_running", opened: false };
+      if (!registered && (config.env === "obsidian-running" || isObsidianRunning?.())) return { status: "obsidian_running", opened: false };
       if (!registered) {
         state.summary.obsidian = { state: "registered" };
         integrations.obsidian.vaultCount++;
@@ -1156,7 +1167,8 @@ export function createMockClient({
       if (target === "obsidian" && state.summary.obsidian.state !== "registered") {
         throw Object.assign(new Error("CONFLICT"), { code: "CONFLICT" });
       }
-      if (target === "codex" && config.platform !== "macos") {
+      if ((target === "codex" || target === "workbuddy") &&
+          !integrations.connectors?.some(c => c.id === target && c.capabilities.includes("open_vault"))) {
         throw Object.assign(new Error("CONFLICT"), { code: "CONFLICT" });
       }
       const path = state.summary.displayPath;

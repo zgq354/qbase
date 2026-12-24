@@ -229,7 +229,12 @@ export async function launchSystemDirectory(
       : platform === "win32"
         ? resolveSystemExecutable("explorer", env)
         : resolveSystemExecutable("xdg-open", env);
-  await spawnFn(cmd, [dirPath], {
+  const args = platform === "darwin"
+    ? ["-R", dirPath]
+    : platform === "win32" && !/^[a-z]:[\\/]*$/i.test(dirPath) && !dirPath.includes(",")
+      ? [`/select,${dirPath}`]
+      : [dirPath];
+  await spawnFn(cmd, args, {
     platform,
     ...(systemRoot ? { cwd: systemRoot } : {}),
   });

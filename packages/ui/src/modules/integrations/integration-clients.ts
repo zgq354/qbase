@@ -178,12 +178,30 @@ export function isUnknownConnectorState(connector?: ExternalAppConnectorStatus):
     !["ready", "installed_unregistered", "not_installed", "skill_outdated", "linked_external"].includes(connector.state);
 }
 
+export function overviewSkillActions(status: IntegrationsStatus | undefined, primary?: OverviewAiLauncher | null) {
+  if (!status) return [];
+  return status.clients.flatMap(client => {
+    const connector = status.connectors?.find(c => c.id === client.target);
+    if (primary ? client.target !== primary.id : !client.detected && !connector?.detected) return [];
+    if (client.linkedExternal || connector?.state === "linked_external" || isUnknownConnectorState(connector) ||
+        (status.connectors && !connector?.capabilities.includes(CAPABILITIES.INSTALL_SKILL))) return [];
+    const update = client.outdated || connector?.state === "skill_outdated";
+    if (client.skillInstalled && !update) return [];
+    const label = primary?.label ?? client.label;
+    return [{ target: client.target, title: update ? `更新 ${label} Skill` : `为 ${label} 安装 Skill` }];
+  });
+}
+
 export function statusPillInfo(item: AiAssistantViewItem): StatusPillInfo {
   if (isUnknownConnectorState(item.connector)) {
     return { label: "状态未知", className: "status-pill status-pill-muted" };
   }
   if (item.connector?.state === "linked_external" || item.client?.linkedExternal) {
     return { label: "由其他目录管理", className: "status-pill status-pill-warn" };
+  }
+  if (item.client && !item.client.skillInstalled && item.connector?.state !== "skill_outdated" &&
+      (item.detected || item.connector?.detected || item.client.detected)) {
+    return { label: "未装 Skill", className: "status-pill status-pill-muted" };
   }
   if (item.connector) {
     if (item.connector.state === "skill_outdated") {

@@ -1,3 +1,4 @@
+import { hasDetectedAiAgent, overviewSkillActions, resolveOverviewAiLaunchers, statusPillInfo } from "../src/modules/integrations/integration-clients.ts";
 import assert from "node:assert/strict";
 import { initialTrayVaults, updateTrayVaults } from "../preview/tray-vaults.ts";
 import { createDesktopWindowStore } from "../preview/desktop/desktop-window-store.ts";
@@ -1236,4 +1237,44 @@ test("onboarding suggests free names, blocks duplicate creation and switches reg
   button("切换到该知识库").click();
   await t.waitFor(() => assert.equal(completed?.alreadyRegistered, true));
   assert.equal(completed.vaultKey, existing.vaultKey);
+});
+
+test("shared tool presets retain launcher, Skill actions and Obsidian registration behavior", async () => {
+  const signal = new AbortController().signal;
+  assert.equal(parsePreviewConfig("?env=unknown").env, "full");
+  for (const env of ["full", "no-skill", "cli-only", "no-ai", "obsidian-running"]) {
+    const config = parsePreviewConfig(serializePreviewConfig({ ...DEFAULT_PREVIEW_CONFIG, env }));
+    assert.equal(config.env, env);
+    const client = createMockClient({ config });
+    const status = await client.read("integrations/status", decodeIntegrationsStatus, signal);
+    const { primary } = resolveOverviewAiLaunchers(status);
+    const actions = overviewSkillActions(status, primary);
+    assert.equal(hasDetectedAiAgent(status), env !== "no-ai");
+    assert.equal(primary?.id, ["no-ai", "cli-only"].includes(env) ? undefined : "codex");
+    for (const c of status.clients) {
+      const connector = status.connectors.find(item => item.id === c.target);
+      const pill = statusPillInfo({ ...connector, connector, client: c });
+      assert.equal(pill.label, !c.detected ? "未安装" : c.outdated ? "待更新" : c.skillInstalled ? "已接入" : "未装 Skill");
+    }
+    if (env === "no-skill") {
+      for (const id of ["codex", "workbuddy"]) {
+        const selected = resolveOverviewAiLaunchers(status, id).primary;
+        assert.equal(overviewSkillActions(status, selected)[0].title, `为 ${selected.label} 安装 Skill`);
+      }
+      const installed = await client.installIntegrationSkill("codex");
+      assert.deepEqual(overviewSkillActions(installed, primary), []);
+      installed.clients.find(c => c.target === "codex").outdated = true;
+      assert.equal(overviewSkillActions(installed, primary)[0].title, "更新 Codex Skill");
+    } else if (env === "cli-only") {
+      assert.deepEqual(actions.map(a => a.title), ["为 Antigravity 安装 Skill", "更新 Claude Code Skill"]);
+      const updated = await client.installIntegrationSkill("claude");
+      assert.deepEqual(overviewSkillActions(updated).map(a => a.target), ["agy"]);
+    } else {
+      assert.deepEqual(actions, []);
+    }
+    if (env === "obsidian-running") {
+      const [vault] = await client.read("vaults", decodeVaults, signal);
+      assert.equal((await client.registerObsidianVault(vault.vaultKey)).status, "obsidian_running");
+    }
+  }
 });

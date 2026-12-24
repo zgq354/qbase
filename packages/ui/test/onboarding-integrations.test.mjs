@@ -448,10 +448,10 @@ test("AI assistant groups preserve input order across Skill installs and uninsta
     },
   ];
 
-  // App installed (connector.state === "ready") but client.skillInstalled === false must show "未安装".
+  // App installed (connector.state === "ready") but client.skillInstalled === false must show "未装 Skill".
   const appOnly = items.find((i) => i.id === "codex-app-only");
   assert.deepEqual(statusPillInfo(appOnly), {
-    label: "未安装",
+    label: "未装 Skill",
     className: "status-pill status-pill-muted",
   });
 

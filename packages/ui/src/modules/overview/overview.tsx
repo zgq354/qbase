@@ -8,6 +8,7 @@ import { StableCopyLabel } from "../../components/StableCopyLabel";
 import { toast } from "../../components/Toaster";
 import { Tooltip } from "../../components/Tooltip";
 import {
+  useInstallSkillMutation,
   useIntegrationsStatusQuery,
   useOpenVaultMutation,
   useVaultBackupsQuery,
@@ -22,6 +23,7 @@ import {
   AI_STARTER_PROMPT,
   buildCodexTerminalCommand,
   hasCopyLaunchCommandCapability,
+  overviewSkillActions,
   hasDetectedAiAgent,
   resolveOverviewAiLaunchers,
 } from "../integrations/integration-clients";
@@ -405,6 +407,8 @@ export default function OverviewHealthModule({
     () => resolveOverviewAiLaunchers(integrations.data, preferredAiId),
     [integrations.data, preferredAiId],
   );
+  const installSkill = useInstallSkillMutation(client, vault.vaultKey);
+  const skillActions = overviewSkillActions(integrations.data, primaryAi);
   const integrationsLoading = !integrations.data && !integrationsError;
   const hasAnyAiAgent = useMemo(() => hasDetectedAiAgent(integrations.data), [integrations.data]);
   const aiMenuAvailable = Boolean(primaryAi || hasAnyAiAgent || integrationsError);
@@ -432,6 +436,25 @@ export default function OverviewHealthModule({
       aria-label="AI 助手操作"
       onKeyDown={handleAiMenuKeyDown}
     >
+      {skillActions.map(({ target, title }) => (
+        <button
+          key={target}
+          type="button"
+          className="action-menu-item"
+          role="menuitem"
+          disabled={!canOpenVault || installSkill.isPending}
+          onClick={() => installSkill.mutate(target, {
+            onSuccess: () => {
+              setAiMenuOpen(false);
+              aiMenuTriggerRef.current?.focus();
+              toast.success(`${title}成功`);
+            },
+            onError: error => toast.error(`${title}失败：${error.message}`),
+          })}
+        >
+          {installSkill.isPending && installSkill.variables === target ? "正在安装…" : title}
+        </button>
+      ))}
       {aiLaunchers.map((launcher) => (
         <button
           key={`open:${launcher.id}`}
@@ -459,6 +482,14 @@ export default function OverviewHealthModule({
           </button>
         ))}
       {aiLaunchers.length > 0 && <div className="action-menu-sep" role="separator" />}
+      {!primaryAi && sum && (
+        <button type="button" className="action-menu-item" role="menuitem" onClick={() => {
+          setAiMenuOpen(false);
+          handleCopyPath(sum.canonicalPath ?? sum.displayPath);
+        }}>
+          复制目录路径
+        </button>
+      )}
       {canCopyLaunchCommand && codexTerminalCmd && (
         <button
           type="button"
@@ -673,14 +704,9 @@ export default function OverviewHealthModule({
                     </button>
                   </Tooltip>
                 ) : !hasAnyAiAgent && !integrationsError ? (
-                  <Tooltip
-                    content="未检测到已安装的 AI 助手，请先安装 Codex、WorkBuddy 或其他受支持工具"
-                    disabledTrigger
-                  >
-                    <button type="button" className="compact-btn" disabled>
-                      AI 助手打开
-                    </button>
-                  </Tooltip>
+                  <button type="button" className="compact-btn" onClick={onNavigateIntegrations}>
+                    连接 AI 助手
+                  </button>
                 ) : (
                   <button
                     ref={aiMenuTriggerRef}
