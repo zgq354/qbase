@@ -6,14 +6,27 @@ use std::{
 /// Best-effort delay checked between daemon probe iterations before showing `wait.html`.
 pub const WAIT_WINDOW_DELAY: Duration = Duration::from_millis(350);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuxPhase {
+    Idle,
+    Retrying,
+    Waiting,
+}
+
+impl AuxPhase {
+    pub fn cleanup_after_attempt(self) -> bool {
+        matches!(self, Self::Retrying | Self::Waiting)
+    }
+}
+
 pub fn should_show_wait_window(
     boot: bool,
     browser: bool,
     wait_shown: bool,
-    has_any_window: bool,
+    has_business_window: bool,
     elapsed: Duration,
 ) -> bool {
-    !boot && !browser && !wait_shown && !has_any_window && elapsed >= WAIT_WINDOW_DELAY
+    !boot && !browser && !wait_shown && !has_business_window && elapsed >= WAIT_WINDOW_DELAY
 }
 
 pub fn aux_window_size(page: &str) -> (f64, f64) {
@@ -74,6 +87,25 @@ impl Gate {
             serial,
             wait_generation: waiting.then_some(id),
         });
+        true
+    }
+    // Never resurrect a token consumed by a concurrent CloseRequested.
+    pub fn bind_aux_attempt(
+        &self,
+        id: u64,
+        serial: u64,
+        phase: &mut AuxPhase,
+        next: AuxPhase,
+    ) -> bool {
+        let mut state = self.0.lock().unwrap();
+        if state.generation != id {
+            return false;
+        }
+        let Some(active) = state.auxiliary.as_mut().filter(|aux| aux.serial == serial) else {
+            return false;
+        };
+        *phase = next;
+        active.wait_generation = next.cleanup_after_attempt().then_some(id);
         true
     }
     pub fn retire_aux(&self, serial: u64) {
@@ -208,6 +240,52 @@ mod tests {
         gate.clone().cancel();
         assert_eq!(gate.run(pending, || panic!("late spawn")), None::<()>);
         assert_eq!(gate.run(gate.generation(), || 42), Some(42));
+    }
+
+    #[test]
+    fn retry_source_survives_until_handoff_or_attempt_cleanup() {
+        let gate = Gate::default();
+        assert!(gate.activate_aux(0, 7, false));
+        let mut phase = AuxPhase::Idle;
+        assert!(gate.bind_aux_attempt(0, 7, &mut phase, AuxPhase::Retrying));
+        assert!(phase.cleanup_after_attempt());
+        for business in [false, true] {
+            assert_eq!(
+                should_show_wait_window(
+                    false,
+                    false,
+                    phase == AuxPhase::Waiting,
+                    business,
+                    WAIT_WINDOW_DELAY
+                ),
+                !business
+            );
+        }
+        // Missing launcher: keep the install window without cancelling later attempts.
+        assert!(gate.bind_aux_attempt(0, 7, &mut phase, AuxPhase::Idle));
+        assert!(!phase.cleanup_after_attempt());
+        assert_eq!(gate.close_aux(7), Some(0));
+        assert!(!gate.bind_aux_attempt(0, 7, &mut phase, AuxPhase::Retrying));
+    }
+
+    #[test]
+    fn close_during_retry_cancels_only_before_handoff() {
+        for replaced in [false, true] {
+            let gate = Gate::default();
+            let mut phase = AuxPhase::Idle;
+            assert!(gate.activate_aux(0, 1, false));
+            assert!(gate.bind_aux_attempt(0, 1, &mut phase, AuxPhase::Retrying));
+            if replaced {
+                gate.retire_aux(1);
+                assert!(gate.activate_aux(0, 2, true));
+                assert_eq!(gate.close_aux(1), None);
+                assert_eq!(gate.generation(), 0);
+                assert_eq!(gate.close_aux(2), Some(1));
+            } else {
+                assert_eq!(gate.close_aux(1), Some(1));
+                assert!(!gate.activate_aux(0, 2, true));
+            }
+        }
     }
 
     #[test]
