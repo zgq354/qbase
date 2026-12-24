@@ -27,6 +27,32 @@ use tauri::{
     AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
+fn auxiliary_url(url: &str, path: &str) -> bool {
+    ["tauri://localhost", "http://tauri.localhost"]
+        .iter()
+        .any(|origin| url.strip_prefix(origin) == Some(path))
+}
+
+#[test]
+fn auxiliary_navigation_requires_exact_url() {
+    for url in [
+        "tauri://localhost/wait.html",
+        "http://tauri.localhost/wait.html",
+    ] {
+        assert!(auxiliary_url(url, "/wait.html"));
+        for suffix in ["?x", "#x", "/extra"] {
+            assert!(!auxiliary_url(&format!("{url}{suffix}"), "/wait.html"));
+        }
+    }
+    for url in [
+        "http://localhost/wait.html",
+        "http://tauri.localhost:8080/wait.html",
+        "tauri://user@localhost/wait.html",
+    ] {
+        assert!(!auxiliary_url(url, "/wait.html"));
+    }
+}
+
 const TRAY_MENU_REFRESH_INTERVAL: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Default)]
@@ -261,6 +287,12 @@ impl Control {
             .ok()
     }
 
+    fn logout(&self, session: Session) {
+        if !session.revoke() {
+            self.unconfirmed_sessions.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
     // Called on the worker, after any in-flight transition has retired its windows.
     fn quit_for_update(
         &self,
@@ -309,7 +341,7 @@ struct WindowSlot {
 }
 
 impl WindowSlot {
-    fn destroy(&mut self) {
+    fn destroy(&mut self, control: &Control) {
         if let Some(w) = self.window.take() {
             if let (Ok(pos), Ok(size)) = (w.outer_position(), w.inner_size()) {
                 self.geometry = Some((pos, size))
@@ -317,7 +349,7 @@ impl WindowSlot {
             let _ = w.destroy();
         }
         if let Some(s) = self.session.take() {
-            s.logout();
+            control.logout(s);
         }
     }
 }
@@ -620,7 +652,8 @@ impl Shell {
             Surface::Main => self.main_trust.0.lock().unwrap().revoke(),
             Surface::Settings => *self.settings_trust.0.lock().unwrap() = None,
         }
-        self.slot_mut(surface).destroy();
+        let control = self.control.clone();
+        self.slot_mut(surface).destroy(&control);
         self.sync_activation_policy();
     }
     fn destroy_surface_matching(&mut self, surface: Surface, label: &str) {
@@ -631,8 +664,8 @@ impl Shell {
     fn destroy_all(&mut self) {
         self.main_trust.0.lock().unwrap().revoke();
         *self.settings_trust.0.lock().unwrap() = None;
-        self.main.destroy();
-        self.settings.destroy();
+        self.main.destroy(&self.control);
+        self.settings.destroy(&self.control);
         if let Some(old) = self.aux.take() {
             old.retiring.store(true, Ordering::SeqCst);
             let _ = old.window.destroy();
@@ -678,16 +711,13 @@ impl Shell {
                 .visible(false)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_navigation(move |url| {
-                    if !matches!(url.host_str(), Some("localhost" | "tauri.localhost")) {
-                        return false;
-                    }
                     if let Some(control) = &retry {
-                        if url.path() == "/retry.html" {
+                        if auxiliary_url(url.as_str(), "/retry.html") {
                             control.send(Event::Retry);
                             return false;
                         }
                     }
-                    url.path() == path
+                    auxiliary_url(url.as_str(), &path)
                 });
         let Ok(w) = builder.build() else {
             self.retire_aux(old_aux);
@@ -752,7 +782,8 @@ impl Shell {
     }
     fn show_surface(&mut self, id: u64, surface: Surface, session: Session) {
         let old_aux = self.aux.take();
-        self.slot_mut(surface).destroy();
+        let control = self.control.clone();
+        self.slot_mut(surface).destroy(&control);
         self.slot_mut(surface).session = Some(session);
         if !self.active(id) {
             self.destroy_surface(surface);
@@ -785,7 +816,9 @@ impl Shell {
                     .unwrap()
                     .authorize(label.clone(), s.origin.clone());
             }
-            Surface::Settings => *self.settings_trust.0.lock().unwrap() = Some((label.clone(), s.origin.clone())),
+            Surface::Settings => {
+                *self.settings_trust.0.lock().unwrap() = Some((label.clone(), s.origin.clone()))
+            }
         }
         let target = format!("{}/", s.origin);
         let settings_trigger = format!("{}/#surface=settings", s.origin);
@@ -1051,7 +1084,7 @@ impl Shell {
                 if let Ok(s) = issued {
                     if !self.active(id) {
                         if !browser {
-                            s.logout()
+                            self.control.logout(s)
                         }
                         return;
                     }
@@ -1063,13 +1096,13 @@ impl Shell {
                         } else if let Some(surface) = target_surface {
                             self.show_surface(id, surface, s);
                         } else {
-                            s.logout();
+                            self.control.logout(s);
                         }
                         self.refresh_tray_menu_from(&d);
                         return;
                     }
                     if !browser {
-                        s.logout()
+                        self.control.logout(s)
                     }
                 }
             }
@@ -1159,8 +1192,9 @@ impl Shell {
                                 && !is_update_in_progress(&paths::preview())
                                 && daemon::probe().incompatible()
                             {
-                                self.main.session = None;
-                                self.settings.session = None;
+                                for surface in [Surface::Main, Surface::Settings] {
+                                    self.retire(surface, false);
+                                }
                                 self.destroy_all();
                                 self.app.exit(0);
                                 return;
@@ -1234,7 +1268,9 @@ impl Shell {
                                 if stale {
                                     match surface {
                                         Surface::Main => self.main_trust.0.lock().unwrap().revoke(),
-                                        Surface::Settings => *self.settings_trust.0.lock().unwrap() = None,
+                                        Surface::Settings => {
+                                            *self.settings_trust.0.lock().unwrap() = None
+                                        }
                                     }
                                     if self.active(id) {
                                         match decide_auto_reconnect(
@@ -1326,7 +1362,7 @@ impl Shell {
                 if !is_update_in_progress(&paths::preview())
                     && self.keepalive.record_start_failure(now)
                 {
-                    self.status("后台服务异常，请点击 打开 qbase 重试");
+                    self.status("本地服务异常，请从托盘选择「打开 qbase」重试");
                 }
             }
             return;
@@ -1390,7 +1426,7 @@ impl Shell {
                 }
             }
             KeepaliveAction::CircuitTripped => {
-                self.status("后台服务异常，请点击 打开 qbase 重试");
+                self.status("本地服务异常，请从托盘选择「打开 qbase」重试");
             }
             KeepaliveAction::StartDaemon => {
                 // Recheck update activity immediately before spawning.
@@ -1401,14 +1437,15 @@ impl Shell {
                     match paths::start(file) {
                         Ok(child) => {
                             self.starting = Some(child);
+                            self.keepalive.record_spawn();
                             self.keepalive_starting = Some(now);
-                            self.status("正在恢复后台服务");
+                            self.status("正在恢复本地服务");
                         }
                         Err(_) => {
                             if !is_update_in_progress(&paths::preview())
                                 && self.keepalive.record_start_failure(now)
                             {
-                                self.status("后台服务异常，请点击 打开 qbase 重试");
+                                self.status("本地服务异常，请从托盘选择「打开 qbase」重试");
                             }
                         }
                     }
@@ -1733,6 +1770,18 @@ mod recovery_tests {
         assert_eq!(exit, receipt.revoked);
         assert_eq!(closed, receipt.revoked);
         receipt.revoked
+    }
+
+    #[test]
+    fn failed_logout_blocks_update_exit() {
+        let (control, _) = Control::channel();
+        let mut slot = WindowSlot {
+            session: Some(Session::missing_issuer("http://127.0.0.1:1".into())),
+            ..WindowSlot::default()
+        };
+        slot.destroy(&control);
+        assert!(slot.session.is_none());
+        assert!(!update_receipt(&control));
     }
 
     #[test]

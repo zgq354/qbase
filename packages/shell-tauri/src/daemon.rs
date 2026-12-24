@@ -268,6 +268,19 @@ fn shell_hint(data: &serde_json::Value) -> Option<&'static str> {
 }
 
 impl Session {
+    #[cfg(test)]
+    pub fn missing_issuer(origin: String) -> Self {
+        Session {
+            origin,
+            token: "a".repeat(64),
+            instance: "test".into(),
+            scope: "read".into(),
+            shell_hint: None,
+            modern: false,
+            owner: Daemon(json!({"ipc_path":r"\\.\pipe\qbase-absent-test"})),
+        }
+    }
+
     pub fn reachable(&self) -> bool {
         self.health(false)
     }
@@ -284,9 +297,6 @@ impl Session {
                 v["data"]["instance_id"] == self.instance
                     && (!authenticated || v["data"]["draining"] == false)
             })
-    }
-    pub fn logout(&self) {
-        let _ = self.revoke();
     }
     pub fn revoke(&self) -> bool {
         // Recheck the issuing endpoint even if the active launcher has since changed.
@@ -382,12 +392,16 @@ impl Daemon {
             },
             payload,
         )?;
-        ensure!(data["instance_id"] == self.0["instance_id"]);
         let origin = data["origin"].as_str().unwrap_or("");
         let token = data[if browser { "ticket" } else { "session_token" }]
             .as_str()
             .unwrap_or("");
-        ensure!(valid_origin(origin) && secret(token));
+        if data["instance_id"] != self.0["instance_id"] || !valid_origin(origin) || !secret(token) {
+            if !browser {
+                unconfirmed();
+            }
+            anyhow::bail!("invalid issuance response");
+        }
         let session = Session {
             origin: origin.into(),
             token: token.into(),
@@ -634,7 +648,7 @@ mod tests {
         ensure!(quit_reply["data"]["session_revoked"] == true);
         wait.recv_timeout(Duration::from_secs(5))?;
         ensure!(auth().is_ok());
-        s.logout();
+        s.revoke();
         ensure!(matches!(auth(), Err(ureq::Error::Status(401, _))));
         ensure!(s.reachable() && !bound.current(&s));
         fs::write(release.release_dir.join("ui/ui-manifest.json"), "{}")?;
@@ -643,7 +657,7 @@ mod tests {
         };
         let read = fallback.issue(false, || panic!("unconfirmed session"))?;
         ensure!(read.scope == "read" && read.modern);
-        read.logout();
+        read.revoke();
         let record = paths::runtime()?.join("daemon.json");
         let original = fs::read(&record)?;
         let mut modified: Value = serde_json::from_slice(&original)?;
@@ -805,16 +819,7 @@ mod tests {
     fn logout_never_contacts_reused_port() -> Result<()> {
         let server = std::net::TcpListener::bind("127.0.0.1:0")?;
         let address = server.local_addr()?;
-        Session {
-            origin: format!("http://{address}"),
-            token: "a".repeat(64),
-            instance: "test".into(),
-            scope: "read".into(),
-            shell_hint: None,
-            modern: false,
-            owner: Daemon(json!({"ipc_path":r"\\.\pipe\qbase-absent-test"})),
-        }
-        .logout();
+        assert!(!Session::missing_issuer(format!("http://{address}")).revoke());
         server.set_nonblocking(true)?;
         assert_eq!(
             server.accept().unwrap_err().kind(),

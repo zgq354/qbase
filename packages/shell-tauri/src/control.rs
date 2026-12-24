@@ -7,9 +7,9 @@ use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::{self, Read, Write},
     path::PathBuf,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub struct Response {
@@ -40,16 +40,56 @@ fn daemon_id() -> Value {
         _ => Value::Null,
     }
 }
+const IO_TIMEOUT: Duration = Duration::from_secs(3);
+
+// A single deadline per direction also bounds clients that trickle bytes.
+fn transfer(
+    deadline: Instant,
+    mut operation: impl FnMut() -> io::Result<usize>,
+) -> io::Result<usize> {
+    loop {
+        if Instant::now() >= deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        match operation() {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => (),
+            #[cfg(windows)]
+            Err(e)
+                if e.raw_os_error()
+                    == Some(windows_sys::Win32::Foundation::ERROR_NO_DATA as i32) =>
+            {
+                ()
+            }
+            result => return result,
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn read_request(stream: &mut Client, timeout: Duration) -> Result<Value> {
+    #[cfg(unix)]
+    stream.set_nonblocking(true)?;
+    let deadline = Instant::now() + timeout;
+    let mut buf = [0; 16384];
+    let mut used = 0;
+    while used < buf.len() {
+        let n = transfer(deadline, || stream.read(&mut buf[used..]))?;
+        ensure!(n != 0, "control client disconnected");
+        if let Some(end) = buf[used..used + n].iter().position(|b| *b == b'\n') {
+            return Ok(serde_json::from_slice(&buf[..used + end])?);
+        }
+        used += n;
+    }
+    anyhow::bail!("control request too large")
+}
+
 fn serve(
     mut stream: Client,
     record: &Value,
     request: &impl Fn(bool, Reply),
     exit: &impl Fn(),
 ) -> Result<()> {
-    let mut bytes = vec![];
-    BufReader::new((&mut stream).take(16384)).read_until(b'\n', &mut bytes)?;
-    ensure!(bytes.ends_with(b"\n"));
-    let req: Value = serde_json::from_slice(&bytes)?;
+    let req = read_request(&mut stream, IO_TIMEOUT)?;
     ensure!(req["token"] == record["token"] && req["id"].is_string());
     let quit = req["op"] == "quit_for_update";
     ensure!(quit || req["op"] == "status");
@@ -82,13 +122,16 @@ fn serve(
         }
         status
     };
-    writeln!(stream, "{}", json!({"ok":true,"data":data,"id":req["id"]}))?;
-    stream.flush()?;
-    #[cfg(windows)]
-    unsafe {
-        windows_sys::Win32::Storage::FileSystem::FlushFileBuffers(
-            std::os::windows::io::AsRawHandle::as_raw_handle(&stream),
-        );
+    // Write directly to the kernel. FlushFileBuffers waits indefinitely for
+    // the pipe peer to consume the reply, even on a nonblocking pipe.
+    let mut response = serde_json::to_vec(&json!({"ok":true,"data":data,"id":req["id"]}))?;
+    response.push(b'\n');
+    let deadline = Instant::now() + IO_TIMEOUT;
+    let mut remaining = response.as_slice();
+    while !remaining.is_empty() {
+        let n = transfer(deadline, || stream.write(remaining))?;
+        ensure!(n != 0, "control write stalled");
+        remaining = &remaining[n..];
     }
     if quit && revoked {
         exit()
@@ -139,13 +182,24 @@ pub fn start(
     std::thread::spawn(move || {
         #[cfg(unix)]
         for client in listener.incoming().flatten() {
-            let _ = client.set_read_timeout(Some(Duration::from_secs(3)));
-            let _ = client.set_write_timeout(Some(Duration::from_secs(3)));
             let _ = serve(client, &snapshot(), &request, &exit);
         }
         #[cfg(windows)]
-        while let Ok(client) = pipe(&path, &security) {
-            let _ = serve(client, &snapshot(), &request, &exit);
+        {
+            let initial = Duration::from_millis(25);
+            let mut delay = initial;
+            loop {
+                match pipe(&path, &security) {
+                    Ok(client) => {
+                        delay = initial;
+                        let _ = serve(client, &snapshot(), &request, &exit);
+                    }
+                    Err(_) => {
+                        std::thread::sleep(delay);
+                        delay = (delay * 2).min(Duration::from_secs(1));
+                    }
+                }
+            }
         }
     });
     Ok(())
@@ -213,6 +267,8 @@ fn pipe(path: &std::path::Path, sid: &str) -> Result<fs::File> {
             ConnectNamedPipe(h, std::ptr::null_mut()) != 0
                 || GetLastError() == ERROR_PIPE_CONNECTED
         );
+        // Only the idle accept blocks. All subsequent byte-mode I/O returns immediately.
+        ensure!(SetNamedPipeHandleState(h, &PIPE_NOWAIT, std::ptr::null(), std::ptr::null()) != 0);
         Ok(f)
     }
 }
@@ -318,5 +374,70 @@ fn status_uses_cached_identity_without_discovery() -> Result<()> {
             }
         );
     }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn stalled_and_disconnected_clients_do_not_block_status() -> Result<()> {
+    #[cfg(windows)]
+    let path = PathBuf::from(format!(r"\\.\pipe\qbase-test-{}", bootstrap::nonce()?));
+    #[cfg(windows)]
+    let pair = || -> Result<(Client, Client)> {
+        let server_path = path.clone();
+        let server = std::thread::spawn(move || pipe(&server_path, "OW"));
+        let deadline = Instant::now() + IO_TIMEOUT;
+        loop {
+            match fs::OpenOptions::new().read(true).write(true).open(&path) {
+                Ok(client) => return Ok((client, server.join().unwrap()?)),
+                Err(_) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    };
+    #[cfg(unix)]
+    let pair = Client::pair;
+    let (mut client, mut server) = pair()?;
+    client.write_all(b"{")?;
+    let err = read_request(&mut server, Duration::from_millis(80)).unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<io::Error>().unwrap().kind(),
+        io::ErrorKind::TimedOut
+    );
+    drop((client, server));
+    let (client, mut server) = pair()?;
+    drop(client);
+    assert!(read_request(&mut server, IO_TIMEOUT).is_err());
+    drop(server);
+
+    let (mut client, server) = pair()?;
+    writeln!(
+        client,
+        "{}",
+        json!({"token":"test","op":"status","id":"next"})
+    )?;
+    serve(
+        server,
+        &json!({"token":"test"}),
+        &|quit, reply| {
+            assert!(!quit);
+            reply
+                .send(Response {
+                    window: true,
+                    revoked: false,
+                    upgrading: false,
+                })
+                .unwrap();
+        },
+        &|| panic!(),
+    )?;
+    use std::io::BufRead;
+    let mut line = String::new();
+    std::io::BufReader::new(client).read_line(&mut line)?;
+    let response: Value = serde_json::from_str(&line)?;
+    assert_eq!(response["id"], "next");
+    assert_eq!(response["data"]["has_window"], true);
     Ok(())
 }
