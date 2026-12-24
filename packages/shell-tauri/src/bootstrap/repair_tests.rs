@@ -112,17 +112,37 @@ fn terminal_state_is_retired_and_restored_on_late_failure() -> Result<()> {
 
 #[test]
 fn invalid_or_unreconciled_state_never_publishes() -> Result<()> {
+    for missing in [false, true] {
+        check_invalid_state(missing)?;
+    }
+    Ok(())
+}
+
+fn check_invalid_state(missing: bool) -> Result<()> {
     let f = Installation::new()?;
-    let original = fs::read(&f.internal)?;
+    if missing {
+        fs::remove_file(&f.internal)?;
+    }
+    let original = fs::read(&f.internal).ok();
     let reject = |bytes: &[u8]| -> Result<()> {
         fs::write(&f.state, bytes)?;
         assert!(f.install("release.new", false, || Ok(())).is_err());
         assert_eq!(fs::read(&f.state)?, bytes);
-        assert_eq!(fs::read(&f.internal)?, original);
+        assert_eq!(fs::read(&f.internal).ok(), original);
         assert!(!f.root.join("release.new").exists());
         Ok(())
     };
     reject(b"{")?;
+    let mut absent = f.transaction(true)?;
+    absent["to_release"] = json!(f.root.join("release.absent"));
+    reject(&serde_json::to_vec(&absent)?)?;
+    #[cfg(unix)]
+    {
+        let link = f.root.join("release.link");
+        std::os::unix::fs::symlink(&f.home, &link)?;
+        absent["to_release"] = json!(link);
+        reject(&serde_json::to_vec(&absent)?)?;
+    }
     for (committed, field) in [(true, "to_release"), (false, "from_release")] {
         let mut tx = f.transaction(committed)?;
         tx[field] = json!(f.root.join("release.ACTIVE"));
@@ -180,6 +200,46 @@ fn invalid_or_unreconciled_state_never_publishes() -> Result<()> {
     tx.as_object_mut().unwrap().remove("old_daemon_restored");
     fs::write(&f.state, tx.to_string())?;
     f.install("release.new", false, || Ok(()))
+}
+
+#[test]
+fn missing_internal_launcher_is_rebuilt_after_terminal_update() -> Result<()> {
+    for committed in [true, false] {
+        for forwarder in [false, true] {
+            if forwarder && !cfg!(unix) {
+                continue;
+            }
+            let f = Installation::new()?;
+            let saved = serde_json::to_vec_pretty(&f.transaction(committed)?)?;
+            fs::write(&f.state, &saved)?;
+            if forwarder {
+                publish(&f.external, repair::FORWARDER)?;
+            }
+            fs::remove_file(&f.internal)?;
+            let err = f
+                .install("release.new", false, || {
+                    assert!(!f.state.exists() && f.internal.is_file());
+                    anyhow::bail!("late failure")
+                })
+                .unwrap_err();
+            assert_eq!(err.to_string(), "late failure");
+            assert_eq!(fs::read(&f.state)?, saved);
+            assert!(!f.internal.exists());
+            f.install("release.new", false, || Ok(()))?;
+            assert!(!f.state.exists());
+            assert!(paths::matches_launcher(
+                &f.root,
+                "release.new",
+                &paths::read_launcher(&f.internal)?
+            ));
+            if forwarder {
+                assert_eq!(paths::read_launcher(&f.external)?, repair::FORWARDER);
+            } else {
+                assert!(!f.external.exists());
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -294,6 +354,9 @@ fn runtime_accepts_repaired_release() -> Result<()> {
             Ok(())
         };
         check("release.active", false)?;
+        if committed {
+            fs::remove_file(&f.internal)?;
+        }
         f.install("release.new", false, || Ok(()))?;
         check("release.new", false)?;
         fs::write(&f.state, saved)?;

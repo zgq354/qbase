@@ -67,13 +67,12 @@ pub(super) fn inspect(root: &Path, target: &Path, cli: Option<(&Path, bool)>) ->
     let retire_state = regular_if_present(&state)?;
     if retire_state {
         let tx: Value = serde_json::from_slice(&fs::read(state)?)?;
-        let active = active.context("update without active launcher")?;
         let internal_path = bin.join(target.file_name().context("launcher name")?);
         let launcher = transaction_path(&tx["launcher_path"])?;
-        let internal_match = internal.is_some() && same_path(&launcher, &internal_path);
+        let internal_match = same_path(&launcher, &internal_path);
         let legacy_match = cli.is_some_and(|(path, _)| same_path(&launcher, path));
         ensure!(internal_match || legacy_match);
-        validate_terminal(&tx, &root, &active)?;
+        validate_terminal(&tx, &root, active.as_deref())?;
     }
     Ok(Plan {
         internal,
@@ -175,7 +174,7 @@ fn timestamp(value: &Value) -> bool {
 
 // Mirrors distribution.ts decodeUpdateState / isTerminalUpdate. The updater
 // writes ISO timestamps. Refuse ambiguous legacy date formats during repair.
-fn validate_terminal(tx: &Value, root: &Path, active: &str) -> Result<()> {
+fn validate_terminal(tx: &Value, root: &Path, active: Option<&str>) -> Result<()> {
     ensure!(tx["schema_version"] == 1 && tx["daemon_was_running"].is_boolean());
     for key in ["transaction_id", "from_version", "to_version"] {
         ensure!(tx[key].as_str().is_some_and(|s| !s.trim().is_empty()));
@@ -194,15 +193,28 @@ fn validate_terminal(tx: &Value, root: &Path, active: &str) -> Result<()> {
             .as_str()
             .is_some_and(|s| paths::matches_launcher(root, &from, s)));
     }
-    match tx["state"].as_str() {
-        Some("committed") => ensure!(to == active && tx.get("finished_at").is_some()),
+    let terminal_release = match tx["state"].as_str() {
+        Some("committed") => {
+            ensure!(tx.get("finished_at").is_some());
+            to
+        }
         Some("rolled_back") => {
-            ensure!(from == active);
             if tx["daemon_was_running"] == true {
                 ensure!(tx.get("previous_launcher").is_some() && tx["old_daemon_restored"] == true);
             }
+            from
         }
         _ => anyhow::bail!("update requires reconciliation"),
+    };
+    if let Some(active) = active {
+        ensure!(terminal_release == active);
+    } else {
+        // read_entry distinguishes NotFound from unsafe entries. Without a
+        // direct launcher, require the journal's terminal release to still
+        // exist under its exact name in the managed root.
+        let dir = root.join(&terminal_release);
+        paths::plain(&dir, true)?;
+        ensure!(same_path(&dunce::canonicalize(&dir)?, &dir));
     }
     Ok(())
 }
