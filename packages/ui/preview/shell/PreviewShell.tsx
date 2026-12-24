@@ -5,6 +5,8 @@ import {
   parsePreviewConfig,
   serializePreviewConfig,
   VIEWPORT_PRESETS,
+  SHELL_PAGES,
+  shellPage,
   type IframeToParentMessage,
   type ParentToIframeMessage,
   type PreviewAutostartMode,
@@ -23,6 +25,7 @@ const SCENARIO_OPTIONS: Array<{ value: PreviewScenario; label: string; shortLabe
   { value: "zero-vault", label: "0 仓冷启动欢迎页", shortLabel: "0 仓冷启动" },
   { value: "onboarding-edge", label: "接入边角态与目录选择", shortLabel: "接入边角态" },
   { value: "channel-skew", label: "跨通道兼容态", shortLabel: "跨通道兼容" },
+  { value: "upgrade-required", label: "升级拉平屏", shortLabel: "需要升级" },
   { value: "disconnected", label: "会话断开 / SSE 429", shortLabel: "会话断开" },
 ];
 
@@ -32,7 +35,7 @@ const HOST_OPTIONS: Array<{ value: PreviewHostMode; label: string }> = [
   { value: "browser-ro", label: "浏览器只读（--read-only）" },
 ];
 
-const VIEWPORT_KEYS: PreviewViewport[] = ["desktop", "standard", "narrow", "settings", "fluid"];
+const VIEWPORT_KEYS: PreviewViewport[] = Object.keys(VIEWPORT_PRESETS) as PreviewViewport[];
 
 function readInitialConfig(): PreviewConfig {
   return parsePreviewConfig(window.location.search);
@@ -40,6 +43,8 @@ function readInitialConfig(): PreviewConfig {
 
 export function PreviewShell() {
   const [config, setConfig] = useState<PreviewConfig>(readInitialConfig);
+  const page = shellPage(config.surface);
+  const desktop = Boolean(page) || config.host === "desktop";
   const [copiedUrl, setCopiedUrl] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const resolvedTheme = useResolvedTheme(config.theme);
@@ -56,15 +61,18 @@ export function PreviewShell() {
     const platformLabel = config.platform === "macos" ? "macOS" : "Windows";
     const scenarioShort =
       SCENARIO_OPTIONS.find((opt) => opt.value === config.scenario)?.shortLabel ?? "活跃工作台";
-    document.title = `qbase · 界面预览 · ${platformLabel} · ${scenarioShort}`;
-  }, [config.platform, config.scenario]);
+    document.title = `qbase · 界面预览 · ${platformLabel} · ${page?.label ?? scenarioShort}`;
+  }, [config.platform, config.scenario, page]);
 
   // Listen for iframe-to-parent sync messages
   useEffect(() => {
     const onMessage = (event: MessageEvent<IframeToParentMessage>) => {
+      if (event.origin !== location.origin || event.source !== iframeRef.current?.contentWindow) return;
       const data = event.data;
       if (!data || typeof data !== "object") return;
-      if (data.type === "qbase-preview:theme-changed") {
+      if (data.type === "qbase-preview:navigate-surface" && data.surface === "shell-retry") {
+        setConfig(prev => ({ ...prev, surface: "shell-retry", viewport: SHELL_PAGES["shell-retry"].viewport }));
+      } else if (data.type === "qbase-preview:theme-changed") {
         setConfig((prev) => (prev.theme === data.theme ? prev : { ...prev, theme: data.theme }));
       } else if (data.type === "qbase-preview:open-settings") {
         setConfig((prev) => ({ ...prev, surface: "settings" }));
@@ -80,7 +88,7 @@ export function PreviewShell() {
   }, []);
 
   const postToIframe = useCallback((message: ParentToIframeMessage) => {
-    iframeRef.current?.contentWindow?.postMessage(message, "*");
+    iframeRef.current?.contentWindow?.postMessage(message, location.origin);
   }, []);
 
   // Build iframe URL excluding theme/viewport/autostart changes that can be synced live via postMessage
@@ -90,6 +98,7 @@ export function PreviewShell() {
       host: config.host,
       surface: config.surface,
       scenario: config.scenario,
+      upgradeTarget: config.upgradeTarget,
       disconnectMode: config.disconnectMode,
       channelSkewMode: config.channelSkewMode,
       slow: config.slow,
@@ -100,6 +109,7 @@ export function PreviewShell() {
       config.host,
       config.surface,
       config.scenario,
+      config.upgradeTarget,
       config.disconnectMode,
       config.channelSkewMode,
       config.slow,
@@ -107,28 +117,19 @@ export function PreviewShell() {
     ],
   );
 
-  // Keep latest theme & autostart in ref so initial iframe URL always carries current values
-  const liveRefs = useRef({
-    theme: config.theme,
-    autostart: config.autostart,
-    viewport: config.viewport,
-    frame: config.frame,
-  });
-  liveRefs.current = {
-    theme: config.theme,
-    autostart: config.autostart,
-    viewport: config.viewport,
-    frame: config.frame,
-  };
-
+  // Only reload for changes to iframeKeyConfig. Other controls update the live frame.
+  const liveRefs = useRef(config);
+  liveRefs.current = config;
   const iframeSrc = useMemo(() => {
-    const full: PreviewConfig = {
-      ...iframeKeyConfig,
-      theme: liveRefs.current.theme,
-      autostart: liveRefs.current.autostart,
-      viewport: liveRefs.current.viewport,
-      frame: liveRefs.current.frame,
-    };
+    const full = { ...liveRefs.current, ...iframeKeyConfig };
+    if (shellPage(full.surface)) {
+      const query = new URLSearchParams({
+        theme: full.theme,
+        shellInstallOutcome: full.shellInstallOutcome,
+        nonce: String(full.nonce),
+      });
+      return `./shell-pages/${full.surface.slice(6)}.html?${query}`;
+    }
     const hash = window.location.hash;
     const route = /^#\/(vault|v)\//.test(hash) ? hash : "";
     return `./app.html?${serializePreviewConfig(full, true)}${route}`;
@@ -147,7 +148,13 @@ export function PreviewShell() {
   };
 
   const handleSurfaceChange = (surface: PreviewSurface) => {
-    setConfig((prev) => ({ ...prev, surface }));
+    setConfig((prev) => ({
+      ...prev,
+      surface,
+      viewport: shellPage(surface)?.viewport ?? (shellPage(prev.surface)
+        ? surface === "settings" ? "settings" : "desktop"
+        : prev.viewport),
+    }));
   };
 
   const handleScenarioChange = (scenario: PreviewScenario) => {
@@ -191,12 +198,12 @@ export function PreviewShell() {
   const viewportSpec = VIEWPORT_PRESETS[config.viewport];
   const isFluid = config.viewport === "fluid";
   const showWindowFrame = config.frame && !isFluid;
-  const windowTitle = config.surface === "settings" ? "qbase · 设置" : "qbase";
+  const windowTitle = page?.title ?? (config.surface === "settings" ? "qbase · 设置" : "qbase");
   const browserAddress =
     config.surface === "settings" ? "http://127.0.0.1:54321/#/settings" : "http://127.0.0.1:54321/";
   const frameStyleClass = !showWindowFrame
     ? ""
-    : config.host !== "desktop"
+    : !desktop
       ? " preview-frame-browser"
       : config.platform === "macos"
         ? " preview-frame-macos"
@@ -237,107 +244,136 @@ export function PreviewShell() {
           </div>
 
           <label className="preview-control-group">
-            <span className="preview-label">宿主</span>
-            <select
-              className="preview-select"
-              value={config.host}
-              onChange={(e) => handleHostChange(e.target.value as PreviewHostMode)}
-            >
-              {HOST_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <div className="preview-control-group">
             <span className="preview-label">窗口</span>
-            <div className="preview-segmented" role="group" aria-label="窗口类型">
-              <button
-                type="button"
-                className={config.surface === "main" ? "preview-seg active" : "preview-seg"}
-                onClick={() => handleSurfaceChange("main")}
-              >
-                主窗口
-              </button>
-              <button
-                type="button"
-                className={config.surface === "settings" ? "preview-seg active" : "preview-seg"}
-                onClick={() => handleSurfaceChange("settings")}
-              >
-                独立设置窗
-              </button>
-            </div>
-          </div>
-
-          <label className="preview-control-group">
-            <span className="preview-label">场景</span>
-            <select
-              className="preview-select"
-              value={config.scenario}
-              onChange={(e) => handleScenarioChange(e.target.value as PreviewScenario)}
-            >
-              {SCENARIO_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
+            <select className="preview-select" value={config.surface}
+              onChange={e => handleSurfaceChange(e.target.value as PreviewSurface)}>
+              <optgroup label="核心工作台">
+                <option value="main">主窗口</option>
+                <option value="settings">独立设置窗</option>
+              </optgroup>
+              <optgroup label="桌面壳静态页">
+                {Object.entries(SHELL_PAGES).map(([key, spec]) => (
+                  <option key={key} value={key}>{spec.label}</option>
+                ))}
+              </optgroup>
             </select>
           </label>
 
-          {config.host === "desktop" && (
+          {config.surface === "shell-install" && (
             <label className="preview-control-group">
-              <span className="preview-label">自启</span>
-              <select
-                className="preview-select"
-                value={config.autostart}
-                onChange={(e) => handleAutostartChange(e.target.value as PreviewAutostartMode)}
-              >
-                <option value="enabled">已开启</option>
-                <option value="disabled">已关闭</option>
-                {config.platform === "macos" && <option value="pending_approval">待系统批准</option>}
+              <span className="preview-label">安装结果</span>
+              <select className="preview-select" value={config.shellInstallOutcome}
+                onChange={e => {
+                  const outcome = e.target.value as PreviewConfig["shellInstallOutcome"];
+                  setConfig(prev => ({ ...prev, shellInstallOutcome: outcome }));
+                  postToIframe({ type: "qbase-preview:set-shell-install-outcome", outcome });
+                }}>
+                <option value="success">成功</option>
+                <option value="error">失败可重试</option>
+                <option value="slow">慢速下载</option>
               </select>
             </label>
           )}
 
-          {config.scenario === "channel-skew" && config.host === "desktop" && (
-            <label className="preview-control-group">
-              <span className="preview-label">桌面壳</span>
-              <select
-                className="preview-select"
-                value={config.channelSkewMode}
-                onChange={(e) =>
-                  setConfig((prev) => ({
-                    ...prev,
-                    channelSkewMode: e.target.value as PreviewChannelSkewMode,
-                  }))
-                }
-              >
-                <option value="not_published">当前通道未发布</option>
-                <option value="unavailable">检查不可用</option>
-                <option value="available">有新版本</option>
-              </select>
-            </label>
-          )}
+          {!page && (
+            <>
+              <label className="preview-control-group">
+                <span className="preview-label">宿主</span>
+                <select
+                  className="preview-select"
+                  value={config.host}
+                  onChange={(e) => handleHostChange(e.target.value as PreviewHostMode)}
+                >
+                  {HOST_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-          {config.scenario === "disconnected" && (
-            <label className="preview-control-group">
-              <span className="preview-label">断开态</span>
-              <select
-                className="preview-select"
-                value={config.disconnectMode}
-                onChange={(e) =>
-                  setConfig((prev) => ({
-                    ...prev,
-                    disconnectMode: e.target.value as PreviewDisconnectMode,
-                  }))
-                }
-              >
-                <option value="expired">会话过期只读</option>
-                <option value="sse-429">SSE 429 降级</option>
-              </select>
-            </label>
+              <label className="preview-control-group">
+                <span className="preview-label">场景</span>
+                <select
+                  className="preview-select"
+                  value={config.scenario}
+                  onChange={(e) => handleScenarioChange(e.target.value as PreviewScenario)}
+                >
+                  {SCENARIO_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {config.host === "desktop" && (
+                <label className="preview-control-group">
+                  <span className="preview-label">自启</span>
+                  <select
+                    className="preview-select"
+                    value={config.autostart}
+                    onChange={(e) => handleAutostartChange(e.target.value as PreviewAutostartMode)}
+                  >
+                    <option value="enabled">已开启</option>
+                    <option value="disabled">已关闭</option>
+                    {config.platform === "macos" && <option value="pending_approval">待系统批准</option>}
+                  </select>
+                </label>
+              )}
+
+              {config.scenario === "channel-skew" && config.host === "desktop" && (
+                <label className="preview-control-group">
+                  <span className="preview-label">桌面壳</span>
+                  <select
+                    className="preview-select"
+                    value={config.channelSkewMode}
+                    onChange={(e) =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        channelSkewMode: e.target.value as PreviewChannelSkewMode,
+                      }))
+                    }
+                  >
+                    <option value="not_published">当前通道未发布</option>
+                    <option value="unavailable">检查不可用</option>
+                    <option value="available">有新版本</option>
+                  </select>
+                </label>
+              )}
+
+              {config.scenario === "disconnected" && (
+                <label className="preview-control-group">
+                  <span className="preview-label">断开态</span>
+                  <select
+                    className="preview-select"
+                    value={config.disconnectMode}
+                    onChange={(e) =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        disconnectMode: e.target.value as PreviewDisconnectMode,
+                      }))
+                    }
+                  >
+                    <option value="expired">会话过期只读</option>
+                    <option value="sse-429">SSE 429 降级</option>
+                  </select>
+                </label>
+              )}
+
+              {config.scenario === "upgrade-required" && (
+                <label className="preview-control-group">
+                  <span className="preview-label">升级目标</span>
+                  <select className="preview-select" value={config.upgradeTarget}
+                    onChange={e => setConfig(prev => ({
+                      ...prev, upgradeTarget: e.target.value as PreviewConfig["upgradeTarget"],
+                    }))}>
+                    <option value="ui">界面</option>
+                    <option value="daemon">本地服务</option>
+                  </select>
+                </label>
+              )}
+            </>
           )}
 
           <div className="preview-control-group">
@@ -397,14 +433,14 @@ export function PreviewShell() {
             <span>显示窗口框</span>
           </label>
 
-          <label className="preview-toggle-label">
+          {!page && <label className="preview-toggle-label">
             <input
               type="checkbox"
               checked={config.slow}
               onChange={(e) => setConfig((prev) => ({ ...prev, slow: e.target.checked }))}
             />
             <span>慢加载模拟</span>
-          </label>
+          </label>}
 
           <div className="preview-toolbar-actions">
             <button type="button" className="preview-action-btn" onClick={handleReset}>
@@ -432,7 +468,7 @@ export function PreviewShell() {
                 }
           }
         >
-          {showWindowFrame && config.host === "desktop" && config.platform === "macos" && (
+          {showWindowFrame && desktop && config.platform === "macos" && (
             <div className="preview-chrome preview-chrome-macos" aria-label="模拟 macOS 窗口标题栏">
               <div className="preview-macos-lights" aria-hidden="true">
                 <span className="preview-light preview-light-close" />
@@ -444,7 +480,7 @@ export function PreviewShell() {
             </div>
           )}
 
-          {showWindowFrame && config.host === "desktop" && config.platform === "windows" && (
+          {showWindowFrame && desktop && config.platform === "windows" && (
             <div className="preview-chrome preview-chrome-windows" aria-label="模拟 Windows 11 窗口标题栏">
               <div className="preview-win-brand">
                 <svg width="14" height="11" viewBox="3 5.5 18 14" fill="none" aria-hidden="true">
@@ -475,7 +511,7 @@ export function PreviewShell() {
             </div>
           )}
 
-          {showWindowFrame && config.host !== "desktop" && (
+          {showWindowFrame && !desktop && (
             <div className="preview-chrome preview-chrome-browser" aria-label="模拟浏览器地址栏">
               <div className="preview-browser-nav" aria-hidden="true">
                 <span className="preview-browser-icon">←</span>

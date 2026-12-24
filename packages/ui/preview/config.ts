@@ -3,15 +3,27 @@ import type { ThemeMode } from "../src/hooks";
 
 export type PreviewPlatform = "macos" | "windows";
 export type PreviewHostMode = "desktop" | "browser-rw" | "browser-ro";
-export type PreviewSurface = "main" | "settings";
+export const SHELL_PAGES = {
+  "shell-install": { label: "首次安装", title: "安装 qbase", viewport: "aux-install" },
+  "shell-wait": { label: "等待连接", title: "qbase", viewport: "aux-notice" },
+  "shell-retry": { label: "连接重试", title: "qbase", viewport: "aux-notice" },
+  "shell-upgrade": { label: "升级指引", title: "升级指引 · qbase", viewport: "aux-notice" },
+} as const;
+export type PreviewSurface = "main" | "settings" | keyof typeof SHELL_PAGES;
+
+export function shellPage(surface: PreviewSurface) {
+  return surface === "main" || surface === "settings" ? undefined : SHELL_PAGES[surface];
+}
+
 export type PreviewScenario =
   | "active-workspace"
   | "zero-vault"
   | "onboarding-edge"
   | "channel-skew"
+  | "upgrade-required"
   | "disconnected";
 export type PreviewAutostartMode = "enabled" | "disabled" | "pending_approval";
-export type PreviewViewport = "desktop" | "standard" | "narrow" | "settings" | "fluid";
+export type PreviewViewport = "desktop" | "standard" | "narrow" | "settings" | "aux-install" | "aux-notice" | "fluid";
 export type PreviewDisconnectMode = "expired" | "sse-429";
 export type PreviewChannelSkewMode = "not_published" | "unavailable" | "available";
 
@@ -19,6 +31,8 @@ export type PreviewConfig = {
   platform: PreviewPlatform;
   host: PreviewHostMode;
   surface: PreviewSurface;
+  shellInstallOutcome: "success" | "error" | "slow";
+  upgradeTarget: "ui" | "daemon";
   scenario: PreviewScenario;
   theme: ThemeMode;
   viewport: PreviewViewport;
@@ -34,6 +48,8 @@ export const DEFAULT_PREVIEW_CONFIG: PreviewConfig = {
   platform: "macos",
   host: "desktop",
   surface: "main",
+  shellInstallOutcome: "success",
+  upgradeTarget: "ui",
   scenario: "active-workspace",
   theme: "light",
   viewport: "desktop",
@@ -53,21 +69,24 @@ export const VIEWPORT_PRESETS: Record<
   standard: { label: "标准 1040×720", width: 1040, height: 720 },
   narrow: { label: "窄屏抽屉 430×780", width: 430, height: 780 },
   settings: { label: "设置窗 680×560", width: 680, height: 560 },
+  "aux-install": { label: "安装窗 560×440", width: 560, height: 440 },
+  "aux-notice": { label: "提示窗 520×340", width: 520, height: 340 },
   fluid: { label: "自适应撑满", width: null, height: null },
 };
 
 const VALID_PLATFORMS = new Set<string>(["macos", "windows"]);
 const VALID_HOSTS = new Set<string>(["desktop", "browser-rw", "browser-ro"]);
-const VALID_SURFACES = new Set<string>(["main", "settings"]);
+const VALID_SURFACES = new Set<string>(["main", "settings", ...Object.keys(SHELL_PAGES)]);
 const VALID_SCENARIOS = new Set<string>([
   "active-workspace",
   "zero-vault",
   "onboarding-edge",
   "channel-skew",
+  "upgrade-required",
   "disconnected",
 ]);
 const VALID_THEMES = new Set<string>(["light", "dark", "system"]);
-const VALID_VIEWPORTS = new Set<string>(["desktop", "standard", "narrow", "settings", "fluid"]);
+const VALID_VIEWPORTS = new Set<string>(Object.keys(VIEWPORT_PRESETS));
 const VALID_AUTOSTART = new Set<string>(["enabled", "disabled", "pending_approval"]);
 const VALID_DISCONNECT = new Set<string>(["expired", "sse-429"]);
 const VALID_CHANNEL_SKEW = new Set<string>(["not_published", "unavailable", "available"]);
@@ -119,19 +138,21 @@ export function parsePreviewConfig(search: string): PreviewConfig {
     ? (rawAutostart as PreviewAutostartMode)
     : DEFAULT_PREVIEW_CONFIG.autostart;
 
+  const surface = VALID_SURFACES.has(rawSurface) ? rawSurface as PreviewSurface : DEFAULT_PREVIEW_CONFIG.surface;
+  const outcome = params.get("shellInstallOutcome");
   return {
     platform,
     host: VALID_HOSTS.has(rawHost) ? (rawHost as PreviewHostMode) : DEFAULT_PREVIEW_CONFIG.host,
-    surface: VALID_SURFACES.has(rawSurface)
-      ? (rawSurface as PreviewSurface)
-      : DEFAULT_PREVIEW_CONFIG.surface,
+    surface,
+    shellInstallOutcome: outcome === "error" || outcome === "slow" ? outcome : "success",
+    upgradeTarget: params.get("upgradeTarget") === "daemon" ? "daemon" : "ui",
     scenario: VALID_SCENARIOS.has(rawScenario)
       ? (rawScenario as PreviewScenario)
       : DEFAULT_PREVIEW_CONFIG.scenario,
     theme: VALID_THEMES.has(rawTheme) ? (rawTheme as ThemeMode) : DEFAULT_PREVIEW_CONFIG.theme,
     viewport: VALID_VIEWPORTS.has(rawViewport)
       ? (rawViewport as PreviewViewport)
-      : DEFAULT_PREVIEW_CONFIG.viewport,
+      : shellPage(surface)?.viewport ?? DEFAULT_PREVIEW_CONFIG.viewport,
     slow: params.get("slow") === "1",
     frame: rawFrame === "0" || rawFrame === "false" ? false : true,
     autostart: normalizeAutostartMode(platform, autostartRaw),
@@ -150,6 +171,8 @@ export function serializePreviewConfig(config: PreviewConfig, includeNonce = fal
   params.set("platform", config.platform);
   params.set("host", config.host);
   params.set("surface", config.surface);
+  if (config.surface === "shell-install") params.set("shellInstallOutcome", config.shellInstallOutcome);
+  if (config.scenario === "upgrade-required") params.set("upgradeTarget", config.upgradeTarget);
   params.set("scenario", config.scenario);
   params.set("theme", config.theme);
   params.set("viewport", config.viewport);
@@ -173,10 +196,12 @@ export function serializePreviewConfig(config: PreviewConfig, includeNonce = fal
 }
 
 export type ParentToIframeMessage =
+  | { type: "qbase-preview:set-shell-install-outcome"; outcome: PreviewConfig["shellInstallOutcome"] }
   | { type: "qbase-preview:set-theme"; theme: ThemeMode }
   | { type: "qbase-preview:set-autostart"; autostart: PreviewAutostartMode };
 
 export type IframeToParentMessage =
+  | { type: "qbase-preview:navigate-surface"; surface: "shell-retry" }
   | { type: "qbase-preview:theme-changed"; theme: ThemeMode }
   | { type: "qbase-preview:open-settings" }
   | { type: "qbase-preview:autostart-changed"; autostart: PreviewAutostartMode };

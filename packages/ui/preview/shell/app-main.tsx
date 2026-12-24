@@ -21,6 +21,17 @@ if (config.host !== "desktop") {
 // Reset per-session Zustand store so every scenario / reset starts cleanly
 useAppStore.getState().resetForTest();
 
+if (config.scenario === "upgrade-required") {
+  useAppStore.setState({
+    upgradeRequired: {
+      target: config.upgradeTarget === "daemon" ? "service" : "ui",
+      canReload: config.upgradeTarget === "ui",
+      instanceId: `preview-${config.host}-${config.nonce}`,
+      message: "当前页面和本地服务的版本不兼容。",
+    },
+  });
+}
+
 const container = document.getElementById("app");
 if (container) {
   createRoot(container).render(<PreviewApp config={config} />);

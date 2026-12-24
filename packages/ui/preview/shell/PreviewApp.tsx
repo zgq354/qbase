@@ -81,7 +81,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
   const [hydrated, setHydrated] = useState(config.surface !== "main");
   useEffect(() => {
     queryClient.setQueryData(qbaseKeys.health, client.initialHealth);
-    if (config.surface !== "main") return;
+    if (config.surface !== "main" || config.scenario === "upgrade-required") return;
     const [,, key = "", section = ""] = router.history.location.pathname.split("/");
     preloadMain(client.shellHint, isNavKey(section) ? section : "overview");
     const controller = new AbortController();
@@ -89,7 +89,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
       if (!controller.signal.aborted) setHydrated(true);
     });
     return () => controller.abort();
-  }, [client, config.surface, queryClient, router]);
+  }, [client, config.surface, config.scenario, queryClient, router]);
 
   const runtime = useMemo(
     () => ({
@@ -148,7 +148,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
     resolve?.(picked);
   }, []);
 
-  if (!hydrated) return <BootScreen />;
+  if (!hydrated && config.scenario !== "upgrade-required") return <BootScreen />;
   return (
     <AppRoot
       runtime={runtime}
