@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { setIntegrationsHooksForTest } from "./integrations.js";
 import { parse } from "yaml";
 import { stageUi } from "./ui-fixture.js";
@@ -1166,6 +1167,15 @@ test("HTTP revision syntax is strict even with the default floor", async (t) => 
 test("raised HTTP floor preserves recovery and rejects old clients before writes or SSE", async (t) => {
   const v = await vault("revision-floor");
   await writeFile(join(v.path, "pending.md"), "pending");
+  const skillDir = join(home, "claude", "skills", "qbase-vault");
+  const skill = join(skillDir, "SKILL.md");
+  const receipts = join(process.env.QBASE_DATA_HOME!, "skills");
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+  const receipt = join(receipts, hash(skill));
+  await mkdir(skillDir, { recursive: true });
+  await mkdir(receipts, { recursive: true });
+  await writeFile(skill, "installed");
+  await writeFile(receipt, hash("installed"));
   let installs = 0;
   setIntegrationsHooksForTest({
     homeDir: home, clientHomes: { claude: join(home, "claude") },
@@ -1204,6 +1214,7 @@ test("raised HTTP floor preserves recovery and rejects old clients before writes
     for (const [path, body] of [
       ["/v1/events"], ["/v1/bootstrap"], ["/v1/vaults"], ["/v1/update/check"], [base + "/snapshot", snapshot],
       [base + "/unregister", {}], ["/v1/integrations/skill/install", { target: "claude" }],
+      ["/v1/integrations/skill/uninstall", { target: "claude" }],
     ] as const) {
       const response = await write(path, body, headers);
       assert.equal(response.status, 409, path);
@@ -1215,6 +1226,8 @@ test("raised HTTP floor preserves recovery and rejects old clients before writes
     }
   }
   assert.equal(installs, 0);
+  assert.equal(await readFile(skill, "utf8"), "installed");
+  assert.equal(await readFile(receipt, "utf8"), hash("installed"));
   assert.deepEqual(await readFile(registryPath), registry);
   assert.deepEqual(await history(), before);
   assert.equal((await (await write("/v1/requests/floor")).json()).code, "OUTCOME_UNKNOWN");

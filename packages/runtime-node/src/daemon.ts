@@ -212,6 +212,20 @@ function acquireDaemonLock(paths: RuntimePaths): DatabaseSync {
   }
 }
 
+async function acquireStartupInstanceLock(paths: RuntimePaths): Promise<DatabaseSync> {
+  // Historical launchers briefly take the instance lock while polling for readiness.
+  const deadline = performance.now() + 1000;
+  for (;;) {
+    try {
+      return acquireDaemonLock(paths);
+    } catch (error) {
+      if (!(error instanceof Error) || !("errcode" in error) || error.errcode !== 5 /* SQLITE_BUSY */ ||
+          performance.now() >= deadline) throw error;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+  }
+}
+
 async function removeSocket(paths: RuntimePaths): Promise<void> {
   if (process.platform === "win32") return;
   try {
@@ -564,7 +578,7 @@ export async function startDaemonServer(options?: {
   let installLock;
   try {
     if (!authorized) installLock = await guardManagedStart(identity);
-    instanceLockDb = acquireDaemonLock(paths);
+    instanceLockDb = await acquireStartupInstanceLock(paths);
   } catch (err) {
     const existing = await readDaemonInfo(paths);
     throw new Error(

@@ -46,6 +46,7 @@ jobs:
           git diff --exit-code -- site/ ':!site/manifest.json' ':!site/sitemap.xml'
 
   migration:
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -102,7 +103,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          if ! git diff --quiet "$BASE...$HEAD_SHA" -- packages/shell-tauri packages/ui packages/core/src/daemon-protocol.ts packages/core/src/capabilities.ts packages/runtime-node/src .github/workflows; then
+          if ! git diff --quiet "$BASE...$HEAD_SHA" -- site/install.sh site/install.ps1 packages/shell-tauri packages/ui packages/core/src/daemon-protocol.ts packages/core/src/capabilities.ts packages/runtime-node/src .github/workflows; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 

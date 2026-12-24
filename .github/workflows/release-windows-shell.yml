@@ -20,7 +20,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          npx --yes @tauri-apps/cli@2 build --bundles nsis
+          npx --yes @tauri-apps/cli@2 build --bundles nsis -- --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $nsisDir = "target/release/bundle/nsis"
           $setup = Get-ChildItem $nsisDir -Filter "*-setup.exe" | Select-Object -First 1
           if (-not $setup) { throw "Missing NSIS setup executable in $nsisDir" }
