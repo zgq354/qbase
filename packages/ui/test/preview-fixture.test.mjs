@@ -924,9 +924,32 @@ test("shell accepts main snapshots, isolates modal focus and resets hidden windo
   assert.equal(find(".tray-menu small").textContent, "my-qbase");
   click(find(".tray-icon"));
   click(control("显示窗口框"));
-  assert.ok(find(".preview-frame-fluid"));
+  assert.ok(find(".preview-frame-fixed"));
   click([...document.querySelectorAll(".preview-toolbar button")].find(node => node.textContent === "重置场景"));
   click(control("显示窗口框"));
   assert.equal(document.querySelectorAll(".os-window").length, 1);
   assert.equal(find(".os-window").dataset.surface, "settings");
+});
+
+test("frame=0 keeps fixed viewport dimensions and switches to fluid without reloading", async t => {
+  const { vite, dom, root, createElement, flushSync } = await mountPreviewDom(t);
+  const { PreviewShell } = await vite.ssrLoadModule("/preview/shell/PreviewShell.tsx");
+  dom.history.replaceState(null, "", "/?frame=0&viewport=narrow");
+  flushSync(() => root.render(createElement(PreviewShell)));
+  const iframe = document.querySelector(".preview-frame-fixed > iframe");
+  assert.ok(iframe);
+  assert.equal(document.querySelector(".os-desktop, .os-title"), null);
+  assert.deepEqual([iframe.style.width, iframe.style.height], ["430px", "780px"]);
+
+  const select = document.querySelector('option[value="narrow"]').closest("select");
+  function choose(viewport) {
+    select.value = viewport;
+    flushSync(() => select.dispatchEvent(new dom.Event("change", { bubbles: true })));
+    assert.ok(document.querySelector("iframe") === iframe);
+  }
+  choose("standard");
+  assert.deepEqual([iframe.style.width, iframe.style.height], ["1040px", "720px"]);
+  choose("fluid");
+  assert.ok(iframe.parentElement.classList.contains("preview-frame-fluid"));
+  assert.deepEqual([iframe.style.width, iframe.style.height], ["", ""]);
 });

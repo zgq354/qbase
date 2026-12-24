@@ -611,7 +611,7 @@ export function PreviewShell() {
           {picker}
         </main>
       ) : (
-        <main className="preview-frame-fluid" data-platform={config.platform}>
+        <main className={isFluid ? "preview-frame-fluid" : "preview-frame-fixed"} data-platform={config.platform}>
           {frame(config.surface)}
           {picker}
         </main>
@@ -643,12 +643,14 @@ function PreviewFrame({
     const route = /^#\/(vault|v)\//.test(hash) ? hash : "";
     return `./app.html?${serializePreviewConfig(config, true)}${route}`;
   });
+  const preset = !config.frame && config.viewport !== "fluid" ? VIEWPORT_PRESETS[config.viewport] : null;
   return (
     <iframe
       inert={!active}
       tabIndex={active ? 0 : -1}
       data-preview-surface={config.surface}
       className="preview-iframe"
+      style={preset ? { width: preset.width ?? "100%", height: preset.height ?? "100%" } : undefined}
       src={src}
       title={"qbase UI Fixture Preview · " + config.surface}
       onLoad={(e) => {
