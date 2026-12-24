@@ -1535,9 +1535,7 @@ pub fn run() {
             let mut tray = TrayIconBuilder::with_id("main");
             #[cfg(target_os = "macos")]
             {
-                tray = tray
-                    .icon(tauri::include_image!("tray-icon.png"))
-                    .icon_as_template(true);
+                tray = tray.icon_templated(tauri::include_image!("tray-icon.png"));
             }
             #[cfg(target_os = "windows")]
             let windows_light_tray = windows_taskbar_uses_light_theme().unwrap_or(false);
@@ -1770,6 +1768,25 @@ mod recovery_tests {
         assert_eq!(exit, receipt.revoked);
         assert_eq!(closed, receipt.revoked);
         receipt.revoked
+    }
+
+    #[test]
+    fn only_uncertain_session_requests_block_update_exit() {
+        let refused = json!({"id":"tray","ok":false,"code":"DAEMON_UNAVAILABLE"});
+        for (browser, response, expected) in [
+            (false, Ok(refused.to_string().into_bytes()), true),
+            (false, Ok(br#"{"id":"tray","ok":true,"data":"#.to_vec()), false),
+            (false, Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()), false),
+            (true, Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()), true),
+        ] {
+            let (control, _) = Control::channel();
+            assert!(daemon::issuance_response(response, browser, || {
+                control.unconfirmed_sessions.fetch_add(1, Ordering::SeqCst);
+            }).is_err());
+            let (tx, rx) = mpsc::channel();
+            assert_eq!(control.quit_for_update(tx, || true, || {}), expected);
+            assert_eq!(rx.recv().unwrap().revoked, expected);
+        }
     }
 
     #[test]

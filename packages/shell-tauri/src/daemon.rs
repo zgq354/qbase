@@ -65,6 +65,24 @@ pub(crate) fn decode_response(mut response: Value) -> Result<Value> {
     .into())
 }
 
+fn decode_exchange(response: Result<Vec<u8>>) -> Result<Value> {
+    decode_response(serde_json::from_slice(&response?)?)
+}
+
+// Only a decoded refusal proves the issuer did not create a session.
+// A transport error may have lost the reply after the issuer committed.
+pub(crate) fn issuance_response(
+    response: Result<Vec<u8>>,
+    browser: bool,
+    unconfirmed: impl FnOnce(),
+) -> Result<Value> {
+    decode_exchange(response).inspect_err(|error| {
+        if !browser && !error.is::<IpcError>() {
+            unconfirmed();
+        }
+    })
+}
+
 pub const MIN_IPC_PROTOCOL_VERSION: u64 = 1;
 pub const MAX_IPC_PROTOCOL_VERSION: u64 = 1;
 
@@ -352,15 +370,14 @@ impl Daemon {
         Ok(())
     }
     fn call(&self, op: &str, payload: Value) -> Result<Value> {
+        decode_exchange(self.exchange(op, payload))
+    }
+    fn exchange(&self, op: &str, payload: Value) -> Result<Vec<u8>> {
         let mut input = serde_json::to_vec(
             &json!({"id":"tray","token":self.0["token"],"op":op,"payload":payload}),
         )?;
         input.push(b'\n');
-        let response = serde_json::from_slice(
-            &transport::exchange(self.0["ipc_path"].as_str().unwrap(), &input)
-                .map_err(|err| IpcError::Unavailable(err.to_string()))?,
-        )?;
-        decode_response(response)
+        transport::exchange(self.0["ipc_path"].as_str().unwrap(), &input)
     }
     pub fn current(&self, s: &Session) -> bool {
         self.0["instance_id"] == s.instance
@@ -372,7 +389,7 @@ impl Daemon {
             && s.reachable()
             && s.health(true)
     }
-    pub fn issue(&self, browser: bool, unconfirmed: impl FnOnce()) -> Result<Session> {
+    pub fn issue(&self, browser: bool, unconfirmed: impl Fn()) -> Result<Session> {
         active(&self.0)?;
         let (modern, writable) = capability(&self.0["health"])?;
         let scope = if writable && !browser {
@@ -384,14 +401,8 @@ impl Daemon {
         for key in ["instance_id", "install_id", "release_id", "channel"] {
             payload[key] = self.0[key].clone()
         }
-        let data = self.call(
-            if browser {
-                "http.issue_ticket"
-            } else {
-                "http.issue_session"
-            },
-            payload,
-        )?;
+        let op = if browser { "http.issue_ticket" } else { "http.issue_session" };
+        let data = issuance_response(self.exchange(op, payload), browser, &unconfirmed)?;
         let origin = data["origin"].as_str().unwrap_or("");
         let token = data[if browser { "ticket" } else { "session_token" }]
             .as_str()
