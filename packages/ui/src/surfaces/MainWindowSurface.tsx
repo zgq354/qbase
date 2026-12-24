@@ -582,10 +582,12 @@ export function MainWindowSurface({
                         }}
                       >
                         <span className="switcher-item-title">{item.name}</span>
-                        <span className="switcher-item-meta">
-                          {statusLabels[item.status]} · {item.writable ? "可写" : "只读"}
-                          {item.warnings.length > 0 ? ` · ${item.warnings.map((w) => w.code).join(", ")}` : ""}
-                        </span>
+                        {(item.status !== "ready" || !item.writable || item.warnings.length > 0) && (
+                          <span className="switcher-item-meta">
+                            {[item.status !== "ready" && statusLabels[item.status], !item.writable && "只读",
+                              ...item.warnings.map(w => w.code)].filter(Boolean).join(" · ")}
+                          </span>
+                        )}
                       </button>
                     ))
                   ) : (

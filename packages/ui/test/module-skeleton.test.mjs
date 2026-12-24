@@ -201,7 +201,7 @@ test("section prefetch waits for every query even if one rejects", async () => {
   assert.equal(settled, true);
 });
 
-test("workspace header stays quiet when healthy and exposes recovery for every interrupted state", () => {
+test("workspace header and vault switcher stay quiet when healthy and show exceptions", () => {
   let store;
   const surface = loadTsx("surfaces/MainWindowSurface.tsx", id => ({
     react: React,
@@ -213,19 +213,28 @@ test("workspace header stays quiet when healthy and exposes recovery for every i
     "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
     "../data/queries": {
       useDaemonHealthQuery: () => ({}),
-      useVaultsQuery: () => ({ data: [{ vaultKey: "vk", status: "unavailable", name: "Vault" }] }),
+      useVaultsQuery: () => ({ data: [
+        { vaultKey: "vk", status: "unavailable", name: "Vault", writable: false, warnings: [{ code: "WARN" }] },
+        { vaultKey: "ok", status: "ready", name: "Healthy", writable: true, warnings: [] },
+        { vaultKey: "ro", status: "ready", name: "Read only", writable: false, warnings: [] },
+      ] }),
       useVaultWriteMutation: () => ({}),
     },
     "../components/CopyCommandButton": { CopyCommandButton: () => null },
     "../components/Dialog": { Dialog: () => null },
   })[id] ?? {});
-  function header(state = {}, scope = "read_write", update = "up_to_date") {
+  function workspace(state = {}, scope = "read_write", update = "up_to_date") {
     store = { connection: "已连接", ...state };
-    const html = renderToStaticMarkup(React.createElement(surface.MainWindowSurface, {
+    return renderToStaticMarkup(React.createElement(surface.MainWindowSurface, {
       client: { scope, isActive: () => !store.sessionExpired },
       routeNav: "overview", routeVaultKey: "vk", guiUpdate: { state: update }, desktop: false,
     }));
-    return html.match(/<header class="page-header">([\s\S]*?)<\/header>/)[1];
+  }
+  const items = workspace({ switcherOpen: true });
+  assert.deepEqual([...items.matchAll(/<span class="switcher-item-meta">([^<]*)<\/span>/g)].map(m => m[1]),
+    ["不可用 · 只读 · WARN", "只读"]);
+  function header(...args) {
+    return workspace(...args).match(/<header class="page-header">([\s\S]*?)<\/header>/)[1];
   }
   assert.match(header(), /<h1>概览<\/h1>/);
   assert.doesNotMatch(header(), /已连接|刷新|conn-pill|topbar-actions/);
