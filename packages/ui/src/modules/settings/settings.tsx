@@ -124,14 +124,11 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
   return (
     <div className="module-stack">
       <div className="module-head">
-        <div>
-          <h1>设置</h1>
-          <p className="muted-copy">{desktop ? "偏好设置、运行环境与版本更新" : "浏览器工作台 · 偏好设置与运行环境"}</p>
-        </div>
+        <h1>设置</h1>
       </div>
 
       <section className="card">
-        <div className="card-head"><h2>已跟踪的知识库</h2></div>
+        <div className="card-head"><h2>正在跟踪的知识库</h2></div>
         {vaults.error && (
           <div className="setting-row">
             <span className="muted-copy">无法读取知识库列表</span>
@@ -139,12 +136,17 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
               onClick={() => void vaults.refetch()}>重试</button>
           </div>
         )}
-        {vaults.data?.length === 0 && <p className="muted-copy">暂无已跟踪的知识库</p>}
+        {vaults.data?.length === 0 && <p className="muted-copy">暂无正在跟踪的知识库</p>}
         {vaults.data?.map(vault => (
           <div key={vault.vaultKey} className="setting-row">
-            <div className="list-title">{vault.name} <span className="pill">
-              {{ ready: "就绪", missing: "目录不可达", conflict: "配置冲突", unavailable: "暂不可用" }[vault.status]}
-            </span></div>
+            <div className="list-title">
+              {vault.name}{" "}
+              {vault.status !== "ready" && (
+                <span className="pill">
+                  {{ missing: "目录不可达", conflict: "配置冲突", unavailable: "暂不可用" }[vault.status]}
+                </span>
+              )}
+            </div>
             {unregister.allowed && (
               <button type="button" className="mini-btn" disabled={unregister.busy}
                 onClick={() => void unregister.request(vault)}>
@@ -165,7 +167,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
           <div className="setting-row">
             <div>
               <div className="list-title">开机自动启动</div>
-              <p className="muted-copy">登录系统后自动静默驻留托盘并按需拉起后台服务。</p>
+              <p className="muted-copy">开机后在系统托盘静默运行，随时一键打开知识库。</p>
               {autostart.reason && <p className="muted-copy">{autostart.reason}</p>}
             </div>
             <Tooltip
@@ -204,10 +206,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
           <h2>外观</h2>
         </div>
         <div className="setting-row">
-          <div>
-            <div className="list-title">界面主题</div>
-            <p className="muted-copy">在主窗口与设置窗口之间自动同步。</p>
-          </div>
+          <div className="list-title">界面主题</div>
           <div className="segmented" role="radiogroup" aria-label="界面主题">
             {themeOptions.map((opt) => (
               <button
@@ -227,8 +226,8 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
 
       <section className="card">
         <div className="card-head">
-          <h2>运行状态与版本</h2>
-          <span className="pill">{client.scope === "read_write" ? "可读写会话" : "只读会话"}</span>
+          <h2>版本与环境</h2>
+          {client.scope === "read" && <span className="pill">只读</span>}
         </div>
         {health.error && (
           <div className="inline-alert">
@@ -279,7 +278,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
             <dt>服务进程</dt>
             <dd>{info.pid ? `PID ${info.pid}` : "—"}</dd>
             <dt>宿主模式</dt>
-            <dd>{desktop ? "桌面壳（Tauri）" : "浏览器（Loopback Web）"}</dd>
+            <dd>{desktop ? "桌面应用" : "浏览器模式"}</dd>
           </dl>
         )}
       </section>
@@ -288,7 +287,7 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
         <div className="card-head">
           <div>
             <h2>关于与更新</h2>
-            <p className="muted-copy">检查本地服务、桌面端与已安装 Skill 的版本状态</p>
+            <p className="muted-copy">检查 qbase 本地服务与桌面端是否有新版本</p>
           </div>
           <button type="button" disabled={!active || updateCheck.isFetching} onClick={handleCheckUpdates}>
             {updateCheck.isFetching ? "检查中…" : "检查更新"}
@@ -307,14 +306,9 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
         {!updateCheck.isError && updateReport && !hasCoreUpdate && !hasGuiUpdate && (
           <div className="status-banner banner-ok">
             <div className="banner-body">
-              <strong className="banner-title">
-                {guiNotPublishedOnChannel || guiCheckUnavailable ? "核心与界面已是最新版本" : "已是最新版本"}
-              </strong>
+              <strong className="banner-title">qbase 已是最新版本</strong>
               <div className="banner-detail">
                 当前版本 {updateReport.version}（{updateReport.channel} 通道）
-                {updateReport.outdatedSkills.length > 0
-                  ? ` · 检测到待同步 Skill：${updateReport.outdatedSkills.join(", ")}`
-                  : ""}
               </div>
             </div>
           </div>
@@ -323,9 +317,9 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
         {guiNotPublishedOnChannel && (
           <div className="status-banner" role="status">
             <div className="banner-body">
-              <strong className="banner-title">桌面壳以兼容模式运行</strong>
+              <strong className="banner-title">当前通道暂无桌面端更新</strong>
               <div className="banner-detail">
-                当前位于 {guiChannelName} 通道，桌面壳暂未在该通道发布更新，现有桌面壳可继续正常使用。
+                当前位于 {guiChannelName} 通道，可继续正常使用现有桌面端。
               </div>
             </div>
           </div>
@@ -334,9 +328,9 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
         {guiCheckUnavailable && (
           <div className="status-banner" role="status">
             <div className="banner-body">
-              <strong className="banner-title">暂时无法检查桌面壳更新</strong>
+              <strong className="banner-title">暂时无法检查桌面端更新</strong>
               <div className="banner-detail">
-                无法获取当前通道的桌面壳版本信息，请确认网络连接后稍后重试。
+                无法获取当前通道的桌面端版本信息，请确认网络连接后稍后重试。
               </div>
             </div>
           </div>
@@ -348,13 +342,10 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
               <div className="update-action-row">
                 <div className="list-main">
                   <span className="list-title">
-                    发现核心新版本：{updateReport.available}
+                    发现 qbase 新版本：{updateReport.available}
                   </span>
                   <span className="muted-copy">
                     当前 {updateReport.version} · {updateReport.channel} 通道
-                    {updateReport.outdatedSkills.length > 0
-                      ? ` · 需同步 Skill：${updateReport.outdatedSkills.join(", ")}`
-                      : ""}
                   </span>
                 </div>
                 <div className="action-row">
@@ -368,8 +359,8 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
             {hasGuiUpdate && (
               <div className="update-action-row">
                 <div className="list-main">
-                  <span className="list-title">桌面端外壳有新版本</span>
-                  <span className="muted-copy">将自动完成校验与原子替换</span>
+                  <span className="list-title">发现桌面端新版本</span>
+                  <span className="muted-copy">运行命令自动升级桌面端</span>
                 </div>
                 <div className="action-row">
                   <code>qbase gui update</code>
@@ -382,8 +373,12 @@ export default function SettingsModule({ client, active, theme, onThemeChange, g
           </div>
         )}
 
+        {!updateCheck.isError && updateReport && updateReport.outdatedSkills.length > 0 && (
+          <p className="muted-copy">部分 AI 助手的 Skill 有新版本，请在主窗口「应用接入」页一键更新。</p>
+        )}
+
         <p className="muted-copy">
-          qbase 桌面壳仅为可选视图层。即使关闭或卸载桌面端，本地知识库文件、版本历史与 CLI 仍完全独立可用。
+          即使关闭或卸载桌面端，所有笔记与版本历史仍完整留在本地文件夹中，随时可用其他工具打开。
         </p>
       </section>
     </div>

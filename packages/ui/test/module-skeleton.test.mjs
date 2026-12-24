@@ -516,3 +516,52 @@ test("first vault waits for list, overview module and data together, bounded at 
   t.mock.timers.tick(1800);
   assert.equal(await blocked, undefined);
 });
+
+test("settings reserves pills for exceptions and separates Skill updates from version messages", () => {
+  let vaults = ["ready", "missing", "conflict", "unavailable"].map(status => ({ vaultKey: status, name: status, status }));
+  const report = { version: "1.0", available: "1.1", channel: "preview", needsUpdate: false, outdatedSkills: ["codex", "agy"] };
+  const check = { data: report, isError: false };
+  const { default: Settings } = loadTsx("modules/settings/settings.tsx", id => ({
+    react: React,
+    "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
+    "../../platform/runtime": { useHostBridge: () => ({}) },
+    "../../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../../data/queries": {
+      useVaultsQuery: () => ({ data: vaults }),
+      useDaemonHealthQuery: () => ({ data: { channel: "preview" } }),
+      useUpdateCheckQuery: () => check,
+    },
+    "../../components/StableCopyLabel": { StableCopyLabel: () => null },
+  })[id] ?? {});
+  function render(state, desktop = true, scope = "read_write") {
+    const html = renderToStaticMarkup(React.createElement(Settings, {
+      desktop, client: { scope }, guiUpdate: { state, channel: "preview" }, active: true, theme: "light",
+    }));
+    assert.doesNotMatch(html, /就绪|可读写会话|桌面壳|原子替换|偏好设置|自动同步|codex|agy/);
+    return html;
+  }
+  const current = render("not_published_on_channel");
+  assert.deepEqual([...current.matchAll(/class="pill">([^<]+)/g)].map(m => m[1]), ["目录不可达", "配置冲突", "暂不可用"]);
+  assert.match(current, /桌面应用/);
+  assert.match(current, /qbase 已是最新版本/);
+  assert.match(current, /当前通道暂无桌面端更新/);
+  assert.match(current, /当前位于 preview 通道，可继续正常使用现有桌面端。/);
+  assert.match(render("unavailable"), /暂时无法检查桌面端更新/);
+  report.needsUpdate = true;
+  const updates = render("available");
+  assert.match(updates, /发现 qbase 新版本：1.1/);
+  assert.match(updates, /发现桌面端新版本/);
+  for (const html of [current, updates]) {
+    assert.equal(html.match(/部分 AI 助手的 Skill 有新版本，请在主窗口「应用接入」页一键更新。/g)?.length, 1);
+  }
+  check.isError = true;
+  assert.doesNotMatch(render("available"), /Skill|发现 qbase 新版本/);
+  check.isError = false;
+  report.outdatedSkills = [];
+  vaults = [];
+  const browser = render("up_to_date", false, "read");
+  assert.match(browser, /暂无正在跟踪的知识库/);
+  assert.match(browser, /版本与环境<\/h2><span class="pill">只读<\/span>/);
+  assert.match(browser, /浏览器模式/);
+  assert.doesNotMatch(browser, /Skill/);
+});

@@ -42,7 +42,7 @@ const SCENARIO_OPTIONS: Array<{ value: PreviewScenario; label: string; shortLabe
 ];
 
 const HOST_OPTIONS: Array<{ value: PreviewHostMode; label: string }> = [
-  { value: "desktop", label: "桌面壳（Tauri）" },
+  { value: "desktop", label: "桌面应用" },
   { value: "browser-rw", label: "浏览器可写（qbase ui）" },
   { value: "browser-ro", label: "浏览器只读（--read-only）" },
 ];
