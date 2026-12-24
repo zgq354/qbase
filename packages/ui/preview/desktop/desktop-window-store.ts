@@ -28,6 +28,7 @@ export function createDesktopWindowStore() {
   layers.register("wallpaper", "content", 0);
   layers.register("chrome", "floating-dock", 0);
   layers.register("menu", "popover", 0);
+  layers.register("directory", "dialog", 0);
   layers.register("toast", "toast", 0);
   let area = { x: 0, y: 0, width: 0, height: 0 };
   // Preserve insertion order: moving an iframe in the DOM reloads its document.

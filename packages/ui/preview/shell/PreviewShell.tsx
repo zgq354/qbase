@@ -1,9 +1,12 @@
 import { createDesktopWindowStore } from "../desktop/desktop-window-store";
 import { DesktopWindow } from "../desktop/DesktopWindow";
+import { OsDirectoryPicker } from "../desktop/OsDirectoryPicker";
 import { OsDesktopChrome } from "../desktop/OsDesktopChrome";
 import { useCallback, useEffect, useLayoutEffect, useSyncExternalStore, useRef, useState } from "react";
 import { useResolvedTheme, type ThemeMode } from "../../src/hooks";
 import {
+  isDirectoryRequest,
+  type DirectoryResult,
   VALID_THEMES,
   VALID_AUTOSTART,
   normalizeAutostartMode,
@@ -50,6 +53,14 @@ function readInitialConfig(): PreviewConfig {
   return config;
 }
 
+type PickerOwner = { source: Window; frame: HTMLIFrameElement; requestId: string };
+
+function replyToPicker({ source, frame, requestId }: PickerOwner, path: string | null) {
+  if (!frame.isConnected || frame.contentWindow !== source) return;
+  const result: DirectoryResult = { type: "qbase-preview:pick-directory-result", requestId, path };
+  source.postMessage(result, window.location.origin);
+}
+
 export function PreviewShell() {
   const [config, setConfig] = useState<PreviewConfig>(readInitialConfig);
   const page = shellPage(config.surface);
@@ -71,8 +82,7 @@ export function PreviewShell() {
     if (!node) return;
     const measure = () => store.setBounds(node.clientWidth, node.clientHeight);
     measure();
-    if (!store.getSnapshot().length)
-      store.open(config.surface, config.viewport);
+    if (!store.getSnapshot().length) store.open(config.surface, config.viewport);
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
@@ -91,9 +101,10 @@ export function PreviewShell() {
       setConfig((prev) => ({
         ...prev,
         surface,
-        viewport: showWindowFrame || prev.viewport === "fluid"
-          ? prev.viewport
-          : shellPage(surface)?.viewport ?? (surface === "settings" ? "settings" : "desktop"),
+        viewport:
+          showWindowFrame || prev.viewport === "fluid"
+            ? prev.viewport
+            : (shellPage(surface)?.viewport ?? (surface === "settings" ? "settings" : "desktop")),
       }));
     },
     [store, showWindowFrame],
@@ -133,19 +144,49 @@ export function PreviewShell() {
     document.title = `qbase · 界面预览 · ${platformLabel} · ${page?.label ?? scenarioShort}`;
   }, [config.platform, config.scenario, page]);
 
+  const [owner, setOwner] = useState<PickerOwner | null>(null);
+  // A keyed frame is removed on close, reset or fixture changes. Reload also
+  // invalidates the request even though the browser reuses its WindowProxy.
+  useLayoutEffect(() => {
+    if (!owner) return;
+    if (!owner.frame.isConnected || owner.frame.contentWindow !== owner.source) setOwner(null);
+  });
+  useLayoutEffect(() => {
+    if (!owner) return;
+    const dismiss = () => setOwner(null);
+    owner.source.addEventListener("pagehide", dismiss);
+    return () => owner.source.removeEventListener("pagehide", dismiss);
+  }, [owner]);
+
+  const picker = owner && (
+    <OsDirectoryPicker
+      platform={config.platform}
+      zIndex={store.z("directory")}
+      onResult={(path) => {
+        replyToPicker(owner, path);
+        setOwner(null);
+        owner.frame.focus();
+      }}
+    />
+  );
+
   // Listen for iframe-to-parent sync messages
   useEffect(() => {
     const onMessage = (event: MessageEvent<IframeToParentMessage>) => {
-      if (
-        event.origin !== window.location.origin ||
-        !Array.from(document.querySelectorAll<HTMLIFrameElement>(".preview-iframe")).some(
-          (frame) => frame.contentWindow === event.source,
-        )
-      )
-        return;
+      if (event.origin !== window.location.origin || !event.source) return;
+      const frame = Array.from(document.querySelectorAll<HTMLIFrameElement>(".preview-iframe")).find(
+        (candidate) => candidate.contentWindow === event.source,
+      );
+      const source = frame?.contentWindow;
+      if (!source || !frame) return;
       const data = event.data;
       if (!data || typeof data !== "object") return;
-      if (data.type === "qbase-preview:navigate-surface" && data.surface === "shell-retry") {
+      if (isDirectoryRequest(data)) {
+        const request = { frame, source, requestId: data.requestId };
+        if (!owner) setOwner(request);
+        else if (owner.source !== source || owner.requestId !== request.requestId)
+          replyToPicker(request, null);
+      } else if (data.type === "qbase-preview:navigate-surface" && data.surface === "shell-retry") {
         handleSurfaceChange("shell-retry");
       } else if (data.type === "qbase-preview:theme-changed" && VALID_THEMES.has(data.theme)) {
         setConfig((prev) => (prev.theme === data.theme ? prev : { ...prev, theme: data.theme }));
@@ -160,9 +201,9 @@ export function PreviewShell() {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [handleSurfaceChange]);
+  }, [handleSurfaceChange, owner]);
 
-  function postToIframe(message: ParentToIframeMessage) {
+  function postToIframe(message: Exclude<ParentToIframeMessage, DirectoryResult>) {
     document
       .querySelectorAll<HTMLIFrameElement>(".preview-iframe")
       .forEach((frame) => frame.contentWindow?.postMessage(message, window.location.origin));
@@ -524,7 +565,7 @@ export function PreviewShell() {
                 store={store}
                 entry={entry}
                 active={front === entry.surface}
-                shield={busy}
+                shield={busy || Boolean(owner)}
                 onGesture={setBusy}
               >
                 {frame(entry.surface)}
@@ -532,9 +573,13 @@ export function PreviewShell() {
             ))}
           </div>
           <OsDesktopChrome config={config} windows={windows} store={store} open={handleSurfaceChange} />
+          {picker}
         </main>
       ) : (
-        <main className="preview-frame-fluid">{frame(config.surface)}</main>
+        <main className="preview-frame-fluid" data-platform={config.platform}>
+          {frame(config.surface)}
+          {picker}
+        </main>
       )}
     </div>
   );

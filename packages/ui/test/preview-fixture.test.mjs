@@ -16,6 +16,8 @@ import {
 } from "@qbase/core/daemon-protocol";
 import {
   DEFAULT_PREVIEW_CONFIG,
+  isDirectoryRequest,
+  matchesDirectoryResult,
   parsePreviewConfig,
   resolveGuiUpdateForConfig,
   serializePreviewConfig,
@@ -545,7 +547,7 @@ test("desktop preserves iframe order while focusing, minimizing, closing and reo
   assert.ok(store.z("settings") > store.z("main"));
   store.open("main");
   assert.deepEqual(store.getSnapshot().map(w => w.surface), ["main", "settings"]);
-  const layers = ["wallpaper", "settings", "main", "chrome", "menu", "toast"].map(store.z);
+  const layers = ["wallpaper", "settings", "main", "chrome", "menu", "directory", "toast"].map(store.z);
   assert.ok(layers.every((z, i) => z > (layers[i - 1] ?? 0)));
   store.toggleMaximize("settings");
   assert.deepEqual(current("settings").rect, { x: 0, y: 0, width: 2048, height: 1000 });
@@ -603,4 +605,31 @@ test("desktop clamps drag and all eight resize handles with anchored opposite ed
     store.close(surface);
     store.setBounds(1600, 1000);
   }
+});
+
+test("directory IPC validates request IDs and only accepts matching paths or cancellation", () => {
+  const request = { type: "qbase-preview:pick-directory-request", requestId: "main-1" };
+  const result = { type: "qbase-preview:pick-directory-result", requestId: "main-1", path: "/demo" };
+  assert.ok(isDirectoryRequest(request));
+  assert.equal(isDirectoryRequest(result), false);
+  for (const requestId of [undefined, null, "", 42]) {
+    assert.equal(isDirectoryRequest({ ...request, requestId }), false);
+  }
+  assert.ok(matchesDirectoryResult(result, request.requestId));
+  assert.ok(matchesDirectoryResult({ ...result, path: null }, request.requestId));
+  assert.equal(matchesDirectoryResult(request, request.requestId), false);
+  assert.equal(matchesDirectoryResult(result, "other-window"), false);
+  assert.equal(matchesDirectoryResult({ ...result, path: {} }, request.requestId), false);
+});
+
+test("directory dialog stays above OS chrome and popovers when a window regains focus", () => {
+  const store = createDesktopWindowStore();
+  store.setBounds(1440, 920);
+  store.open("main");
+  store.open("settings");
+  store.open("main");
+  for (const id of ["main", "settings", "chrome", "menu"]) {
+    assert.ok(store.z(id) > 0 && store.z(id) < store.z("directory"), id);
+  }
+  assert.ok(store.z("directory") < store.z("toast"));
 });
