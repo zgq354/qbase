@@ -344,10 +344,11 @@ export function MainWindowSurface({
   );
 
   const handleOnboardingCompleted = useCallback(
-    async (result: { vaultKey: string; name: string; path: string }) => {
+    async (result: { vaultKey: string; name: string; path: string; alreadyRegistered?: boolean }) => {
       setPendingNavigateVaultKey(result.vaultKey);
       useAppStore.getState().setOnboardingDialogOpen(false);
-      useAppStore.getState().markVaultHandoffPending(result.vaultKey);
+      if (result.alreadyRegistered) toast.success("已切换至已有知识库");
+      else useAppStore.getState().markVaultHandoffPending(result.vaultKey);
       try {
         await queryClient.refetchQueries({ queryKey: qbaseKeys.vaults });
       } catch {

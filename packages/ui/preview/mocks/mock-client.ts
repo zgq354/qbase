@@ -114,6 +114,10 @@ function toCanonicalPath(platform: PreviewPlatform, rawPath: string): string {
   return rawPath;
 }
 
+function pathKey(platform: PreviewPlatform, path: string): string {
+  return toCanonicalPath(platform, path.trim().replaceAll("\\", "/")).replace(/\/+$/, "").toLowerCase();
+}
+
 function toDisplayPath(platform: PreviewPlatform, rawPath: string): string {
   if (platform === "macos" && rawPath.startsWith("/Users/demo/")) {
     return `~/${rawPath.slice("/Users/demo/".length)}`;
@@ -566,15 +570,11 @@ function probePath(
     };
   }
 
-  const alreadyRegistered = registeredCanonicalPaths.has(canonical);
+  const alreadyRegistered = registeredCanonicalPaths.has(pathKey(platform, canonical));
 
-  if (
-    alreadyRegistered ||
-    lower.includes("existing-qbase") ||
-    lower.includes("researchvault") ||
-    lower.endsWith("/my-qbase") ||
-    lower.endsWith("\\my-qbase")
-  ) {
+  // A new child of a preset folder inherits cloud risk, not the parent's contents.
+  const folder = basenameOf(lower);
+  if (alreadyRegistered || folder === "existing-qbase" || folder === "researchvault") {
     return decodeVaultProbe({
       kind: "existing_qbase",
       exists: true,
@@ -584,13 +584,7 @@ function probePath(
     });
   }
 
-  if (
-    lower.includes("/code/") ||
-    lower.includes("\\code\\") ||
-    lower.includes("web-app") ||
-    lower.endsWith("\\app") ||
-    lower.endsWith("/app")
-  ) {
+  if (folder === "web-app" || folder === "app") {
     return decodeVaultProbe({
       kind: "code_repo_warning",
       exists: true,
@@ -601,8 +595,8 @@ function probePath(
     });
   }
 
-  const hasObsidian = lower.includes("obsidian") || lower.includes("readingnotes") || lower.includes("notes");
-  if (hasObsidian || cloudSyncWarning) {
+  const hasObsidian = folder === "readingnotes" || folder === "notes" || folder === "obsidian";
+  if (hasObsidian) {
     return decodeVaultProbe({
       kind: "plain_or_obsidian",
       exists: true,
@@ -617,6 +611,7 @@ function probePath(
     exists: false,
     alreadyRegistered: false,
     hasObsidian: false,
+    ...(cloudSyncWarning ? { cloudSyncWarning } : {}),
   });
 }
 
@@ -818,7 +813,7 @@ export function createMockClient({
   function getRegisteredCanonicalSet(): Set<string> {
     const out = new Set<string>();
     for (const entry of vaultsMap.values()) {
-      if (entry.summary.canonicalPath) out.add(entry.summary.canonicalPath);
+      if (entry.summary.canonicalPath) out.add(pathKey(config.platform, entry.summary.canonicalPath));
     }
     return out;
   }
@@ -1209,6 +1204,9 @@ export function createMockClient({
         ? toCanonicalPath(config.platform, payload.parentDir)
         : paths.defaultRootCanonical;
       const fullCanonical = joinPlatformPath(config.platform, parentCanonical, name);
+      if (getRegisteredCanonicalSet().has(pathKey(config.platform, fullCanonical))) {
+        throw Object.assign(new Error("目标目录已存在且不为空，请更换名称或切换至「接入已有文件夹」"), { code: "CONFLICT" });
+      }
       const vaultKey = `vk_${(nextVaultSeq++).toString(16).padStart(16, "0")}`;
       const state = createVaultState(vaultKey, name, fullCanonical, false);
       vaultsMap.set(vaultKey, state);
@@ -1236,7 +1234,7 @@ export function createMockClient({
       }
       const canonical = toCanonicalPath(config.platform, payload.path.trim());
       for (const existing of vaultsMap.values()) {
-        if (existing.summary.canonicalPath === canonical) {
+        if (existing.summary.canonicalPath && pathKey(config.platform, existing.summary.canonicalPath) === pathKey(config.platform, canonical)) {
           return decodeVaultAttach({
             vaultKey: existing.vault.vaultKey,
             name: existing.vault.name,

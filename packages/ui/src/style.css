@@ -2544,28 +2544,74 @@ body.ds-dialog-open {
 }
 
 /* ---------- Starter checklist ---------- */
-.starter-checklist {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  background: var(--paper);
-}
-
-.starter-step {
-  display: grid;
-  justify-items: start;
-  gap: 8px;
+.card.starter-checklist {
+  --step-indent: 32px;
+  gap: 0;
+  padding-block: 12px 4px;
+  border-color: color-mix(in srgb, var(--primary) 22%, var(--line));
+  background: color-mix(in srgb, var(--accent) 24%, var(--paper));
   font-size: 13px;
 }
 
-.starter-step p { margin: 0; }
+.starter-head,
+.starter-step-row,
+.starter-footer,
+.starter-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.starter-head { padding-bottom: 10px; }
+.starter-head h2 { margin-right: auto; }
+
+.starter-step-row,
+.starter-footer {
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px 0;
+}
+
+.starter-label p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.starter-pill,
+.starter-badge {
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--accent);
+}
+
+.starter-pill { padding: 3px 9px; }
+.starter-badge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.starter-badge.done {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  border-color: transparent;
+}
+
+.starter-footer { color: var(--ok-text); }
+.starter-manual { flex-basis: 100%; padding-left: var(--step-indent); }
 .obsidian-guide-inline code { overflow-wrap: anywhere; }
 
-.handoff-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+@media (max-width: 540px) {
+  .starter-label { flex-basis: 100%; }
+  .starter-step-row > :not(.starter-label, .starter-manual) { margin-left: var(--step-indent); }
 }
 
 /* ---------- Integrations Module ---------- */

@@ -8,6 +8,7 @@ import {
   useCreateVaultMutation,
   useOnboardingContextQuery,
   useProbeVaultMutation,
+  useVaultsQuery,
 } from "../../data/queries";
 import { useAppStore } from "../../store/app-store";
 
@@ -16,14 +17,14 @@ export type OnboardingPath = "create" | "attach";
 export type OnboardingPanelProps = {
   client: Client;
   mode: "welcome" | "dialog";
-  onCompleted: (result: { vaultKey: string; name: string; path: string }) => void;
+  onCompleted: (result: { vaultKey: string; name: string; path: string; alreadyRegistered?: boolean }) => void;
   onCancel?: () => void;
 };
 
 function joinDisplayPath(parentDir: string, name: string): string {
   const cleanParent = parentDir.replace(/[\\/]+$/, "");
   const sep = cleanParent.includes("\\") ? "\\" : "/";
-  const trimmedName = name.trim() || "my-qbase";
+  const trimmedName = name.trim();
   return `${cleanParent}${sep}${trimmedName}`;
 }
 
@@ -42,10 +43,18 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
   const [tab, setTab] = useState<OnboardingPath>("create");
 
   // Create form state
-  const [vaultName, setVaultName] = useState("my-qbase");
+  const vaults = useVaultsQuery(client, active);
+  const suggestedName = useMemo(() => {
+    const taken = new Set(vaults.data?.map(v => v.name.toLowerCase()));
+    let name = "my-qbase";
+    for (let n = 2; taken.has(name); n++) name = `my-qbase-${n}`;
+    return name;
+  }, [vaults.data]);
+  const [editedName, setVaultName] = useState<string>();
+  const vaultName = editedName ?? suggestedName;
   const [customParentDir, setCustomParentDir] = useState<string | null>(null);
   const [layout, setLayout] = useState<VaultCreateLayout>("standard");
-  const [createProbe, setCreateProbe] = useState<VaultProbeResult | null>(null);
+  const [createProbeState, setCreateProbe] = useState<{ path: string; result: VaultProbeResult } | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
 
   // Attach form state
@@ -70,24 +79,29 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
     [context.data?.obsidianVaults],
   );
 
-  // Probe target path for cloud-sync warnings when parentDir changes in create mode
+  const probePath = vaultName.trim() ? createPreviewPath : effectiveParentDir;
+  const createProbe = createProbeState?.path === probePath ? createProbeState.result : null;
+  const conflict = !vaultName.trim() ? null : createProbe?.alreadyRegistered
+    ? "该目录已在知识库列表中，无需重复创建；请更换名称或直接从侧栏切换"
+    : createProbe?.exists && createProbe.kind !== "empty_new"
+      ? "目标目录已存在且不为空，请更换名称或切换至「接入已有文件夹」"
+      : null;
+
   useEffect(() => {
     if (tab !== "create" || !context.data || !active) return;
-    const targetParent = customParentDir ?? context.data.defaultRoot;
-    if (!targetParent || targetParent.startsWith("~")) return;
-    let cancelled = false;
-    void client
-      .probeVault(targetParent)
-      .then((res) => {
-        if (!cancelled) setCreateProbe(res);
-      })
-      .catch(() => {
-        if (!cancelled) setCreateProbe(null);
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void client.probeVault(probePath, controller.signal).then(result => {
+        if (!controller.signal.aborted) setCreateProbe({ path: probePath, result });
+      }).catch(() => {
+        if (!controller.signal.aborted) setCreateProbe(null);
       });
+    }, 150);
     return () => {
-      cancelled = true;
+      controller.abort();
+      clearTimeout(timer);
     };
-  }, [tab, customParentDir, context.data, active, client]);
+  }, [tab, probePath, context.data, active, client]);
 
   const handlePickParentDir = async () => {
     try {
@@ -130,6 +144,7 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
 
   const handleCreateSubmit = async () => {
     setCreateError(null);
+    if (conflict) return;
     const trimmed = vaultName.trim();
     if (!trimmed) {
       setCreateError("请输入知识库名称");
@@ -163,6 +178,10 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
         path: selectedAttachPath,
         ...(confirmCodeRepo ? { confirmCodeRepo: true } : {}),
       });
+      if (attachProbe?.alreadyRegistered) {
+        onCompleted({ ...result, alreadyRegistered: true });
+        return;
+      }
       toast.success(result.mode === "attached" ? "已接入已有知识库" : "已完成无损接入", {
         description: result.name,
       });
@@ -239,6 +258,7 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
               type="text"
               className="text-input"
               value={vaultName}
+              onBlur={() => setVaultName(vaultName.trim())}
               onChange={(e) => {
                 setVaultName(e.target.value);
                 setCreateError(null);
@@ -247,6 +267,17 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
               disabled={!writable || isBusy}
             />
           </label>
+
+          {/\s/.test(vaultName.trim()) && (
+            <div className="action-row muted-copy">
+              不建议目录名包含空格，推荐用短横线连接，便于命令行与外部工具引用
+              <button type="button" className="mini-btn" disabled={!writable || isBusy}
+                onClick={() => {
+                  setVaultName(vaultName.trim().replace(/\s+/g, "-"));
+                  setCreateError(null);
+                }}>改为短横线</button>
+            </div>
+          )}
 
           <div className="field-group">
             <div className="field-label-row">
@@ -287,6 +318,7 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
             )}
           </div>
 
+          {conflict && <div className="status-banner banner-warn" role="status">{conflict}</div>}
           {createProbe?.cloudSyncWarning && (
             <div className="status-banner banner-warn" role="status">
               {createProbe.cloudSyncWarning.message}
@@ -344,7 +376,7 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
             <button
               type="button"
               className="btn-primary"
-              disabled={!writable || isBusy || !vaultName.trim()}
+              disabled={!writable || isBusy || !vaultName.trim() || Boolean(conflict)}
               onClick={() => void handleCreateSubmit()}
             >
               {createMutation.isPending ? "正在创建…" : "创建知识库"}
@@ -425,14 +457,12 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
                     : "probe-result-card"
               }
             >
-              {attachProbe.kind === "existing_qbase" ? (
+              {attachProbe.alreadyRegistered ? (
+                <strong>该知识库已在本地列表中，无需重复添加</strong>
+              ) : attachProbe.kind === "existing_qbase" ? (
                 <>
                   <strong>已是 qbase 知识库 · 零改动直接接入</strong>
-                  <p className="muted-copy">
-                    {attachProbe.alreadyRegistered
-                      ? "该知识库已在本地列表中登记，确认后将直接切换到此知识库。"
-                      : "检测到完整的 .qbase/config.yaml，将直接登记到本机列表，不会修改任何文件。"}
-                  </p>
+                  <p className="muted-copy">检测到完整的 .qbase/config.yaml，将直接登记到本机列表，不会修改任何文件。</p>
                 </>
               ) : attachProbe.kind === "code_repo_warning" ? (
                 <>
@@ -498,9 +528,11 @@ export default function OnboardingPanel({ client, mode, onCompleted, onCancel }:
             >
               {attachMutation.isPending
                 ? "正在接入…"
-                : attachProbe?.kind === "existing_qbase"
-                  ? "直接接入"
-                  : "初始化并接入"}
+                : attachProbe?.alreadyRegistered
+                  ? "切换到该知识库"
+                  : attachProbe?.kind === "existing_qbase"
+                    ? "直接接入"
+                    : "初始化并接入"}
             </button>
           </div>
         </div>

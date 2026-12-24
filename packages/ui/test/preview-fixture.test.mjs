@@ -254,6 +254,10 @@ test("probeVault, createVault, and attachVault handle macOS/Windows cloud-sync w
   const oneDriveProbe = await winClient.probeVault("C:\\Users\\demo\\OneDrive\\Notes");
   assert.equal(oneDriveProbe.cloudSyncWarning?.provider, "onedrive");
 
+  const child = await winClient.probeVault("C:\\Users\\demo\\OneDrive\\Notes\\new-vault");
+  assert.equal(child.cloudSyncWarning?.provider, "onedrive");
+  assert.equal(child.exists, false);
+
   const codeProbe = await winClient.probeVault("C:\\Users\\demo\\code\\app");
   assert.equal(codeProbe.kind, "code_repo_warning");
   assert.deepEqual(codeProbe.codeSignals, [".git", "package.json"]);
@@ -1126,14 +1130,78 @@ test("starter checklist installs inline and continues into a new desktop convers
   flushSync(() => root.render(createElement(QueryClientProvider, { client: qc }, createElement(Harness))));
   const button = label => [...document.querySelectorAll("button")].find(b => b.textContent === label);
   assert.doesNotMatch(document.body.textContent, /Obsidian 浏览/);
+  assert.equal(document.querySelector(".starter-pill").textContent, "0 / 1");
+  qc.setQueryData(qbaseKeys.health, client.initialHealth);
+  summary.obsidian = { state: "installed_unregistered" };
+  flushSync(() => root.render(createElement(QueryClientProvider, { client: qc }, createElement(Harness, { key: "new" }))));
+  assert.equal(document.querySelector(".starter-pill").textContent, "0 / 2");
+  assert.equal(document.querySelectorAll(".starter-step-row").length, 2);
+  assert.equal(document.querySelectorAll(".starter-checklist .btn-primary").length, 1);
+  assert.ok(button("添加并打开").matches(".mini-btn:not(.btn-primary)"));
+  summary.obsidian = { state: "registered" };
   assert.ok(button("为 Codex 安装 Skill"), document.body.textContent);
   button("为 Codex 安装 Skill").click();
   const start = "用 Codex 开始首次对话";
   await t.waitFor(() => assert.ok(button(start)));
   button(start).click();
   await t.waitFor(() => assert.ok(button("收起引导")));
+  assert.equal(document.querySelector(".starter-pill").textContent, "2 / 2");
+  assert.equal(document.querySelectorAll(".starter-badge.done").length, 2);
   assert.deepEqual(launches, ["codex:new"]);
   assert.match(document.body.textContent, /已完成起步配置/);
   button("收起引导").click();
   assert.equal(useAppStore.getState().handoffByVault[vaultKey], false);
+});
+
+test("preview rejects duplicate creates and recognizes registered paths across platforms", async () => {
+  for (const platform of ["macos", "windows"]) {
+    const client = createMockClient({ config: { ...DEFAULT_PREVIEW_CONFIG, platform, scenario: "zero-vault" } });
+    const first = await client.createVault({ name: "my-qbase", layout: "standard" });
+    const alias = platform === "macos" ? "~/qbase/MY-QBASE/" : "c:/users/demo/qbase/MY-QBASE/";
+    const probe = await client.probeVault(alias);
+    assert.equal(probe.alreadyRegistered, true);
+    assert.equal(probe.exists, true);
+    await assert.rejects(client.createVault({ name: "My-Qbase", layout: "standard" }), {
+      code: "CONFLICT", message: "目标目录已存在且不为空，请更换名称或切换至「接入已有文件夹」",
+    });
+    assert.equal((await client.attachVault({ path: alias })).vaultKey, first.vaultKey);
+  }
+});
+
+test("onboarding suggests free names, blocks duplicate creation and switches registered folders", async t => {
+  const { vite, root, createElement, flushSync, dom } = await mountPreviewDom(t);
+  const { QueryClientProvider, QueryClient } = await import("@tanstack/react-query");
+  const { AppRuntimeContext } = await vite.ssrLoadModule("/src/platform/runtime.ts");
+  const { default: Panel } = await vite.ssrLoadModule("/src/modules/onboarding/onboarding.tsx");
+  const qc = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+  const client = createMockClient({ config: DEFAULT_PREVIEW_CONFIG });
+  const existing = await client.createVault({ name: "MY-QBASE-2", layout: "standard" });
+  const host = { directoryPicker: { supported: true, pick: async () => existing.path } };
+  let completed;
+  flushSync(() => root.render(createElement(QueryClientProvider, { client: qc },
+    createElement(AppRuntimeContext.Provider, { value: { client, host } },
+      createElement(Panel, { client, mode: "dialog", onCompleted: result => { completed = result; } })))));
+  const button = label => [...document.querySelectorAll("button")].find(b => b.textContent.includes(label));
+  const input = () => document.querySelector("input.text-input");
+  await t.waitFor(() => assert.equal(input()?.value, "my-qbase-3"));
+  const fill = name => flushSync(() => {
+    Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value").set.call(input(), name);
+    input().dispatchEvent(new dom.Event("input", { bubbles: true }));
+  });
+  fill(" my-qbase ");
+  await t.waitFor(() => assert.match(document.body.textContent, /该目录已在知识库列表中/));
+  assert.ok(button("创建知识库").disabled);
+  fill("existing-qbase");
+  await t.waitFor(() => assert.match(document.body.textContent, /目标目录已存在且不为空/));
+  assert.ok(button("创建知识库").disabled);
+  fill("  new   notes ");
+  assert.equal(button("创建知识库").disabled, false);
+  flushSync(() => button("改为短横线").click());
+  assert.equal(input().value, "new-notes");
+  flushSync(() => button("接入已有文件夹").click());
+  button("选择其他文件夹").click();
+  await t.waitFor(() => assert.match(document.body.textContent, /该知识库已在本地列表中/));
+  button("切换到该知识库").click();
+  await t.waitFor(() => assert.equal(completed?.alreadyRegistered, true));
+  assert.equal(completed.vaultKey, existing.vaultKey);
 });
