@@ -588,6 +588,8 @@
 }
 .menu-bar,
 .taskbar {
+  box-sizing: border-box;
+  box-shadow: none;
   left: 0;
   right: 0;
   padding: 0 18px;
@@ -595,9 +597,11 @@
 }
 .menu-bar {
   top: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--pw-border) 85%, transparent);
 }
 .taskbar {
   bottom: 0;
+  border-top: 1px solid color-mix(in srgb, var(--pw-border) 85%, transparent);
   height: 44px;
   gap: 10px;
   padding-left: max(12px, min(50% - 105px, 100% - 510px));
