@@ -1,5 +1,7 @@
 import { QueryClient, queryOptions, useQueryClient, useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import {
+  CAPABILITIES,
+  hasDaemonCapability,
   decodeBackups,
   decodeCheck,
   decodeHistory,
@@ -272,6 +274,28 @@ export function useOpenVaultMutation(client: Client, vaultKey: string) {
   });
 }
 
+export function useRegisterObsidianMutation(client: Client, vaultKey: string) {
+  const qc = useQueryClient();
+  const health = useDaemonHealthQuery(client, client.isActive());
+  const supported = client.scope === "read_write" &&
+    hasDaemonCapability(health.data, CAPABILITIES.OBSIDIAN_REGISTER);
+  const mutation = useMutation({
+    mutationFn: async () => {
+      if (!supported || !client.isActive()) throw Error("Obsidian registration unavailable");
+      return client.registerObsidianVault(vaultKey);
+    },
+    onSuccess: async ({ status }) => {
+      if (status === "obsidian_running") return;
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: qbaseKeys.summary(vaultKey) }),
+        qc.invalidateQueries({ queryKey: qbaseKeys.integrationsStatus }),
+        qc.invalidateQueries({ queryKey: qbaseKeys.onboardingContext }),
+      ]);
+    },
+  });
+  return { supported, mutation };
+}
+
 export function useOnboardingContextQuery(
   client: Client,
   active: boolean,
@@ -332,16 +356,24 @@ export function useAttachVaultMutation(client: Client) {
   });
 }
 
-export function useInstallSkillMutation(client: Client) {
-  return useMutation<IntegrationsStatus, Error, SkillClientTarget>({
-    mutationFn: (target) => client.installIntegrationSkill(target),
+function useSkillMutation(vaultKey: string, mutationFn: (target: SkillClientTarget) => Promise<IntegrationsStatus>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess(updated) {
+      qc.setQueryData(qbaseKeys.integrationsStatus, updated);
+      void qc.invalidateQueries({ queryKey: qbaseKeys.summary(vaultKey) });
+      void qc.invalidateQueries({ queryKey: qbaseKeys.updateCheck });
+    },
   });
 }
 
-export function useUninstallSkillMutation(client: Client) {
-  return useMutation<IntegrationsStatus, Error, SkillClientTarget>({
-    mutationFn: (target) => client.uninstallIntegrationSkill(target),
-  });
+export function useInstallSkillMutation(client: Client, vaultKey: string) {
+  return useSkillMutation(vaultKey, target => client.installIntegrationSkill(target));
+}
+
+export function useUninstallSkillMutation(client: Client, vaultKey: string) {
+  return useSkillMutation(vaultKey, target => client.uninstallIntegrationSkill(target));
 }
 
 export type VaultWriteVariables = {

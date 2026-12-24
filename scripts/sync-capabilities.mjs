@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const header = "// AUTO-GENERATED from docs/spec/capabilities.json by pnpm spec:sync";
-const groups = { daemon: "DaemonFeature", host: "Host", connector: "Connector" };
+const groups = { daemon: "DaemonFeature", http: "Http", host: "Host", connector: "Connector" };
 const symbol = id => id.toUpperCase().replace(/[.:-]/g, "_").replace(/^(?=\d)/, "CAP_");
 
 function validate({ schema_version, capabilities, ...extra }) {
@@ -15,6 +15,7 @@ function validate({ schema_version, capabilities, ...extra }) {
         names.has(symbol(id)) || typeof scope !== "string" || !Object.hasOwn(groups, scope) || Object.keys(other).length ||
         !Array.isArray(consumers) || !consumers.length || new Set(consumers).size !== consumers.length ||
         !consumers.every(c => c === "shell" || c === "ui") ||
+        (scope === "http" && consumers.includes("shell")) ||
         (scope === "host" ? !["main", "settings"].includes(surface) : surface !== undefined)) {
       throw Error("Invalid or duplicate capability: " + id);
     }
@@ -35,7 +36,7 @@ function typescript(entries) {
     }
     lines.push("] as const;", `export type ${type}Capability = (typeof ${name})[number];`, "");
   }
-  lines.push("export type CapabilityId = DaemonFeatureCapability | HostCapability | ConnectorCapability;",
+  lines.push("export type CapabilityId = DaemonFeatureCapability | HttpCapability | HostCapability | ConnectorCapability;",
     "", "export const CAPABILITY_CATALOG = [");
   for (const entry of entries) lines.push("  " + JSON.stringify(entry) + ",");
   return lines.concat("] as const;", "").join("\n");

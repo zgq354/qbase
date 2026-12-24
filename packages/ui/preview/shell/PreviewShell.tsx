@@ -295,6 +295,13 @@ export function PreviewShell() {
   };
 
   const handleReset = () => {
+    try {
+      for (const key of Object.keys(window.localStorage)) {
+        if (key.startsWith("qbase:vault-handoff:v1:")) window.localStorage.removeItem(key);
+      }
+    } catch {
+      // Storage may be disabled in private browsing.
+    }
     const viewport = defaultViewport(config.surface);
     store.reset(config.surface, viewport);
     setOwner(null);

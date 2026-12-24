@@ -80,6 +80,7 @@
 | `integrations.skill_uninstall` | daemon | ui | — |
 | `vaults.unregister` | daemon | ui | — |
 | `http.bootstrap.v1` | daemon | ui | — |
+| `obsidian.register` | http | ui | — |
 | `host.autostart` | host | ui | settings |
 | `host.directory_picker` | host | ui | main |
 | `open_vault` | connector | ui | — |

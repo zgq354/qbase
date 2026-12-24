@@ -6,6 +6,7 @@
     { "id": "integrations.skill_uninstall", "scope": "daemon", "consumers": ["ui"] },
     { "id": "vaults.unregister", "scope": "daemon", "consumers": ["ui"] },
     { "id": "http.bootstrap.v1", "scope": "daemon", "consumers": ["ui"] },
+    { "id": "obsidian.register", "scope": "http", "consumers": ["ui"] },
     { "id": "host.autostart", "scope": "host", "consumers": ["ui"], "surface": "settings" },
     { "id": "host.directory_picker", "scope": "host", "consumers": ["ui"], "surface": "main" },
     { "id": "open_vault", "scope": "connector", "consumers": ["ui"] },

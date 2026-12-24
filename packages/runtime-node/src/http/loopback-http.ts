@@ -1,3 +1,7 @@
+import { homedir } from "node:os";
+import { registerObsidianVault } from "../integrations/connectors/obsidian.js";
+import { normalizePlatform, verifyVaultDirectory } from "../integrations/connectors/primitives.js";
+import { pinnedRoot } from "../vault/pinned-root.js";
 import { SkillInstallError } from "../integrations/skill-installation.js";
 import { StaticUi } from "./static-ui.js";
 import { verifiedEntry, vaults, businessCode, compatible } from "./http-business.js";
@@ -165,6 +169,7 @@ export interface DaemonRequestContext {
   outcome(key: string): unknown;
   trackWrite?: <T>(fn: () => Promise<T>) => Promise<T>;
   onVaultAccessed?: (vaultKey: string) => void;
+  registerObsidian?: typeof registerObsidianVault;
   onIntegrationsChanged?: () => void;
   onRegistryChanged?: () => void;
   credentials: Credentials;
@@ -505,6 +510,37 @@ export async function application(
       if (context.health().draining) return fail("DRAINING");
       if (err instanceof SkillInstallError) return fail(compatible(err.code, session.negotiatedApiCompat), err.message);
       return fail("EXEC_FAILED", err instanceof Error ? err.message : undefined);
+    }
+  }
+  const registration = /^\/v1\/vaults\/(vk_[a-f0-9]{16})\/obsidian\/register$/.exec(path);
+  if (registration) {
+    if (!post) return fail("METHOD");
+    if (session.scope !== "read_write") return fail("FORBIDDEN");
+    const input = !request.body || request.headers.get("content-length") === "0" ? {} : await body(request);
+    if (input instanceof Response) return input;
+    if (Object.keys(input).some(key => key !== "open") ||
+        (input.open !== undefined && typeof input.open !== "boolean")) return fail("BAD_REQUEST");
+    const open = input.open !== false;
+    const run = async () => {
+      const entry = await resolveRegisteredVaultStrict(registration[1]!).catch(() => undefined);
+      if (!entry) return fail("CONFLICT");
+      return pinnedRoot.run(entry.path, async () => {
+        const platform = normalizePlatform();
+        const vault = await verifyVaultDirectory(entry.path, platform);
+        if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
+        if (request.signal.aborted || context.health().draining) return fail("DRAINING");
+        credentials.touch(session);
+        const { status, opened } = await (context.registerObsidian ?? registerObsidianVault)(
+          vault, { platform, homeDir: homedir(), env: process.env }, { open },
+        );
+        if (status !== "obsidian_running") context.onIntegrationsChanged?.();
+        return success({ status, opened });
+      });
+    };
+    try {
+      return await (context.trackWrite ? context.trackWrite(run) : run());
+    } catch {
+      return fail(context.health().draining ? "DRAINING" : "EXEC_FAILED");
     }
   }
   if (path === "/v1/events") {

@@ -90,7 +90,7 @@ test("preview v1 and current readers consume the same authenticated loopback rep
     assert.deepEqual(health.capabilities, current.decodeDaemonHealth(response.data).capabilities);
     assert.deepEqual(health.capabilities, daemon.info.capabilities);
     assert.deepEqual(health.capabilities, [
-      ...DAEMON_EXEC_COMMANDS, ...LEGACY_FEATURE_ADVERTISEMENTS, ...current.DAEMON_FEATURE_CAPABILITIES,
+      ...DAEMON_EXEC_COMMANDS, ...LEGACY_FEATURE_ADVERTISEMENTS, ...current.DAEMON_FEATURE_CAPABILITIES, ...current.HTTP_CAPABILITIES,
     ]);
     for (const command of LEGACY_FEATURE_ADVERTISEMENTS) {
       const { response } = await sendIpcRequest(daemon.info.ipc_path, {
@@ -101,7 +101,7 @@ test("preview v1 and current readers consume the same authenticated loopback rep
       assert.equal(response.code, "BAD_REQUEST");
       assert.equal(response.error, "Invalid exec payload");
     }
-    for (const name of ["tray.menu", "tray.action", "integrations.skill_uninstall", "vaults.unregister", "http.bootstrap.v1"]) {
+    for (const name of ["tray.menu", "tray.action", "integrations.skill_uninstall", "vaults.unregister", "http.bootstrap.v1", "obsidian.register"]) {
       assert.ok(current.hasDaemonCapability(health, name));
     }
     const vaults = await read("vaults", preview.decodeVaults, current.decodeVaults);

@@ -38,6 +38,8 @@ export type AppStoreState = {
   feedbacksByVault: Record<string, WriteFeedback | undefined>;
   // Per-vault UI state & shell chrome
   checkVisibleByVault: Record<string, boolean | undefined>;
+  aiStartedByVault: Record<string, boolean | undefined>;
+  markVaultAiStarted: (key: string) => void;
   handoffByVault: Record<string, boolean | undefined>;
   skillGuideDismissed: boolean;
   preferredAiLauncher: string | null;
@@ -144,6 +146,7 @@ const initialState = {
   pendingWrites: {} as Record<string, symbol | undefined>,
   feedbacksByVault: {} as Record<string, WriteFeedback | undefined>,
   checkVisibleByVault: {} as Record<string, boolean | undefined>,
+  aiStartedByVault: {} as Record<string, boolean | undefined>,
   handoffByVault: {} as Record<string, boolean | undefined>,
   skillGuideDismissed: readSkillGuideDismissed(),
   preferredAiLauncher: readPreferredAiLauncher(),
@@ -165,6 +168,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       lastEventByVault: without(state.lastEventByVault),
       feedbacksByVault: without(state.feedbacksByVault),
       checkVisibleByVault: without(state.checkVisibleByVault),
+      aiStartedByVault: without(state.aiStartedByVault),
       handoffByVault: without(state.handoffByVault),
       pendingWrites: without(state.pendingWrites),
       watchedVaultKey: state.watchedVaultKey === key ? "" : state.watchedVaultKey,
@@ -219,9 +223,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((state) => ({
       checkVisibleByVault: { ...state.checkVisibleByVault, [vaultKey]: visible },
     })),
+  markVaultAiStarted: (key) => {
+    if (!isVaultHandoffPending(key, get().handoffByVault)) return;
+    set((state) => ({ aiStartedByVault: { ...state.aiStartedByVault, [key]: true } }));
+  },
   markVaultHandoffPending: (vaultKey) => {
     writeVaultHandoffPending(vaultKey, true);
     set((state) => ({
+      aiStartedByVault: { ...state.aiStartedByVault, [vaultKey]: false },
       handoffByVault: { ...state.handoffByVault, [vaultKey]: true },
     }));
   },

@@ -563,6 +563,17 @@ export async function connect(
       const reply = decodeReply(await res.text());
       if (!reply.ok) throw Error(reply.code);
     },
+    async registerObsidianVault(key: string, options: { open?: boolean } = {}): Promise<ObsidianRegistration> {
+      const res = await request("vaults/" + key + "/obsidian/register", AbortSignal.timeout(15000), options);
+      const reply = await readSessionReply(res);
+      if (!reply.ok) throw Error(reply.code);
+      const data = reply.data as Partial<ObsidianRegistration> | null;
+      if (!data || typeof data.opened !== "boolean" ||
+          (data.status !== "registered" && data.status !== "already_registered" && data.status !== "obsidian_running")) {
+        throw Error("Invalid Obsidian registration response");
+      }
+      return { status: data.status, opened: data.opened };
+    },
     async openVault(
       key: string,
       target: VaultOpenTarget = "folder",
@@ -717,4 +728,9 @@ export async function connect(
     },
   };
 }
+export type ObsidianRegistration = {
+  status: "registered" | "already_registered" | "obsidian_running";
+  opened: boolean;
+};
+
 export type Client = Awaited<ReturnType<typeof connect>>;

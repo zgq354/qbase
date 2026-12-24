@@ -97,7 +97,7 @@ test("OverviewHealthModule respects copy redlines, deduplicated top actions, AI 
 
   assert.match(src, /已持续沉淀/);
   assert.match(src, /尚未保存首个版本/);
-  assert.match(src, /访达打开/);
+  assert.doesNotMatch(src, /handoff-bar/);
   assert.match(src, /打开文件夹/);
   assert.match(src, /在访达中打开：/);
   assert.match(src, /在资源管理器中打开：/);
@@ -157,7 +157,8 @@ test("StableCopyLabel enforces zero-layout-shift grid stack and aria-hidden sema
   const snapshotsSrc = readFileSync(resolve(uiRoot, "src/modules/snapshots/snapshots.tsx"), "utf8");
   const settingsSrc = readFileSync(resolve(uiRoot, "src/modules/settings/settings.tsx"), "utf8");
 
-  assert.equal((overviewSrc.match(/<StableCopyLabel\b/g) ?? []).length, 2);
+  assert.equal((overviewSrc.match(/<StableCopyLabel\b/g) ?? []).length, 1);
+  assert.match(readFileSync(resolve(uiRoot, "src/components/CopyTextButton.tsx"), "utf8"), /<StableCopyLabel\b/);
   assert.equal((snapshotsSrc.match(/<StableCopyLabel\b/g) ?? []).length, 1);
   assert.equal((settingsSrc.match(/<StableCopyLabel\b/g) ?? []).length, 3);
   assert.doesNotMatch(overviewSrc, /\?\s*"已复制/);

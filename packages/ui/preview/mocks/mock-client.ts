@@ -64,6 +64,7 @@ export type MockNativeActionEvent = {
 export type CreateMockClientOptions = {
   config: PreviewConfig;
   now?: () => Date;
+  isObsidianRunning?: () => boolean;
   onVaultChange?: (change: VaultChange) => void;
   onNativeAction?: (event: MockNativeActionEvent) => void;
   onDisconnect?: () => void;
@@ -624,6 +625,7 @@ type MockClient = Client & { publishVaultSnapshot(): void };
 export function createMockClient({
   config,
   now = () => new Date(),
+  isObsidianRunning,
   onVaultChange,
   onNativeAction,
   onDisconnect,
@@ -958,7 +960,7 @@ export function createMockClient({
     capabilities: [
       "vaults", "snapshots", "backups", "onboarding", "integrations",
       CAPABILITIES.HTTP_BOOTSTRAP_V1, CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
-      CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.VAULTS_UNREGISTER,
+      CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.VAULTS_UNREGISTER, CAPABILITIES.OBSIDIAN_REGISTER,
     ],
     ui_mode: config.host === "desktop" ? "desktop" : "browser",
     ui_version: "0.2.0-preview.5",
@@ -1118,6 +1120,24 @@ export function createMockClient({
         path: targetPath,
         message: `模拟动作：在 ${appName} 打开备份目录 ${targetPath}`,
       });
+    },
+    async registerObsidianVault(key, options) {
+      requireWritable();
+      const state = vaultsMap.get(key);
+      if (!state) throw Error("NOT_FOUND");
+      const registered = state.summary.obsidian.state === "registered";
+      if (!registered && isObsidianRunning?.()) return { status: "obsidian_running", opened: false };
+      if (!registered) {
+        state.summary.obsidian = { state: "registered" };
+        integrations.obsidian.vaultCount++;
+        obsidianVaults.push({
+          name: state.vault.name, path: state.summary.canonicalPath ?? state.summary.displayPath,
+          registered: true, isQbase: true,
+        });
+      }
+      const opened = options?.open !== false;
+      if (opened) await client.openVault(key, "obsidian");
+      return { status: registered ? "already_registered" : "registered", opened };
     },
     async openVault(
       key: string,

@@ -5,6 +5,7 @@ export const CAPABILITIES = {
   INTEGRATIONS_SKILL_UNINSTALL: "integrations.skill_uninstall",
   VAULTS_UNREGISTER: "vaults.unregister",
   HTTP_BOOTSTRAP_V1: "http.bootstrap.v1",
+  OBSIDIAN_REGISTER: "obsidian.register",
   HOST_AUTOSTART: "host.autostart",
   HOST_DIRECTORY_PICKER: "host.directory_picker",
   OPEN_VAULT: "open_vault",
@@ -22,6 +23,11 @@ export const DAEMON_FEATURE_CAPABILITIES = [
 ] as const;
 export type DaemonFeatureCapability = (typeof DAEMON_FEATURE_CAPABILITIES)[number];
 
+export const HTTP_CAPABILITIES = [
+  CAPABILITIES.OBSIDIAN_REGISTER,
+] as const;
+export type HttpCapability = (typeof HTTP_CAPABILITIES)[number];
+
 export const HOST_CAPABILITIES = [
   CAPABILITIES.HOST_AUTOSTART,
   CAPABILITIES.HOST_DIRECTORY_PICKER,
@@ -36,7 +42,7 @@ export const CONNECTOR_CAPABILITIES = [
 ] as const;
 export type ConnectorCapability = (typeof CONNECTOR_CAPABILITIES)[number];
 
-export type CapabilityId = DaemonFeatureCapability | HostCapability | ConnectorCapability;
+export type CapabilityId = DaemonFeatureCapability | HttpCapability | HostCapability | ConnectorCapability;
 
 export const CAPABILITY_CATALOG = [
   {"id":"tray.menu","scope":"daemon","consumers":["shell"]},
@@ -44,6 +50,7 @@ export const CAPABILITY_CATALOG = [
   {"id":"integrations.skill_uninstall","scope":"daemon","consumers":["ui"]},
   {"id":"vaults.unregister","scope":"daemon","consumers":["ui"]},
   {"id":"http.bootstrap.v1","scope":"daemon","consumers":["ui"]},
+  {"id":"obsidian.register","scope":"http","consumers":["ui"]},
   {"id":"host.autostart","scope":"host","consumers":["ui"],"surface":"settings"},
   {"id":"host.directory_picker","scope":"host","consumers":["ui"],"surface":"main"},
   {"id":"open_vault","scope":"connector","consumers":["ui"]},

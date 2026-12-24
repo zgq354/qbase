@@ -2534,25 +2534,29 @@ body.ds-dialog-open {
   color: #ffffff;
 }
 
-/* ---------- First-Step Handoff Bar ---------- */
-.handoff-bar {
+/* ---------- Starter checklist ---------- */
+.starter-checklist {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  border-color: var(--primary);
   background: var(--paper);
 }
+
+.starter-step {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.starter-step p { margin: 0; }
+.obsidian-guide-inline code { overflow-wrap: anywhere; }
 
 .handoff-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-}
-
-.handoff-head p {
-  margin: 2px 0 0;
-  font-size: 12px;
 }
 
 /* ---------- Integrations Module ---------- */

@@ -1,6 +1,9 @@
-import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { promisify } from "node:util";
+import { mkdir, open, rename, unlink, lstat, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { ExternalAppConnectorStatus } from "@qbase/core/daemon-protocol";
 import { rejectLinks } from "../../vault/pinned-root.js";
 import {
@@ -11,6 +14,7 @@ import {
   OBSIDIAN_VAULT_ID_PATTERN,
   pathAccessible,
   reverifyVaultDirectory,
+  resolveValidatedSystemRoot,
 } from "./primitives.js";
 import type {
   AppConnector,
@@ -75,6 +79,16 @@ interface ObsidianConfigReadResult {
   entries: Array<{ id: string; path: string }>;
 }
 
+function configEntries(vaults: Record<string, unknown>) {
+  const entries: ObsidianConfigReadResult["entries"] = [];
+  for (const [id, entry] of Object.entries(vaults).slice(0, MAX_OBSIDIAN_VAULT_ENTRIES)) {
+    if (!OBSIDIAN_VAULT_ID_PATTERN.test(id) || !isRecord(entry)) continue;
+    if (typeof entry.path !== "string" || !entry.path || entry.path.includes("\0")) continue;
+    entries.push({ id, path: entry.path });
+  }
+  return entries;
+}
+
 async function readVerifiedObsidianConfig(configPath: string): Promise<ObsidianConfigReadResult> {
   let configExists = false;
   const entries: Array<{ id: string; path: string }> = [];
@@ -91,18 +105,8 @@ async function readVerifiedObsidianConfig(configPath: string): Promise<ObsidianC
     }
     const raw = await readFile(configPath, "utf8");
     configExists = true;
-    const parsed = JSON.parse(raw) as { vaults?: Record<string, { path?: unknown }> } | null;
-    if (parsed && typeof parsed === "object" && parsed.vaults && typeof parsed.vaults === "object") {
-      let scanned = 0;
-      for (const [id, entry] of Object.entries(parsed.vaults)) {
-        if (scanned >= MAX_OBSIDIAN_VAULT_ENTRIES) break;
-        scanned++;
-        if (!OBSIDIAN_VAULT_ID_PATTERN.test(id)) continue;
-        if (!entry || typeof entry !== "object" || typeof entry.path !== "string") continue;
-        if (!entry.path || entry.path.includes("\0")) continue;
-        entries.push({ id, path: entry.path });
-      }
-    }
+    const parsed: unknown = JSON.parse(raw);
+    if (isRecord(parsed) && isRecord(parsed.vaults)) return { configExists, entries: configEntries(parsed.vaults) };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException | null)?.code;
     if (code && code !== "ENOENT" && code !== "ENOTDIR" && code !== "LINKED_PATH" && code !== "EINVAL") {
@@ -146,9 +150,17 @@ export async function detectObsidianVault(
   const configPath = options?.configPath ?? defaults.configPath;
   const appPaths = options?.appPaths ?? defaults.appPaths;
 
+  return matchObsidianVault(canonicalVaultRoot, platform, appPaths, await readVerifiedObsidianConfig(configPath));
+}
+
+async function matchObsidianVault(
+  canonicalVaultRoot: string,
+  platform: ConnectorPlatform,
+  appPaths: string[],
+  { configExists, entries }: ObsidianConfigReadResult,
+): Promise<ObsidianDetectionResult> {
   const targetNorm = normalizeComparePath(canonicalVaultRoot, platform);
   const targetStat = await stat(canonicalVaultRoot, { bigint: true }).catch(() => null);
-  const { configExists, entries } = await readVerifiedObsidianConfig(configPath);
 
   for (const { id, path: vaultPath } of entries) {
     const entryCanonical = await validateObsidianCandidateVault(vaultPath, platform, false);
@@ -312,6 +324,138 @@ async function probeObsidianDetailed(ctx: ConnectorProbeContext): Promise<Connec
       obsidian: { installed: info.installed, vaultCount: info.vaults.length },
     },
   };
+}
+
+export type ObsidianRegistration = {
+  status: "registered" | "already_registered" | "obsidian_running";
+  opened: boolean;
+};
+
+async function obsidianRunning(ctx: ConnectorProbeContext) {
+  if (ctx.isObsidianRunningFn) return ctx.isObsidianRunningFn();
+  const run = promisify(execFile);
+  const options = { timeout: 2500, maxBuffer: 256 * 1024, windowsHide: true, shell: false } as const;
+  if (ctx.platform === "win32") {
+    const exe = join(resolveValidatedSystemRoot(ctx.env), "System32", "tasklist.exe");
+    const { stdout } = await run(exe, ["/FI", "IMAGENAME eq Obsidian.exe", "/FO", "CSV", "/NH"], options);
+    if (!stdout.trim()) throw Error("Unable to determine Obsidian process state");
+    return /^\s*"Obsidian\.exe",/im.test(stdout);
+  }
+  try {
+    await run("/usr/bin/pgrep", ["-x", ctx.platform === "darwin" ? "Obsidian" : "obsidian"], options);
+    return true;
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return false;
+    throw error;
+  }
+}
+
+// Unlike discovery, a write must never interpret a corrupt or inaccessible file as empty.
+async function readRegistrationFile(path: string) {
+  await rejectLinks(path);
+  const info = await lstat(path).catch((err) => {
+    if (err.code !== "ENOENT") throw err;
+    return null;
+  });
+  if (!info) return null;
+  if (!info.isFile() || info.size > MAX_OBSIDIAN_CONFIG_BYTES) throw Error("Unsafe Obsidian config");
+  const file = await open(path, "r");
+  try {
+    const current = await file.stat();
+    if (!current.isFile() || current.dev !== info.dev || current.ino !== info.ino) throw Error("Config changed");
+    const bytes = Buffer.alloc(info.size + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset !== info.size) throw Error("Obsidian config changed");
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, offset));
+  } finally {
+    await file.close();
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+// All vaults share one application config. Serialize read-modify-rename across HTTP requests.
+let registrationQueue = Promise.resolve();
+export function registerObsidianVault(
+  vaultCtx: VerifiedVaultContext,
+  ctx: ConnectorProbeContext,
+  options?: { open?: boolean },
+): Promise<ObsidianRegistration> {
+  const task = registrationQueue.then(() => register(vaultCtx, ctx, options?.open !== false));
+  registrationQueue = task.then(() => {}, () => {});
+  return task;
+}
+
+async function register(
+  vaultCtx: VerifiedVaultContext,
+  ctx: ConnectorProbeContext,
+  launch: boolean,
+): Promise<ObsidianRegistration> {
+  await reverifyVaultDirectory(vaultCtx);
+  const defaults = defaultObsidianPaths(ctx.platform, ctx.homeDir, ctx.env);
+  const path = ctx.obsidian?.configPath ?? defaults.configPath;
+  const parent = dirname(path);
+  if (isUnsafeRemoteOrRelativePath(path, ctx.platform) || resolve(path) !== path) throw Error("Invalid config path");
+  const original = await readRegistrationFile(path);
+  const config: unknown = original === null ? {} : JSON.parse(original);
+  if (!isRecord(config)) throw Error("Invalid Obsidian config");
+  const vaults = config.vaults === undefined ? {} : config.vaults;
+  if (!isRecord(vaults)) throw Error("Invalid Obsidian vaults");
+  const finish = async (status: "registered" | "already_registered", id: string) => {
+    if (!launch) return { status, opened: false };
+    const uri = `obsidian://open?vault=${id}`;
+    try {
+      await reverifyVaultDirectory(vaultCtx);
+      if (ctx.launchUri) await ctx.launchUri(uri);
+      else await launchObsidianUri(uri, ctx.platform, ctx.env, ctx.spawnDetached);
+      return { status, opened: true };
+    } catch {
+      return { status, opened: false };
+    }
+  };
+  const detected = await matchObsidianVault(
+    vaultCtx.vaultRoot, ctx.platform, ctx.obsidian?.appPaths ?? defaults.appPaths,
+    { configExists: original !== null, entries: configEntries(vaults) },
+  );
+  if (detected.vaultId) return finish("already_registered", detected.vaultId);
+  if (detected.state === "not_installed") throw Error("Obsidian not installed");
+  const running = { status: "obsidian_running", opened: false } as const;
+  if (await obsidianRunning(ctx)) return running;
+  if (Object.keys(vaults).length >= MAX_OBSIDIAN_VAULT_ENTRIES) throw Error("Too many Obsidian vaults");
+  let id: string;
+  do { id = randomBytes(8).toString("hex"); } while (Object.hasOwn(vaults, id));
+  vaults[id] = { path: vaultCtx.vaultRoot, ts: Date.now() };
+  config.vaults = vaults;
+  const content = JSON.stringify(config);
+  if (Buffer.byteLength(content) > MAX_OBSIDIAN_CONFIG_BYTES) throw Error("Oversized Obsidian config");
+
+  await rejectLinks(parent);
+  await mkdir(parent, { recursive: true, mode: 0o700 });
+  await rejectLinks(parent);
+  const temp = join(parent, `.obsidian-${randomBytes(12).toString("hex")}.tmp`);
+  const file = await open(temp, "wx", 0o600);
+  try {
+    try {
+      await file.writeFile(content);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    if (await obsidianRunning(ctx)) return running;
+    await reverifyVaultDirectory(vaultCtx);
+    if (await readRegistrationFile(path) !== original) throw Error("Obsidian config changed");
+    await rename(temp, path);
+  } finally {
+    await unlink(temp).catch(() => {});
+  }
+  return finish("registered", id);
 }
 
 export const obsidianConnector: AppConnector = {

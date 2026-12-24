@@ -1,3 +1,5 @@
+import { StaticUi } from "./static-ui.js";
+import { resolveInstallIdentity } from "../distribution/install-identity.js";
 import { createHash } from "node:crypto";
 import { setIntegrationsHooksForTest } from "../integrations/integrations.js";
 import { parse } from "yaml";
@@ -1277,4 +1279,53 @@ test("raised HTTP floor preserves recovery and rejects old clients before writes
   assert.equal((await write(base + "/unregister", {}, revision(3))).status, 200);
   assert.equal((await read("/v1/auth/logout", {})).status, 200);
   assert.equal((await read("/v1/health")).status, 401);
+});
+
+test("Obsidian registration requires a writable session and strict vault, tracks writes and redacts metadata", async t => {
+  const entry = await vault("register-obsidian");
+  let tracked = false;
+  let changed = 0;
+  const calls: boolean[] = [];
+  const http = new Loopback(new VaultEvents(), {
+    health: () => ({}),
+    outcome: () => null,
+    async execute() { throw Error("unexpected exec"); },
+    async trackWrite(fn) {
+      tracked = true;
+      try { return await fn(); } finally { tracked = false; }
+    },
+    onIntegrationsChanged: () => { changed++; },
+    async registerObsidian(vault, _ctx, options) {
+      assert.ok(tracked);
+      assert.equal(vault.vaultRoot, entry.path);
+      calls.push(options?.open !== false);
+      const status = (["obsidian_running", "registered", "already_registered"] as const)[calls.length - 1]!;
+      return { status, opened: status === "already_registered", vaultId: "private", configPath: "private" };
+    },
+  }, () => {}, new StaticUi(resolveInstallIdentity(await stageUi(home))));
+  t.after(async () => {
+    http.drain();
+    await http.finish();
+    await unregisterVault(entry.vaultKey);
+  });
+  const session = async (scope: "read" | "read_write") => {
+    const grant = await http.issue("http.issue_session", scope, true);
+    assert.ok("session_token" in grant && typeof grant.session_token === "string");
+    return client(grant.origin, grant.session_token);
+  };
+  const path = "/v1/vaults/" + entry.vaultKey + "/obsidian/register";
+  assert.equal((await (await session("read"))(path, {})).status, 403);
+  const write = await session("read_write");
+  for (const bad of [{ open: 1 }, { path: entry.path }, { requestId: "x" }]) {
+    assert.equal((await write(path, bad)).status, 400);
+  }
+  assert.equal((await write(path.replace(entry.vaultKey, "vk_0000000000000000"), {})).status, 409);
+  for (const status of ["obsidian_running", "registered", "already_registered"]) {
+    const res = await write(path, status === "registered" ? { open: false } : {});
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).data, { status, opened: status === "already_registered" });
+    if (status === "obsidian_running") assert.equal(changed, 0);
+  }
+  assert.equal(changed, 2);
+  assert.deepEqual(calls, [true, false, true]);
 });

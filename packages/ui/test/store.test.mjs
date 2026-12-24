@@ -58,3 +58,19 @@ test("a retired write token cannot release a new write after the same vault is r
   finishWrite("v1", current);
   assert.equal(useAppStore.getState().pendingWrites.v1, undefined);
 });
+
+test("starter progress is per vault, survives navigation and ignores late completion after removal", () => {
+  const state = useAppStore.getState;
+  state().resetForTest();
+  for (const key of ["one", "two"]) state().markVaultHandoffPending(key);
+  state().markVaultAiStarted("one");
+  state().setWatchedVault("two");
+  assert.equal(state().aiStartedByVault.one, true);
+  assert.equal(state().aiStartedByVault.two, false);
+  state().dismissVaultHandoff("two");
+  assert.equal(state().handoffByVault.two, false);
+  state().clearVault("one");
+  state().markVaultAiStarted("one");
+  assert.equal(state().aiStartedByVault.one, undefined);
+  assert.equal(state().handoffByVault.one, undefined);
+});

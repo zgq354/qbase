@@ -471,7 +471,13 @@ test("mock client exposes the initial health and respects terminal upgrade state
   assert.equal((await client.write("demo", "snapshot", "fp", {})).code, "UPGRADE_REQUIRED");
 });
 
-test("shell pages preserve the native sources except for the isolated preview transformations", async () => {
+test("shell pages preserve the native sources except for the isolated preview transformations", async t => {
+  // Vite sets NODE_ENV during build. Keep React and the DOM renderer in the same mode.
+  const mode = process.env.NODE_ENV;
+  t.after(() => {
+    if (mode === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = mode;
+  });
   const output = new URL("../dist-preview/", import.meta.url);
   const { build } = await import("vite");
   await build({
@@ -943,7 +949,11 @@ test("shell accepts main snapshots, isolates modal focus and resets hidden windo
   click(find(".tray-icon"));
   click(control("显示窗口框"));
   assert.ok(find(".preview-frame-fixed"));
+  dom.localStorage.setItem("qbase:vault-handoff:v1:test", "1");
+  dom.localStorage.setItem("unrelated", "keep");
   click([...document.querySelectorAll(".preview-toolbar button")].find(node => node.textContent === "重置场景"));
+  assert.equal(dom.localStorage.getItem("qbase:vault-handoff:v1:test"), null);
+  assert.equal(dom.localStorage.getItem("unrelated"), "keep");
   click(control("显示窗口框"));
   assert.equal(document.querySelectorAll(".os-window").length, 1);
   assert.equal(find(".os-window").dataset.surface, "settings");
@@ -1013,3 +1023,97 @@ if (process.env.QBASE_PREVIEW_URL) {
     });
   }
 }
+
+test("preview registration waits for Obsidian to exit, updates summary and opens idempotently", async () => {
+  let running = true;
+  const launches = [];
+  const client = createMockClient({
+    config: { ...DEFAULT_PREVIEW_CONFIG, scenario: "zero-vault" },
+    isObsidianRunning: () => running,
+    onNativeAction: event => launches.push(event.target),
+  });
+  assert.ok(client.initialHealth.capabilities.includes("obsidian.register"));
+  const { vaultKey } = await client.createVault({ name: "notes", layout: "standard" });
+  const summary = () => client.read(`vaults/${vaultKey}/summary`, decodeVaultSummary, new AbortController().signal);
+  assert.deepEqual(await client.registerObsidianVault(vaultKey), { status: "obsidian_running", opened: false });
+  assert.equal((await summary()).obsidian.state, "installed_unregistered");
+  running = false;
+  assert.deepEqual(await client.registerObsidianVault(vaultKey), { status: "registered", opened: true });
+  assert.equal((await summary()).obsidian.state, "registered");
+  running = true;
+  assert.deepEqual(await client.registerObsidianVault(vaultKey, { open: false }), { status: "already_registered", opened: false });
+  assert.deepEqual(launches, ["obsidian"]);
+});
+
+test("Obsidian guide supports manual-only services and safe retry, then invalidates cached views", async t => {
+  const { vite, root, createElement, flushSync } = await mountPreviewDom(t);
+  const { QueryClientProvider, QueryClient } = await import("@tanstack/react-query");
+  const { ObsidianGuide } = await vite.ssrLoadModule("/src/modules/integrations/obsidian-guide.tsx");
+  const { qbaseKeys } = await vite.ssrLoadModule("/src/data/queries.ts");
+  const qc = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+  let running = true;
+  const client = createMockClient({
+    config: { ...DEFAULT_PREVIEW_CONFIG, scenario: "zero-vault" },
+    isObsidianRunning: () => running,
+  });
+  const { vaultKey } = await client.createVault({ name: "demo", layout: "standard" });
+  const summary = await client.read(`vaults/${vaultKey}/summary`, decodeVaultSummary, new AbortController().signal);
+  const manual = "打开 Obsidian，点击左下角「仓库切换器 → 管理仓库 → 打开本地仓库」，选择目录 " + summary.displayPath;
+  function render(capabilities) {
+    qc.setQueryData(qbaseKeys.health, { ...client.initialHealth, capabilities });
+    flushSync(() => root.render(createElement(QueryClientProvider, { client: qc },
+      createElement(ObsidianGuide, { client, vaultKey, summary, canOpen: true }))));
+  }
+  const button = label => [...document.querySelectorAll("button")].find(b => b.textContent === label);
+  const add = "一键添加到 Obsidian 并打开";
+  render([]);
+  assert.ok(document.body.textContent.includes(manual));
+  assert.equal(button(add), undefined);
+  render(["obsidian.register"]);
+  const keys = [qbaseKeys.summary(vaultKey), qbaseKeys.integrationsStatus, qbaseKeys.onboardingContext];
+  for (const key of keys) qc.setQueryData(key, {});
+  button(add).click();
+  const retry = "已关闭 Obsidian，重新添加并打开";
+  await t.waitFor(() => assert.ok(button(retry)));
+  assert.ok(document.body.textContent.includes(manual));
+  assert.ok(button("打开文件夹"));
+  assert.equal(qc.getQueryState(keys[0]).isInvalidated, false);
+  running = false;
+  button(retry).click();
+  await t.waitFor(() => assert.ok(keys.every(key => qc.getQueryState(key).isInvalidated)));
+});
+
+test("starter checklist installs inline and continues into a new desktop conversation", async t => {
+  const { vite, root, createElement, flushSync } = await mountPreviewDom(t);
+  const { QueryClientProvider, QueryClient } = await import("@tanstack/react-query");
+  const { StarterChecklist } = await vite.ssrLoadModule("/src/modules/overview/starter-checklist.tsx");
+  const { qbaseKeys, useIntegrationsStatusQuery } = await vite.ssrLoadModule("/src/data/queries.ts");
+  const { useAppStore } = await vite.ssrLoadModule("/src/store/app-store.ts");
+  const qc = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+  const launches = [];
+  const client = createMockClient({
+    config: DEFAULT_PREVIEW_CONFIG,
+    onNativeAction: event => launches.push(event.target),
+  });
+  const { vaultKey } = initialTrayVaults("active-workspace")[0];
+  const summary = await client.read(`vaults/${vaultKey}/summary`, decodeVaultSummary, new AbortController().signal);
+  qc.setQueryData(qbaseKeys.integrationsStatus, await client.uninstallIntegrationSkill("codex"));
+  useAppStore.getState().markVaultHandoffPending(vaultKey);
+  function Harness() {
+    const integrations = useIntegrationsStatusQuery(client, true);
+    return createElement(StarterChecklist, { client, vaultKey, summary, integrations: integrations.data, canOpen: true });
+  }
+  flushSync(() => root.render(createElement(QueryClientProvider, { client: qc }, createElement(Harness))));
+  const button = label => [...document.querySelectorAll("button")].find(b => b.textContent === label);
+  assert.doesNotMatch(document.body.textContent, /Obsidian 浏览/);
+  assert.ok(button("为 Codex 安装 Skill"), document.body.textContent);
+  button("为 Codex 安装 Skill").click();
+  const start = "用 Codex 开始首次对话";
+  await t.waitFor(() => assert.ok(button(start)));
+  button(start).click();
+  await t.waitFor(() => assert.ok(button("收起引导")));
+  assert.deepEqual(launches, ["codex:new"]);
+  assert.match(document.body.textContent, /已完成起步配置/);
+  button("收起引导").click();
+  assert.equal(useAppStore.getState().handoffByVault[vaultKey], false);
+});
