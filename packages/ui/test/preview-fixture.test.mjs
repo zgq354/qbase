@@ -688,3 +688,83 @@ test("resizing settings with main presets keeps focus and respects the settings 
     assert.ok(active.zIndex > background.zIndex);
   }
 });
+
+test("desktop placeholder apps and contextual tray menus dispatch distinct actions on both platforms", async t => {
+  const { createServer } = await import("vite");
+  const { Window } = await import("happy-dom");
+  const { createElement } = await import("react");
+  const vite = await createServer({
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    configFile: false,
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false },
+  });
+  t.after(() => vite.close());
+  const { OsDesktopChrome } = await vite.ssrLoadModule("/preview/desktop/OsDesktopChrome.tsx");
+  const dom = new Window();
+  globalThis.window = dom;
+  globalThis.document = dom.document;
+  const { createRoot } = await import("react-dom/client");
+  const { flushSync } = await import("react-dom");
+  const root = createRoot(document.body);
+  t.after(async () => {
+    root.unmount();
+    await new Promise(resolve => setImmediate(resolve));
+    delete globalThis.window;
+    delete globalThis.document;
+    dom.close();
+  });
+
+  const find = selector => document.querySelector(selector);
+  const click = label => flushSync(() =>
+    [...document.querySelectorAll(".os-menu button")].find(button => button.textContent === label).click());
+  function rightClick(selector) {
+    const event = new dom.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+    flushSync(() => find(selector).dispatchEvent(event));
+    assert.ok(event.defaultPrevented);
+    assert.equal(document.querySelectorAll(".os-menu").length, 1);
+  }
+
+  for (const [platform, names, simulated] of [
+    ["macos", ["访达", "Safari", "终端", "备忘录"], "控制中心"],
+    ["windows", ["文件资源管理器", "Edge", "终端", "记事本"], "任务栏设置"],
+  ]) {
+    const opened = [];
+    flushSync(() => root.render(createElement(OsDesktopChrome, {
+      key: platform, config: { ...DEFAULT_PREVIEW_CONFIG, platform },
+      store: createDesktopWindowStore(), windows: [], vaults: initialTrayVaults("active-workspace"),
+      open: surface => opened.push(surface),
+    })));
+    const apps = [...document.querySelectorAll(".placeholder-app")];
+    assert.deepEqual(apps.map(app => app.title), names);
+    for (const app of apps) {
+      assert.equal(app.getAttribute("aria-label"), app.title);
+      assert.ok(app.querySelector("svg"));
+      flushSync(() => app.click());
+      assert.equal(find(".os-toast").textContent, "模拟应用：" + app.title + "（仅占位）");
+    }
+    assert.deepEqual(opened, []);
+    rightClick(".tray-icon");
+    assert.ok(find(".tray-menu"));
+    rightClick(".system-status");
+    assert.ok(find(".notification-menu"));
+    click("显示 qbase 托盘菜单");
+    assert.ok(find(".tray-menu"));
+    assert.equal(find(".notification-menu"), null);
+    rightClick(".notification-area time");
+    flushSync(() => document.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape" })));
+    assert.equal(find(".os-menu"), null);
+    rightClick(".notification-area");
+    flushSync(() => document.body.dispatchEvent(new dom.PointerEvent("pointerdown", { bubbles: true })));
+    assert.equal(find(".os-menu"), null);
+    rightClick(".system-status");
+    click(simulated + "（模拟）");
+    assert.equal(find(".os-toast").textContent, "模拟打开" + simulated);
+    rightClick(".notification-area");
+    click("打开 qbase 主窗口");
+    rightClick(".notification-area");
+    click("打开设置...");
+    assert.deepEqual(opened, ["main", "settings"]);
+    assert.equal(find(".os-menu"), null);
+  }
+});
