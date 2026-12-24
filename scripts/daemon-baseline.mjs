@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
-import { getDaemonStatus, startDaemonServer, requestHttp } from "../packages/runtime-node/dist/daemon.js";
-import { runInit } from "../packages/runtime-node/dist/commands.js";
-import { registerVault } from "../packages/runtime-node/dist/runtime-registry.js";
+import { getDaemonStatus, startDaemonServer, requestHttp } from "../packages/runtime-node/dist/runtime/daemon.js";
+import { runInit } from "../packages/runtime-node/dist/vault/commands.js";
+import { registerVault } from "../packages/runtime-node/dist/runtime/runtime-registry.js";
 
 function watches() {
   if (process.platform !== "linux") return null;

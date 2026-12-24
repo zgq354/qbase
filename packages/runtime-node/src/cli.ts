@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { channels, parseChannel } from "./install-identity.js";
-import { checkUpdates, installSkill, uninstallSkill, runSelfUpdate, version } from "./distribution.js";
-import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync, type BackupSyncTargetResult } from "./backup.js";
+import { runSelfUpdate } from "./runtime/updates.js";
+import { installSkill, uninstallSkill } from "./integrations/skill-installation.js";
+import { channels, parseChannel } from "./distribution/install-identity.js";
+import { checkUpdates, version } from "./distribution/distribution.js";
+import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync, type BackupSyncTargetResult } from "./vault/backup.js";
 import {
   runAssetAdd,
   runAssetIngest,
@@ -13,7 +15,7 @@ import {
   runSnapshotRestore,
   runSnapshotSave,
   runSnapshotStatus,
-} from "./commands.js";
+} from "./vault/commands.js";
 import {
   DaemonOutcomeUnknownError,
   getDaemonStatus, requestHttp,
@@ -22,7 +24,7 @@ import {
   stopDaemon,
   tryForwardToDaemon,
   type DaemonCommandName,
-} from "./daemon.js";
+} from "./runtime/daemon.js";
 import {
   runAssetCheckout,
   assertSessionId,
@@ -31,9 +33,9 @@ import {
   runWorkspaceArchive,
   runWorkspaceInit,
   runWorkspaceList,
-} from "./extended-commands.js";
-import { findQbaseRoot } from "./repo-fs.js";
-import { listRegisteredVaults, registerVault, tryTouchVaultRegistry, unregisterVault } from "./runtime-registry.js";
+} from "./vault/extended-commands.js";
+import { findQbaseRoot } from "./vault/repo-fs.js";
+import { listRegisteredVaults, registerVault, tryTouchVaultRegistry, unregisterVault } from "./runtime/runtime-registry.js";
 
 async function runViaDaemonOrLocal<T>(
   cwd: string,
@@ -148,8 +150,8 @@ async function main(): Promise<void> {
     schema_version: 1, manifest_versions: [1,2], ui_bundle: true, internal_launcher: true, gui_swap: true,
   }));
   if (cmd === "--verify-ui") {
-    const { StaticUi } = await import("./static-ui.js");
-    const { resolveInstallIdentity } = await import("./install-identity.js");
+    const { StaticUi } = await import("./http/static-ui.js");
+    const { resolveInstallIdentity } = await import("./distribution/install-identity.js");
     return console.log(JSON.stringify(new StaticUi(resolveInstallIdentity()).capability));
   }
   if (cmd === "--update-capabilities") return console.log(JSON.stringify(channels));
@@ -159,8 +161,8 @@ async function main(): Promise<void> {
     if ((action !== "install" && action !== "update" && action !== "status") || rest.some((v) => v !== "--json"))
       throw Error("Usage: qbase gui install | update | status [--json]");
     const json = rest.includes("--json");
-    const { gui } = await import("./distribution.js");
-    const { guiExitCode, formatGuiStatusLines, GuiNotPublishedOnChannelError } = await import("./gui.js");
+    const { gui } = await import("./runtime/updates.js");
+    const { guiExitCode, formatGuiStatusLines, GuiNotPublishedOnChannelError } = await import("./distribution/gui.js");
     let result: unknown;
     try {
       result = await gui(action);

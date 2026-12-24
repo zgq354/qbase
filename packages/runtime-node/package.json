@@ -7,8 +7,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc",
-    "test": "node --test dist/*.test.js"
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node shell-compat.mjs",
+    "test": "node --test \"dist/**/*.test.js\""
   },
   "dependencies": {
     "@qbase/core": "workspace:*",

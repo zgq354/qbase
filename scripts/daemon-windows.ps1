@@ -25,7 +25,7 @@ try {
   $node = "$root\node.exe"
   $env:QBASE_DATA_HOME = $data
   @'
-import {startDaemonServer} from "./packages/runtime-node/dist/daemon.js";
+import {startDaemonServer} from "./packages/runtime-node/dist/runtime/daemon.js";
 import {writeFileSync} from "node:fs";
 const daemon=await startDaemonServer();
 writeFileSync("data/endpoint",daemon.info.ipc_path);

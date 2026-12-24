@@ -18,6 +18,21 @@
 - `scripts/` — `sync-site.mjs`（Cloudflare Pages 构建入口，路径保持不变）与 `preview/`（多通道运行时与 CLI/UI 打包、校验、发布脚本）。
 - `.github/workflows/` — CI 与发布工作流：`ci.yml`（PR 必填 `verify`、迁移回归与站点漂移检查）、`release-canary.yml`（合入 `main` 后自动发布 `canary` CLI/UI）、`release-preview.yml`（仅手动 `workflow_dispatch` 发布与回滚 `preview` CLI/UI）、`release-macos-native.yml` / `release-macos-shell.yml`（受保护 `macos-signing` 环境下的 macOS 原生组件与桌面壳签名公证；桌面壳命中 `packages/shell-tauri/**` 等路径合入 `main` 后自动串行发布至 `canary`，亦支持手动 `workflow_dispatch` 选 `canary` / `preview` 发布）与 `release-windows-shell.yml`（手动构建 Windows 桌面壳）。
 
+### `packages/runtime-node/src/` 源码组织约定
+
+根目录仅保留 CLI 入口 `cli.ts` 与 `cli.test.ts`。`cli.ts` 可直接调用以下五层。表中列出每层允许直接依赖的全部其他层，规范路径相对于 `docs/spec/`。
+
+| 目录 | 职责 | 允许直接依赖 | 对应规范 |
+| --- | --- | --- | --- |
+| `runtime/` | 本地服务、私有 IPC、运行路径、托盘与仓库事件 | `http`、`integrations`、`distribution`、`vault` | `runtime-and-ipc.md` §1–2 |
+| `http/` | 回环 HTTP、静态 UI、业务路由与建仓引导（`onboarding.ts`） | `integrations`、`distribution`、`vault` | `runtime-and-ipc.md` §3–6、§7 |
+| `integrations/` | 应用连接器、Skill 安装与仓库摘要（`vault-summary.ts`） | `distribution`、`vault` | `runtime-and-ipc.md` §8 |
+| `distribution/` | 安装身份、分发清单、归档、更新与桌面壳安装 | `vault` | `distribution-and-update.md` |
+| `vault/` | 仓库命令、文件与 Git 操作、备份、写锁与注册表存储 | 无 | `protocol-v0.md` |
+
+- 层内模块也不得成环，不建 `index.ts` 聚合导出。跨层回调由上层注入，例如 `runtime/updates.ts` 向分发层提供本地服务操作，HTTP 通过构造参数接收仓库事件。
+- 单元测试与所属模块同目录。跨层、兼容契约与仓库检查放在 `tests/`。`tests/architecture-boundaries.test.ts` 随 `pnpm verify` 检查布局和生产依赖图，覆盖类型导入、再导出与动态导入。
+
 ### `packages/ui` 源码组织约定
 
 - 功能模块以 `modules/<module>/<module>.tsx` 为同名入口，使用 kebab-case，不建 `index.ts(x)` 聚合导出。共享的非 React 逻辑按语义放在同级文件，如 `integrations/integration-clients.ts`，避免 `helpers.ts`、`common.ts`。

@@ -13,7 +13,7 @@ import {
   runBackupList,
   runBackupRemove,
   runBackupSync,
-} from "./backup.js";
+} from "./vault/backup.js";
 import {
   runAssetAdd,
   runAssetIngest,
@@ -24,7 +24,7 @@ import {
   runSnapshotRestore,
   runSnapshotSave,
   runSnapshotStatus,
-} from "./commands.js";
+} from "./vault/commands.js";
 import {
   runAssetCheckout,
   runAssetCommit,
@@ -32,7 +32,7 @@ import {
   runWorkspaceArchive,
   runWorkspaceInit,
   runWorkspaceList,
-} from "./extended-commands.js";
+} from "./vault/extended-commands.js";
 
 const execFileAsync = promisify(execFile);
 

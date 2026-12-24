@@ -111,7 +111,7 @@ my-qbase/
 |---|---|---|
 | [runtime-and-ipc.md](runtime-and-ipc.md) | 两档运行态、`<DATA_HOME>/runtime/` 隔离、单仓写锁与 `registry.yaml`、私有 IPC、按需 Loopback HTTP/SSE、浏览器可写工作台双层 TTL、业务路由安全矩阵、排空、零命令行引导与外部应用 `AppConnector` | `packages/core/src/daemon-protocol.ts`、`packages/runtime-node/**` |
 | [desktop-shell.md](desktop-shell.md) | 薄 Tauri v2 托盘壳边界、窄 OS 宿主胶水 ACL、单实例托盘与命名业务窗、纯内存会话、安全退出、跨平台开机自启、后台礼让保活、跨通道/跨版本偏斜兼容与桌面端首装引导 | `packages/shell-tauri/**`、`packages/ui/**`（宿主注入边界） |
-| [distribution-and-update.md](distribution-and-update.md) | 安装身份与收据、静态 UI 托管校验、双清单发布与回滚、更新检查与两阶段迁移、内部受管入口与跨安装器锁、原子换壳、四态探测与 7 步原子事务、5 态崩溃恢复、目录所有权与有界 GC、首装守卫与卸载 | `scripts/preview/**`、`site/install.{sh,ps1}`、`packages/runtime-node/src/{distribution,gui}.ts` |
+| [distribution-and-update.md](distribution-and-update.md) | 安装身份与收据、静态 UI 托管校验、双清单发布与回滚、更新检查与两阶段迁移、内部受管入口与跨安装器锁、原子换壳、四态探测与 7 步原子事务、5 态崩溃恢复、目录所有权与有界 GC、首装守卫与卸载 | `scripts/preview/**`、`site/install.{sh,ps1}`、`packages/runtime-node/src/distribution/{distribution,gui}.ts` |
 | [capability-and-compatibility.md](capability-and-compatibility.md) | 能力协商、通道兼容边界与跨版本验证 | 桌面壳、本地服务与 CLI、Web UI、Agent Skill |
 | [ui-principles.md](ui-principles.md) | 滚动容器与布局边界、单入口与无环分包预算、本地优先离线可用、页面保活、非破坏性降级与表达克制 | `packages/ui/**`、`packages/shell-tauri/**`（窗口表面边界） |
 
