@@ -1146,27 +1146,31 @@ impl Shell {
         let gate = self.control.gate.clone();
         let cleanup = self.control.clone();
         let cleanup_label = label.clone();
+        cleanup.recovery.lock().unwrap().handoff(surface, &label);
         let main_cleanup_label = label;
         let old_aux_for_main = old_aux.clone();
         if self
             .app
             .run_on_main_thread(move || {
-                let shown = gate.generation() == id && w.show().is_ok();
+                let closing = cleanup.recovery.lock().unwrap().closing(&main_cleanup_label);
+                let shown = !closing && gate.generation() == id && w.show().is_ok();
                 if should_commit_handoff(gate.generation(), id, shown) {
                     let _ = w.set_focus();
                     if notify {
-                        cleanup.send(Event::ServiceResultShown(main_cleanup_label));
+                        cleanup.send(Event::ServiceResultShown(main_cleanup_label.clone()));
                     }
                 } else {
                     let _ = w.destroy();
-                    cleanup.send_cleanup(WindowTarget::Surface(surface, main_cleanup_label));
+                    cleanup.send_cleanup(WindowTarget::Surface(surface, main_cleanup_label.clone()));
                 }
+                cleanup.recovery.lock().unwrap().finish_show(&main_cleanup_label);
                 if let Some(old) = old_aux_for_main {
                     let _ = old.window.destroy();
                 }
             })
             .is_err()
         {
+            self.control.recovery.lock().unwrap().finish_show(&cleanup_label);
             self.destroy_surface_matching(surface, &cleanup_label);
             self.retire_aux(old_aux);
         }

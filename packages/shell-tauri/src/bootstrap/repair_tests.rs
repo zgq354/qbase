@@ -45,10 +45,13 @@ impl Installation {
     fn install(&self, name: &str, enable: bool, finish: impl FnOnce() -> Result<()>) -> Result<()> {
         let stage = self.home.join(nonce()?).join("stage");
         fs::create_dir_all(&stage)?;
-        fs::write(
-            stage.join("preview.json"),
-            r#"{"schema_version":1,"version":"1.0.0"}"#,
-        )?;
+        let mut preview = json!({"schema_version":1,"version":"1.0.0","channel":"preview"});
+        if let Ok(target) = platform(std::env::consts::OS, std::env::consts::ARCH) {
+            for part in ["node", "git", "cli"] {
+                preview[format!("{target}-{part}")] = json!("a".repeat(64));
+            }
+        }
+        fs::write(stage.join("preview.json"), preview.to_string())?;
         let _guard = lock(&self.root)?;
         let mut db = rusqlite::Connection::open(self.root.join("update.lock.sqlite"))?;
         let _tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -484,6 +487,7 @@ fn uninstall_rejects_unknown_content_before_touching_the_installation() -> Resul
         "bin/other",
         "cache/archive.zip",
         "release.mine/cli.mjs",
+        "release.active/node.exe",
         "release.active/.git/config",
         "release.active/git/bin/passwords",
         "release.active/notes.md",
@@ -557,4 +561,62 @@ fn uninstall_inventory_rejects_nested_vault_and_unlisted_cache_bytes() -> Result
     assert!(uninstall::Plan::scan(&f.root).is_err());
     assert_eq!(fs::read(&file)?, b"my backup");
     Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn forged_release_never_authorizes_shutdown_or_deletion() -> Result<()> {
+    let f = Installation::new()?;
+    let dir = f.root.join("release.personal");
+    fs::create_dir(&dir)?;
+    fs::write(
+        dir.join("preview.json"),
+        r#"{"schema_version":1,"version":"personal"}"#,
+    )?;
+    for name in ["LICENSE", "cli.mjs"] {
+        fs::write(dir.join(name), "personal")?;
+    }
+    assert!(
+        maintenance::remove(&f.root, &f.external, &f.home, || panic!(
+            "untrusted release"
+        ))
+        .is_err()
+    );
+    for name in ["LICENSE", "cli.mjs"] {
+        assert_eq!(fs::read_to_string(dir.join(name))?, "personal");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn ui_requires_matching_receipt_and_complete_file_set() -> Result<()> {
+    let f = Installation::new()?;
+    let dir = f.root.join("release.active");
+    let ui = dir.join("ui");
+    fs::create_dir(&ui)?;
+    let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+    let manifest = json!({"schema_version":1,"entry":"index.html","ui_version":"1",
+        "files":[{"path":"index.html","sha256":hash(b"valid")}] })
+    .to_string();
+    fs::write(ui.join("ui-manifest.json"), &manifest)?;
+    let reject = || {
+        assert!(
+            maintenance::remove(&f.root, &f.external, &f.home, || panic!("invalid ui")).is_err()
+        )
+    };
+    reject();
+    let part = "a".repeat(64);
+    let receipt = json!({"schema_version":2,"release_plan_id":"id","version":"1.0.0","channel":"preview",
+        "node":part,"git":part,"cli":part,"ui_version":"1","ui_archive_sha256":part,"ui_manifest_sha256":hash(manifest.as_bytes())});
+    fs::write(dir.join("release-v2.json"), receipt.to_string())?;
+    reject();
+    fs::write(ui.join("index.html"), "personal")?;
+    reject();
+    assert_eq!(fs::read_to_string(ui.join("index.html"))?, "personal");
+    fs::write(ui.join("index.html"), "valid")?;
+    fs::write(ui.join("ui-manifest.json"), format!("{manifest} "))?;
+    reject();
+    fs::write(ui.join("ui-manifest.json"), manifest)?;
+    maintenance::remove(&f.root, &f.external, &f.home, || Ok(()))
 }

@@ -1054,24 +1054,37 @@ if (process.env.QBASE_PREVIEW_URL) {
       const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
       const url = new URL(process.env.QBASE_PREVIEW_URL);
       url.search = "surface=settings&host=desktop&scenario=channel-skew&channelSkewMode=available";
-      await page.goto(url.href);
-      const frame = page.frameLocator('[data-preview-surface="settings"]');
-      await frame.getByRole("button", { name: "检查更新" }).click();
-      for (const title of ["本地服务", "桌面端"]) {
-        const group = frame.getByRole("group", { name: title, exact: true });
-        const summary = group.locator("summary");
-        await summary.evaluate(el => el.scrollIntoView({ block: "center" }));
-        const positions = () => group.evaluate(el =>
-          [...el.querySelectorAll(".list-title, button.primary")].map(node => {
-            const { x, y } = node.getBoundingClientRect();
-            return [x, y];
-          }));
-        const before = await positions();
-        assert.equal(before.length, 2);
-        for (const open of [true, false]) {
-          await summary.click();
-          assert.equal(await group.locator("details").evaluate(el => el.open), open);
-          assert.deepEqual(await positions(), before);
+      for (const narrow of [false, true]) {
+        if (narrow) url.search += "&frame=0&viewport=fluid";
+        await page.goto(url.href);
+        const frame = page.frameLocator('[data-preview-surface="settings"]');
+        await frame.getByText("尚未检查", { exact: true }).waitFor();
+        if (narrow) {
+          await page.locator("iframe").evaluate(el => {
+            el.style.flex = "none";
+            el.style.width = "340px";
+          });
+          assert.equal(await frame.locator("body").evaluate(() => innerWidth), 340);
+        }
+        assert.doesNotMatch(await frame.locator("body").innerText(), /受管|含本地界面/);
+        await frame.getByRole("button", { name: "检查更新" }).click();
+        for (const title of ["本地服务", "桌面端"]) {
+          const group = frame.getByRole("group", { name: title, exact: true });
+          const summary = group.locator("summary");
+          await summary.evaluate(el => el.scrollIntoView({ block: "center" }));
+          const positions = () => group.evaluate(el =>
+            [...el.querySelectorAll(".list-title, .update-action-row p, button.primary")].map(node => {
+              const { x, y } = node.getBoundingClientRect();
+              return [x, y];
+            }));
+          const before = await positions();
+          assert.equal(before.length, 3);
+          for (const open of [true, false]) {
+            await summary.click();
+            assert.equal(await group.locator("details").evaluate(el => el.open), open);
+            assert.deepEqual(await positions(), before);
+            assert.ok(await group.evaluate(el => el.scrollWidth <= el.clientWidth));
+          }
         }
       }
     });

@@ -77,11 +77,10 @@ description: >-
 
 优先直接调用 PATH 中的 `qbase`。仅遇到 `command not found`（例如 macOS 图形应用没有加载 `~/.zshrc`）时，按以下顺序查找受管入口，跳过不存在、归属不明或已知冲突的路径。保留原参数，路径含空格时加引号。命令已执行但报错时不要重复执行。
 
-- macOS：`$HOME/.local/bin/qbase` → `$HOME/Library/Application Support/qbase/preview/bin/qbase`。
-- Linux：`$HOME/.local/bin/qbase` → `${XDG_DATA_HOME:-$HOME/.local/share}/qbase/preview/bin/qbase`。
+- macOS / Linux：`$HOME/.local/bin/qbase` → `$HOME/.local/share/qbase/preview/bin/qbase`。
 - Windows：`%LOCALAPPDATA%\qbase\preview\bin\qbase.cmd`。
 
-当前 macOS 与 Linux 安装器统一使用 `$HOME/.local/share/qbase/preview/bin/qbase`，若上述候选未命中，再检查此固定入口。入口随升级保持稳定，卸载时清除。不要拼接版本目录。
+入口随升级保持稳定，卸载时清除。不要拼接版本目录。
 
 严禁手工计算 `sha256`、手改 `.qbase/data/assets/index.yaml` 或直连写入 `.qbase/local/*.sqlite`。所有确定性动作统一调用 `qbase` CLI：
 

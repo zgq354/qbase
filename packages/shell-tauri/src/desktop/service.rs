@@ -161,18 +161,47 @@ fn update_notice(success: bool, original_current: bool) -> Option<&'static str> 
     }
 }
 
+// A closed settings window cannot receive the IPC reply. Keep failures for
+// the next successful settings handoff, even if there is no slot to restore.
+fn record_update_notice(
+    pending: &mut Option<&'static str>,
+    success: bool,
+    current: bool,
+    open: bool,
+) {
+    if !success || open {
+        *pending = update_notice(success, current).or(*pending);
+    }
+}
+
 // Closing one surface must not cancel another surface's maintenance
 // reconnect. A close queued behind a restore still wins for its own label.
 #[derive(Default)]
 pub(super) struct RecoverySlots {
     restoring: Option<Surface>,
+    // Multiple replacement windows can be waiting for the UI thread at once.
+    showing: std::collections::HashSet<String>,
     closing: std::collections::HashSet<String>,
 }
 
 impl RecoverySlots {
     pub(super) fn close(&mut self, surface: Surface, label: &str) -> bool {
         self.closing.insert(label.to_owned());
-        self.restoring.is_none_or(|active| active == surface)
+        self.showing.is_empty() && self.restoring.is_none_or(|active| active == surface)
+    }
+
+    pub(super) fn handoff(&mut self, surface: Surface, label: &str) {
+        if self.restoring == Some(surface) {
+            self.showing.insert(label.to_owned());
+        }
+    }
+
+    pub(super) fn finish_show(&mut self, label: &str) {
+        self.showing.remove(label);
+    }
+
+    pub(super) fn closing(&self, label: &str) -> bool {
+        self.closing.contains(label)
     }
 
     pub(super) fn closed(&mut self, label: &str) {
@@ -278,15 +307,22 @@ impl Shell {
     pub(super) fn update_finished(&mut self, done: Completion) {
         self.updating = false;
         if done.action == Action::UpdateCore && self.control.allows_connection() {
-            if is_update_in_progress(&paths::preview()) {
-                if self.settings.window.is_some() {
-                    self.service_result = update_notice(done.success, false);
-                }
-            } else {
-                let state = daemon::probe();
-                let original_current = matches!(&state, State::Running(d)
-                    if current(&done.issuer, self.settings.session.as_ref(), d));
-                self.restore_stale(update_notice(done.success, original_current), Some(state));
+            let state = (!is_update_in_progress(&paths::preview())).then(daemon::probe);
+            let original_current = matches!(&state, Some(State::Running(d))
+                if current(&done.issuer, self.settings.session.as_ref(), d))
+                && self
+                    .settings
+                    .window
+                    .as_ref()
+                    .is_some_and(|w| !self.control.recovery.lock().unwrap().closing(w.label()));
+            record_update_notice(
+                &mut self.service_result,
+                done.success,
+                original_current,
+                self.settings.window.is_some(),
+            );
+            if state.is_some() {
+                self.restore_stale(None, state);
             }
         }
         let _ = done.reply.send(if done.success {
@@ -315,7 +351,7 @@ impl Shell {
                 self.control.retire_session(stale, true);
             }
             if surface == Surface::Settings {
-                self.service_result = notice.or(self.service_result);
+                self.service_result = self.service_result.or(notice);
                 *self.settings_trust.0.lock().unwrap() = None;
             } else {
                 self.main_trust.0.lock().unwrap().revoke();
@@ -340,7 +376,15 @@ impl Shell {
         if self.active(id) {
             self.connect(id, Event::Open(surface));
         }
-        self.control.recovery.lock().unwrap().restoring = None;
+        let closed_during_restore = {
+            let mut recovery = self.control.recovery.lock().unwrap();
+            recovery.restoring = None;
+            recovery.closing(&label)
+        };
+        if closed_during_restore {
+            self.destroy_surface(surface);
+            return;
+        }
         if !self.active(id) {
             // Another slot closed during connection. Re-evaluate this label
             // after processing that close, with the latest generation.
@@ -540,4 +584,54 @@ fn close_during_restart_only_retires_the_requested_slot() {
         label,
     )));
     assert_ne!(id, control.gate.generation());
+}
+
+#[test]
+fn closed_settings_retains_rollback_failure_until_reopened() {
+    let replacement = daemon::Daemon::for_test_instance("rolled-back");
+    let mut pending = None;
+    record_update_notice(
+        &mut pending,
+        false,
+        current("original", None, &replacement),
+        false,
+    );
+    consume_notice(&mut pending, None, "settings-1");
+    assert_eq!(pending, Some("failed"));
+    let session = Session::missing_issuer("http://127.0.0.1:1234".into());
+    let grant = script(
+        &session.origin,
+        &session.token,
+        "read",
+        "settings",
+        true,
+        None,
+        pending,
+    );
+    assert!(grant.contains(r#""service_result":"failed""#));
+    consume_notice(&mut pending, Some("settings-2"), "settings-2");
+    assert!(pending.is_none());
+}
+
+#[test]
+fn delayed_main_show_survives_settings_close_after_worker_handoff() {
+    let (control, _events) = Control::channel();
+    let id = control.gate.generation();
+    {
+        let mut slots = control.recovery.lock().unwrap();
+        assert!(slots.begin(Surface::Main, "main-1", Some("main-1")));
+        slots.handoff(Surface::Main, "main-2");
+        slots.restoring = None;
+    }
+    control.send(Event::Close(WindowTarget::Surface(
+        Surface::Settings,
+        "settings-1".into(),
+    )));
+    assert!(should_commit_handoff(control.gate.generation(), id, true));
+    control.recovery.lock().unwrap().finish_show("main-2");
+    control.send(Event::Close(WindowTarget::Surface(
+        Surface::Main,
+        "main-2".into(),
+    )));
+    assert_ne!(control.gate.generation(), id);
 }

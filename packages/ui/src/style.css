@@ -2866,3 +2866,26 @@ body.ds-dialog-open {
   .cli-status { display: flex; align-items: center; }
   .kv-grid { grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 }
+
+.service-update .list-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.service-update .update-action-row p {
+  text-wrap: balance;
+}
+.service-update .update-action-row > div:first-child {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.about-footnote {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  font-size: 12px;
+}
+.about-card { gap: 0; }
+.about-card > .card-head,
+.about-card > .status-banner,
+.about-card > p:not(.about-footnote) {
+  margin-bottom: 12px;
+}

@@ -282,7 +282,7 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
 
   // Verify user-facing copy alignment ("本地服务" instead of "受管核心" / "受管 CLI") and zero internal jargon.
   const settingsSrc = readFileSync(new URL("../src/modules/settings/settings.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(settingsSrc, /受管核心|受管 CLI/);
+  assert.doesNotMatch(settingsSrc, /受管|含本地界面/);
 
   const userFacingFiles = [
     "../src/modules/onboarding/onboarding.tsx",

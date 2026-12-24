@@ -1,13 +1,13 @@
 import { runSelfUpdate } from "../runtime/updates.js";
 import { installSkill, uninstallSkill, SkillLocalChangesError, SkillTargetLinkedError } from "../integrations/skill-installation.js";
-import { launcherFor } from "./managed-launcher.js";
+import { forwarder, launcherFor } from "./managed-launcher.js";
 import {stageUi} from "../http/ui-fixture.js";
 import {fingerprint} from "../http/http-business.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, readlink, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -166,6 +166,9 @@ test("Skill installs verify bytes, skip unchanged files and preserve local edits
 test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and swaps launcher atomically", async context => {
   if (process.platform === "win32") return; // tar-based unit fixture runs on Unix; Windows uses Expand-Archive
   const root = await mkdtemp(join(tmpdir(), "qbase-self-update-"));
+  const originalHome = process.env.HOME;
+  process.env.HOME = root;
+  assert.equal(homedir(), root);
   const prevEnv = process.env;
   process.env = {
     ...prevEnv,
@@ -179,6 +182,8 @@ test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and sw
   };
   context.after(async () => {
     process.env = prevEnv;
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
     await rm(root, { recursive: true, force: true });
   });
 
@@ -280,6 +285,35 @@ test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and sw
   assert.ok(nextLauncher.includes("# qbase-preview"));
   assert.ok(!nextLauncher.includes(oldRelease));
   assert.ok(existsSync(oldRelease), "previous known-good release directory must be retained");
+
+  const external = join(root, ".local/bin/qbase");
+  await mkdir(join(root, ".local/bin"), { recursive: true });
+  for (const conflict of ["script", "symlink", "permissions", "legacy"]) {
+    const managed = join(root, conflict, "preview");
+    await mkdir(join(managed, "cache"), { recursive: true });
+    for (const archive of [nodeArc, gitArc]) await writeFile(join(managed, "cache", archive.sha + ".tar.gz"), archive.bytes);
+    const dir = join(managed, "release.old");
+    await mkdir(dir, { recursive: true });
+    await mkdir(join(managed, "bin"));
+    await writeFile(join(dir, "preview.json"), JSON.stringify(oldManifest));
+    const internal = join(managed, "bin/qbase");
+    await writeFile(internal, launcherFor(dir), { mode: 0o755 });
+    const content = conflict === "permissions" || conflict === "legacy" ? launcherFor(dir) : "#!/bin/sh\necho personal\n";
+    if (conflict === "symlink") await symlink(internal, external);
+    else await writeFile(external, content, { mode: conflict === "permissions" ? 0o700 : 0o755 });
+    const before = await lstat(external);
+    assert.equal((await runSelfUpdate({ installDir: dir })).updated, true);
+    assert.ok(!(await readFile(internal, "utf8")).includes(dir));
+    if (conflict === "legacy") {
+      assert.equal(await readFile(external, "utf8"), forwarder);
+      continue;
+    }
+    const after = await lstat(external);
+    assert.deepEqual([after.ino, after.mode], [before.ino, before.mode]);
+    if (conflict === "symlink") assert.equal(await readlink(external), internal);
+    else assert.equal(await readFile(external, "utf8"), content);
+    await rm(external);
+  }
 });
 
 test("D1c install identity distinguishes managed, portable (explicit & legacy), and source installs", async context => {

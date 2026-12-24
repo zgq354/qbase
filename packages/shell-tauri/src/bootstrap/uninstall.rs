@@ -19,18 +19,27 @@ const PARTS: &[&str] = &[
     "LICENSE",
     "yaml.LICENSE",
     "node.LICENSE",
-    "node.exe",
+];
+#[cfg(unix)]
+const PLATFORM_PARTS: &[&str] = &[
     "bin/node",
     "git/COPYING",
-    "git/LICENSE.txt",
     "git/bin/git",
     "git/bin/git-upload-pack",
     "git/bin/git-receive-pack",
+];
+#[cfg(target_os = "linux")]
+const LINUX_PARTS: &[&str] = &[
     "git/git.copyright",
     "git/libpcre2-8-0.copyright",
     "git/zlib1g.copyright",
     "git/lib/libpcre2-8.so.0",
     "git/lib/libz.so.1",
+];
+#[cfg(windows)]
+const PLATFORM_PARTS: &[&str] = &[
+    "node.exe",
+    "git/LICENSE.txt",
     "git/bin/git.exe",
     "git/bin/git-receive-pack.exe",
     "git/bin/git-upload-pack.exe",
@@ -109,8 +118,13 @@ impl Plan {
 
     fn release(&mut self, root: &Path, dir: &Path) -> Result<()> {
         self.directory(dir)?;
-        let mut allowed: BTreeMap<String, Option<String>> =
-            PARTS.iter().map(|name| (name.to_string(), None)).collect();
+        let mut allowed: BTreeMap<String, Option<String>> = PARTS
+            .iter()
+            .chain(PLATFORM_PARTS)
+            .map(|name| (name.to_string(), None))
+            .collect();
+        #[cfg(target_os = "linux")]
+        allowed.extend(LINUX_PARTS.iter().map(|name| (name.to_string(), None)));
         let install = dir.join("install.json");
         let preview = dir.join("preview.json");
         let managed = regular_if_present(&install)?;
@@ -126,13 +140,22 @@ impl Plan {
                 );
             }
         }
-        if regular_if_present(&preview)? {
-            let v = json(&preview)?;
+        let platform = super::platform(std::env::consts::OS, std::env::consts::ARCH)?;
+        let installed = json(&preview)?;
+        ensure!(
+            installed["schema_version"] == 1
+                && installed["version"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
+        );
+        let components = ["node", "git", "cli"];
+        for part in components {
             ensure!(
-                v["schema_version"] == 1 && v["version"].as_str().is_some_and(|s| !s.is_empty())
+                installed[format!("{platform}-{part}")]
+                    .as_str()
+                    .is_some_and(is_valid_sha256),
+                "missing component receipt"
             );
-        } else {
-            ensure!(managed);
         }
         #[cfg(windows)]
         if regular_if_present(&dir.join("previous.cmd"))? {
@@ -141,18 +164,33 @@ impl Plan {
         }
         let receipt = dir.join("release-v2.json");
         let ui = dir.join("ui");
-        if regular_if_present(&receipt)? {
+        if regular_if_present(&receipt)? || ui.is_symlink() || ui.try_exists()? {
             let v = json(&receipt)?;
-            ensure!(v["schema_version"] == 2 && v["release_plan_id"].is_string());
+            ensure!(
+                v["schema_version"] == 2
+                    && v["release_plan_id"]
+                        .as_str()
+                        .is_some_and(|s| !s.trim().is_empty())
+                    && v["version"] == installed["version"]
+                    && v["channel"] == installed["channel"]
+                    && matches!(v["channel"].as_str(), Some("preview" | "canary" | "stable"))
+                    && v["ui_archive_sha256"].as_str().is_some_and(is_valid_sha256)
+                    && components
+                        .iter()
+                        .all(|part| v[*part] == installed[format!("{platform}-{part}")])
+            );
             paths::plain(&ui, true)?;
-            let manifest = ui.join("ui-manifest.json");
-            paths::plain(&manifest, false)?;
-            ensure!(v["ui_manifest_sha256"] == digest(&manifest)?);
-        }
-        if ui.is_symlink() || ui.try_exists()? {
-            paths::plain(&ui, true)?;
-            let manifest = json(&ui.join("ui-manifest.json"))?;
-            ensure!(manifest["schema_version"] == 1 && manifest["entry"] == "index.html");
+            let manifest_path = ui.join("ui-manifest.json");
+            let manifest = json(&manifest_path)?;
+            ensure!(v["ui_manifest_sha256"] == digest(&manifest_path)?);
+            ensure!(
+                manifest["schema_version"] == 1
+                    && manifest["entry"] == "index.html"
+                    && v["ui_version"]
+                        .as_str()
+                        .is_some_and(|s| !s.trim().is_empty())
+                    && manifest["ui_version"] == v["ui_version"]
+            );
             allowed.insert("ui/ui-manifest.json".into(), None);
             for file in manifest["files"].as_array().context("ui files")? {
                 let name = file["path"].as_str().context("ui file")?;
@@ -163,10 +201,20 @@ impl Plan {
                             || name == format!("assets/{hash}.js")
                             || name == format!("assets/{hash}.css"))
                 );
-                allowed.insert(format!("ui/{name}"), Some(hash.to_owned()));
+                ensure!(allowed
+                    .insert(format!("ui/{name}"), Some(hash.to_owned()))
+                    .is_none());
+            }
+            ensure!(allowed.contains_key("ui/index.html"));
+        }
+        self.parts(dir, "", &allowed)?;
+        // Traversal rejects extra files. Also require every declared UI file.
+        for (name, hash) in allowed {
+            if hash.is_some() {
+                ensure!(self.0.contains_key(&dir.join(name)), "missing UI file");
             }
         }
-        self.parts(dir, "", &allowed)
+        Ok(())
     }
 
     fn parts(

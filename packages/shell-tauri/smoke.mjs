@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { lockInstaller } from "../runtime-node/dist/install-lock.js";
 // Run the Rust client against a disposable managed installation of the built CLI and static UI.
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync, spawn } from "node:child_process";
 import { buildSync } from "esbuild";
@@ -91,6 +92,19 @@ try {
     banner: { js: 'import {createRequire} from "node:module"; const require=createRequire(import.meta.url);' },
   });
   writeFileSync(join(dir, "install.json"), JSON.stringify({ schema_version: 1, install_kind: "managed" }));
+  const manifest = readFileSync(join(dir, "ui/ui-manifest.json"));
+  const preview = { schema_version: 1, version: "1.0.0", channel: "preview" };
+  const receipt = {
+    ...preview, schema_version: 2, release_plan_id: "smoke",
+    ui_version: JSON.parse(manifest).ui_version,
+    ui_manifest_sha256: createHash("sha256").update(manifest).digest("hex"),
+    ui_archive_sha256: "a".repeat(64),
+  };
+  for (const part of ["node", "git", "cli"]) {
+    preview[`${process.platform}-${process.arch}-${part}`] = receipt[part] = "b".repeat(64);
+  }
+  writeFileSync(join(dir, "preview.json"), JSON.stringify(preview));
+  writeFileSync(join(dir, "release-v2.json"), JSON.stringify(receipt));
   if (win) cpSync(process.execPath, join(dir, "node.exe"));
   else copyFileSync(process.execPath, join(dir, "bin/node"));
   writeFileSync(launcher, launcherFor(win ? dir : "$HOME/.local/share/qbase/preview/release.smoke"), {

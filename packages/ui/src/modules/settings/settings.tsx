@@ -101,7 +101,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
     try {
       const prompts = {
         repair: ["修复本地服务", "将关闭当前窗口，重新下载并校验运行环境与界面。知识库、笔记、备份与 Skill 都会完整保留。"],
-        uninstall: ["卸载本地服务", "将移除受管运行环境和受管命令行入口。知识库、笔记、Git 历史、备份、登记簿与 Skill 都会完整保留。卸载后可在首次安装页重新初始化，或退出并移除桌面应用。"],
+        uninstall: ["卸载本地服务", "将停止并移除本地服务及其命令行入口。你的知识库、笔记、Git 历史、备份、登记簿与 Skill 都会完整保留。卸载后可在首次安装页重新初始化，或退出并移除桌面应用。"],
         update_gui: ["更新桌面端", "应用将短暂退出并自动重启，本地文件不受影响。"],
       } as const;
       if (action !== "restart" && action !== "update_core") {
@@ -138,7 +138,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
     </button>;
   }
 
-  function componentRow(key: "gui" | "core", title: string, version: string, note: string, available: boolean, status: string) {
+  function componentRow(key: "gui" | "core", title: string, note: string, available: boolean, status: string) {
     const command = key === "gui" ? "qbase gui update" : "qbase update";
     const copy = <div className="action-row">
       <code>{command}</code>
@@ -149,8 +149,8 @@ export default function SettingsModule({ client, active, showHeader = true, them
     return <div className="service-update" role="group" aria-label={title}>
       <div className="update-action-row">
         <div>
-          <div className="list-title">{title}{version && ` · ${version}`}</div>
-          {note && <p className="muted-copy">{note}</p>}
+          <div className="list-title">{title}</div>
+          <p className="muted-copy">{note}</p>
         </div>
         {available ? lifecycle
           ? actionButton(key === "gui" ? "update_gui" : "update_core", "立即更新", "正在更新")
@@ -334,9 +334,9 @@ export default function SettingsModule({ client, active, showHeader = true, them
             <div>
               <div className="list-title"><code>qbase</code> 命令行</div>
               <p className="muted-copy">随本地服务自动配置，供终端与 AI 助手调用。</p>
-              {cli.state === "conflict" && <p className="muted-copy"><code>{cli.path}</code> 已被占用。为避免覆盖外部文件已保留原文件，AI 助手仍可使用内置受管入口。</p>}
+              {cli.state === "conflict" && <p className="muted-copy"><code>{cli.path}</code> 已被占用。为避免覆盖外部文件已保留原文件，AI 助手仍可使用本地服务自带的命令行入口。</p>}
               {cli.state === "enabled" && cli.in_path === false && host.platform !== "windows" &&
-                <div className="muted-copy">当前 PATH 未包含命令行目录。AI 助手可自动使用受管入口。如需在终端使用，请运行
+                <div className="muted-copy">当前 PATH 未包含命令行目录。AI 助手可自动使用本地服务自带的命令行入口。如需在终端使用，请运行
                   <div className="action-row">
                     <code>{pathCommand}</code>
                     <CopyTextButton text={pathCommand} label="复制命令" />
@@ -436,11 +436,11 @@ export default function SettingsModule({ client, active, showHeader = true, them
         </div>}
       </section>
 
-      <section className="card">
+      <section className="card about-card">
         <div className="card-head">
           <div className="action-row">
             <h2>关于</h2>
-            {channel && <span className="muted-copy">{channel} 通道</span>}
+            {channel && <span className="pill">{channel} 通道</span>}
           </div>
           <button type="button" disabled={!active || !!busy || updateCheck.isFetching} onClick={handleCheckUpdates}>
             {updateCheck.isFetching ? "检查中…" : "检查更新"}
@@ -456,10 +456,11 @@ export default function SettingsModule({ client, active, showHeader = true, them
           </div>
         )}
 
-        {componentRow("core", "本地服务", hasCoreUpdate ? `${version} → ${updateReport?.available}` : version,
-          "含本地界面", hasCoreUpdate, updateReport && !updateCheck.isError ? "已是最新" : "")}
-        {desktop && componentRow("gui", "桌面端", hasGuiUpdate ? "发现新版本" : "",
-          hasGuiUpdate ? "更新后自动重启" : "", hasGuiUpdate, guiStatus)}
+        {componentRow("core", "本地服务",
+          hasCoreUpdate ? `${version} → ${updateReport?.available}` : `版本 ${version}`,
+          hasCoreUpdate, updateCheck.isError ? "暂无法检查" : updateReport ? "已是最新" : "尚未检查")}
+        {desktop && componentRow("gui", "桌面端",
+          hasGuiUpdate ? "更新后将自动重启" : "桌面应用", hasGuiUpdate, guiStatus)}
 
         {!updateCheck.isError && updateReport && updateReport.outdatedSkills.length > 0 && (
           <p className="muted-copy">
@@ -469,7 +470,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
           </p>
         )}
 
-        <p className="muted-copy">
+        <p className="muted-copy about-footnote">
           即使关闭或卸载桌面端，所有笔记与版本历史仍完整留在本地文件夹中，随时可用其他工具打开。
         </p>
       </section>

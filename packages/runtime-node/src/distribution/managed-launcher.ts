@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { lstatSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { canonicalPath, resolveInstallIdentity, type InstallIdentity } from "./install-identity.js";
 
@@ -76,8 +76,20 @@ export function launcherPathFor(root: string) {
 export function ownedFile(path: string) {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (!stat) return false;
-  if (!stat.isFile() || (!windowsHost && (stat.mode & 0o7777) !== 0o755)) throw Error("Unsafe launcher");
+  if (!stat.isFile() || (!windowsHost && ((stat.mode & 0o7777) !== 0o755 || stat.uid !== process.getuid?.()))) throw Error("Unsafe launcher");
   return true;
+}
+
+// Only an exact legacy direct launcher for the active release needs migration.
+// Missing entries, forwarders and foreign files are all left alone.
+export async function legacyDirectLauncher(path: string, installDir: string) {
+  try {
+    if (!lstatSync(dirname(path)).isDirectory() || !ownedFile(path) || lstatSync(path).size >= 16384) return false;
+    assertLauncher(await readFile(path, "utf8"), installDir);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Prevent a delayed foreground child from starting a release superseded

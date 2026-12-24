@@ -568,8 +568,11 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
     return html;
   }
   const current = render("not_published_on_channel");
-  assert.deepEqual([...current.matchAll(/class="pill">([^<]+)/g)].map(m => m[1]), ["目录不可达", "配置冲突", "暂不可用"]);
+  assert.deepEqual([...current.matchAll(/class="pill">([^<]+)/g)].map(m => m[1]), ["目录不可达", "配置冲突", "暂不可用", "preview 通道"]);
   assert.match(current, /桌面应用/);
+  assert.match(current, /版本 1.0/);
+  assert.match(current, /class="pill">preview 通道/);
+  assert.match(current, /class="muted-copy about-footnote"/);
   assert.match(current, /已是最新/);
   assert.match(current, /当前通道暂未发布/);
   assert.equal(current.match(/preview 通道/g).length, 1);
@@ -582,7 +585,7 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
   assert.equal(updates.match(/或使用命令行更新/g).length, 2);
   assert.doesNotMatch(render("up_to_date", false), /立即更新|重启本地服务|<details/);
   assert.match(updates, /1.0 → 1.1/);
-  assert.match(updates, /桌面端 · 发现新版本/);
+  assert.match(updates, /更新后将自动重启/);
   assert.match(current, /可在主窗口「应用接入」页查看或同步 AI 助手 Skill。/);
   assert.match(updates, /更新 qbase 后，可在主窗口「应用接入」页同步最新 Skill。/);
   assert.doesNotMatch(current + updates, /一键更新/);
