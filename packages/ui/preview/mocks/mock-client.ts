@@ -271,7 +271,7 @@ export function createPreviewHost({
           : { state: "not_published_on_channel", channel: "preview" }
       : { state: "up_to_date", channel: "preview" };
 
-  const supported = isDesktop && config.cli !== "legacy";
+  const supported = isDesktop && config.surface === "settings" && config.cli !== "legacy";
   let state = config.cli;
   const cliStatus = (): Awaited<ReturnType<HostBridge["cliLauncher"]["getStatus"]>> =>
     !supported || state === "legacy" ? { supported: false } : {
@@ -320,6 +320,7 @@ export function createPreviewHost({
       },
       async setEnabled(enabled: boolean) {
         if (!isDesktop) return { supported: false, enabled: false };
+        await new Promise(resolve => setTimeout(resolve, 350));
         return autostartController.setEnabled(enabled);
       },
     },

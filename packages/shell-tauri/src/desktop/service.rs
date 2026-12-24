@@ -37,19 +37,18 @@ enum Operation {
     Service(Action),
 }
 pub(super) struct Job {
+    issuer: String,
     label: String,
     url: String,
     operation: Operation,
     reply: Sender<Result<Value, String>>,
 }
 
-fn trusted(trust: &SettingsTrust, label: &str, url: &str) -> bool {
+fn issuer(trust: &SettingsTrust, label: &str, url: &str) -> Option<String> {
     let active = trust.0.lock().unwrap();
-    crate::autostart::trusted_settings_window(
-        active.as_ref().map(|(l, o)| (l.as_str(), o.as_str())),
-        label,
-        url,
-    )
+    let (active_label, origin, instance) = active.as_ref()?;
+    crate::autostart::trusted_settings_window(Some((active_label, origin)), label, url)
+        .then(|| instance.clone())
 }
 
 fn decode<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, String> {
@@ -75,11 +74,11 @@ async fn submit(
     let operation = build(body)?;
     let label = window.label().to_owned();
     let url = window.url().map_err(|_| "invalid window")?.to_string();
-    if !trusted(&window.state::<SettingsTrust>(), &label, &url) {
-        return Err("untrusted window".into());
-    }
+    let issuer =
+        issuer(&window.state::<SettingsTrust>(), &label, &url).ok_or("untrusted window")?;
     let (reply, rx) = mpsc::channel();
     control.send(Event::Maintenance(Job {
+        issuer,
         label,
         url,
         operation,
@@ -132,122 +131,266 @@ fn verified_launcher() -> Result<paths::Launcher> {
     Ok(file)
 }
 
+pub(super) struct Completion {
+    action: Action,
+    success: bool,
+    issuer: String,
+    reply: Sender<Result<Value, String>>,
+}
+
+fn wait_for_update(
+    control: Control,
+    mut done: Completion,
+    wait: impl FnOnce() -> bool + Send + 'static,
+) {
+    thread::spawn(move || {
+        done.success = wait();
+        control.send(Event::UpdateFinished(done));
+    });
+}
+
+fn current(issuer: &str, session: Option<&Session>, daemon: &daemon::Daemon) -> bool {
+    session.is_some_and(|s| {
+        s.instance == issuer && daemon.instance_id() == issuer && daemon.current(s)
+    })
+}
+
+fn update_notice(success: bool, original_current: bool) -> Option<&'static str> {
+    if original_current {
+        None
+    } else if success {
+        Some("update_core")
+    } else {
+        Some("failed")
+    }
+}
+
+// Closing one surface must not cancel another surface's maintenance
+// reconnect. A close queued behind a restore still wins for its own label.
+#[derive(Default)]
+pub(super) struct RecoverySlots {
+    restoring: Option<Surface>,
+    closing: std::collections::HashSet<String>,
+}
+
+impl RecoverySlots {
+    pub(super) fn close(&mut self, surface: Surface, label: &str) -> bool {
+        self.closing.insert(label.to_owned());
+        self.restoring.is_none_or(|active| active == surface)
+    }
+
+    pub(super) fn closed(&mut self, label: &str) {
+        self.closing.remove(label);
+    }
+
+    fn begin(&mut self, surface: Surface, label: &str, visible: Option<&str>) -> bool {
+        if !label_matches(visible, label) || self.closing.contains(label) {
+            return false;
+        }
+        self.restoring = Some(surface);
+        true
+    }
+}
+
+pub(super) fn consume_notice(
+    notice: &mut Option<&'static str>,
+    visible: Option<&str>,
+    shown: &str,
+) {
+    if label_matches(visible, shown) {
+        *notice = None;
+    }
+}
+
 impl Shell {
-    pub(super) fn maintenance(&mut self, id: u64, job: Job) {
-        if !trusted(&self.settings_trust, &job.label, &job.url) || !self.control.allows_connection()
+    // Called under the installation and update locks, immediately before
+    // mutation. Never substitute a freshly discovered, different instance.
+    fn target(&self, job: &Job) -> Result<daemon::Daemon> {
+        ensure!(self
+            .settings
+            .window
+            .as_ref()
+            .is_some_and(|w| w.label() == job.label));
+        ensure!(issuer(&self.settings_trust, &job.label, &job.url).as_ref() == Some(&job.issuer));
+        let target =
+            daemon::maintenance_target()?.ok_or_else(|| anyhow::anyhow!("service stopped"))?;
+        ensure!(current(
+            &job.issuer,
+            self.settings.session.as_ref(),
+            &target
+        ));
+        Ok(target)
+    }
+
+    pub(super) fn maintenance(&mut self, job: Job) {
+        if self.updating {
+            let _ = job.reply.send(Err("正在更新，请稍后重试。".into()));
+            return;
+        }
+        if !self.control.allows_connection()
+            || issuer(&self.settings_trust, &job.label, &job.url).as_ref() != Some(&job.issuer)
         {
             return;
         }
-        if self.gui_updating.load(Ordering::SeqCst) {
-            let _ = job.reply.send(Err("桌面端正在更新，请稍后重试。".into()));
-            return;
-        }
         let result = match job.operation {
-            Operation::Cli(set) => maintenance::status(set),
-            Operation::Service(Action::UpdateGui) => {
-                match maintenance::guarded(&paths::preview(), verified_launcher)
-                    .and_then(|file| paths::launch(file, &["gui", "update"]))
-                {
+            Operation::Cli(set) => maintenance::status(set, || self.target(&job).map(|_| ())),
+            Operation::Service(action @ (Action::UpdateCore | Action::UpdateGui)) => {
+                let args: &[&str] = if action == Action::UpdateCore {
+                    &["update"]
+                } else {
+                    &["gui", "update"]
+                };
+                let start = maintenance::guarded(&paths::preview(), || {
+                    let file = verified_launcher()?;
+                    self.target(&job)?;
+                    Ok(file)
+                })
+                .and_then(|file| paths::launch(file, args));
+                match start {
                     Ok(mut child) => {
-                        // Leave the worker available for quit_for_update. If the updater
-                        // exits before replacing us, report its actual outcome.
-                        let busy = self.gui_updating.clone();
-                        busy.store(true, Ordering::SeqCst);
-                        thread::spawn(move || {
-                            let success = child.wait().is_ok_and(|s| s.success());
-                            busy.store(false, Ordering::SeqCst);
-                            let _ = job.reply.send(if success {
-                                Ok(json!({"completed":true}))
-                            } else {
-                                Err("桌面端更新失败，请稍后重试。".into())
-                            });
+                        self.updating = true;
+                        let done = Completion {
+                            action,
+                            success: false,
+                            issuer: job.issuer,
+                            reply: job.reply,
+                        };
+                        wait_for_update(self.control.clone(), done, move || {
+                            child.wait().is_ok_and(|s| s.success())
                         });
                         return;
                     }
-                    Err(error) => Err(error),
+                    Err(e) => Err(e),
                 }
             }
-            Operation::Service(action) => {
-                let result = self.service(id, action);
-                if result.is_err()
-                    && self.settings.window.is_some()
-                    && (self.settings.session.is_none()
-                        || (self.main.window.is_some() && self.main.session.is_none()))
-                {
-                    // Revocation can succeed before shutdown or deletion fails.
-                    // Never leave privileged windows using retired sessions.
-                    self.service_result = Some("failed");
-                    if self.main.window.is_some() {
-                        self.connect(id, Event::Open(Surface::Main));
-                    }
-                    self.connect(id, Event::Open(Surface::Settings));
-                    self.service_result = None;
-                }
-                result
-            }
+            Operation::Service(action) => self.service(&job, action),
         };
-        let _ =
-            job.reply.send(result.map_err(|_| {
+        if result.is_err() && !is_update_in_progress(&paths::preview()) {
+            self.restore_stale(Some("failed"), Some(daemon::probe()));
+        }
+        let _ = job.reply.send(result.map_err(|_| {
+            if matches!(job.operation, Operation::Service(Action::Uninstall)) {
+                "卸载未完成。请检查安装目录中是否有其他文件，或稍后重试。".into()
+            } else {
                 "操作未完成，请确认更新已结束且本地服务和安装文件属于当前应用。".into()
-            }));
+            }
+        }));
     }
 
-    fn stop_owned(&mut self) -> Result<()> {
-        let target = daemon::maintenance_target()?;
+    pub(super) fn update_finished(&mut self, done: Completion) {
+        self.updating = false;
+        if done.action == Action::UpdateCore && self.control.allows_connection() {
+            if is_update_in_progress(&paths::preview()) {
+                if self.settings.window.is_some() {
+                    self.service_result = update_notice(done.success, false);
+                }
+            } else {
+                let state = daemon::probe();
+                let original_current = matches!(&state, State::Running(d)
+                    if current(&done.issuer, self.settings.session.as_ref(), d));
+                self.restore_stale(update_notice(done.success, original_current), Some(state));
+            }
+        }
+        let _ = done.reply.send(if done.success {
+            Ok(json!({"completed":true}))
+        } else if done.action == Action::UpdateGui {
+            Err("桌面端更新失败，请稍后重试。".into())
+        } else {
+            Err("本地服务更新失败，请稍后重试。".into())
+        });
+    }
+
+    fn restore_stale(&mut self, notice: Option<&'static str>, state: Option<State>) {
+        for surface in [Surface::Main, Surface::Settings] {
+            let slot = self.slot(surface);
+            let Some(w) = slot.window.as_ref() else {
+                continue;
+            };
+            if matches!(&state, Some(State::Running(d)) if slot.session.as_ref().is_some_and(|s|d.current(s)))
+            {
+                continue;
+            }
+            let label = w.label().to_owned();
+            // A stale Some(session) is not a recovered slot. Retire it now
+            // so a failed reconnect cannot leave a dead authorized WebView.
+            if let Some(stale) = self.slot_mut(surface).session.take() {
+                self.control.retire_session(stale, true);
+            }
+            if surface == Surface::Settings {
+                self.service_result = notice.or(self.service_result);
+                *self.settings_trust.0.lock().unwrap() = None;
+            } else {
+                self.main_trust.0.lock().unwrap().revoke();
+            }
+            // Queue behind any CloseRequested received during shutdown.
+            self.control.send(Event::RestoreSurface(surface, label));
+        }
+    }
+
+    pub(super) fn restore_surface(&mut self, id: u64, surface: Surface, label: String) {
+        let visible = self.slot(surface).window.as_ref().map(|w| w.label());
+        if !self.control.allows_connection()
+            || !self
+                .control
+                .recovery
+                .lock()
+                .unwrap()
+                .begin(surface, &label, visible)
+        {
+            return;
+        }
+        if self.active(id) {
+            self.connect(id, Event::Open(surface));
+        }
+        self.control.recovery.lock().unwrap().restoring = None;
+        if !self.active(id) {
+            // Another slot closed during connection. Re-evaluate this label
+            // after processing that close, with the latest generation.
+            self.control.send(Event::RestoreSurface(surface, label));
+        } else if self.slot(surface).session.is_none() {
+            self.destroy_surface_matching(surface, &label);
+        }
+    }
+
+    fn stop_owned(&mut self, job: &Job) -> Result<()> {
+        let target = self.target(job)?;
         self.main_trust.0.lock().unwrap().revoke();
         *self.settings_trust.0.lock().unwrap() = None;
         let mut sessions = [self.main.session.take(), self.settings.session.take()];
         let revoked = self.control.resolve_sessions(&mut sessions);
         [self.main.session, self.settings.session] = sessions;
         ensure!(revoked);
-        if let Some(d) = target {
-            d.shutdown()?;
-        }
+        target.shutdown()?;
         ensure!(daemon::probe().startable());
         Ok(())
     }
 
-    fn service(&mut self, id: u64, action: Action) -> Result<Value> {
+    fn service(&mut self, job: &Job, action: Action) -> Result<Value> {
         let root = paths::preview();
-        let main = self.main.window.is_some();
         match action {
-            Action::UpdateGui => unreachable!("handled asynchronously"),
-            Action::UpdateCore => {
-                let file = maintenance::guarded(&root, verified_launcher)?;
-                let status = paths::launch(file, &["update"])?.wait()?;
-                ensure!(status.success());
+            Action::UpdateGui | Action::UpdateCore => unreachable!("handled asynchronously"),
+            Action::Restart => {
+                maintenance::guarded(&root, || {
+                    let file = verified_launcher()?;
+                    self.stop_owned(job)?;
+                    self.starting = Some(paths::start(file)?);
+                    Ok(())
+                })?;
+                self.restore_stale(Some("restart"), None);
             }
-            Action::Restart => maintenance::guarded(&root, || {
-                let file = verified_launcher()?;
-                self.stop_owned()?;
-                self.starting = Some(paths::start(file)?);
-                Ok(())
-            })?,
             Action::Repair | Action::Uninstall => {
                 if action == Action::Repair {
-                    maintenance::guarded(&root, || self.stop_owned())?;
+                    maintenance::guarded(&root, || self.stop_owned(job))?;
                 } else {
-                    maintenance::uninstall(|| self.stop_owned())?;
+                    maintenance::uninstall(|| self.stop_owned(job))?;
                 }
                 self.suspend_keepalive();
                 self.destroy_all();
                 self.apply_tray_menu(None);
                 self.show_aux(self.control.gate.generation(), "install.html");
-                return Ok(json!({"started":true}));
             }
         }
-        self.service_result = Some(if action == Action::Restart {
-            "restart"
-        } else {
-            "update_core"
-        });
-        if main {
-            self.connect(id, Event::Open(Surface::Main));
-        }
-        self.connect(id, Event::Open(Surface::Settings));
-        self.service_result = None;
-        ensure!(self.settings.session.is_some());
-        Ok(json!({"completed":true}))
+        Ok(json!({"started":true}))
     }
 }
 
@@ -255,10 +398,13 @@ impl Shell {
 fn settings_lifecycle_validation() {
     let trust = SettingsTrust::default();
     let origin = "http://127.0.0.1:3210";
-    *trust.0.lock().unwrap() = Some(("settings-1".into(), origin.into()));
-    assert!(trusted(&trust, "settings-1", &format!("{origin}/")));
-    assert!(!trusted(&trust, "main-1", &format!("{origin}/")));
-    assert!(!trusted(&trust, "settings-1", "http://127.0.0.1:3211/"));
+    *trust.0.lock().unwrap() = Some(("settings-1".into(), origin.into(), "original".into()));
+    assert_eq!(
+        issuer(&trust, "settings-1", &format!("{origin}/")).as_deref(),
+        Some("original")
+    );
+    assert!(issuer(&trust, "main-1", &format!("{origin}/")).is_none());
+    assert!(issuer(&trust, "settings-1", "http://127.0.0.1:3211/").is_none());
     for v in [
         json!(null),
         json!([]),
@@ -281,4 +427,119 @@ fn settings_lifecycle_validation() {
         assert!(decode::<Empty>(&v).is_err());
     }
     assert!(decode::<Envelope>(&json!({"request":{"action":"restart"}})).is_ok());
+}
+
+#[test]
+fn update_wait_does_not_block_close_and_completion_survives_cancellation() {
+    let (control, events) = Control::channel();
+    let (release, blocked) = mpsc::channel();
+    let (reply, _response) = mpsc::channel();
+    let done = Completion {
+        action: Action::UpdateCore,
+        issuer: "original".into(),
+        success: false,
+        reply,
+    };
+    wait_for_update(control.clone(), done, move || {
+        blocked.recv_timeout(Duration::from_secs(3)).is_ok()
+    });
+    control.send(Event::Close(WindowTarget::Surface(
+        Surface::Main,
+        "main-1".into(),
+    )));
+    let (_, event) = events.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(matches!(event, Event::Close(_)));
+    release.send(()).unwrap();
+    let (id, event) = events.recv_timeout(Duration::from_secs(1)).unwrap();
+    control.gate.cancel();
+    assert!(control.process_event(id, &event));
+    assert!(matches!(
+        event,
+        Event::UpdateFinished(Completion { success: true, .. })
+    ));
+}
+
+#[test]
+fn queued_action_cannot_target_a_replacement_even_at_the_same_origin() {
+    let trust = SettingsTrust::default();
+    let origin = "http://127.0.0.1:3210";
+    *trust.0.lock().unwrap() = Some(("settings-1".into(), origin.into(), "test".into()));
+    let bound = issuer(&trust, "settings-1", &format!("{origin}/")).unwrap();
+    let (control, events) = Control::channel();
+    let (reply, _rx) = mpsc::channel();
+    control.send(Event::Maintenance(Job {
+        issuer: bound,
+        label: "settings-1".into(),
+        url: format!("{origin}/"),
+        operation: Operation::Service(Action::Uninstall),
+        reply,
+    }));
+    let session = Session::missing_issuer(origin.into());
+    let new = daemon::Daemon::for_test_instance("replacement");
+    let (_, Event::Maintenance(job)) = events.recv().unwrap() else {
+        panic!()
+    };
+    assert!(!current(&job.issuer, Some(&session), &new));
+    assert!(!current(&job.issuer, None, &new));
+}
+
+#[test]
+fn rollback_to_another_instance_keeps_failure_until_replacement_is_shown() {
+    let session = Session::missing_issuer("http://127.0.0.1:1234".into());
+    let replacement = daemon::Daemon::for_test_instance("rolled-back");
+    let mut notice = update_notice(false, current("test", Some(&session), &replacement));
+    assert_eq!(notice, Some("failed"));
+    consume_notice(&mut notice, Some("settings-2"), "settings-1");
+    assert_eq!(notice, Some("failed"));
+    let grant = script(
+        &session.origin,
+        &session.token,
+        "read",
+        "settings",
+        true,
+        None,
+        notice,
+    );
+    assert!(grant.contains(r#""service_result":"failed""#));
+    consume_notice(&mut notice, Some("settings-2"), "settings-2");
+    assert_eq!(notice, None);
+    assert_eq!(update_notice(false, true), None);
+}
+
+#[test]
+fn close_during_restart_only_retires_the_requested_slot() {
+    let (control, events) = Control::channel();
+    let before = control.gate.generation();
+    control.send(Event::RestoreSurface(
+        Surface::Settings,
+        "settings-2".into(),
+    ));
+    control.send(Event::Close(WindowTarget::Surface(
+        Surface::Main,
+        "main-1".into(),
+    )));
+    let (id, event) = events.recv().unwrap();
+    assert_eq!(id, before);
+    assert_ne!(control.gate.generation(), id);
+    assert!(control.process_event(id, &event));
+    control.send(event);
+    assert!(matches!(events.recv().unwrap().1, Event::Close(_)));
+    let (id, Event::RestoreSurface(surface, label)) = events.recv().unwrap() else {
+        panic!()
+    };
+    assert_eq!(id, control.gate.generation());
+    let mut slots = control.recovery.lock().unwrap();
+    assert!(!slots.begin(Surface::Main, "main-1", Some("main-1")));
+    assert!(slots.begin(surface, &label, Some("settings-2")));
+    drop(slots);
+    control.send(Event::Close(WindowTarget::Surface(
+        Surface::Main,
+        "main-1".into(),
+    )));
+    assert_eq!(id, control.gate.generation());
+    control.send(Event::Close(WindowTarget::Surface(
+        Surface::Settings,
+        label,
+    )));
+    assert_ne!(id, control.gate.generation());
 }

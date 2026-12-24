@@ -33,8 +33,8 @@
 - 仅为现代设置窗注入 `host_capabilities.cli_launcher` 和 `host_capabilities.service_lifecycle`。浏览器、旧版授权和未声明能力的宿主隐藏相应控件，直接提供更新命令复制。支持更新时将命令折叠。
 - 查询只接受 `{}`，切换只接受 `{ enabled: boolean }`，均返回 `{ supported: true, state, path, in_path?, reason? }`。状态为 `enabled`、`disabled` 或 `conflict`。窗口重新获焦时刷新，冲突时停用开关。入口归属见[分发规范 §8.3](distribution-and-update.md#83-首装守卫与显式卸载)。
 - 服务操作只接受 `{ request: { action } }`。各层拒绝未知字段、显式空值、数组和类型错误。路径、参数和通道由宿主或已安装程序确定。所有维护命令均不提供仓库业务能力。
-- 工作线程串行处理请求。`restart`、`repair`、`uninstall` 拒绝外来或无法确认的服务，撤销窗口授权和会话后按实例请求排空，确认进程退出。重启使用已验证的内部入口并恢复原有窗口。修复和卸载须先确认，关闭业务窗后仅打开本地 `install.html`，由原安装流程负责校验、发布、重试与重新连接。
-- `update_core` 通过内部入口执行固定参数 `update`，完成后重连活跃窗口。重建的设置窗可从一次性内存授权的 `service_result` 得知 `restart`、`update_core` 或 `failed`。`update_gui` 经用户确认后独立启动 `gui update`，保留工作线程响应 `quit_for_update`。两者均先检查更新互斥，再释放预检锁交由原更新器取锁并执行事务。
+- 变更入队时绑定设置窗标签、来源与签发实例，执行前复核活跃槽位和当前服务会话。工作线程串行处理请求。`restart`、`repair`、`uninstall` 拒绝外来或无法确认的服务，撤销窗口授权和会话后按实例请求排空，确认进程退出。重启使用已验证的内部入口，按最新代次恢复仍在屏的窗口。显式关闭的窗口保持关闭，无法恢复会话的窗口销毁。重启只刷新服务状态，不发起更新检查。修复和卸载须先确认，关闭业务窗后仅打开本地 `install.html`，由原安装流程负责校验、发布、重试与重新连接。
+- `update_core` 通过内部入口执行固定参数 `update`，完成后重连活跃窗口。重建的设置窗可从一次性内存授权的 `service_result` 得知 `restart`、`update_core` 或 `failed`。`update_gui` 经用户确认后独立启动 `gui update`，保留工作线程响应 `quit_for_update`。两者均先检查更新互斥，再释放预检锁交由原更新器取锁并执行事务。后台线程等待子进程并将完成事件送回工作线程。等待期间拒绝并发维护，继续处理关窗和退出。回滚更换实例时，失败提示保留至新设置窗取得授权并显示。
 
 ---
 

@@ -1460,3 +1460,16 @@ test("settings maintenance respects launcher conflicts, legacy hosts and browser
   for (const action of ["repair", "uninstall"]) await host.serviceLifecycle.run(action);
   assert.equal(installs, 2);
 });
+
+test("preview maintenance is exclusive to the desktop settings surface", async () => {
+  for (const surface of ["main", "shell-install", "shell-retry", "shell-upgrade", "shell-wait"]) {
+    const { host } = createPreviewHost({
+      config: parsePreviewConfig("?host=desktop&surface=" + surface),
+      onInstall: () => assert.fail("unexpected handoff"),
+    });
+    assert.equal(host.cliLauncher.supported, false);
+    assert.deepEqual(await host.cliLauncher.setEnabled(true), { supported: false });
+    assert.equal(host.serviceLifecycle.supported, false);
+    assert.deepEqual(await host.serviceLifecycle.run("repair"), { supported: false });
+  }
+});

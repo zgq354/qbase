@@ -1,7 +1,7 @@
 import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
 import type { CliLauncherStatus, ServiceAction } from "../../platform/runtime";
 import { SkeletonRows } from "../../components/ModuleSkeleton";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
 import { useHostBridge, type AutostartStatus, type Client } from "../../platform/runtime";
 import { StableCopyLabel } from "../../components/StableCopyLabel";
@@ -43,7 +43,19 @@ export default function SettingsModule({ client, active, showHeader = true, them
   const [autostart, setAutostart] = useState<AutostartStatus | null>(null);
   const confirm = useConfirmDialog();
   const [cli, setCli] = useState<CliLauncherStatus>({ supported: false });
-  const [busy, setBusy] = useState<ServiceAction | "cli" | null>(null);
+  type Mutation = ServiceAction | "cli" | "autostart";
+  const [busy, setBusy] = useState<Mutation | null>(null);
+  const pending = useRef(false);
+  function begin(action: Mutation) {
+    if (!active || pending.current) return false;
+    pending.current = true;
+    setBusy(action);
+    return true;
+  }
+  function finish() {
+    pending.current = false;
+    setBusy(null);
+  }
   const lifecycle = desktop && host.serviceLifecycle.supported;
 
   // A new service gets a new origin and a fresh settings window.
@@ -68,8 +80,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
   }, [desktop, host, busy]);
 
   async function toggleCli() {
-    if (!active || busy || !cli.supported || cli.state === "conflict") return;
-    setBusy("cli");
+    if (!cli.supported || cli.state === "conflict" || !begin("cli")) return;
     try {
       const next = await host.cliLauncher.setEnabled(cli.state !== "enabled");
       setCli(next);
@@ -79,13 +90,12 @@ export default function SettingsModule({ client, active, showHeader = true, them
     } catch {
       toast.error("无法切换命令行，请确认本地服务更新已结束。");
     } finally {
-      setBusy(null);
+      finish();
     }
   }
 
   async function run(action: ServiceAction) {
-    if (!active || busy || !lifecycle) return;
-    setBusy(action);
+    if (!lifecycle || !begin(action)) return;
     try {
       const prompts = {
         repair: ["修复本地服务", "将关闭当前窗口，重新下载并校验运行环境与界面。知识库、笔记、备份与 Skill 都会完整保留。"],
@@ -103,14 +113,17 @@ export default function SettingsModule({ client, active, showHeader = true, them
       const result = await host.serviceLifecycle.run(action);
       if (!result.supported) return;
       if (action === "repair" || action === "uninstall") return;
+      // Native restart retires this session. The replacement window loads
+      // fresh health and reports completion via the one-shot result.
+      if (action === "restart" && result.started) return;
       toast.success(action === "restart" ? "本地服务已重启" :
         action === "update_core" ? "本地服务已更新" : result.started ? "已启动桌面端更新" : "桌面端已更新");
       void health.refetch();
-      void updateCheck.refetch();
+      if (action === "update_core") void updateCheck.refetch();
     } catch (error) {
       toast.error(typeof error === "string" ? error : "操作未完成，请稍后重试。");
     } finally {
-      setBusy(null);
+      finish();
     }
   }
 
@@ -137,8 +150,6 @@ export default function SettingsModule({ client, active, showHeader = true, them
     </div>;
   }
 
-  const [autostartBusy, setAutostartBusy] = useState(false);
-
   useEffect(() => {
     if (!desktop || !host.autostart.supported) {
       setAutostart(null);
@@ -159,9 +170,8 @@ export default function SettingsModule({ client, active, showHeader = true, them
   }, [desktop, host]);
 
   async function handleToggleAutostart() {
-    if (!active || !autostart?.supported || autostartBusy) return;
+    if (!autostart?.supported || !begin("autostart")) return;
     const next = !(autostart.enabled || autostart.pending_approval);
-    setAutostartBusy(true);
     try {
       const updated = await host.autostart.setEnabled(next);
       setAutostart(updated);
@@ -174,7 +184,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
       const message = err instanceof Error ? err.message : String(err);
       toast.error(message || "切换开机自动启动失败");
     } finally {
-      setAutostartBusy(false);
+      finish();
     }
   }
 
@@ -201,7 +211,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
   }
 
   function handleCheckUpdates() {
-    if (!active || !client.isActive() || updateCheck.isFetching) return;
+    if (!active || pending.current || !client.isActive() || updateCheck.isFetching) return;
     void updateCheck.refetch();
   }
 
@@ -288,7 +298,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
                 className={autostart.enabled ? "switch-btn checked" : "switch-btn"}
                 disabled={
                   !active ||
-                  !!busy || autostartBusy ||
+                  !!busy ||
                   (Boolean(autostart.reason) && !autostart.enabled && !autostart.pending_approval)
                 }
                 onClick={() => void handleToggleAutostart()}

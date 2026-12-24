@@ -459,3 +459,90 @@ fn settings_uninstall_only_removes_managed_files() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn uninstall_rejects_unknown_content_before_touching_the_installation() -> Result<()> {
+    for name in [
+        "notes/.qbase/config.yaml",
+        "backups/archive",
+        ".git/HEAD",
+        "skills/qbase/SKILL.md",
+        "personal.txt",
+        "bin/other",
+        "cache/archive.zip",
+        "release.mine/cli.mjs",
+        "release.active/.git/config",
+        "release.active/git/bin/passwords",
+        "release.active/notes.md",
+        "release.active/ui/assets/mine.js",
+        "update.lock.sqlite-wal",
+        "update.lock.sqlite-shm",
+    ] {
+        let f = Installation::new()?;
+        let file = f.root.join(name);
+        fs::create_dir_all(file.parent().unwrap())?;
+        fs::write(&file, b"user data")?;
+        publish(&f.external, repair::FORWARDER)?;
+        let launcher = fs::read(&f.internal)?;
+        assert!(
+            maintenance::remove(&f.root, &f.external, &f.home, || panic!(
+                "stopped for {name}"
+            ))
+            .is_err()
+        );
+        assert_eq!(fs::read(&file)?, b"user data");
+        assert_eq!(fs::read(&f.internal)?, launcher);
+        assert_eq!(fs::read_to_string(&f.external)?, repair::FORWARDER);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn uninstall_rechecks_links_and_content_after_shutdown() -> Result<()> {
+    let f = Installation::new()?;
+    let outside = f.home.join("outside");
+    fs::create_dir(&outside)?;
+    fs::write(outside.join("note.md"), "keep")?;
+    let link = f.root.join("cache");
+    std::os::unix::fs::symlink(&outside, &link)?;
+    assert!(maintenance::remove(&f.root, &f.external, &f.home, || panic!("linked cache")).is_err());
+    assert!(link.is_symlink());
+    fs::remove_file(link)?;
+    assert!(maintenance::remove(&f.root, &f.external, &f.home, || {
+        fs::write(f.root.join("late.md"), "keep")?;
+        Ok(())
+    })
+    .is_err());
+    assert!(f.internal.exists());
+    assert_eq!(fs::read_to_string(f.root.join("late.md"))?, "keep");
+    assert_eq!(fs::read_to_string(outside.join("note.md"))?, "keep");
+    Ok(())
+}
+
+#[test]
+fn uninstall_inventory_rejects_nested_vault_and_unlisted_cache_bytes() -> Result<()> {
+    let f = Installation::new()?;
+    let vault = f.root.join("release.active/vault");
+    let config = include_bytes!("../../../../examples/minimal-vault/.qbase/config.yaml");
+    let note = include_bytes!("../../../../examples/minimal-vault/daily/2026/12/2026-12-13.md");
+    fs::create_dir_all(vault.join(".qbase"))?;
+    fs::create_dir_all(vault.join("daily"))?;
+    fs::write(vault.join(".qbase/config.yaml"), config)?;
+    fs::write(vault.join("daily/note.md"), note)?;
+    assert!(uninstall::Plan::scan(&f.root).is_err());
+    assert_eq!(fs::read(vault.join(".qbase/config.yaml"))?, config);
+    assert_eq!(fs::read(vault.join("daily/note.md"))?, note);
+    fs::rename(vault, f.home.join("vault"))?;
+    let cache = f.root.join("cache");
+    fs::create_dir(&cache)?;
+    let hash = format!("{:x}", Sha256::digest(b"archive"));
+    let file = cache.join(format!("{hash}.tar.gz"));
+    fs::write(&file, b"archive")?;
+    uninstall::Plan::scan(&f.root)?;
+    fs::write(&file, b"my backup")?;
+    assert!(uninstall::Plan::scan(&f.root).is_err());
+    assert_eq!(fs::read(&file)?, b"my backup");
+    Ok(())
+}

@@ -603,3 +603,56 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
   assert.match(surface, /<h1>设置<\/h1>[\s\S]*<Suspense[\s\S]*<SettingsModule\s+showHeader=\{false\}/);
   assert.doesNotMatch(surface, /浏览器工作台 · 设置/);
 });
+
+test("settings serializes same-render mutations and restart never queries /v1/update/check", async () => {
+  const calls = [];
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const host = {
+    serviceLifecycle: { supported: true, async run(action) { calls.push(action); return { supported: true }; } },
+    autostart: { async setEnabled() { calls.push("autostart"); await waiting; return { enabled: true }; } },
+    cliLauncher: { async setEnabled() { calls.push("cli"); return { supported: false }; } },
+  };
+  const { default: Settings } = loadTsx("modules/settings/settings.tsx", id => ({
+    react: {
+      useRef: current => ({ current }), useEffect() {},
+      useState: v => [v === null ? { supported: true, enabled: false } : v?.supported === false ?
+        { supported: true, state: "disabled" } : v, () => {}],
+    },
+    "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
+    "../../platform/runtime": { useHostBridge: () => host },
+    "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => assert.fail("unexpected dialog") },
+    "../../components/Toaster": { toast: { success() {} } },
+    "../../components/Tooltip": { Tooltip: "span" },
+    "../../components/StableCopyLabel": { StableCopyLabel: "span" },
+    "../../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../../data/queries": {
+      useVaultsQuery: () => ({ data: [] }),
+      useDaemonHealthQuery: () => ({ data: {}, refetch: () => calls.push("health") }),
+      useUpdateCheckQuery: () => ({
+        data: { needsUpdate: true, outdatedSkills: [] }, refetch: () => calls.push("/v1/update/check"),
+      }),
+    },
+  })[id] ?? {});
+  const tree = Settings({ active: true, desktop: true, client: { isActive: () => true }, guiUpdate: {} });
+  const buttons = new Map();
+  function visit(node) {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!node?.props) return;
+    if (node.type === "button") buttons.set(node.props["aria-label"] ?? node.props.children, node.props.onClick);
+    visit(node.props.children);
+  }
+  visit(tree);
+  const click = label => buttons.get(label)();
+  click("开机自动启动");
+  for (const label of ["qbase 命令行", "重启本地服务", "修复本地服务", "卸载本地服务…", "立即更新本地服务"]) click(label);
+  assert.deepEqual(calls, ["autostart"]);
+  release();
+  await new Promise(setImmediate);
+  click("重启本地服务");
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, ["autostart", "restart", "health"]);
+  click("立即更新本地服务");
+  await new Promise(setImmediate);
+  assert.deepEqual(calls.slice(3), ["update_core", "health", "/v1/update/check"]);
+});

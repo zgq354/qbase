@@ -71,44 +71,9 @@ fn cli(root: &Path, path: &Path, set: Option<bool>) -> Result<(bool, bool)> {
 
 #[cfg(windows)]
 fn cli(root: &Path, path: &Path, set: Option<bool>) -> Result<(bool, bool)> {
-    use std::{os::windows::process::CommandExt, process::Command};
     paths::plain(&root.join("bin"), true)?;
     repair::direct_release(root, &paths::read_launcher(path)?)?;
-    // Keep the internal command for daemon startup. Only edit the user's exact PATH component.
-    let powershell = PathBuf::from(std::env::var_os("SystemRoot").context("Windows")?)
-        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-    let script = r#"
-        $ErrorActionPreference='Stop'
-        $p=[Environment]::GetEnvironmentVariable('Path','User')
-        $bin=$env:QBASE_BIN
-        $has=($p -split ';') -contains $bin
-        if ($env:QBASE_MODE -eq 'on' -and !$has) {
-            $next=if ($p) { "$p;$bin" } else { $bin }
-            [Environment]::SetEnvironmentVariable('Path',$next,'User')
-        } elseif ($env:QBASE_MODE -eq 'off' -and $has) {
-            [Environment]::SetEnvironmentVariable('Path',(($p -split ';' | Where-Object { $_ -ne $bin }) -join ';'),'User')
-        }
-        [int](([Environment]::GetEnvironmentVariable('Path','User') -split ';') -contains $bin)
-        "#;
-    let output = Command::new(powershell)
-        .creation_flags(0x08000000)
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .env("QBASE_BIN", root.join("bin"))
-        .env(
-            "QBASE_MODE",
-            match set {
-                Some(true) => "on",
-                Some(false) => "off",
-                None => "read",
-            },
-        )
-        .output()?;
-    ensure!(output.status.success());
-    let enabled = match std::str::from_utf8(&output.stdout)?.trim() {
-        "1" => true,
-        "0" => false,
-        _ => anyhow::bail!("PATH"),
-    };
+    let enabled = super::user_path::edit(&root.join("bin"), set)?;
     Ok((enabled, enabled))
 }
 
@@ -128,7 +93,7 @@ pub(super) fn status_at(root: &Path, path: &Path, set: Option<bool>) -> Result<V
     )
 }
 
-pub fn status(set: Option<bool>) -> Result<Value> {
+pub fn status(set: Option<bool>, authorize: impl FnOnce() -> Result<()>) -> Result<Value> {
     let root = paths::preview();
     let path = external(&root)?;
     let current = status_at(&root, &path, None)?;
@@ -136,6 +101,7 @@ pub fn status(set: Option<bool>) -> Result<Value> {
         return Ok(current);
     }
     guarded(&root, || {
+        authorize()?;
         #[cfg(unix)]
         if paths::launcher()?.launcher_path == path {
             let text = paths::read_launcher(&path)?;
@@ -158,9 +124,14 @@ fn locked<T>(root: &Path, external_path: &Path, work: impl FnOnce() -> Result<T>
     paths::plain(root, true)?;
     let db_path = root.join("update.lock.sqlite");
     regular_if_present(&db_path)?;
+    for suffix in ["-journal", "-wal", "-shm"] {
+        regular_if_present(&root.join(format!("update.lock.sqlite{suffix}")))?;
+    }
     let mut db = rusqlite::Connection::open(db_path)?;
     db.busy_timeout(Duration::ZERO)?;
     let _tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let tables: i64 = _tx.query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))?;
+    ensure!(tables == 0, "unexpected lock database schema");
     let gui = root.join("gui-update-state.json");
     regular_if_present(&gui)?;
     ensure!(!crate::keepalive::state_file_in_progress(&gui));
@@ -193,38 +164,36 @@ pub(super) fn remove(
     stop: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let _install = lock(root)?;
+    paths::plain(root, true)?;
+    // Only SQLite itself may create and retire sidecars during this
+    // transaction. Never let opening the lock overwrite pre-existing files.
+    for suffix in ["-journal", "-wal", "-shm"] {
+        ensure!(!regular_if_present(
+            &root.join(format!("update.lock.sqlite{suffix}"))
+        )?);
+    }
     locked(root, path, || {
         let canonical = dunce::canonicalize(root)?;
         ensure!(!data.starts_with(&canonical), "data inside installation");
+        let plan = super::uninstall::Plan::scan(root)?;
         stop()?;
+        ensure!(
+            plan == super::uninstall::Plan::scan(root)?,
+            "installation changed"
+        );
         #[cfg(unix)]
         if entry(&canonical, path).is_ok() {
             cli(&canonical, path, Some(false))?;
         }
         #[cfg(windows)]
         cli(root, path, Some(false))?;
-        // Windows SQLite handles do not share delete access. Retire the
-        // payload under both locks, then unlink the closed lock under install.lock.
-        #[cfg(windows)]
-        for item in fs::read_dir(root)? {
-            let item = item?;
-            if item.file_name() == "update.lock.sqlite" {
-                continue;
-            }
-            if item.file_type()?.is_dir() {
-                fs::remove_dir_all(item.path())?;
-            } else {
-                fs::remove_file(item.path())?;
-            }
-        }
-        #[cfg(unix)]
-        fs::remove_dir_all(root)?;
-        Ok(())
+        plan.remove(root)
     })?;
-    #[cfg(windows)]
-    {
-        fs::remove_file(root.join("update.lock.sqlite"))?;
-        fs::remove_dir(root)?;
-    }
+    // SQLite may retire its own sidecars on close. Only unlink the lock
+    // itself under the outer install lock. A nonempty root is never removed.
+    let db = root.join("update.lock.sqlite");
+    paths::plain(&db, false)?;
+    fs::remove_file(db)?;
+    fs::remove_dir(root)?;
     Ok(())
 }

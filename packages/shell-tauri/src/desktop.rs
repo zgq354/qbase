@@ -123,7 +123,7 @@ fn tray_interactions_respect_throttle_and_connection_state() {
 }
 
 #[derive(Clone, Default)]
-struct SettingsTrust(Arc<Mutex<Option<(String, String)>>>);
+struct SettingsTrust(Arc<Mutex<Option<(String, String, String)>>>);
 
 #[derive(Clone, Default)]
 struct MainTrust(Arc<Mutex<crate::picker::MainTrustState>>);
@@ -170,7 +170,7 @@ fn get_autostart_status(
     }
     let url = window.url().map_err(|_| "invalid window")?;
     let active = trust.0.lock().unwrap().clone();
-    let active_ref = active.as_ref().map(|(l, o)| (l.as_str(), o.as_str()));
+    let active_ref = active.as_ref().map(|(l, o, _)| (l.as_str(), o.as_str()));
     if !crate::autostart::trusted_settings_window(active_ref, window.label(), url.as_str()) {
         return Err("untrusted window".into());
     }
@@ -190,7 +190,7 @@ fn set_autostart_enabled(
     }
     let url = window.url().map_err(|_| "invalid window")?;
     let active = trust.0.lock().unwrap().clone();
-    let active_ref = active.as_ref().map(|(l, o)| (l.as_str(), o.as_str()));
+    let active_ref = active.as_ref().map(|(l, o, _)| (l.as_str(), o.as_str()));
     if !crate::autostart::trusted_settings_window(active_ref, window.label(), url.as_str()) {
         return Err("untrusted window".into());
     }
@@ -256,6 +256,9 @@ enum WindowTarget {
 
 enum Event {
     Maintenance(service::Job),
+    UpdateFinished(service::Completion),
+    RestoreSurface(Surface, String),
+    ServiceResultShown(String),
     Boot,
     Guide,
     Recover(u64, Recovery),
@@ -301,6 +304,7 @@ impl Retirements {
 #[derive(Clone)]
 struct Control {
     gate: Gate,
+    recovery: Arc<Mutex<service::RecoverySlots>>,
     menu_apply_seq: Arc<AtomicU64>,
     tray_actions: Arc<Mutex<tray_menu::ActionRegistry>>,
     has_window: Arc<AtomicBool>,
@@ -316,6 +320,7 @@ impl Control {
         let (tx, rx) = mpsc::channel();
         let control = Self {
             gate: Gate::default(),
+            recovery: Arc::default(),
             tray_actions: Arc::default(),
             menu_apply_seq: Arc::default(),
             has_window: Arc::default(),
@@ -360,7 +365,8 @@ impl Control {
     fn process_event(&self, id: u64, event: &Event) -> bool {
         let urgent = matches!(
             event,
-            Event::Close(_) | Event::Quit | Event::ExitDesktop | Event::QuitForUpdate(_)
+            Event::UpdateFinished(_) | Event::RestoreSurface(..) | Event::ServiceResultShown(_)
+                | Event::Close(_) | Event::Quit | Event::ExitDesktop | Event::QuitForUpdate(_)
         );
         let foreground =
             !self.allows_connection() && matches!(event, Event::Open(_) | Event::Guide);
@@ -500,8 +506,13 @@ impl Control {
                 };
                 id
             }
-            Event::Close(WindowTarget::Surface(..))
-            | Event::Quit
+            Event::Close(WindowTarget::Surface(surface, label)) => {
+                if self.recovery.lock().unwrap().close(*surface, label) {
+                    self.gate.cancel();
+                }
+                self.gate.generation()
+            }
+            Event::Quit
             | Event::ExitDesktop
             | Event::QuitForUpdate(_) => {
                 self.gate.cancel();
@@ -572,7 +583,7 @@ struct Shell {
     main: WindowSlot,
     settings: WindowSlot,
     service_result: Option<&'static str>,
-    gui_updating: Arc<AtomicBool>,
+    updating: bool,
     main_trust: MainTrust,
     settings_trust: SettingsTrust,
     aux: Option<AuxWindow>,
@@ -1044,6 +1055,7 @@ impl Shell {
         }
         self.serial += 1;
         let s = self.slot(surface).session.as_ref().unwrap();
+        let notify = surface == Surface::Settings && s.modern && self.service_result.is_some();
         let url = WebviewUrl::External(s.origin.parse().unwrap());
         let label = format!("{}-{}", surface.as_str(), self.serial);
         match surface {
@@ -1055,7 +1067,7 @@ impl Shell {
                     .authorize(label.clone(), s.origin.clone());
             }
             Surface::Settings => {
-                *self.settings_trust.0.lock().unwrap() = Some((label.clone(), s.origin.clone()))
+                *self.settings_trust.0.lock().unwrap() = Some((label.clone(), s.origin.clone(), s.instance.clone()))
             }
         }
         let target = format!("{}/", s.origin);
@@ -1143,6 +1155,9 @@ impl Shell {
                 let shown = gate.generation() == id && w.show().is_ok();
                 if should_commit_handoff(gate.generation(), id, shown) {
                     let _ = w.set_focus();
+                    if notify {
+                        cleanup.send(Event::ServiceResultShown(main_cleanup_label));
+                    }
                 } else {
                     let _ = w.destroy();
                     cleanup.send_cleanup(WindowTarget::Surface(surface, main_cleanup_label));
@@ -1379,7 +1394,22 @@ impl Shell {
             match rx.recv_timeout(timeout) {
                 Ok((id, event)) if self.control.process_event(id, &event) => {
                     match event {
-                        Event::Maintenance(job) => self.maintenance(id, job),
+                        Event::Maintenance(job) => self.maintenance(job),
+                        Event::UpdateFinished(done) => self.update_finished(done),
+                        Event::RestoreSurface(surface, label) => self.restore_surface(id, surface, label),
+                        Event::ServiceResultShown(label) => {
+                            service::consume_notice(&mut self.service_result,
+                                self.settings.window.as_ref().map(|w| w.label()), &label);
+                        }
+                        Event::Open(surface) if self.updating => {
+                            if let Some(w) = &self.slot(surface).window {
+                                let _ = w.unminimize();
+                                let _ = w.set_focus();
+                            } else {
+                                self.status("正在更新，请稍后打开");
+                            }
+                        }
+                        Event::Browser if self.updating => self.status("正在更新，请稍后打开"),
                         Event::Guide | Event::Open(_) if !self.control.allows_connection() => {
                             self.show_page("upgrade.html");
                         }
@@ -1440,6 +1470,7 @@ impl Shell {
                             }
                         }
                         Event::Close(WindowTarget::Surface(surface, label)) => {
+                            self.control.recovery.lock().unwrap().closed(&label);
                             self.destroy_surface_matching(surface, &label);
                             self.refresh_tray_menu_if_running();
                         }
@@ -1455,6 +1486,12 @@ impl Shell {
                         }
                         Event::TrayAction(action_id) if self.control.allows_connection() => {
                             self.handle_tray_action(&action_id)
+                        }
+                        Event::Quit if self.updating => {
+                            // Never race the updater's own shutdown/start sequence.
+                            self.destroy_all();
+                            self.app.exit(0);
+                            return;
                         }
                         Event::Quit => {
                             // A protocol change may precede the next monitor tick.
@@ -1520,6 +1557,11 @@ impl Shell {
                         self.keepalive_starting = None;
                         continue;
                     }
+                    // Wait for the completion receipt before a monitor reconnect
+                    // can consume the old slot and lose a rollback notification.
+                    if self.updating {
+                        continue;
+                    }
                     let has_sessions =
                         self.main.session.is_some() || self.settings.session.is_some();
                     if has_sessions {
@@ -1577,7 +1619,7 @@ impl Shell {
                                         Surface::Settings => {
                                             let mut guard = self.settings_trust.0.lock().unwrap();
                                             if guard.is_none() {
-                                                *guard = Some((w.label().to_string(), s.origin.clone()));
+                                                *guard = Some((w.label().to_string(), s.origin.clone(), s.instance.clone()));
                                             }
                                         }
                                     }
@@ -1886,7 +1928,7 @@ pub fn run() {
                 main: WindowSlot::default(),
                 settings: WindowSlot::default(),
                 service_result: None,
-                gui_updating: Arc::default(),
+                updating: false,
                 main_trust: main_trust_for_shell,
                 settings_trust: settings_trust_for_shell,
                 aux: None,

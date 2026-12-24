@@ -1,0 +1,307 @@
+// Keep this list in sync with scripts/preview/build.mjs. A directory name
+// alone never authorizes recursive removal, including inside a release.
+use super::{is_valid_sha256, paths, regular_if_present, repair};
+use anyhow::{ensure, Context, Result};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+const DB: &str = "update.lock.sqlite";
+const PARTS: &[&str] = &[
+    "install.json",
+    "preview.json",
+    "release-v2.json",
+    "cli.mjs",
+    "LICENSE",
+    "yaml.LICENSE",
+    "node.LICENSE",
+    "node.exe",
+    "bin/node",
+    "git/COPYING",
+    "git/LICENSE.txt",
+    "git/bin/git",
+    "git/bin/git-upload-pack",
+    "git/bin/git-receive-pack",
+    "git/git.copyright",
+    "git/libpcre2-8-0.copyright",
+    "git/zlib1g.copyright",
+    "git/lib/libpcre2-8.so.0",
+    "git/lib/libz.so.1",
+    "git/bin/git.exe",
+    "git/bin/git-receive-pack.exe",
+    "git/bin/git-upload-pack.exe",
+    "git/bin/busybox.exe",
+    "git/bin/sh.exe",
+    "git/bin/libiconv-2.dll",
+    "git/bin/libintl-8.dll",
+    "git/bin/libpcre2-8-0.dll",
+    "git/bin/libz-1.dll",
+    "git/ucrt64/share/licenses/brotli/LICENSE",
+    "git/ucrt64/share/licenses/curl/LICENSE",
+    "git/ucrt64/share/licenses/docx2txt-rs/COPYING",
+    "git/ucrt64/share/licenses/expat/COPYING",
+    "git/ucrt64/share/licenses/gettext-runtime/COPYING",
+    "git/ucrt64/share/licenses/gettext-runtime/intl/COPYING.LIB",
+    "git/ucrt64/share/licenses/gettext-runtime/libasprintf/COPYING",
+    "git/ucrt64/share/licenses/gettext-runtime/libasprintf/COPYING.LIB",
+    "git/ucrt64/share/licenses/libffi/LICENSE",
+    "git/ucrt64/share/licenses/libgcc/COPYING.RUNTIME",
+    "git/ucrt64/share/licenses/libgcc/COPYING3",
+    "git/ucrt64/share/licenses/libiconv/COPYING",
+    "git/ucrt64/share/licenses/libiconv/COPYING.LIB",
+    "git/ucrt64/share/licenses/libiconv/libcharset/COPYING.LIB",
+    "git/ucrt64/share/licenses/libiconv/README",
+    "git/ucrt64/share/licenses/libpsl/COPYING",
+    "git/ucrt64/share/licenses/libssh2/COPYING",
+    "git/ucrt64/share/licenses/libstdc++/COPYING.RUNTIME",
+    "git/ucrt64/share/licenses/libstdc++/COPYING3",
+    "git/ucrt64/share/licenses/libtasn1/COPYING",
+    "git/ucrt64/share/licenses/libtasn1/COPYING.LESSERv2",
+    "git/ucrt64/share/licenses/libunistring/LICENSE",
+    "git/ucrt64/share/licenses/libunistring/LICENSE.LIB",
+    "git/ucrt64/share/licenses/libwinpthread/COPYING",
+    "git/ucrt64/share/licenses/nghttp2/COPYING",
+    "git/ucrt64/share/licenses/openssl/LICENSE",
+    "git/ucrt64/share/licenses/pcre2/COPYING",
+    "git/ucrt64/share/licenses/pcre2/LICENCE.md",
+    "git/ucrt64/share/licenses/zlib/LICENSE",
+    "git/ucrt64/share/licenses/zstd/LICENSE",
+];
+
+fn digest(path: &Path) -> Result<String> {
+    let mut hash = Sha256::new();
+    io::copy(&mut fs::File::open(path)?, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn json(path: &Path) -> Result<Value> {
+    ensure!(paths::plain(path, false)?.len() <= 1024 * 1024);
+    let text = fs::read_to_string(path)?;
+    Ok(serde_json::from_str(text.trim_start_matches('\u{feff}'))?)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Item {
+    Directory,
+    File(u64, std::time::SystemTime),
+    GitHelper,
+}
+#[derive(Default, PartialEq, Eq)]
+pub(super) struct Plan(BTreeMap<PathBuf, Item>);
+
+impl Plan {
+    fn file(&mut self, path: &Path) -> Result<()> {
+        let meta = paths::plain(path, false)?;
+        self.0
+            .insert(path.to_owned(), Item::File(meta.len(), meta.modified()?));
+        Ok(())
+    }
+
+    fn directory(&mut self, path: &Path) -> Result<()> {
+        paths::plain(path, true)?;
+        self.0.insert(path.to_owned(), Item::Directory);
+        Ok(())
+    }
+
+    fn release(&mut self, root: &Path, dir: &Path) -> Result<()> {
+        self.directory(dir)?;
+        let mut allowed: BTreeMap<String, Option<String>> =
+            PARTS.iter().map(|name| (name.to_string(), None)).collect();
+        let install = dir.join("install.json");
+        let preview = dir.join("preview.json");
+        let managed = regular_if_present(&install)?;
+        if managed {
+            let v = json(&install)?;
+            ensure!(v["schema_version"] == 1 && v["install_kind"] == "managed");
+            if let Some(raw) = v.get("install_root") {
+                let raw = raw.as_str().context("install root")?;
+                ensure!(
+                    Path::new(raw) == root
+                        || Path::new(raw) == dunce::canonicalize(root)?
+                        || raw == ".."
+                );
+            }
+        }
+        if regular_if_present(&preview)? {
+            let v = json(&preview)?;
+            ensure!(
+                v["schema_version"] == 1 && v["version"].as_str().is_some_and(|s| !s.is_empty())
+            );
+        } else {
+            ensure!(managed);
+        }
+        #[cfg(windows)]
+        if regular_if_present(&dir.join("previous.cmd"))? {
+            repair::direct_release(root, &paths::read_launcher(&dir.join("previous.cmd"))?)?;
+            allowed.insert("previous.cmd".into(), None);
+        }
+        let receipt = dir.join("release-v2.json");
+        let ui = dir.join("ui");
+        if regular_if_present(&receipt)? {
+            let v = json(&receipt)?;
+            ensure!(v["schema_version"] == 2 && v["release_plan_id"].is_string());
+            paths::plain(&ui, true)?;
+            let manifest = ui.join("ui-manifest.json");
+            paths::plain(&manifest, false)?;
+            ensure!(v["ui_manifest_sha256"] == digest(&manifest)?);
+        }
+        if ui.is_symlink() || ui.try_exists()? {
+            paths::plain(&ui, true)?;
+            let manifest = json(&ui.join("ui-manifest.json"))?;
+            ensure!(manifest["schema_version"] == 1 && manifest["entry"] == "index.html");
+            allowed.insert("ui/ui-manifest.json".into(), None);
+            for file in manifest["files"].as_array().context("ui files")? {
+                let name = file["path"].as_str().context("ui file")?;
+                let hash = file["sha256"].as_str().context("ui digest")?;
+                ensure!(
+                    is_valid_sha256(hash)
+                        && (name == "index.html"
+                            || name == format!("assets/{hash}.js")
+                            || name == format!("assets/{hash}.css"))
+                );
+                allowed.insert(format!("ui/{name}"), Some(hash.to_owned()));
+            }
+        }
+        self.parts(dir, "", &allowed)
+    }
+
+    fn parts(
+        &mut self,
+        dir: &Path,
+        prefix: &str,
+        allowed: &BTreeMap<String, Option<String>>,
+    ) -> Result<()> {
+        for item in fs::read_dir(dir)? {
+            let item = item?;
+            let path = item.path();
+            let name = format!("{prefix}{}", item.file_name().to_str().context("filename")?);
+            if let Some(hash) = allowed.get(&name) {
+                #[cfg(unix)]
+                if path.is_symlink()
+                    && matches!(
+                        name.as_str(),
+                        "git/bin/git-upload-pack" | "git/bin/git-receive-pack"
+                    )
+                {
+                    ensure!(fs::read_link(&path)?.as_os_str() == "git");
+                    paths::plain(&dir.join("git"), false)?;
+                    self.0.insert(path, Item::GitHelper);
+                    continue;
+                }
+                self.file(&path)?;
+                if let Some(hash) = hash {
+                    ensure!(digest(&path)? == *hash);
+                }
+            } else {
+                let next = format!("{name}/");
+                ensure!(
+                    allowed.keys().any(|key| key.starts_with(&next)),
+                    "unknown release content"
+                );
+                self.directory(&path)?;
+                self.parts(&path, &next, allowed)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn scan(root: &Path) -> Result<Self> {
+        paths::plain(root, true)?;
+        let mut plan = Self::default();
+        for item in fs::read_dir(root)? {
+            let item = item?;
+            let path = item.path();
+            match item.file_name().to_str().context("filename")? {
+                "bin" => {
+                    plan.directory(&path)?;
+                    for file in fs::read_dir(&path)? {
+                        let file = file?.path();
+                        ensure!(file == super::maintenance::internal(root));
+                        plan.file(&file)?;
+                        repair::direct_release(
+                            &dunce::canonicalize(root)?,
+                            &paths::read_launcher(&file)?,
+                        )?;
+                    }
+                }
+                "cache" => {
+                    plan.directory(&path)?;
+                    for file in fs::read_dir(&path)? {
+                        let file = file?;
+                        let path = file.path();
+                        plan.file(&path)?;
+                        let name = file.file_name();
+                        let name = name.to_str().context("cache filename")?;
+                        let hash = name
+                            .strip_suffix(".tar.gz")
+                            .or_else(|| name.strip_suffix(".zip"))
+                            .context("archive")?;
+                        ensure!(is_valid_sha256(hash) && digest(&path)? == hash);
+                    }
+                }
+                name if paths::release(name) => plan.release(root, &path)?,
+                "v2-migrated.json" => {
+                    let v = json(&path)?;
+                    ensure!(
+                        v["schema_version"] == 1
+                            && v["release"].as_str().is_some_and(paths::release)
+                            && v["release_plan_id"].is_string()
+                    );
+                    plan.file(&path)?;
+                }
+                "launcher-migrated-v1" => {
+                    ensure!(paths::plain(&path, false)?.len() == 0);
+                    plan.file(&path)?;
+                }
+                "gui-update-state.json" => {
+                    let v = json(&path)?;
+                    ensure!(
+                        v["schema_version"] == 1
+                            && v["transaction_id"].is_string()
+                            && v["target_path"].is_string()
+                            && v["finished_at"].is_string()
+                            && matches!(v["state"].as_str(), Some("committed" | "rolled_back"))
+                    );
+                    plan.file(&path)?;
+                }
+                // Full transaction evidence was validated by repair::inspect under both locks.
+                "update-state.json" => plan.file(&path)?,
+                DB
+                | "update.lock.sqlite-journal"
+                | "update.lock.sqlite-wal"
+                | "update.lock.sqlite-shm" => {
+                    paths::plain(&path, false)?;
+                }
+                _ => anyhow::bail!("unknown installation content: {:?}", item.file_name()),
+            }
+        }
+        Ok(plan)
+    }
+
+    pub(super) fn remove(self, root: &Path) -> Result<()> {
+        // Descendants sort after their parents. Never enumerate new children
+        // while deleting, and refuse a replaced ancestor before each unlink.
+        for (path, item) in self.0.into_iter().rev() {
+            for ancestor in path.ancestors().skip(1).take_while(|p| p.starts_with(root)) {
+                paths::plain(ancestor, true)?;
+            }
+            match item {
+                Item::Directory => fs::remove_dir(path)?,
+                Item::File(size, modified) => {
+                    let meta = paths::plain(&path, false)?;
+                    ensure!(meta.len() == size && meta.modified()? == modified);
+                    fs::remove_file(path)?;
+                }
+                Item::GitHelper => {
+                    ensure!(fs::read_link(&path)?.as_os_str() == "git");
+                    fs::remove_file(path)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}

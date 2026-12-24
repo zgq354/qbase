@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { lockInstaller } from "../runtime-node/dist/install-lock.js";
 // Run the Rust client against a disposable managed installation of the built CLI and static UI.
-import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync, spawn } from "node:child_process";
 import { buildSync } from "esbuild";
@@ -92,7 +92,7 @@ try {
   });
   writeFileSync(join(dir, "install.json"), JSON.stringify({ schema_version: 1, install_kind: "managed" }));
   if (win) cpSync(process.execPath, join(dir, "node.exe"));
-  else symlinkSync(process.execPath, join(dir, "bin/node"));
+  else copyFileSync(process.execPath, join(dir, "bin/node"));
   writeFileSync(launcher, launcherFor(win ? dir : "$HOME/.local/share/qbase/preview/release.smoke"), {
     mode: 0o755,
   });

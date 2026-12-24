@@ -1,3 +1,6 @@
+mod uninstall;
+#[cfg(windows)]
+mod user_path;
 pub mod maintenance;
 mod repair;
 #[cfg(test)]
@@ -479,7 +482,7 @@ pub fn install(channel: &str, enable_cli: bool) -> Result<()> {
             || {
                 #[cfg(windows)]
                 if enable_cli {
-                    ensure!(Command::new("powershell.exe").args(["-NoProfile","-Command","$ErrorActionPreference='Stop';$p=[Environment]::GetEnvironmentVariable('Path','User');if (($p -split ';') -notcontains $env:QBASE_BIN){[Environment]::SetEnvironmentVariable('Path',($p+';'+$env:QBASE_BIN),'User')}"]).env("QBASE_BIN",root.join("bin")).status()?.success());
+                    ensure!(user_path::edit(&root.join("bin"), Some(true))?);
                 }
                 Ok(())
             },
