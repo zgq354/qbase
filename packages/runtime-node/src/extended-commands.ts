@@ -287,6 +287,7 @@ export async function runAssetCommit(startDir: string, sessionId: string): Promi
     };
   }
 
+  const scan = await scanRepositoryFiles(repoRoot, config.assets.blobsDir);
   await writeReadOnlyBlob(repoRoot, newBlobRelPath, bytes);
 
   const nowIso = new Date().toISOString();
@@ -302,7 +303,6 @@ export async function runAssetCommit(startDir: string, sessionId: string): Promi
   record.updatedAt = nowIso;
   await saveAssetIndex(repoRoot, index);
 
-  const scan = await scanRepositoryFiles(repoRoot, config.assets.blobsDir);
   const updatedMarkdownFiles: string[] = [];
   for (const md of scan.markdownFiles) {
     const res = replaceBlobLinksInMarkdown(
@@ -313,6 +313,7 @@ export async function runAssetCommit(startDir: string, sessionId: string): Promi
       newBlobRelPath,
     );
     if (res.replacedCount > 0) {
+      await checkDerived(repoRoot, md.relPath);
       await writeFile(join(repoRoot, md.relPath), res.content, "utf8");
       updatedMarkdownFiles.push(md.relPath);
     }

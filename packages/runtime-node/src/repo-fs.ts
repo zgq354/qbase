@@ -1,12 +1,11 @@
 import { checkDerived, pinnedRoot } from "./pinned-root.js";
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import {
   formatAssetIdFromBytes,
   parseAssetIndexYaml,
   serializeAssetIndexYaml,
-  toPosixPath,
   type AssetIndex,
 } from "@qbase/core/asset-model";
 import { formatVaultIdFromBytes, parseConfigYaml, type QbaseConfig } from "@qbase/core/config";
@@ -47,6 +46,7 @@ export async function loadConfig(repoRoot: string): Promise<QbaseConfig> {
 }
 
 export async function loadAssetIndex(repoRoot: string): Promise<AssetIndex> {
+  await checkDerived(repoRoot, QBASE_ASSETS_INDEX_REL);
   try {
     const source = await readFile(join(repoRoot, QBASE_ASSETS_INDEX_REL), "utf8");
     return parseAssetIndexYaml(source);
@@ -59,6 +59,7 @@ export async function loadAssetIndex(repoRoot: string): Promise<AssetIndex> {
 }
 
 export async function saveAssetIndex(repoRoot: string, index: AssetIndex): Promise<void> {
+  await checkDerived(repoRoot, QBASE_ASSETS_INDEX_REL);
   const target = join(repoRoot, QBASE_ASSETS_INDEX_REL);
   await mkdir(dirname(target), { recursive: true });
   await writeFile(target, serializeAssetIndexYaml(index), "utf8");
@@ -125,7 +126,7 @@ export async function scanRepositoryFiles(repoRoot: string, blobsDir: string): P
       if (entry.isDirectory()) {
         await walk(absChild);
       } else if (entry.isFile()) {
-        const rel = toPosixPath(relative(repoRoot, absChild));
+        const rel = relative(repoRoot, absChild).split(sep).join("/");
         if (isIgnoredSystemFile(entry.name)) {
           systemJunkFiles.push(rel);
           continue;
@@ -134,6 +135,7 @@ export async function scanRepositoryFiles(repoRoot: string, blobsDir: string): P
         if (rel.startsWith(`${cleanBlobsDir}/`)) {
           blobsOnDisk.push(rel);
         } else if (entry.name.toLowerCase().endsWith(".md")) {
+          await checkDerived(repoRoot, rel);
           const content = await readFile(absChild, "utf8");
           markdownFiles.push({ relPath: rel, content });
         }
@@ -151,7 +153,7 @@ export async function scanRepositoryFiles(repoRoot: string, blobsDir: string): P
 
 export function toRepoRelativePath(repoRoot: string, maybeRelativePath: string): string {
   const abs = resolve(maybeRelativePath);
-  const rel = toPosixPath(relative(repoRoot, abs));
+  const rel = relative(repoRoot, abs).split(sep).join("/");
   if (rel.startsWith("../") || rel === "..") {
     throw new Error(`Path escapes repository root: ${maybeRelativePath}`);
   }

@@ -299,13 +299,13 @@ export async function runInit(
     }
 
     if (!(await hasGitHead(absRoot))) {
-      const toStage = [...createdFiles];
+      const paths = filesToSeed.map(([path]) => path);
+      const staged = new Set((await git(absRoot, ["ls-files", "-z", "--", ...paths])).stdout.split("\0"));
+      const toStage = createdFiles.filter(path => !staged.has(path));
       if (!createdFiles.includes(QBASE_CONFIG_REL)) {
         // Retry after --skip-git. Recognize unchanged seeds without claiming user-authored
         // files at the same paths or replacing a user's pre-staged index entries.
         const existing = await loadConfig(absRoot);
-        const paths = filesToSeed.map(([path]) => path);
-        const staged = new Set((await git(absRoot, ["ls-files", "-z", "--", ...paths])).stdout.split("\0"));
         for (const [path, template] of filesToSeed) {
           if (createdFiles.includes(path) || staged.has(path)) continue;
           const file = join(absRoot, path);

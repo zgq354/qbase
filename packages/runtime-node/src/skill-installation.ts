@@ -201,8 +201,8 @@ export async function installSkill(args: string[]) {
   const receipt = join(state, digest(file));
   await assertSkillTargetSafe(skillsDir, directory, file);
   await assertSkillReceiptSafe(receipt);
-  const expected = await skillDigest();
   const current = await readSkillFile(file);
+  const expected = await skillDigest();
   if (current && digest(current) === expected) {
     if ((await readSkillFile(receipt))?.toString() !== expected) {
       await mkdir(state, { recursive: true });

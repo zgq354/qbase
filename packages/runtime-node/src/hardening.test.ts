@@ -7,13 +7,95 @@ import { join } from "node:path";
 import test from "node:test";
 import { parseConfigYaml } from "@qbase/core/config";
 import { runBackupAdd, runBackupSync } from "./backup.js";
-import { runInit } from "./commands.js";
+import { runAssetAdd, runInit } from "./commands.js";
 import { attachVaultFromOnboarding, probeVaultPath } from "./onboarding.js";
 import { registerVault, resolveRuntimePaths } from "./runtime-registry.js";
+import { runAssetCheckout, runAssetCommit } from "./extended-commands.js";
+import { git } from "./git.js";
+import { loadAssetIndex, saveAssetIndex, QBASE_ASSETS_INDEX_REL } from "./repo-fs.js";
+import { VAULT_WRITE_LOCK_REL, VAULT_WRITE_LOCK_INFO_REL, withVaultWriteLock } from "./vault-lock.js";
 
 const root = await mkdtemp(join(tmpdir(), "qbase-guards-"));
 process.env.QBASE_DATA_HOME = join(root, "data");
 test.after(() => rm(root, { recursive: true, force: true }));
+
+test("linked lock database and diagnostics cannot redirect writes", { skip: process.platform === "win32" }, async () => {
+  const vault = join(root, "locks");
+  await runInit(vault, { skipGit: true });
+  const outside = join(root, "outside-lock");
+  await writeFile(outside, "preserve");
+  for (const rel of [VAULT_WRITE_LOCK_INFO_REL, VAULT_WRITE_LOCK_REL]) {
+    const file = join(vault, rel);
+    await rm(file, { force: true });
+    await symlink(outside, file);
+    await assert.rejects(withVaultWriteLock(vault, { command: "test" }, async () => assert.fail()), /Linked/);
+    assert.equal(await readFile(outside, "utf8"), "preserve");
+    await rm(file);
+  }
+});
+
+test("asset index rejects linked reads and writes", { skip: process.platform === "win32" }, async () => {
+  const vault = join(root, "index");
+  await runInit(vault, { skipGit: true });
+  const file = join(vault, QBASE_ASSETS_INDEX_REL);
+  const outside = join(root, "outside-index");
+  await rename(file, outside);
+  await fs.appendFile(outside, "\n# preserve\n");
+  const before = await readFile(outside);
+  await symlink(outside, file);
+  await assert.rejects(loadAssetIndex(vault), /Linked/);
+  await assert.rejects(saveAssetIndex(vault, { assets: {} }), /Linked/);
+  assert.deepEqual(await readFile(outside), before);
+});
+
+test("literal POSIX backslashes cannot redirect Markdown rewrites", { skip: process.platform === "win32" }, async () => {
+  const vault = join(root, "markdown");
+  await runInit(vault, { skipGit: true });
+  const image = join(root, "diagram.png");
+  await writeFile(image, "original");
+  const asset = await runAssetAdd(vault, image, { fromMarkdown: "note.md" });
+  const session = await runAssetCheckout(vault, asset.assetId);
+  await writeFile(session.editPath, "changed");
+  const outside = join(root, "note.md");
+  await writeFile(outside, "preserve");
+  await writeFile(join(vault, "..\\note.md"), "![asset](" + asset.markdownPath + ")");
+  await assert.rejects(runAssetCommit(vault, session.sessionId), /Unsafe derived path/);
+  assert.equal(await readFile(outside, "utf8"), "preserve");
+  assert.equal((await loadAssetIndex(vault)).assets[asset.assetId]?.head, session.baseSha256);
+});
+
+test("backup checks bare Git storage without a pinned root", { skip: process.platform === "win32" }, async () => {
+  const vault = join(root, "git-source");
+  const target = join(root, "git-backup");
+  await runInit(vault, { skipBackup: true });
+  await runBackupAdd(vault, target);
+  assert.equal((await runBackupSync(vault))[0]?.status, "synced");
+  for (const path of ["objects", "refs/heads"]) {
+    const dir = join(target, "repo.git", path);
+    const outside = join(root, "outside-" + path.replace("/", "-"));
+    await rename(dir, outside);
+    await symlink(outside, dir);
+    const [result] = await runBackupSync(vault);
+    assert.equal(result?.status, "failed");
+    assert.equal(result?.gitPushed, false);
+    await rm(dir);
+    await rename(outside, dir);
+  }
+});
+
+test("init preserves staged content when a missing scaffold file is recreated", async () => {
+  const vault = join(root, "staged");
+  await mkdir(vault);
+  await git(vault, ["init", "-b", "main"]);
+  const file = join(vault, "AGENTS.md");
+  await writeFile(file, "staged by user");
+  await git(vault, ["add", "AGENTS.md"]);
+  await rm(file);
+  const init = await runInit(vault, { skipBackup: true });
+  assert.ok(init.createdFiles.includes("AGENTS.md"));
+  assert.equal((await git(vault, ["show", ":AGENTS.md"])).stdout, "staged by user");
+  assert.equal((await git(vault, ["ls-tree", "HEAD", "--", "AGENTS.md"])).stdout, "");
+});
 
 test("blobs_dir must be relative and traversal-free", () => {
   for (const blobs_dir of ["../outside", "/outside", "a/../b", "C:/outside", "..\\outside"]) {

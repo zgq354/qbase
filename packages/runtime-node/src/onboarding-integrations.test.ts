@@ -446,7 +446,7 @@ test("onboarding context, probe, create, and attach enforce security boundaries,
   }
 });
 
-test("integrations status, Codex bundle validation, symlinked skill rejection, and offline version accuracy", async () => {
+test("integrations status, Codex bundle validation, symlinked skill rejection, and offline version accuracy", async t => {
   const tmp = await mkdtemp(join(tmpdir(), "qbase-integrations-"));
   const prevQbaseDataHome = process.env.QBASE_DATA_HOME;
   const prevXdgDataHome = process.env.XDG_DATA_HOME;
@@ -636,6 +636,24 @@ test("integrations status, Codex bundle validation, symlinked skill rejection, a
     const afterRemoval = decodeIntegrationsStatus(removed.json.data);
     assert.equal(afterRemoval.clients.find(c => c.target === "claude")?.skillInstalled, false);
     assert.equal(afterRemoval.connectors?.find(c => c.id === "claude")?.supportsUninstallSkill, undefined);
+
+    // Use the real installer and keep only loopback requests online.
+    setIntegrationsHooksForTest({ clientHomes });
+    await mkdir(join(claudeHome, "skills", "qbase-vault"), { recursive: true });
+    await writeFile(file, Buffer.alloc(262145));
+    const fetchLocal = globalThis.fetch;
+    let remoteRequests = 0;
+    const offline = t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+      if (url.startsWith(server.origin + "/")) return fetchLocal(url, init);
+      remoteRequests++;
+      throw new Error("Offline");
+    });
+    const install = await api(server.origin, server.desktopToken, "/v1/integrations/skill/install", target);
+    offline.mock.restore();
+    assert.equal(install.status, 409);
+    assert.equal(install.json.code, "CONFLICT");
+    assert.equal(remoteRequests, 0);
+    assert.equal((await stat(file)).size, 262145);
 
     // Vault open with target: "codex"
     await runVaultOpen(vaultDir, "codex");
