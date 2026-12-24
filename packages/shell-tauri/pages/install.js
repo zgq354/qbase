@@ -22,8 +22,8 @@ form.addEventListener("submit", async event => {
     });
     form.hidden = true;
     document.querySelector("h1").textContent = "安装完成";
-    document.querySelector("p").textContent = "本地服务已安装。打开 qbase 重新连接。";
-    statusText.textContent = "如果旧版本仍在运行，请重启电脑后再打开 qbase。";
+    document.querySelector("p").textContent = "本地服务已就绪，点击下方按钮即可开始使用。";
+    statusText.textContent = "若此前已有旧版服务仍在运行且无法连接，可重启电脑后再打开。";
     const open = document.querySelector("a");
     open.hidden = false;
     open.focus();

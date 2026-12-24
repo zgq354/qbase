@@ -2236,7 +2236,8 @@ body.ds-dialog-open {
   flex-direction: column;
   height: 100vh;
   overflow-y: auto;
-  padding: 16px 20px;
+  scrollbar-gutter: stable both-edges;
+  padding: 16px 20px 32px;
   background: var(--bg);
 }
 
@@ -2244,7 +2245,7 @@ body.ds-dialog-open {
   flex: none;
   width: 100%;
   max-width: 640px;
-  margin: auto;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2253,7 +2254,7 @@ body.ds-dialog-open {
 .welcome-main .session-notice { flex-wrap: wrap; }
 
 @media (min-width: 780px) {
-  .welcome-shell { padding-inline: 112px; }
+  .welcome-shell { padding: clamp(32px, 8vh, 80px) 112px 48px; }
 
   .welcome-actions {
     position: fixed;
