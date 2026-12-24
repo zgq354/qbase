@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { initialTrayVaults, updateTrayVaults } from "../preview/tray-vaults.ts";
+import { createDesktopWindowStore } from "../preview/desktop/desktop-window-store.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -15,6 +17,8 @@ import {
 } from "@qbase/core/daemon-protocol";
 import {
   DEFAULT_PREVIEW_CONFIG,
+  isDirectoryRequest,
+  matchesDirectoryResult,
   parsePreviewConfig,
   resolveGuiUpdateForConfig,
   serializePreviewConfig,
@@ -379,7 +383,8 @@ test("production dist contains zero preview/mock contamination and preview copy 
     }
   }
 
-  const shellSrc = readFileSync(new URL("../preview/shell/PreviewShell.tsx", import.meta.url), "utf8");
+  const shellSrc = ["shell/PreviewShell.tsx", "desktop/DesktopWindow.tsx"]
+    .map(file => readFileSync(new URL("../preview/" + file, import.meta.url), "utf8")).join("\n");
   assert.match(shellSrc, /preview-chrome-macos/);
   assert.match(shellSrc, /preview-chrome-windows/);
   assert.match(shellSrc, /preview-chrome-browser/);
@@ -528,4 +533,428 @@ test("unregister emits vaults.changed after each removal through the empty state
   assert.equal(changes.length, vaults.length);
   controller.abort();
   await stream;
+});
+
+test("desktop preserves iframe order while focusing, minimizing, closing and reopening", () => {
+  const store = createDesktopWindowStore();
+  store.setBounds(2048, 1000);
+  const current = surface => store.getSnapshot().find(w => w.surface === surface);
+  store.open("main");
+  store.open("settings");
+  const { rect } = current("settings");
+  assert.equal(rect.width, 680);
+  assert.equal(rect.height, 560);
+  assert.ok(rect.x > current("main").rect.x);
+  assert.ok(store.z("settings") > store.z("main"));
+  store.open("main");
+  assert.deepEqual(store.getSnapshot().map(w => w.surface), ["main", "settings"]);
+  const layers = ["wallpaper", "bar", "settings", "main", "dock", "backdrop", "menu", "directory", "toast"].map(store.z);
+  assert.ok(layers.every((z, i) => z > (layers[i - 1] ?? 0)));
+  store.toggleMaximize("settings");
+  assert.deepEqual(current("settings").rect, { x: 0, y: 0, width: 2048, height: 1000 });
+  store.minimize("settings");
+  assert.ok(current("settings").minimized);
+  store.setBounds(2200, 1100);
+  store.open("settings");
+  assert.equal(current("settings").minimized, false);
+  assert.equal(current("settings").rect.width, 2200);
+  store.toggleMaximize("settings");
+  assert.deepEqual(current("settings").rect, rect);
+  store.close("settings");
+  store.close("main");
+  assert.deepEqual(store.getSnapshot(), []);
+  assert.equal(store.z("main"), 0);
+  assert.ok(store.z("bar") > 0);
+  store.open("main", "standard");
+  assert.equal(current("main").rect.width, 1040);
+  store.open("main", "narrow");
+  assert.equal(current("main").rect.width, 430);
+});
+
+test("desktop clamps drag and all eight resize handles with anchored opposite edges", () => {
+  const store = createDesktopWindowStore();
+  store.setBounds(1600, 1000);
+  for (const [surface, width, height, minW, minH] of [
+    ["main", 1200, 780, 380, 480],
+    ["settings", 680, 560, 520, 440],
+    ["shell-install", 560, 440, 460, 360],
+    ...["shell-wait", "shell-retry", "shell-upgrade"].map(key => [key, 520, 340, 400, 280]),
+  ]) {
+    store.open(surface);
+    const rect = () => store.getSnapshot()[0].rect;
+    const start = rect();
+    assert.deepEqual([start.width, start.height], [width, height]);
+    store.transform(surface, start, "move", -5000, 5000);
+    assert.deepEqual(rect(), { x: 0, y: 1000 - height, width, height });
+    for (const dir of ["n", "ne", "e", "se", "s", "sw", "w", "nw"]) {
+      const west = dir.includes("w"), east = dir.includes("e");
+      const north = dir.includes("n"), south = dir.includes("s");
+      for (const delta of [-5000, 5000]) {
+        store.transform(surface, start, dir, west ? -delta : delta, north ? -delta : delta);
+        const w = delta < 0 ? minW : 1600 - start.x;
+        const h = delta < 0 ? minH : 1000 - start.y;
+        assert.deepEqual(rect(), {
+          x: west ? start.x + width - w : start.x,
+          y: north ? start.y + height - h : start.y,
+          width: west || east ? w : width,
+          height: north || south ? h : height,
+        }, surface + " " + dir);
+      }
+    }
+    store.setBounds(300, 210);
+    assert.deepEqual(rect(), { x: 0, y: 0, width: 300, height: 210 });
+    store.close(surface);
+    store.setBounds(1600, 1000);
+  }
+});
+
+test("directory IPC validates request IDs and only accepts matching paths or cancellation", () => {
+  const request = { type: "qbase-preview:pick-directory-request", requestId: "main-1" };
+  const result = { type: "qbase-preview:pick-directory-result", requestId: "main-1", path: "/demo" };
+  assert.ok(isDirectoryRequest(request));
+  assert.equal(isDirectoryRequest(result), false);
+  for (const requestId of [undefined, null, "", 42]) {
+    assert.equal(isDirectoryRequest({ ...request, requestId }), false);
+  }
+  assert.ok(matchesDirectoryResult(result, request.requestId));
+  assert.ok(matchesDirectoryResult({ ...result, path: null }, request.requestId));
+  assert.equal(matchesDirectoryResult(request, request.requestId), false);
+  assert.equal(matchesDirectoryResult(result, "other-window"), false);
+  assert.equal(matchesDirectoryResult({ ...result, path: {} }, request.requestId), false);
+});
+
+test("directory dialog stays above OS chrome and popovers when a window regains focus", () => {
+  const store = createDesktopWindowStore();
+  store.setBounds(1440, 920);
+  store.open("main");
+  store.open("settings");
+  store.open("main");
+  for (const id of ["main", "settings", "bar", "dock", "backdrop", "menu"]) {
+    assert.ok(store.z(id) > 0 && store.z(id) < store.z("directory"), id);
+  }
+  assert.ok(store.z("directory") < store.z("toast"));
+});
+
+test("tray follows creation, attachment, active vault changes and unregister through empty state", async () => {
+  const config = { ...DEFAULT_PREVIEW_CONFIG, scenario: "zero-vault" };
+  let tray = initialTrayVaults(config.scenario);
+  const client = createMockClient({
+    config,
+    onVaultChange(change) {
+      tray = updateTrayVaults(tray, change);
+    },
+  });
+  assert.deepEqual(tray, []);
+  const first = await client.createVault({ name: "my-qbase", layout: "standard" });
+  assert.deepEqual(tray, [{ vaultKey: first.vaultKey, name: first.name }]);
+  const second = await client.attachVault({ path: getMockDirectoryPresets(config.platform)[1].path });
+  assert.deepEqual(tray.map(v => v.name), [second.name, first.name]);
+  tray = updateTrayVaults(tray, { action: "activate", vaultKey: first.vaultKey });
+  assert.deepEqual(tray.map(v => v.name), [first.name, second.name]);
+  await client.unregisterVault(first.vaultKey);
+  assert.deepEqual(tray, [{ vaultKey: second.vaultKey, name: second.name }]);
+  await client.unregisterVault(second.vaultKey);
+  assert.deepEqual(tray, []);
+  assert.equal(initialTrayVaults("active-workspace").length, 2);
+  assert.deepEqual(initialTrayVaults("zero-vault"), []);
+});
+
+test("settings removals preserve main additions and stale activation cannot revive removed vaults", async () => {
+  let tray = initialTrayVaults("active-workspace");
+  const onVaultChange = change => { tray = updateTrayVaults(tray, change); };
+  const main = createMockClient({ config: DEFAULT_PREVIEW_CONFIG, onVaultChange });
+  const settings = createMockClient({ config: { ...DEFAULT_PREVIEW_CONFIG, surface: "settings" }, onVaultChange });
+  const [removed, remaining] = tray;
+  const created = await main.createVault({ name: "personal", layout: "standard" });
+  await settings.unregisterVault(removed.vaultKey);
+  assert.deepEqual(tray.map(v => v.vaultKey), [created.vaultKey, remaining.vaultKey]);
+  assert.equal(updateTrayVaults(tray, { action: "activate", vaultKey: removed.vaultKey }), tray);
+  assert.equal(updateTrayVaults(tray, { action: "register", vaultKey: "bad", name: {} }), tray);
+  assert.equal(updateTrayVaults(tray, null), tray);
+});
+
+test("resizing settings with main presets keeps focus and respects the settings minimum", () => {
+  const store = createDesktopWindowStore();
+  store.setBounds(1500, 900);
+  store.open("main");
+  store.open("settings");
+  const main = store.getSnapshot()[0].rect;
+  for (const [preset, width] of [["standard", 1040], ["desktop", 1200], ["narrow", 520]]) {
+    store.applyPreset(preset, "main");
+    const [background, active] = store.getSnapshot();
+    assert.deepEqual(background.rect, main);
+    assert.equal(active.rect.width, width);
+    assert.equal(active.surface, "settings");
+    assert.ok(active.zIndex > background.zIndex);
+  }
+});
+
+async function mountPreviewDom(t) {
+  const { createServer } = await import("vite");
+  const { Window } = await import("happy-dom");
+  const { createElement } = await import("react");
+  const vite = await createServer({
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    configFile: false,
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false },
+  });
+  t.after(() => vite.close());
+  const dom = new Window({ url: "http://localhost/", settings: { disableIframePageLoading: true } });
+  globalThis.window = dom;
+  globalThis.document = dom.document;
+  globalThis.ResizeObserver = dom.ResizeObserver;
+  const { createRoot } = await import("react-dom/client");
+  const { flushSync } = await import("react-dom");
+  const root = createRoot(document.body);
+  t.after(async () => {
+    root.unmount();
+    await new Promise(resolve => setImmediate(resolve));
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.ResizeObserver;
+    dom.close();
+  });
+
+  return { vite, dom, root, createElement, flushSync };
+}
+
+test("desktop placeholder apps and contextual tray menus dispatch distinct actions on both platforms", async t => {
+  const { vite, dom, root, createElement, flushSync } = await mountPreviewDom(t);
+  const { OsDesktopChrome } = await vite.ssrLoadModule("/preview/desktop/OsDesktopChrome.tsx");
+  const find = selector => document.querySelector(selector);
+  const click = label => flushSync(() =>
+    [...document.querySelectorAll(".os-menu button")].find(button => button.textContent === label).click());
+  function rightClick(selector) {
+    const event = new dom.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+    flushSync(() => find(selector).dispatchEvent(event));
+    assert.ok(event.defaultPrevented);
+    assert.equal(document.querySelectorAll(".os-menu").length, 1);
+    const buttons = document.querySelectorAll(".os-menu button");
+    buttons[0].focus();
+    for (const shiftKey of [true, false]) {
+      const tab = new dom.KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+      flushSync(() => document.activeElement.dispatchEvent(tab));
+      assert.ok(tab.defaultPrevented);
+      assert.ok(document.activeElement === buttons[shiftKey ? buttons.length - 1 : 0]);
+    }
+  }
+
+  for (const [platform, names, simulated] of [
+    ["macos", ["访达", "Safari", "终端", "备忘录"], "控制中心"],
+    ["windows", ["文件资源管理器", "Edge", "终端", "记事本"], "任务栏设置"],
+  ]) {
+    const opened = [];
+    const store = createDesktopWindowStore();
+    store.open("main");
+    flushSync(() => root.render(createElement(OsDesktopChrome, {
+      key: platform, config: { ...DEFAULT_PREVIEW_CONFIG, platform },
+      store, windows: store.getSnapshot(), vaults: initialTrayVaults("active-workspace"),
+      open: surface => opened.push(surface),
+    })));
+    const apps = [...document.querySelectorAll(".placeholder-app")];
+    assert.deepEqual(apps.map(app => app.title), names);
+    for (const app of apps) {
+      assert.equal(app.getAttribute("aria-label"), app.title);
+      assert.ok(app.querySelector("svg"));
+      flushSync(() => app.click());
+      assert.equal(find(".os-toast").textContent, "模拟应用：" + app.title + "（仅占位）");
+    }
+    assert.deepEqual(opened, []);
+    rightClick(".tray-icon");
+    assert.ok(find(".tray-menu"));
+    assert.equal(Number(find(".menu-bar, .taskbar").style.zIndex), store.z("bar"));
+    if (platform === "macos") assert.equal(Number(find(".dock").style.zIndex), store.z("dock"));
+    assert.equal(Number(find(".tray-backdrop").style.zIndex), store.z("backdrop"));
+    assert.doesNotMatch(find(".tray-menu").textContent, /桌面壳窗口|首次安装|等待连接|连接重试|升级指引/);
+    rightClick(".system-status");
+    assert.ok(find(".notification-menu"));
+    click("显示 qbase 托盘菜单");
+    assert.ok(find(".tray-menu"));
+    assert.equal(find(".notification-menu"), null);
+    rightClick(".notification-area time");
+    flushSync(() => document.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape" })));
+    assert.equal(find(".os-menu"), null);
+    rightClick(".notification-area");
+    flushSync(() => document.body.dispatchEvent(new dom.PointerEvent("pointerdown", { bubbles: true })));
+    assert.equal(find(".os-menu"), null);
+    rightClick(".system-status");
+    click(simulated + "（模拟）");
+    assert.equal(find(".os-toast").textContent, "模拟打开" + simulated);
+    rightClick(".notification-area");
+    click("打开 qbase 主窗口");
+    rightClick(".notification-area");
+    click("打开设置...");
+    assert.deepEqual(opened, ["main", "settings"]);
+    assert.equal(find(".os-menu"), null);
+  }
+});
+
+test("reset drops auxiliary layers and restores a single centered, unminimized surface", () => {
+  const store = createDesktopWindowStore();
+  store.setBounds(1600, 1000);
+  store.open("main");
+  store.open("settings");
+  store.open("shell-install");
+  store.toggleMaximize("settings");
+  store.minimize("settings");
+  store.reset("settings");
+  assert.equal(store.z("main"), 0);
+  assert.equal(store.z("shell-install"), 0);
+  assert.equal(store.getSnapshot().length, 1);
+  const [entry] = store.getSnapshot();
+  assert.deepEqual(entry.rect, { x: 460, y: 220, width: 680, height: 560 });
+  assert.equal(entry.maximized, false);
+  assert.equal(entry.minimized, false);
+  assert.ok(store.z("bar") < entry.zIndex && entry.zIndex < store.z("dock"));
+  store.reset("shell-retry");
+  assert.deepEqual(store.getSnapshot()[0].rect, { x: 540, y: 330, width: 520, height: 340 });
+});
+
+test("toolbar resets moved and resized Chrome windows, reloads only the frame and launches shell pages", async t => {
+  const { vite, dom, root, createElement, flushSync } = await mountPreviewDom(t);
+  const { PreviewShell } = await vite.ssrLoadModule("/preview/shell/PreviewShell.tsx");
+  const find = selector => document.querySelector(selector);
+  dom.history.replaceState(null, "", "/?host=browser-ro&viewport=standard");
+  // Happy DOM has no layout engine. Supply work-area dimensions before the first measure.
+  t.mock.getter(dom.HTMLElement.prototype, "clientWidth", () => 1600);
+  t.mock.getter(dom.HTMLElement.prototype, "clientHeight", () => 1000);
+  flushSync(() => root.render(createElement(PreviewShell)));
+  const win = find(".browser-window");
+  assert.equal(find(".chrome-tab-strip .chrome-tab span").textContent, "qbase");
+  assert.equal(find(".chrome-omnibox .chrome-address").textContent, "http://127.0.0.1:54321/");
+  assert.equal(find(".chrome-mode").textContent, "只读");
+  const iframe = find("iframe");
+  const reload = t.mock.fn();
+  Object.defineProperty(iframe, "contentWindow", { value: { location: { reload } }, configurable: true });
+  flushSync(() => find('button[aria-label="重新加载"]').click());
+  assert.equal(reload.mock.callCount(), 1);
+  assert.equal(find("iframe"), iframe);
+
+  function drag(selector, clientX, clientY) {
+    const target = find(selector);
+    target.setPointerCapture = () => {};
+    for (const type of ["pointerdown", "pointermove", "pointerup"]) {
+      const coords = type === "pointerdown" ? {} : { clientX, clientY };
+      flushSync(() => target.dispatchEvent(new dom.PointerEvent(type, {
+        bubbles: true, button: 0, pointerId: 1, isPrimary: true, ...coords,
+      })));
+    }
+  }
+  const rect = () => [win.style.left, win.style.top, win.style.width, win.style.height];
+  drag(".chrome-tab-strip", 40, 50);
+  drag('[data-edge="se"]', -80, -60);
+  assert.deepEqual(rect(), ["320px", "190px", "960px", "660px"]);
+  flushSync(() => [...document.querySelectorAll(".preview-toolbar button")]
+    .find(button => button.textContent === "重置场景").click());
+  assert.deepEqual(rect(), ["200px", "110px", "1200px", "780px"]);
+  assert.notEqual(find("iframe"), iframe);
+  assert.equal(new URL(dom.location.href).searchParams.get("viewport"), "desktop");
+
+  const select = find('.preview-toolbar option[value="shell-install"]').closest("select");
+  for (const surface of ["shell-install", "shell-wait", "shell-retry", "shell-upgrade"]) {
+    select.value = surface;
+    flushSync(() => select.dispatchEvent(new dom.Event("change", { bubbles: true })));
+    const active = find('.os-window[data-active="true"]');
+    assert.equal(active.dataset.surface, surface);
+    assert.equal(active.querySelector(".chrome-tab-strip"), null);
+    assert.ok(active.querySelector("iframe").src.includes("/shell-pages/"));
+  }
+});
+
+test("main client snapshots replace stale tray entries, including after reload into an empty fixture", async () => {
+  let tray = initialTrayVaults("active-workspace");
+  const config = { ...DEFAULT_PREVIEW_CONFIG, scenario: "zero-vault", slow: true };
+  const onVaultChange = change => { tray = updateTrayVaults(tray, change); };
+  const first = createMockClient({ config, onVaultChange });
+  first.publishVaultSnapshot();
+  assert.deepEqual(tray, []);
+  const { vaultKey } = await first.createVault({ name: "temporary", layout: "standard" });
+  first.publishVaultSnapshot();
+  assert.deepEqual(tray, [{ vaultKey, name: "temporary" }]);
+  createMockClient({ config: { ...config, surface: "settings" }, onVaultChange }).publishVaultSnapshot();
+  assert.equal(tray[0].vaultKey, vaultKey);
+  createMockClient({ config, onVaultChange }).publishVaultSnapshot();
+  assert.deepEqual(tray, []);
+  createMockClient({ config: DEFAULT_PREVIEW_CONFIG, onVaultChange }).publishVaultSnapshot();
+  assert.deepEqual(tray, initialTrayVaults("active-workspace"));
+  assert.equal(updateTrayVaults(tray, { action: "snapshot", vaults: [null] }), tray);
+  assert.equal(updateTrayVaults(tray, { action: "snapshot", vaults: [tray[0], tray[0]] }), tray);
+});
+
+test("shell accepts main snapshots, isolates modal focus and resets hidden windows while unframed", async t => {
+  const { vite, dom, root, createElement, flushSync } = await mountPreviewDom(t);
+  const { PreviewShell } = await vite.ssrLoadModule("/preview/shell/PreviewShell.tsx");
+  flushSync(() => root.render(createElement(PreviewShell)));
+  const find = selector => document.querySelector(selector);
+  const click = node => flushSync(() => node.click());
+  const control = label => [...document.querySelectorAll(".preview-toolbar label")]
+    .find(node => node.textContent.includes(label)).querySelector("input");
+  const select = find('option[value="settings"]').closest("select");
+  select.value = "settings";
+  flushSync(() => select.dispatchEvent(new dom.Event("change", { bubbles: true })));
+  assert.equal(document.querySelectorAll(".os-window").length, 2);
+  function sender(surface) {
+    const iframe = find('[data-preview-surface="' + surface + '"]');
+    const source = new dom.EventTarget();
+    source.postMessage = t.mock.fn();
+    Object.defineProperty(iframe, "contentWindow", { value: source, configurable: true });
+    return (data, origin = dom.location.origin) => flushSync(() =>
+      dom.dispatchEvent(new dom.MessageEvent("message", { source, origin, data })));
+  }
+  const main = sender("main");
+  const settings = sender("settings");
+  const empty = { type: "qbase-preview:vaults-changed", change: { action: "snapshot", vaults: [] } };
+  click(find(".tray-icon"));
+  main(empty, "https://example.org");
+  settings(empty);
+  assert.equal(find(".tray-menu small").textContent, "my-qbase");
+  main(empty);
+  assert.equal(find(".tray-menu small"), null);
+  click(find(".tray-icon"));
+  main({ type: "qbase-preview:pick-directory-request", requestId: "picker" });
+  assert.ok(find(".directory-picker"));
+  assert.ok(find(".work-area").hasAttribute("inert"));
+  for (const frame of document.querySelectorAll("iframe")) {
+    assert.ok(frame.hasAttribute("inert"));
+    assert.equal(frame.tabIndex, -1);
+  }
+  control("慢加载模拟").focus();
+  flushSync(() => dom.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape" })));
+  assert.equal(find(".directory-picker"), null);
+  assert.equal(find(".work-area").hasAttribute("inert"), false);
+  assert.equal(find('[data-preview-surface="settings"]').tabIndex, 0);
+  click(control("慢加载模拟"));
+  click(find(".tray-icon"));
+  assert.equal(find(".tray-menu small").textContent, "my-qbase");
+  click(find(".tray-icon"));
+  click(control("显示窗口框"));
+  assert.ok(find(".preview-frame-fixed"));
+  click([...document.querySelectorAll(".preview-toolbar button")].find(node => node.textContent === "重置场景"));
+  click(control("显示窗口框"));
+  assert.equal(document.querySelectorAll(".os-window").length, 1);
+  assert.equal(find(".os-window").dataset.surface, "settings");
+});
+
+test("frame=0 keeps fixed viewport dimensions and switches to fluid without reloading", async t => {
+  const { vite, dom, root, createElement, flushSync } = await mountPreviewDom(t);
+  const { PreviewShell } = await vite.ssrLoadModule("/preview/shell/PreviewShell.tsx");
+  dom.history.replaceState(null, "", "/?frame=0&viewport=narrow");
+  flushSync(() => root.render(createElement(PreviewShell)));
+  const iframe = document.querySelector(".preview-frame-fixed > iframe");
+  assert.ok(iframe);
+  assert.equal(document.querySelector(".os-desktop, .os-title"), null);
+  assert.deepEqual([iframe.style.width, iframe.style.height], ["430px", "780px"]);
+
+  const select = document.querySelector('option[value="narrow"]').closest("select");
+  function choose(viewport) {
+    select.value = viewport;
+    flushSync(() => select.dispatchEvent(new dom.Event("change", { bubbles: true })));
+    assert.ok(document.querySelector("iframe") === iframe);
+  }
+  choose("standard");
+  assert.deepEqual([iframe.style.width, iframe.style.height], ["1040px", "720px"]);
+  choose("fluid");
+  assert.ok(iframe.parentElement.classList.contains("preview-frame-fluid"));
+  assert.deepEqual([iframe.style.width, iframe.style.height], ["", ""]);
 });

@@ -9,6 +9,7 @@ import { useTheme, type ThemeMode } from "../../src/hooks";
 import { createAppRouter } from "../../src/router";
 import { useAppStore } from "../../src/store/app-store";
 import {
+  matchesDirectoryResult,
   VALID_AUTOSTART,
   VALID_THEMES,
   type IframeToParentMessage,
@@ -16,11 +17,7 @@ import {
   type PreviewConfig,
 } from "../config";
 import { MockDirectoryPicker } from "../mocks/MockDirectoryPicker";
-import {
-  createMockClient,
-  createPreviewHost,
-  getMockDirectoryPresets,
-} from "../mocks/mock-client";
+import { createMockClient, createPreviewHost, getMockDirectoryPresets } from "../mocks/mock-client";
 import "./preview.css";
 
 export type PreviewAppProps = {
@@ -35,17 +32,33 @@ function postToParent(message: IframeToParentMessage): void {
 
 export function PreviewApp({ config }: PreviewAppProps) {
   const [theme, setTheme] = useTheme();
-  const [pickerResolver, setPickerResolver] = useState<((picked: string | null) => void) | null>(null);
-  const pickerResolverRef = useRef<((picked: string | null) => void) | null>(null);
+  const [standalonePicker, setStandalonePicker] = useState(false);
+  const pending = useRef<{ requestId: string; resolve: (path: string | null) => void } | null>(null);
 
   const queryClient = useMemo(() => createDaemonQueryClient(), []);
   const router = useMemo(() => createAppRouter(), []);
-  const directoryPresets = useMemo(() => getMockDirectoryPresets(config.platform), [config.platform]);
+
+  const resolvePicker = useCallback((path: string | null) => {
+    pending.current?.resolve(path);
+    pending.current = null;
+    setStandalonePicker(false);
+  }, []);
+
+  useEffect(
+    () => () => {
+      pending.current?.resolve(null);
+      pending.current = null;
+    },
+    [],
+  );
 
   const requestDirectoryPick = useCallback((): Promise<string | null> => {
-    return new Promise<string | null>((resolve) => {
-      pickerResolverRef.current = resolve;
-      setPickerResolver(() => resolve);
+    if (pending.current) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const requestId = crypto.getRandomValues(new Uint32Array(4)).join("-");
+      pending.current = { requestId, resolve };
+      if (window.parent === window) setStandalonePicker(true);
+      else postToParent({ type: "qbase-preview:pick-directory-request", requestId });
     });
   }, []);
 
@@ -69,6 +82,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
       createMockClient({
         config,
         getUpgradeRequired: () => useAppStore.getState().upgradeRequired,
+        onVaultChange: (change) => postToParent({ type: "qbase-preview:vaults-changed", change }),
         onNativeAction: (event) => {
           toast.info(event.message);
         },
@@ -80,11 +94,24 @@ export function PreviewApp({ config }: PreviewAppProps) {
     [config, queryClient],
   );
 
+  useEffect(() => {
+    if (config.surface !== "main") return;
+    client.publishVaultSnapshot();
+    return useAppStore.subscribe(({ watchedVaultKey }, previous) => {
+      if (watchedVaultKey && watchedVaultKey !== previous.watchedVaultKey) {
+        postToParent({
+          type: "qbase-preview:vaults-changed",
+          change: { action: "activate", vaultKey: watchedVaultKey },
+        });
+      }
+    });
+  }, [client, config.surface]);
+
   const [hydrated, setHydrated] = useState(config.surface !== "main");
   useEffect(() => {
     queryClient.setQueryData(qbaseKeys.health, client.initialHealth);
     if (config.surface !== "main" || config.scenario === "upgrade-required") return;
-    const [,, key = "", section = ""] = router.history.location.pathname.split("/");
+    const [, , key = "", section = ""] = router.history.location.pathname.split("/");
     preloadMain(client.shellHint, isNavKey(section) ? section : "overview");
     const controller = new AbortController();
     void hydrateBootstrap(queryClient, client, client.initialHealth, key, controller.signal).then(() => {
@@ -112,7 +139,13 @@ export function PreviewApp({ config }: PreviewAppProps) {
       if (event.origin !== window.location.origin || event.source !== window.parent) return;
       const data = event.data;
       if (!data || typeof data !== "object") return;
-      if (data.type === "qbase-preview:set-theme" && VALID_THEMES.has(data.theme)) {
+      if (
+        window.parent !== window &&
+        pending.current &&
+        matchesDirectoryResult(data, pending.current.requestId)
+      ) {
+        resolvePicker(data.path);
+      } else if (data.type === "qbase-preview:set-theme" && VALID_THEMES.has(data.theme)) {
         setTheme(data.theme);
       } else if (data.type === "qbase-preview:set-autostart" && VALID_AUTOSTART.has(data.autostart)) {
         previewHost.setAutostartMode(data.autostart);
@@ -121,7 +154,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [previewHost, setTheme]);
+  }, [previewHost, resolvePicker, setTheme]);
 
   // Scenario-specific initial state triggers
   useEffect(() => {
@@ -144,13 +177,6 @@ export function PreviewApp({ config }: PreviewAppProps) {
     [setTheme],
   );
 
-  const resolvePicker = useCallback((picked: string | null) => {
-    const resolve = pickerResolverRef.current;
-    pickerResolverRef.current = null;
-    setPickerResolver(null);
-    resolve?.(picked);
-  }, []);
-
   if (!hydrated && config.scenario !== "upgrade-required") return <BootScreen />;
   return (
     <AppRoot
@@ -161,13 +187,15 @@ export function PreviewApp({ config }: PreviewAppProps) {
       theme={theme}
       onThemeChange={handleThemeChange}
     >
-      <MockDirectoryPicker
-        open={Boolean(pickerResolver)}
-        platform={config.platform}
-        presets={directoryPresets}
-        onSelect={(picked) => resolvePicker(picked)}
-        onCancel={() => resolvePicker(null)}
-      />
+      {standalonePicker && window.parent === window && (
+        <MockDirectoryPicker
+          open
+          platform={config.platform}
+          presets={getMockDirectoryPresets(config.platform)}
+          onSelect={resolvePicker}
+          onCancel={() => resolvePicker(null)}
+        />
+      )}
     </AppRoot>
   );
 }

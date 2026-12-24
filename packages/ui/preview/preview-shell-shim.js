@@ -8,7 +8,7 @@
   }
   setTheme(params.get("theme"));
   window.addEventListener("message", ({ origin, source, data }) => {
-    if (origin !== location.origin || source !== parent) return;
+    if (origin !== window.location.origin || source !== parent) return;
     if (data?.type === "qbase-preview:set-theme") setTheme(data.theme);
     if (data?.type === "qbase-preview:set-shell-install-outcome") outcome = data.outcome;
   });
@@ -25,6 +25,6 @@
   document.addEventListener("click", event => {
     if (parent === window || !event.target.closest('a[href="retry.html"]')) return;
     event.preventDefault();
-    parent.postMessage({ type: "qbase-preview:navigate-surface", surface: "shell-retry" }, location.origin);
+    parent.postMessage({ type: "qbase-preview:navigate-surface", surface: "shell-retry" }, window.location.origin);
   });
 })();

@@ -15,6 +15,10 @@ export function shellPage(surface: PreviewSurface) {
   return surface === "main" || surface === "settings" ? undefined : SHELL_PAGES[surface];
 }
 
+export function defaultViewport(surface: PreviewSurface): PreviewViewport {
+  return shellPage(surface)?.viewport ?? (surface === "settings" ? "settings" : "desktop");
+}
+
 export type PreviewScenario =
   | "active-workspace"
   | "zero-vault"
@@ -195,12 +199,34 @@ export function serializePreviewConfig(config: PreviewConfig, includeNonce = fal
   return params.toString();
 }
 
+export type TrayVault = { vaultKey: string; name: string };
+export type VaultChange =
+  | { action: "snapshot"; vaults: TrayVault[] }
+  | { action: "register"; vaultKey: string; name: string }
+  | { action: "remove" | "activate"; vaultKey: string };
+
+export type DirectoryRequest = { type: "qbase-preview:pick-directory-request"; requestId: string };
+export type DirectoryResult = { type: "qbase-preview:pick-directory-result"; requestId: string; path: string | null };
+
+export function isDirectoryRequest(data: IframeToParentMessage): data is DirectoryRequest {
+  return data.type === "qbase-preview:pick-directory-request" &&
+    typeof data.requestId === "string" && data.requestId.length > 0;
+}
+
+export function matchesDirectoryResult(data: ParentToIframeMessage, requestId: string): data is DirectoryResult {
+  return data.type === "qbase-preview:pick-directory-result" && data.requestId === requestId &&
+    (data.path === null || typeof data.path === "string");
+}
+
 export type ParentToIframeMessage =
+  | DirectoryResult
   | { type: "qbase-preview:set-shell-install-outcome"; outcome: PreviewConfig["shellInstallOutcome"] }
   | { type: "qbase-preview:set-theme"; theme: ThemeMode }
   | { type: "qbase-preview:set-autostart"; autostart: PreviewAutostartMode };
 
 export type IframeToParentMessage =
+  | DirectoryRequest
+  | { type: "qbase-preview:vaults-changed"; change: VaultChange }
   | { type: "qbase-preview:navigate-surface"; surface: "shell-retry" }
   | { type: "qbase-preview:theme-changed"; theme: ThemeMode }
   | { type: "qbase-preview:open-settings" }

@@ -1,0 +1,231 @@
+.picker-backdrop {
+  position: absolute;
+  inset: 0;
+  background: #10172238;
+  user-select: none;
+}
+.directory-picker {
+  --selection: #166acf;
+  position: absolute;
+  width: min(730px, 100%);
+  height: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--pw-chrome-bg);
+  border-radius: 13px;
+  box-shadow:
+    0 0 0 1px #0003,
+    0 24px 75px #0005,
+    0 4px 12px #0002;
+  outline: none;
+}
+.directory-picker button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border: none;
+  color: inherit;
+  background: none;
+  font: inherit;
+  padding: 0;
+}
+.directory-picker header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 44px;
+  font-weight: 600;
+  touch-action: none;
+}
+.picker-lights {
+  display: flex;
+  position: absolute;
+  left: 16px;
+  gap: 8px;
+}
+.picker-lights button,
+.picker-lights i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ff625b;
+  color: transparent;
+  box-shadow: inset 0 0 0 1px #0001;
+}
+.picker-lights i:first-of-type {
+  background: #ffc048;
+}
+.picker-lights i:last-child {
+  background: #30c946;
+}
+.picker-lights button:hover {
+  background: #ff625b;
+  color: #76211c;
+}
+.picker-files {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border-block: 1px solid var(--pw-border);
+}
+.picker-files aside,
+.picker-rows {
+  overflow: auto;
+  padding: 10px;
+}
+.picker-files aside {
+  flex: 0 0 135px;
+  border-right: 1px solid var(--pw-border);
+}
+.picker-files aside small {
+  display: block;
+  color: var(--pw-muted);
+  padding: 4px 9px 8px;
+}
+.picker-files button {
+  justify-content: flex-start;
+  text-align: left;
+  gap: 9px;
+  padding: 8px;
+  width: 100%;
+  border-radius: 6px;
+}
+.picker-files aside svg {
+  width: 18px;
+  height: 16px;
+}
+.picker-files aside button[aria-pressed="true"] {
+  background: var(--pw-win-hover);
+  font-weight: 600;
+}
+.picker-rows {
+  flex: 1;
+  background: var(--pw-bar-bg);
+}
+.picker-rows button {
+  padding: 12px;
+  gap: 12px;
+}
+.picker-rows span {
+  flex: 1;
+  min-width: 0;
+}
+.picker-rows small {
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: var(--pw-win-hover);
+}
+.picker-rows code {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  opacity: 0.78;
+  margin-top: 3px;
+  font-size: 11px;
+}
+.picker-rows button[aria-pressed="true"] {
+  background: var(--selection);
+  color: white;
+}
+.directory-picker footer {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 14px 18px;
+}
+.directory-picker label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.directory-picker input {
+  min-width: 0;
+  flex: 1;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--pw-border);
+  background: var(--pw-bar-bg);
+  color: inherit;
+  font: inherit;
+}
+.directory-picker footer button {
+  padding: 5px 18px;
+  background: var(--pw-bar-bg);
+  border-radius: 6px;
+  box-shadow: 0 1px 3px #0002;
+}
+.directory-picker footer .picker-confirm {
+  background: var(--selection);
+  color: white;
+}
+.directory-picker button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.directory-picker footer button:enabled:hover {
+  filter: brightness(0.92);
+}
+[data-platform="windows"] .directory-picker {
+  border-radius: 8px;
+  background: var(--pw-bar-bg);
+}
+[data-platform="windows"] .directory-picker header {
+  justify-content: flex-start;
+  font-weight: 400;
+  height: 34px;
+  padding-left: 12px;
+  gap: 8px;
+}
+.directory-picker header svg {
+  width: 19px;
+}
+.directory-picker .picker-close {
+  margin-left: auto;
+  width: 46px;
+  height: 100%;
+  font-size: 18px;
+}
+.directory-picker .picker-close:hover {
+  background: #c42b1c;
+  color: white;
+}
+.picker-address {
+  border: 1px solid var(--pw-border);
+  padding: 6px 10px;
+  margin: 6px 14px 12px;
+}
+[data-platform="windows"] .picker-rows button[aria-pressed="true"] {
+  background: var(--pw-accent-soft);
+  color: inherit;
+  outline: 1px solid var(--pw-accent);
+}
+[data-platform="windows"] .directory-picker footer {
+  background: var(--pw-chrome-bg);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+[data-platform="windows"] .directory-picker label {
+  flex-basis: 100%;
+}
+[data-platform="windows"] .directory-picker footer button {
+  border-radius: 4px;
+}
+@media (max-width: 600px) {
+  .picker-files aside,
+  .picker-rows small {
+    display: none;
+  }
+  .directory-picker footer {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .directory-picker label {
+    flex-basis: 100%;
+  }
+}
