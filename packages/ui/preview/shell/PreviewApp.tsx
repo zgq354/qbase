@@ -8,10 +8,12 @@ import { createDaemonQueryClient, qbaseKeys } from "../../src/data/queries";
 import { useTheme, type ThemeMode } from "../../src/hooks";
 import { createAppRouter } from "../../src/router";
 import { useAppStore } from "../../src/store/app-store";
-import type {
-  IframeToParentMessage,
-  ParentToIframeMessage,
-  PreviewConfig,
+import {
+  VALID_AUTOSTART,
+  VALID_THEMES,
+  type IframeToParentMessage,
+  type ParentToIframeMessage,
+  type PreviewConfig,
 } from "../config";
 import { MockDirectoryPicker } from "../mocks/MockDirectoryPicker";
 import {
@@ -27,7 +29,7 @@ export type PreviewAppProps = {
 
 function postToParent(message: IframeToParentMessage): void {
   if (window.parent && window.parent !== window) {
-    window.parent.postMessage(message, "*");
+    window.parent.postMessage(message, window.location.origin);
   }
 }
 
@@ -81,7 +83,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
   const [hydrated, setHydrated] = useState(config.surface !== "main");
   useEffect(() => {
     queryClient.setQueryData(qbaseKeys.health, client.initialHealth);
-    if (config.surface !== "main") return;
+    if (config.surface !== "main" || config.scenario === "upgrade-required") return;
     const [,, key = "", section = ""] = router.history.location.pathname.split("/");
     preloadMain(client.shellHint, isNavKey(section) ? section : "overview");
     const controller = new AbortController();
@@ -89,7 +91,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
       if (!controller.signal.aborted) setHydrated(true);
     });
     return () => controller.abort();
-  }, [client, config.surface, queryClient, router]);
+  }, [client, config.surface, config.scenario, queryClient, router]);
 
   const runtime = useMemo(
     () => ({
@@ -107,11 +109,12 @@ export function PreviewApp({ config }: PreviewAppProps) {
   // Listen to parent toolbar messages (theme & autostart updates)
   useEffect(() => {
     const onMessage = (event: MessageEvent<ParentToIframeMessage>) => {
+      if (event.origin !== window.location.origin || event.source !== window.parent) return;
       const data = event.data;
       if (!data || typeof data !== "object") return;
-      if (data.type === "qbase-preview:set-theme") {
+      if (data.type === "qbase-preview:set-theme" && VALID_THEMES.has(data.theme)) {
         setTheme(data.theme);
-      } else if (data.type === "qbase-preview:set-autostart") {
+      } else if (data.type === "qbase-preview:set-autostart" && VALID_AUTOSTART.has(data.autostart)) {
         previewHost.setAutostartMode(data.autostart);
         window.dispatchEvent(new Event("focus"));
       }
@@ -148,7 +151,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
     resolve?.(picked);
   }, []);
 
-  if (!hydrated) return <BootScreen />;
+  if (!hydrated && config.scenario !== "upgrade-required") return <BootScreen />;
   return (
     <AppRoot
       runtime={runtime}

@@ -132,6 +132,9 @@ test("macOS active-workspace MockClient supports snapshot, backup, skill install
   const removed = await client.uninstallIntegrationSkill("pi");
   assert.equal(canUninstall(removed), undefined);
   assert.equal(removed.clients.find((c) => c.target === "pi").skillInstalled, false);
+  const persisted = await client.read("integrations/status", decodeIntegrationsStatus, signal);
+  assert.equal(persisted.clients.find(c => c.target === "pi").skillInstalled, false);
+  assert.equal(canUninstall(persisted), undefined);
   assert.equal(canUninstall(await client.installIntegrationSkill("pi")), true);
 
   const agyAfterRes = await client.installIntegrationSkill("agy");
@@ -363,14 +366,17 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
 });
 
 test("production dist contains zero preview/mock contamination and preview copy obeys public guardrails", () => {
-  const assetsDir = fileURLToPath(new URL("../dist/", import.meta.url));
+  const outputs = ["../dist/", "../../../site/"];
   const forbiddenInProd =
-    /qbase 预览|qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|qbase-preview:|preview-chrome-macos|preview-chrome-windows|preview-chrome-browser|preview-module-loader|慢加载模拟|slow=1|["']slow["']/;
-  for (const entry of readdirSync(assetsDir, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    const name = join(entry.parentPath, entry.name);
-    const content = readFileSync(name, "utf8");
-    assert.doesNotMatch(content, forbiddenInProd, `Preview/mock code leaked into production asset ${name}`);
+    /shell-pages|preview-shell-shim|shellInstallOutcome|qbase 预览|qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|qbase-preview:|preview-chrome-macos|preview-chrome-windows|preview-chrome-browser|preview-module-loader|慢加载模拟|slow=1|["']slow["']/;
+  for (const output of outputs) {
+    const assetsDir = fileURLToPath(new URL(output, import.meta.url));
+    for (const entry of readdirSync(assetsDir, { recursive: true, withFileTypes: true })) {
+      assert.doesNotMatch(entry.name, /shell-pages|preview-shell-shim|dist-preview|mock-client/);
+      if (!entry.isFile()) continue;
+      const name = join(entry.parentPath, entry.name);
+      assert.doesNotMatch(readFileSync(name, "utf8"), forbiddenInProd, `Preview/mock code leaked into ${name}`);
+    }
   }
 
   const shellSrc = readFileSync(new URL("../preview/shell/PreviewShell.tsx", import.meta.url), "utf8");
@@ -407,7 +413,7 @@ test("production dist contains zero preview/mock contamination and preview copy 
     assert.doesNotMatch(content, forbiddenJargon, `Forbidden internal jargon in preview/${entry.name}`);
     assert.doesNotMatch(
       content,
-      /window\.qbaseSession|__TAURI_INTERNALS__/,
+      entry.name === "preview-shell-shim.js" ? /window\.qbaseSession/ : /window\.qbaseSession|__TAURI_INTERNALS__/,
       `Global monkey-patch detected in preview/${entry.name}; use HostBridge DI instead`,
     );
   }
@@ -458,4 +464,68 @@ test("mock client exposes the initial health and respects terminal upgrade state
   assert.equal(client.isActive(), false);
   await assert.rejects(client.readHealth(signal), /UPGRADE_REQUIRED/);
   assert.equal((await client.write("demo", "snapshot", "fp", {})).code, "UPGRADE_REQUIRED");
+});
+
+test("shell pages preserve the native sources except for the isolated preview transformations", async () => {
+  const output = new URL("../dist-preview/", import.meta.url);
+  const { build } = await import("vite");
+  await build({
+    configFile: fileURLToPath(new URL("../vite.preview.config.ts", import.meta.url)),
+    logLevel: "error",
+  });
+  const native = file => readFileSync(new URL("../../shell-tauri/pages/" + file, import.meta.url), "utf8");
+  const emitted = file => readFileSync(new URL("shell-pages/" + file, output), "utf8");
+  for (const file of ["install.html", "wait.html", "retry.html", "upgrade.html"]) {
+    const source = native(file);
+    const html = emitted(file);
+    assert.match(html, /script-src 'self'/);
+    const tag = '<script src="./preview-shell-shim.js"></script>\n';
+    assert.ok(html.includes(tag));
+    const restored = html.replace(tag, "");
+    assert.equal(source.includes("script-src") ? restored : restored.replace(" script-src 'self';", ""), source);
+  }
+  assert.equal(emitted("local.css"), native("local.css"));
+  assert.match(native("install.js"), /window !== window.top \|\| button.disabled/);
+  assert.equal(emitted("install.js"), native("install.js").replace("window !== window.top || ", ""));
+  assert.equal(emitted("preview-shell-shim.js"),
+    readFileSync(new URL("../preview/preview-shell-shim.js", import.meta.url), "utf8"));
+});
+
+test("shell and upgrade links preserve presets, overrides and outcomes", () => {
+  for (const surface of ["shell-install", "shell-wait", "shell-retry", "shell-upgrade"]) {
+    const config = parsePreviewConfig("surface=" + surface);
+    assert.equal(config.surface, surface);
+    assert.equal(config.viewport, surface === "shell-install" ? "aux-install" : "aux-notice");
+    assert.deepEqual(parsePreviewConfig(serializePreviewConfig(config)), config);
+  }
+  for (const shellInstallOutcome of ["success", "error", "slow"]) {
+    const config = { ...DEFAULT_PREVIEW_CONFIG, surface: "shell-install", viewport: "fluid", shellInstallOutcome };
+    assert.deepEqual(parsePreviewConfig(serializePreviewConfig(config)), config);
+  }
+  for (const upgradeTarget of ["ui", "daemon"]) {
+    const config = { ...DEFAULT_PREVIEW_CONFIG, scenario: "upgrade-required", upgradeTarget };
+    assert.deepEqual(parsePreviewConfig(serializePreviewConfig(config)), config);
+  }
+});
+
+test("unregister emits vaults.changed after each removal through the empty state", async () => {
+  const client = createMockClient({ config: DEFAULT_PREVIEW_CONFIG });
+  const controller = new AbortController();
+  const { signal } = controller;
+  const read = () => client.read("vaults", decodeVaults, signal);
+  const vaults = await read();
+  assert.ok(vaults.length);
+  const changes = [];
+  const stream = client.events(vaults[0].vaultKey, signal, event => {
+    if (event.type === "vaults.changed") changes.push(event);
+  }, () => {});
+  for (const [index, { vaultKey }] of vaults.entries()) {
+    assert.deepEqual(await client.unregisterVault(vaultKey), { vaultKey, removed: true });
+    assert.deepEqual(await read(), vaults.slice(index + 1));
+    assert.equal(changes.length, index + 1);
+  }
+  await assert.rejects(client.unregisterVault(vaults[0].vaultKey), /NOT_FOUND/);
+  assert.equal(changes.length, vaults.length);
+  controller.abort();
+  await stream;
 });

@@ -264,7 +264,7 @@ export function createPreviewHost({
   const host: HostBridge = {
     desktop: isDesktop,
     platform: config.platform,
-    initialSurface: config.surface,
+    initialSurface: config.surface === "settings" ? "settings" : "main",
     guiUpdate,
     expiredMessage: isDesktop ? "会话失效，等待桌面端重新连接" : "会话失效，请重新运行 qbase ui",
     openSurface(surface: Surface) {
