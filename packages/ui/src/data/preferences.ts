@@ -44,9 +44,12 @@ export function connectPreferences(client: Client, cache: QueryClient, initial: 
         } catch {
           if (active) failed();
         } finally {
+          if (pending === 1 && active) {
+            // Query 可能复用已有字段并返回新对象。写入缓存期间仍屏蔽同步通知。
+            committed = cache.setQueryData<UserPreferences>(queryKey, committed) ?? committed;
+          }
           if (--pending === 0 && active) {
             apply(committed);
-            cache.setQueryData(queryKey, committed);
             void cache.invalidateQueries({ queryKey });
           }
         }

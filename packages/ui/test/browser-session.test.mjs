@@ -855,3 +855,70 @@ for (const key of ["release_notes", "releaseNotes"]) {
     assert.deepEqual(guiUpdate, { state: "available", available: "2.1", releaseNotes: { summary: "更新" } });
   });
 }
+
+for (const wake of ["focus", "visible", "watchdog", "retry"]) {
+  test("SSE keeps a healthy stream and resumes immediately on " + wake, { timeout: 3000 }, async t => {
+    const env = setupBrowserEnv(t);
+    globalThis.document = { ...window, visibilityState: "hidden" };
+    t.after(() => { delete globalThis.document; });
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+    env.storage.store.set(STORAGE_KEY, JSON.stringify({
+      instanceId: "wake", token: VALID_TOKEN, scope: "read", expiresAt: Date.now() + 600_000,
+    }));
+    const streams = [];
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    const dispatch = type => {
+      for (const callback of [...(env.listeners.get(type) ?? [])]) callback();
+    };
+    globalThis.fetch = async (url, init) => {
+      if (url === "/v1/health") return Response.json({ ok: true, exitCode: 0, data: { instance_id: "wake" } });
+      assert.equal(url, "/v1/events");
+      return new Response(new ReadableStream({
+        start(controller) { streams.push({ controller, signal: init.signal }); },
+      }));
+    };
+    const { connect } = await import("../src/client.ts?sse-wake=" + wake);
+    const client = await connect(() => {});
+    const abort = new AbortController();
+    t.after(() => abort.abort());
+    let reconnects = 0;
+    const running = client.events("", abort.signal, () => {}, () => reconnects++);
+    await flush();
+    assert.equal(streams.length, 1);
+    const first = streams[0];
+    t.mock.timers.tick(30_000);
+    first.controller.enqueue(new TextEncoder().encode(": heartbeat\n\n"));
+    await flush();
+    t.mock.timers.tick(35_000);
+    dispatch("focus");
+    await flush();
+    assert.equal(first.signal.aborted, false);
+    assert.equal(streams.length, 1);
+    t.mock.timers.tick(1);
+    dispatch("visibilitychange");
+    assert.equal(first.signal.aborted, false);
+    if (wake === "visible") {
+      document.visibilityState = "visible";
+      dispatch("visibilitychange");
+    } else if (wake === "watchdog") {
+      t.mock.timers.tick(10_000);
+    } else {
+      if (wake === "retry") {
+        first.controller.close();
+        await flush();
+        assert.equal(reconnects, 1);
+      }
+      dispatch("focus");
+    }
+    await flush();
+    if (wake !== "retry") assert.equal(first.signal.aborted, true);
+    assert.equal(reconnects, 1);
+    assert.equal(streams.length, 2);
+    abort.abort();
+    await running;
+    assert.equal(env.listeners.get("focus").size, 0);
+    assert.equal(env.listeners.get("visibilitychange").size, 0);
+    t.mock.timers.tick(90_000);
+    assert.equal(streams.length, 2);
+  });
+}

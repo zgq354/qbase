@@ -675,6 +675,18 @@ export type ThemePreference = "system" | "light" | "dark";
 export type UserPreferences = { theme: ThemePreference; preferredAiLauncher: string | null };
 export type UserPreferencesPatch = Partial<UserPreferences>;
 
+export function decodePreferencesPatch(x: unknown): UserPreferencesPatch {
+  const input = checked<Record<string, unknown>>(x, !!x && typeof x === "object" && !Array.isArray(x));
+  const keys = Object.keys(input);
+  if (!keys.length || keys.some(key => key !== "theme" && key !== "preferredAiLauncher"))
+    throw Error("Invalid preference fields");
+  const value = decodePreferences({ theme: "system", preferredAiLauncher: null, ...input });
+  return {
+    ...(keys.includes("theme") && { theme: value.theme }),
+    ...(keys.includes("preferredAiLauncher") && { preferredAiLauncher: value.preferredAiLauncher }),
+  };
+}
+
 export function decodePreferences(x: unknown): UserPreferences {
   const raw = checked<Record<string, unknown>>(x, !!x && typeof x === "object" && !Array.isArray(x));
   const { theme, preferredAiLauncher: id } = raw;

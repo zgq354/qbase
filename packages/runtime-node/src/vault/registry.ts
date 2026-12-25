@@ -3,7 +3,7 @@ import { verifyRoot, checkDerived } from "./pinned-root.js";
 import { createHash, randomBytes } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { withSqliteLock } from "./sqlite-lock.js";
 import { parse, stringify } from "yaml";
 import { loadBackupConfig, resolveLocalDataHome } from "./backup.js";
 import { loadConfig } from "./repo-fs.js";
@@ -55,60 +55,9 @@ export async function resolveRegistryPaths() {
   };
 }
 
-function isSqliteBusyError(err: unknown): boolean {
-  if (!err || typeof err !== "object") return false;
-  const e = err as { code?: unknown; errcode?: unknown; message?: unknown };
-  if (e.errcode === 5 || e.errcode === 6) return true;
-  if (e.code === "ERR_SQLITE_ERROR" && typeof e.message === "string") {
-    return /locked|busy/i.test(e.message);
-  }
-  return false;
-}
-
-async function withRegistryLock<T>(
-  paths: RegistryPaths,
-  fn: () => Promise<T>,
-  timeoutMs = 5000,
-): Promise<T> {
+async function withRegistryLock<T>(paths: RegistryPaths, fn: () => Promise<T>, timeoutMs = 5000) {
   await mkdir(paths.runtimeDir, { recursive: true, mode: 0o700 });
-  const deadline = Date.now() + timeoutMs;
-  let db: DatabaseSync | undefined;
-
-  while (true) {
-    let candidate: DatabaseSync | undefined;
-    try {
-      candidate = new DatabaseSync(paths.registryLockPath);
-      candidate.exec("PRAGMA busy_timeout = 0;");
-      candidate.exec("BEGIN IMMEDIATE;");
-      db = candidate;
-      break;
-    } catch (err) {
-      try {
-        candidate?.close();
-      } catch {
-        // ignore
-      }
-      if (!isSqliteBusyError(err) || Date.now() >= deadline) {
-        throw err;
-      }
-      await new Promise((r) => setTimeout(r, 25));
-    }
-  }
-
-  try {
-    return await fn();
-  } finally {
-    try {
-      db.exec("ROLLBACK;");
-    } catch {
-      // ignore
-    }
-    try {
-      db.close();
-    } catch {
-      // ignore
-    }
-  }
+  return withSqliteLock(paths.registryLockPath, fn, timeoutMs);
 }
 
 interface RawRegistryWire {

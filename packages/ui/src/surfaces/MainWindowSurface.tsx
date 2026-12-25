@@ -1,3 +1,4 @@
+import { supportsPreferences } from "../data/preferences";
 import { useUnregisterVault } from "../data/useUnregisterVault";
 import { Brand } from "../components/Brand";
 import { BootScreen, ModuleSkeleton } from "../components/ModuleSkeleton";
@@ -303,7 +304,10 @@ export function MainWindowSurface({
       timer ??= window.setTimeout(flush, 180);
     }
 
-    const onFocus = () => queue();
+    const onFocus = () => {
+      if (supportsPreferences(client)) refreshPreferences(queryClient);
+      queue();
+    };
     window.addEventListener("focus", onFocus, { signal: c.signal });
     void client.events(
       key,

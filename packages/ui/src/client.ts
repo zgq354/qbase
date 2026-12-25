@@ -339,12 +339,26 @@ export type BootstrapReader = {
   readBootstrap(vaultKey?: string, signal?: AbortSignal): Promise<BootstrapPayload>;
 };
 
+function onWake(wake: () => void) {
+  const visible = () => {
+    if (document.visibilityState === "visible") wake();
+  };
+  globalThis.window?.addEventListener("focus", wake);
+  globalThis.document?.addEventListener("visibilitychange", visible);
+  return () => {
+    globalThis.window?.removeEventListener("focus", wake);
+    globalThis.document?.removeEventListener("visibilitychange", visible);
+  };
+}
+
 function waitForRetry(delay: number, signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
     if (signal.aborted) return resolve();
+    const stop = onWake(finish);
     const timer = setTimeout(finish, delay);
     function finish() {
       clearTimeout(timer);
+      stop();
       signal.removeEventListener("abort", finish);
       resolve();
     }
@@ -729,10 +743,12 @@ export async function connect(
       const retrySignal = AbortSignal.any([signal, terminal.signal]);
       const conflictDelays = [100, 200, 400];
       let conflicts = 0;
-      while (token && !signal.aborted) {
+      while (token && !retrySignal.aborted) {
+        const attemptAbort = new AbortController();
+        const attempt = AbortSignal.any([retrySignal, attemptAbort.signal]);
         try {
           const watchKey = conflicts > conflictDelays.length ? "" : key;
-          const res = await request("events" + (watchKey ? "?vaultKey=" + watchKey : ""), signal);
+          const res = await request("events" + (watchKey ? "?vaultKey=" + watchKey : ""), attempt);
           if (watchKey && res.status === 409) {
             // send() has already handled UPGRADE_REQUIRED. A stale watch needs a fresh vault list.
             const reply = decodeReply(await res.text());
@@ -749,13 +765,28 @@ export async function connect(
             return;
           }
           if (!res.ok || !res.body) throw Error();
-          const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+          attempt.throwIfAborted();
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
           let buffer = "";
+          let lastActivityAt = Date.now();
+          const stop = onWake(() => {
+            if (Date.now() - lastActivityAt > 35_000) attemptAbort.abort();
+          });
+          const cancel = () => { void reader.cancel().catch(() => {}); };
+          attempt.addEventListener("abort", cancel, { once: true });
+          let watchdog = setTimeout(checkHeartbeat, 45_001);
+          function checkHeartbeat() {
+            const idle = Date.now() - lastActivityAt;
+            if (idle > 45_000) attemptAbort.abort();
+            else watchdog = setTimeout(checkHeartbeat, 45_001 - Math.max(0, idle));
+          }
           try {
-            while (token && !signal.aborted) {
+            while (token && !attempt.aborted) {
               const { done, value } = await reader.read();
-              if (done) break;
-              buffer += value;
+              if (done || attempt.aborted) break;
+              lastActivityAt = Date.now();
+              buffer += decoder.decode(value, { stream: true });
               const frames = buffer.split("\n\n");
               buffer = frames.pop()!;
               for (const frame of frames) {
@@ -772,12 +803,15 @@ export async function connect(
               }
             }
           } finally {
-            await reader.cancel();
+            clearTimeout(watchdog);
+            stop();
+            attempt.removeEventListener("abort", cancel);
+            if (!attempt.aborted) cancel();
           }
         } catch {}
-        if (!signal.aborted && token) {
+        if (!retrySignal.aborted && token) {
           reconnect();
-          await waitForRetry(1500, retrySignal);
+          if (!attemptAbort.signal.aborted) await waitForRetry(1500, retrySignal);
         }
       }
     },

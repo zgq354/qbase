@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPreviewPreferences, type PreviewFrameElement } from "../mocks/preferences";
 import { AppRoot } from "../../src/AppRoot";
 import { toast } from "../../src/components/Toaster";
 import { BootScreen } from "../../src/components/ModuleSkeleton";
@@ -38,7 +39,9 @@ function publishVaultChange(detail: VaultChange) {
 }
 
 export function PreviewApp({ config }: PreviewAppProps) {
-  const [theme, setTheme] = useTheme();
+  const [theme, setTheme] = useTheme(false);
+  const [preferences] = useState(() =>
+    (window.frameElement as PreviewFrameElement | null)?.previewPreferences ?? createPreviewPreferences(config.theme));
   const [standalonePicker, setStandalonePicker] = useState(false);
   const pending = useRef<{ requestId: string; resolve: (path: string | null) => void } | null>(null);
 
@@ -90,6 +93,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
     () =>
       createMockClient({
         config,
+        preferences,
         getUpgradeRequired: () => useAppStore.getState().upgradeRequired,
         onVaultChange: publishVaultChange,
         onNativeAction: (event) => {
@@ -100,7 +104,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
           useAppStore.getState().markSessionExpired();
         },
       }),
-    [config, queryClient],
+    [config, preferences, queryClient],
   );
 
   useEffect(() => {
@@ -134,10 +138,10 @@ export function PreviewApp({ config }: PreviewAppProps) {
     [client, previewHost],
   );
 
-  // Sync initial theme from URL config
+  // 新窗口使用工作台的最新偏好。
   useEffect(() => {
-    setTheme(config.theme);
-  }, [config.theme]);
+    setTheme(preferences.read().theme);
+  }, [preferences]);
 
   // Listen to parent toolbar messages (theme & autostart updates)
   useEffect(() => {
@@ -152,7 +156,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
       ) {
         resolvePicker(data.path);
       } else if (data.type === "qbase-preview:set-theme" && VALID_THEMES.has(data.theme)) {
-        setTheme(data.theme);
+        setTheme(preferences.read().theme);
       } else if (data.type === "qbase-preview:set-autostart" && VALID_AUTOSTART.has(data.autostart)) {
         previewHost.setAutostartMode(data.autostart);
         window.dispatchEvent(new Event("focus"));
@@ -160,7 +164,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [previewHost, resolvePicker, setTheme]);
+  }, [preferences, previewHost, resolvePicker, setTheme]);
 
   // Scenario-specific initial state triggers
   useEffect(() => {

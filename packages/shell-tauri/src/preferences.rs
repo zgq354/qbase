@@ -4,15 +4,31 @@ pub(crate) fn dark(home: &Path) -> Option<bool> {
     const LIMIT: u64 = 64 * 1024;
     crate::paths::plain(home, true).ok()?;
     let path = home.join("preferences.json");
-    if crate::paths::plain(&path, false).ok()?.len() > LIMIT {
+    let before = crate::paths::plain(&path, false).ok()?;
+    if before.len() > LIMIT {
         return None;
     }
+    let file = File::open(path).ok()?;
+    let opened = file.metadata().ok()?;
+    if !opened.is_file() || opened.len() > LIMIT {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if before.dev() != opened.dev() || before.ino() != opened.ino() {
+            return None;
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if opened.file_attributes() & 0x400 != 0 {
+            return None;
+        }
+    }
     let mut bytes = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() > LIMIT as usize {
         return None;
     }

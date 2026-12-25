@@ -331,13 +331,15 @@ test("settings derives notes from the target channel and restores focus when the
   await until(() => !dialog() && document.activeElement === check);
 });
 
-for (const mode of ["disabled", "unchecked", "checked", "failure"]) {
+for (const mode of ["disabled", "unchecked", "checked", "pending_approval", "failure", "still-enabled", "cancel", "escape"]) {
   test("uninstall confirmation and autostart: " + mode, async t => {
     const { bridge } = await mount(t, "desktop", "settings", false, undefined,
-      { autostart: mode === "disabled" ? "disabled" : "enabled" });
+      { autostart: ["disabled", "pending_approval"].includes(mode) ? mode : "enabled" });
     const calls = [];
     bridge.autostart.setEnabled = async enabled => {
       calls.push(enabled);
+      await delay(10);
+      if (mode === "still-enabled") return { supported: true, enabled: true };
       if (mode === "failure") throw Error("failed");
       return { supported: true, enabled };
     };
@@ -346,19 +348,32 @@ for (const mode of ["disabled", "unchecked", "checked", "failure"]) {
       return { supported: true };
     };
     await until(() => document.querySelector('[role="switch"]'));
-    await click("卸载本地服务…");
+    const trigger = await until(() => button("卸载本地服务…"));
+    trigger.focus();
+    trigger.click();
     await until(() => button("卸载本地服务"));
     const box = document.querySelector('[role="dialog"] input[type="checkbox"]');
     assert.equal(!!box, mode !== "disabled");
     assert.ok(!box?.checked);
-    if (mode === "checked" || mode === "failure") box.click();
+    if (mode === "cancel" || mode === "escape") {
+      button("取消").focus();
+      if (mode === "cancel") await click("取消");
+      else document.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await until(() => !button("卸载本地服务") && document.activeElement === trigger);
+      assert.deepEqual(calls, []);
+      return;
+    }
+    const checked = ["checked", "pending_approval", "failure", "still-enabled"].includes(mode);
+    if (checked) box.click();
+    button("卸载本地服务").focus();
     await click("卸载本地服务");
-    if (mode === "failure") {
+    if (mode === "failure" || mode === "still-enabled") {
       await until(() => document.body.textContent.includes("已取消卸载"));
+      await until(() => document.activeElement === trigger);
       assert.deepEqual(calls, [false]);
     } else {
       await until(() => calls.includes("uninstall"));
-      assert.deepEqual(calls, mode === "checked" ? [false, "uninstall"] : ["uninstall"]);
+      assert.deepEqual(calls, checked ? [false, "uninstall"] : ["uninstall"]);
     }
   });
 }
@@ -401,3 +416,43 @@ for (const mode of ["legacy", "read", "failed"]) {
     }
   });
 }
+
+for (const surface of ["settings", "main"]) {
+  test(surface + " refreshes preferences on focus without an SSE stream", async t => {
+    let stored = { theme: "light", preferredAiLauncher: null };
+    let watches = 0;
+    await mount(t, "desktop", surface, false, client => {
+      client.events = async (_key, _signal, _event, _retry, limit) => {
+        watches++;
+        limit?.();
+      };
+      client.preferences = async () => stored;
+    });
+    await until(() => watches && document.documentElement.dataset.theme === "light");
+    stored = { theme: "dark", preferredAiLauncher: "codex" };
+    window.dispatchEvent(new Event("focus"));
+    await until(() => document.documentElement.dataset.theme === "dark");
+    assert.equal(mod.exports.useAppStore.getState().preferredAiLauncher, "codex");
+  });
+}
+
+test("legacy service accepts same-origin theme storage events without preferences HTTP", async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: dom.localStorage });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  });
+  localStorage.setItem("qbase.theme", "light");
+  let calls = 0;
+  await mount(t, "desktop", "settings", false, client => {
+    client.initialHealth.capabilities = [];
+    client.preferences = async () => { calls++; throw Error(); };
+  });
+  await until(() => document.documentElement.dataset.theme === "light");
+  localStorage.setItem("qbase.theme", "dark");
+  window.dispatchEvent(new dom.StorageEvent("storage", { key: "qbase.theme", newValue: "dark" }));
+  window.dispatchEvent(new Event("focus"));
+  await until(() => document.documentElement.dataset.theme === "dark");
+  assert.equal(calls, 0);
+});

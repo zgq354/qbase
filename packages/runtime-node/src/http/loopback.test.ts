@@ -1432,4 +1432,14 @@ test("authenticated preferences are global, scoped and broadcast after commit", 
   controller.abort();
   assert.deepEqual((await (await read(path)).json()).data, value);
   assert.deepEqual(decodeBootstrap((await (await read("/v1/bootstrap")).json()).data).preferences, value);
+  const file = join(home, "preferences.json");
+  await writeFile(file, Buffer.alloc(65537));
+  try {
+    assert.equal((await read(path)).status, 500);
+    const partial = decodeBootstrap((await (await read("/v1/bootstrap")).json()).data);
+    assert.ok(Array.isArray(partial.vaults));
+    assert.ok(!("preferences" in partial));
+  } finally {
+    await rm(file);
+  }
 });

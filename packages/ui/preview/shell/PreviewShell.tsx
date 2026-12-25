@@ -1,9 +1,10 @@
+import { createPreviewPreferences, type PreviewFrameElement, type PreviewPreferences } from "../mocks/preferences";
 import { initialTrayVaults, updateTrayVaults } from "../tray-vaults";
 import { createDesktopWindowStore, frontWindow } from "../desktop/desktop-window-store";
 import { DesktopWindow } from "../desktop/DesktopWindow";
 import { OsDirectoryPicker } from "../desktop/OsDirectoryPicker";
 import { OsDesktopChrome } from "../desktop/OsDesktopChrome";
-import { useCallback, useEffect, useLayoutEffect, useSyncExternalStore, useRef, useState } from "react";
+import { useMemo, useCallback, useEffect, useLayoutEffect, useSyncExternalStore, useRef, useState } from "react";
 import { useResolvedTheme, type ThemeMode } from "../../src/hooks";
 import {
   TOOL_ENVS,
@@ -159,6 +160,7 @@ export function PreviewShell() {
     slow,
     nonce,
   ].join("/");
+  const preferences = useMemo(() => createPreviewPreferences(config.theme), [fixtureKey]);
   const [vaults, setVaults] = useState(() => initialTrayVaults(config.scenario));
   useLayoutEffect(() => {
     setVaults(initialTrayVaults(config.scenario));
@@ -257,7 +259,8 @@ export function PreviewShell() {
         store.close(from);
         handleSurfaceChange(data.surface);
       } else if (data.type === "qbase-preview:theme-changed" && VALID_THEMES.has(data.theme)) {
-        setConfig((prev) => (prev.theme === data.theme ? prev : { ...prev, theme: data.theme }));
+        const { theme } = preferences.read();
+        setConfig(prev => prev.theme === theme ? prev : { ...prev, theme });
       } else if (data.type === "qbase-preview:cli-ready" && frame.dataset.previewSurface === "settings") {
         setConfig(prev => prev.cli === "disabled" ? { ...prev, cli: "enabled" } : prev);
       } else if (data.type === "qbase-preview:open-settings") {
@@ -271,7 +274,7 @@ export function PreviewShell() {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [handleSurfaceChange, owner, store, showWindowFrame, config.viewport, config.host]);
+  }, [handleSurfaceChange, owner, store, showWindowFrame, config.viewport, config.host, preferences]);
 
   function postToIframe(message: Exclude<ParentToIframeMessage, DirectoryResult>) {
     document
@@ -287,6 +290,7 @@ export function PreviewShell() {
   function frame(surface: PreviewSurface) {
     return (
       <PreviewFrame
+        preferences={preferences}
         active={!owner && (!showWindowFrame || front === surface)}
         key={surface + "/" + fixtureKey}
         config={{ ...config, surface }}
@@ -320,6 +324,7 @@ export function PreviewShell() {
   };
 
   const handleThemeChange = (theme: ThemeMode) => {
+    preferences.update({ theme });
     setConfig((prev) => ({ ...prev, theme }));
   };
 
@@ -702,10 +707,12 @@ export function PreviewShell() {
 }
 
 function PreviewFrame({
+  preferences,
   config,
   shortcut,
   active,
 }: {
+  preferences: PreviewPreferences;
   active: boolean;
   config: PreviewConfig;
   shortcut: (e: KeyboardEvent) => void;
@@ -727,6 +734,7 @@ function PreviewFrame({
   const preset = !config.frame && config.viewport !== "fluid" ? VIEWPORT_PRESETS[config.viewport] : null;
   return (
     <iframe
+      ref={(frame: PreviewFrameElement | null) => { if (frame) frame.previewPreferences = preferences; }}
       inert={!active}
       tabIndex={active ? 0 : -1}
       data-preview-surface={config.surface}

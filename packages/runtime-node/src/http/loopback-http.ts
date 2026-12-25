@@ -1,4 +1,5 @@
-import { decodePreferencesPatch, readPreferences, writePreferences } from "../vault/preferences.js";
+import { decodePreferencesPatch } from "@qbase/core/daemon-protocol";
+import { readPreferences, writePreferences } from "../vault/preferences.js";
 import { homedir } from "node:os";
 import { registerObsidianVault } from "../integrations/connectors/obsidian.js";
 import { normalizePlatform, verifyVaultDirectory } from "../integrations/connectors/primitives.js";

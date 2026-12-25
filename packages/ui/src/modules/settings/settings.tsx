@@ -60,6 +60,13 @@ export default function SettingsModule({ client, active, showHeader = true, them
   type Mutation = ServiceAction | "cli" | "autostart";
   const [busy, setBusy] = useState<Mutation | null>(null);
   const pending = useRef(false);
+  const uninstallButton = useRef<HTMLButtonElement>(null);
+  const restoreUninstallFocus = useRef(false);
+  useEffect(() => {
+    if (busy || !restoreUninstallFocus.current) return;
+    restoreUninstallFocus.current = false;
+    if (uninstallButton.current?.isConnected) uninstallButton.current.focus();
+  }, [busy]);
   const trigger = useRef<HTMLButtonElement>(null);
   const checkButtonRef = useRef<HTMLButtonElement>(null);
   const [notesFor, setNotesFor] = useState<"core" | "gui" | null>(null);
@@ -112,6 +119,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
 
   async function run(action: ServiceAction) {
     if (!lifecycle || !begin(action)) return;
+    restoreUninstallFocus.current = action === "uninstall";
     try {
       const prompts = {
         repair: ["修复本地服务", "将关闭当前窗口，重新下载并校验运行环境与界面。知识库、笔记、备份与 Skill 都会完整保留。"],
@@ -142,6 +150,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
         }
       }
       if (!client.isActive()) return;
+      restoreUninstallFocus.current = false;
       setExecuting(action);
       const result = await host.serviceLifecycle.run(action);
       if (!result.supported) return;
@@ -162,7 +171,8 @@ export default function SettingsModule({ client, active, showHeader = true, them
   }
 
   function actionButton(action: ServiceAction, label: string, progress: string) {
-    return <button type="button" disabled={!active || !!busy} onClick={() => void run(action)}
+    return <button ref={action === "uninstall" ? uninstallButton : undefined}
+      type="button" disabled={!active || !!busy} onClick={() => void run(action)}
       className={action === "uninstall" ? "remove-service" : action.startsWith("update") ? "primary" : ""}>
       {executing === action ? <><span className="btn-spinner" aria-hidden="true" />{progress}…</> : label}
     </button>;

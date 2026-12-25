@@ -55,7 +55,7 @@ export function AppRoot({
   children,
 }: AppRootProps) {
   const client = runtime?.client;
-  const [internalTheme, setInternalTheme] = useTheme(!client);
+  const [internalTheme, setInternalTheme] = useTheme(!supportsPreferences(client));
   const theme = controlledTheme ?? internalTheme;
   const sync = useRef<ReturnType<typeof connectPreferences>>(undefined);
   const setTheme = controlledOnThemeChange ?? setInternalTheme;

@@ -1,10 +1,10 @@
+import { createPreviewPreferences, type PreviewPreferences } from "./preferences.ts";
 import { resolveGuiUpdateForConfig } from "../config.ts";
 import { seedVaults } from "../tray-vaults.ts";
 import type { UpgradeRequired } from "../../src/store/app-store";
 import { CAPABILITIES } from "@qbase/core/capabilities";
 import {
   decodeBootstrap,
-  decodePreferences, type UserPreferences,
   decodeIntegrationsStatus,
   decodeUpdateCheck,
   decodeVaultAttach,
@@ -64,6 +64,7 @@ export type MockNativeActionEvent = {
 };
 
 export type CreateMockClientOptions = {
+  preferences?: PreviewPreferences;
   config: PreviewConfig;
   now?: () => Date;
   isObsidianRunning?: () => boolean;
@@ -658,6 +659,7 @@ type MockClient = Client & { publishVaultSnapshot(): void };
 
 export function createMockClient({
   config,
+  preferences = createPreviewPreferences(config.theme),
   now = () => new Date(),
   isObsidianRunning,
   onVaultChange,
@@ -984,10 +986,6 @@ export function createMockClient({
   }
 
   const isChannelSkew = config.scenario === "channel-skew";
-  let preferences: UserPreferences = { theme: config.theme, preferredAiLauncher: null };
-  function notifyPreferences() {
-    for (const emit of listeners) emit({ v: 1, type: "preferences.changed", ts: Date.now(), payload: {} });
-  }
   const initialHealth: DaemonHealth = {
     pid: config.platform === "windows" ? 14820 : 42819,
     instance_id: `preview-${config.platform}-${config.scenario}`,
@@ -1091,15 +1089,11 @@ export function createMockClient({
     async preferences(signal, patch) {
       signal.throwIfAborted();
       requireActive();
-      if (patch) {
+      if (patch !== undefined) {
         if (scope !== "read_write") throw Error("FORBIDDEN");
-        preferences = decodePreferences({ ...preferences, ...patch });
-        notifyPreferences();
-        const channel = new BroadcastChannel("qbase-preview-preferences");
-        channel.postMessage(patch);
-        channel.close();
+        preferences.update(patch);
       }
-      return preferences;
+      return preferences.read();
     },
     async readBootstrap(vaultKey, signal = new AbortController().signal) {
       if (config.slow) await delayRead(signal);
@@ -1107,7 +1101,7 @@ export function createMockClient({
       const target = vaultsMap.get(vaultKey ?? "") ?? vaultsMap.values().next().value;
       const key = target?.vault.vaultKey;
       return decodeBootstrap({
-        bootstrap_version: 1, preferences,
+        bootstrap_version: 1, preferences: preferences.read(),
         vaults: resourceData("vaults"),
         integrations: resourceData("integrations/status"),
         ...(!target && { onboardingContext: resourceData("onboarding/context") }),
@@ -1456,10 +1450,9 @@ export function createMockClient({
           resolve();
           return;
         }
-        const channel = new BroadcastChannel("qbase-preview-preferences");
-        channel.onmessage = ({ data }) => {
-          preferences = decodePreferences({ ...preferences, ...data });
-          notifyPreferences();
+        const channel = new BroadcastChannel(preferences.channel);
+        channel.onmessage = () => {
+          if (!signal.aborted) onEvent({ v: 1, type: "preferences.changed", ts: Date.now(), payload: {} });
         };
         signal.addEventListener("abort", () => channel.close(), { once: true });
         listeners.add(onEvent);
