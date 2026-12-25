@@ -540,7 +540,7 @@ test("first vault waits for list, overview module and data together, bounded at 
   assert.equal(await blocked, undefined);
 });
 
-test("settings reserves pills for exceptions and separates Skill updates from version messages", () => {
+test("settings reserves pills for exceptions and keeps Skill reminders out of About", () => {
   let vaults = ["ready", "missing", "conflict", "unavailable"].map(status => ({ vaultKey: status, name: status, path: `/vaults/${status}`, status }));
   let health = { channel: "preview" };
   const report = { version: "1.0", available: "1.1", channel: "preview", needsUpdate: false, outdatedSkills: ["codex", "agy"] };
@@ -597,8 +597,8 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
   assert.doesNotMatch(render("up_to_date", false), /立即更新|重启本地服务|<details/);
   assert.match(updates, /1.0 → 1.1/);
   assert.match(updates, /版本 2.0/);
-  assert.match(current, /可在主窗口「应用接入」页查看或同步 AI 助手 Skill。/);
-  assert.match(updates, /更新 qbase 后，可在主窗口「应用接入」页同步最新 Skill。/);
+  assert.doesNotMatch(current, /Skill|应用接入/);
+  assert.doesNotMatch(updates, /Skill|应用接入/);
   assert.doesNotMatch(current + updates, /一键更新/);
   check.isError = true;
   assert.doesNotMatch(render("available"), /Skill|1.0 → 1.1/);

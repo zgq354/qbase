@@ -469,14 +469,6 @@ export default function SettingsModule({ client, active, showHeader = true, them
         {desktop && componentRow("gui", "桌面端",
           host.guiVersion ? `版本 ${host.guiVersion}` : "桌面应用", hasGuiUpdate, checked ? guiStatus : "")}
 
-        {!updateCheck.isError && updateReport && updateReport.outdatedSkills.length > 0 && (
-          <p className="muted-copy">
-            {hasCoreUpdate
-              ? "更新 qbase 后，可在主窗口「应用接入」页同步最新 Skill。"
-              : "可在主窗口「应用接入」页查看或同步 AI 助手 Skill。"}
-          </p>
-        )}
-
         <p className="muted-copy about-footnote">
           即使关闭或卸载桌面端，所有笔记与版本历史仍完整留在本地文件夹中，随时可用其他工具打开。
         </p>
