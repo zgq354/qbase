@@ -40,7 +40,9 @@ curl -fsS https://qbase.zgq.me/install.sh -o qbase-install.sh && sh qbase-instal
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-**Windows (PowerShell)：**
+**Windows (PowerShell)**
+
+请在允许运行脚本的 PowerShell 中执行。若执行策略受限，无需关闭系统防护，改按[快速上手](docs/quickstart.md)中的便携 ZIP 校验和解压步骤安装。
 
 ```powershell
 Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qbase-install.ps1

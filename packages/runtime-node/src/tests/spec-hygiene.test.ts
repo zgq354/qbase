@@ -278,25 +278,46 @@ test("spec-hygiene: published site/spec/*.md relative Markdown links resolve str
 test("spec-hygiene: public copy stays free of internal codes and obsolete examples", () => {
   for (const file of [
     "CHANGELOG.md", "README.md", "docs/quickstart.md", "docs/onboarding.md",
-    "docs/skill.md", "docs/roadmap.md", "site/index.html", "skills/qbase-vault/SKILL.md",
+    "docs/skill.md", "docs/roadmap.md", "docs/methodology.md", "site/index.html", "skills/qbase-vault/SKILL.md",
     "site/index.md", "site/llms.txt",
   ]) {
     const content = readFileSync(resolve(repoRoot, file), "utf8");
     assert.doesNotMatch(content, FORBIDDEN_INTERNAL_CODES, file);
     assert.doesNotMatch(content, /Desktop\s+v0|六种交互模式|scripts\/preview|~\/my-(?:vault|qbase)|桌面壳|登记簿/, file);
   }
+  assert.doesNotMatch(readFileSync(resolve(repoRoot, "docs/onboarding.md"), "utf8"), /`zones`/);
+});
+
+test("spec-hygiene: site indexes link directly to diagnostics", () => {
+  const link = "](https://qbase.zgq.me/spec/diagnostics.md)";
   for (const file of ["index.md", "llms.txt"]) {
-    assert.ok(readFileSync(resolve(siteDir, file), "utf8").includes("/spec/diagnostics.md"), file);
+    assert.ok(readFileSync(resolve(siteDir, file), "utf8").includes(link), file);
   }
+});
+
+test("spec-hygiene: protocol routing table links every top-level sub-spec", () => {
+  const protocol = readFileSync(resolve(specDir, "protocol-v0.md"), "utf8");
+  const lines = classifyLines(protocol);
+  const header = lines.findIndex(({ inTable, text }) => inTable && /^\|\s*子规范\s*\|/.test(text));
+  assert.ok(header >= 0, "missing sub-spec routing table");
+  const routes: string[] = [];
+  for (const row of lines.slice(header + 2)) {
+    if (!row.inTable) break;
+    const target = row.text.match(/^\|\s*\[[^\]]+\]\(([^)]+)\)\s*\|/)?.[1];
+    assert.ok(target, row.text);
+    routes.push(target);
+  }
+  assert.deepEqual(routes.sort(), listMarkdownFiles(specDir).filter((file) => file !== "protocol-v0.md"));
 });
 
 function findInternalUiCopy(file: string, source: string): number[] {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
   const lines: number[] = [];
   function visit(node: ts.Node): void {
+    if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
     if (
       (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node) || ts.isJsxText(node)) &&
-      /桌面壳|登记簿|受管核心|受管 CLI|\bD[1-4][a-e]?\b/.test(node.text)
+      /桌面壳|登记簿|受管核心|受管 CLI|Desktop\s+v0|\bD[1-4][a-e]?\b/.test(node.text)
     ) {
       lines.push(tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1);
     }
@@ -312,8 +333,13 @@ test("spec-hygiene: UI strings and JSX use public terms, ignoring comments", () 
     'throw new Error("当前桌面壳版本暂不支持原生目录选择");',
     "const label = `当前${version}桌面壳`;",
     "const view = <span>桌面壳</span>;",
+    'const title = "Desktop  v0";',
+    'type Color = "D1";',
+    'import { palette } from "D2";',
+    'export { palette } from "D3";',
+    'const caption: "D4" = "D4";',
   ].join("\n");
-  assert.deepEqual(findInternalUiCopy("sample.tsx", sample), [2, 3, 4]);
+  assert.deepEqual(findInternalUiCopy("sample.tsx", sample), [2, 3, 4, 5, 9]);
 
   const dir = resolve(repoRoot, "packages/ui/src");
   const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((file) => /\.tsx?$/.test(file));
