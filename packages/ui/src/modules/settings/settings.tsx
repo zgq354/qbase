@@ -510,13 +510,13 @@ export default function SettingsModule({ client, active, showHeader = true, them
           </dl>
         )}
         {(lifecycle || canOpenLogs) && <div className="action-row service-actions">
-          {canOpenLogs && <button type="button" className="mini-btn" disabled={!active || openingLogs || !!busy}
-            onClick={() => void openLogs()}>打开日志目录</button>}
           {lifecycle && <>
             {actionButton("restart", "重启本地服务", "正在重启")}
             {actionButton("repair", "修复本地服务", "正在打开修复页")}
             {actionButton("uninstall", "卸载本地服务…", "正在卸载")}
           </>}
+          {canOpenLogs && <button type="button" className="mini-btn" disabled={!active || openingLogs || !!busy}
+            onClick={() => void openLogs()}>打开日志目录</button>}
         </div>}
       </section>
 

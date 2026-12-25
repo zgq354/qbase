@@ -469,6 +469,11 @@ for (const host of ["browser-ro", "browser-rw", "desktop", "legacy"]) {
     await until(() => document.body.textContent.includes("运行中"));
     if (host === "browser-ro" || host === "legacy") assert.equal(button("打开日志目录"), undefined);
     else {
+      await until(() => button("打开日志目录"));
+      const actions = [...document.querySelectorAll(".service-actions button")].map(el => el.textContent.trim());
+      assert.deepEqual(actions, host === "desktop"
+        ? ["重启本地服务", "修复本地服务", "卸载本地服务…", "打开日志目录"]
+        : ["打开日志目录"]);
       await click("打开日志目录");
       assert.equal(calls, 1);
     }
