@@ -1,4 +1,4 @@
-import { readReleaseReceiptPath, writeReleaseReceipt, forwarderForRoot } from "./legacy-preview-compat.js";
+import { prepareRollbackReceipt, readReleaseReceiptPath, writeReleaseReceipt, forwarderForRoot } from "./legacy-preview-compat.js";
 import type { DaemonInfo, UpdateHost } from "./update-host.js";
 import { cliDirectory } from "./cli-directory.js";
 import { guiOperation, guiStatusReadOnly } from "./gui.js";
@@ -698,7 +698,11 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
         from_release: installDir, to_release: stageDir, launcher_path: launcherPath,
         previous_launcher: existingLauncher, daemon_was_running: daemonRestarted, started_at: new Date().toISOString(),
       };
-      await writeUpdateState(managedRoot, tx);
+      // Keep the exact bytes for in-process rollback, but persist a template both
+      // versions can decode even if the process dies immediately after rename.
+      if (!managedLayout) await prepareRollbackReceipt(installDir);
+      const recovery = managedLayout ? tx : { ...tx, previous_launcher: launcherFor(installDir, false) };
+      await writeUpdateState(managedRoot, recovery);
       keepStageDir = true;
       if (status.running) {
         step("4/7 排空并停止当前 Daemon...");
@@ -713,7 +717,7 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
         await atomicWriteAndSwapLauncher(launcherPath, launcherFor(stageDir, managedLayout), windows, renameOptions);
         if (daemonRestarted) {
           step("6/7 启动新版 Daemon 并校验 IPC 身份...");
-          await writeUpdateState(managedRoot, { ...tx, state: "verifying" });
+          await writeUpdateState(managedRoot, { ...recovery, state: "verifying" });
           await transaction.start(stageDir, toVersion);
         }
       } catch (error) {

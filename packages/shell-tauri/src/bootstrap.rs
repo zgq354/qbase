@@ -684,6 +684,17 @@ impl std::fmt::Display for RollbackFailed {
     }
 }
 
+fn validate_migration_marker(path: &Path) -> Result<()> {
+    let metadata = paths::plain(path, false)?;
+    ensure!(metadata.len() < 16384 && !metadata.permissions().readonly());
+    let file = OpenOptions::new().read(true).write(true).open(path)?;
+    let v: Value = serde_json::from_reader(file)?;
+    ensure!(v["schema_version"] == 1
+        && v["release_plan_id"].as_str().is_some_and(|id| !id.trim().is_empty())
+        && v["release"].as_str().is_some_and(paths::release));
+    Ok(())
+}
+
 // Caller holds the installation and update locks until rollback completes.
 fn commit_release(
     root: &Path,
@@ -729,14 +740,7 @@ fn commit_release(
             &marker,
             &json!({"schema_version":1,"release_plan_id":plan,"release":name}).to_string(),
             &old_marker,
-            |path| {
-                ensure!(fs::metadata(path)?.len() < 16384);
-                let v: Value = serde_json::from_slice(&fs::read(path)?)?;
-                ensure!(v["schema_version"] == 1
-                    && v["release_plan_id"].is_string()
-                    && v["release"].as_str().is_some_and(paths::release));
-                Ok(())
-            },
+            validate_migration_marker,
         )?;
         created_marker = true;
         replace_launcher(

@@ -181,7 +181,10 @@ function scan(root, locked) {
   if (stat(internal)) check(direct && receipts.has(direct), internal);
   if (outside && outside !== "forward") check(receipts.has(outside), external);
   if (outside) record(external, "file");
-  check(!files || receipts.size > 0, root);
+  // A failed first bootstrap may have opened only the update database.
+  // It must still pass the exclusive writer and empty-schema checks below.
+  const lockOnly = entries.length === 2 && entries[1][0] === join(root, dbName);
+  check(!files || receipts.size > 0 || lockOnly, root);
   const marker = join(root, "v2-migrated.json");
   if (stat(marker)) {
     const m = json(marker);
@@ -198,7 +201,7 @@ function scan(root, locked) {
       const active = basename(tx.state === "committed" ? to : from);
       check([from, to].every(dir => !relative(dirname(dir), real) && release.test(basename(dir))) &&
         from !== to && receipts.has(active) && (!direct || direct === active) &&
-        [internal, external].some(file => file && !relative(file, tx.launcher_path)) &&
+        [internal, external].some(file => file && !relative(canonical(file), canonical(tx.launcher_path))) &&
         typeof tx.daemon_was_running === "boolean" && label(tx.from_version) && label(tx.to_version) &&
         Number.isFinite(Date.parse(tx.started_at)) && (tx.state !== "committed" || Number.isFinite(Date.parse(tx.finished_at))) &&
         (tx.previous_launcher === undefined || launcher(root, tx.previous_launcher) === basename(from)) &&

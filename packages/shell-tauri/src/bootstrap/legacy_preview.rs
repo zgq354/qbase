@@ -118,6 +118,18 @@ fn retirement_target(managed: &Path) -> Result<Option<std::path::PathBuf>> {
         }
         // Do not retire a working installation into a conflicting repair.
         repair::inspect(managed, &maintenance::internal(managed), None)?;
+        let marker = managed.join("v2-migrated.json");
+        if regular_if_present(&marker)? {
+            super::validate_migration_marker(&marker)?;
+        }
+        // Check every residual entry, including the marker's referenced release and UI.
+        super::uninstall::Plan::scan(managed)?;
+        #[cfg(unix)]
+        for dir in [managed, bin.as_path()] {
+            if dir.try_exists()? {
+                ensure!(!paths::plain(dir, true)?.permissions().readonly());
+            }
+        }
     }
     Ok(Some(old))
 }
@@ -201,6 +213,34 @@ mod tests {
         );
         assert!(!home.join("preview.install.lock").exists());
         assert!(internal.exists() && external.exists() && release.join("preview.json").exists());
+        fs::create_dir(&managed)?;
+        let marker = managed.join("v2-migrated.json");
+        let unchanged = || {
+            assert!(
+                retire_before_fresh_install(&managed, |_| panic!("unexpected shutdown")).is_err()
+            );
+            assert!(!home.join("preview.install.lock").exists());
+            assert!(internal.exists() && external.exists());
+            assert_eq!(
+                fs::read_to_string(release.join("preview.json")).unwrap(),
+                receipt.to_string()
+            );
+        };
+        fs::write(&marker, "malformed")?;
+        unchanged();
+        fs::remove_file(&marker)?;
+        std::os::unix::fs::symlink(release.join("preview.json"), &marker)?;
+        unchanged();
+        fs::remove_file(&marker)?;
+        fs::write(
+            &marker,
+            r#"{"schema_version":1,"release":"release.missing","release_plan_id":"old"}"#,
+        )?;
+        fs::set_permissions(&marker, std::os::unix::fs::PermissionsExt::from_mode(0o444))?;
+        assert!(crate::bootstrap::validate_migration_marker(&marker).is_err());
+        unchanged();
+        fs::remove_file(marker)?;
+        fs::remove_dir(&managed)?;
         let forwarder = fs::read(&external)?;
         fs::write(&external, "#!/bin/sh\nexit 1\n")?;
         assert!(maintenance::entry(&old, &external).is_err());

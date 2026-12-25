@@ -181,7 +181,45 @@ async function migrate(t, root) {
       assert.equal(JSON.parse(run("--distribution-capabilities")).managed_layout, true);
       const reverse = publishV2("8711f72", "canary");
       scope.after(() => rmSync(reverse, { force: true }));
-      assert.equal(JSON.parse(run("update", "--channel", "canary", "--json")).updated, true);
+      if (currentInstaller && !win) {
+        // Interrupt the actual updater after atomic rename, never synthesize the journal.
+        const crash = join(root, "interrupt.mjs");
+        writeFileSync(crash, `import fs from "node:fs/promises";
+          import { syncBuiltinESMExports } from "node:module";
+          const rename = fs.rename;
+          fs.rename = async (from, to) => {
+            await rename(from, to);
+            if (process.env.STOP_AT === "swapping" && to.endsWith("/bin/qbase")) process.exit(86);
+            if (process.env.STOP_AT === "verifying" && to.endsWith("/update-state.json") &&
+                JSON.parse(await fs.readFile(to)).state === "verifying") process.exit(86);
+          };
+          syncBuiltinESMExports();`);
+        const journal = join(managed, "update-state.json");
+        registerShutdown(scope, env);
+        for (const phase of ["verifying", "swapping"]) {
+          if (phase === "verifying") run("daemon", "start");
+          const interrupted = spawnSync(launcher, ["update", "--channel", "canary", "--json"], {
+            env: { ...env, STOP_AT: phase, NODE_OPTIONS: "--import=" + pathToFileURL(mock).href + " --import=" + pathToFileURL(crash).href },
+            encoding: "utf8", timeout: 90000,
+          });
+          assert.equal(interrupted.status, 86, interrupted.stderr);
+          assert.equal(read(journal).state, phase);
+          assert.match(read(journal).previous_launcher, /^# qbase-preview$/m);
+          assert.equal(JSON.parse(run("--distribution-capabilities")).managed_layout, undefined);
+          if (phase === "verifying") {
+            assert.throws(() => run("update", "--json"), /Previous release restored/);
+            assert.equal(read(journal).state, "rolled_back");
+            assert.equal(JSON.parse(run("--distribution-capabilities")).managed_layout, true);
+            assert.equal(JSON.parse(run("daemon", "status", "--json")).running, true);
+            run("daemon", "stop");
+          } else {
+            assert.equal(JSON.parse(run("update", "--json")).updated, false);
+            assert.equal(read(journal).state, "committed");
+          }
+        }
+      } else {
+        assert.equal(JSON.parse(run("update", "--channel", "canary", "--json")).updated, true);
+      }
       const previous = join(managed, read(marker).release);
       assert.ok(existsSync(join(previous, "preview.json")));
       assert.equal(JSON.parse(run("--distribution-capabilities")).managed_layout, undefined);

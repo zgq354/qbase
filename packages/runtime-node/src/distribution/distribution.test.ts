@@ -599,7 +599,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
           }),
           stopDaemon: async (timeout, expected) => {
             assert.equal(expected, live.info.instance_id);
-            assert.equal((await readState()).previous_launcher, oldLauncherText);
+            assert.equal((await readState()).previous_launcher, launcherFor(oldRelease, false));
             assert.equal((await readState()).state, "swapping");
             stopCalls++;
             const status = await stopDaemon(timeout, expected);
