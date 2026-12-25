@@ -21,8 +21,8 @@ fn local() -> PathBuf {
         home.join(".local/share")
     }
 }
-pub fn preview() -> PathBuf {
-    local().join("qbase").join("preview")
+pub fn managed() -> PathBuf {
+    local().join("qbase").join("managed")
 }
 pub(crate) fn data_path() -> PathBuf {
     setting("QBASE_DATA_HOME").unwrap_or_else(|| {
@@ -46,7 +46,10 @@ fn hash(value: &str, n: usize) -> String {
     format!("{:x}", Sha256::digest(value))[..n].into()
 }
 pub fn install() -> Result<Option<String>> {
-    let root = match dunce::canonicalize(preview()) {
+    install_at(&managed())
+}
+pub(crate) fn install_at(root: &Path) -> Result<Option<String>> {
+    let root = match dunce::canonicalize(root) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         result => result?,
     };
@@ -124,7 +127,7 @@ pub fn template(name: &str, path: &str, windows: bool) -> String {
     if windows {
         return format!("@\"%~dp0..\\{name}\\node.exe\" \"%~dp0..\\{name}\\cli.mjs\" %*\r\n");
     }
-    format!("#!/bin/sh\n# qbase-preview\ndir=\"{path}\"\nexec \"$dir/bin/node\" \"$dir/cli.mjs\" \"$@\"\n")
+    format!("#!/bin/sh\n# qbase-managed\ndir=\"{path}\"\nexec \"$dir/bin/node\" \"$dir/cli.mjs\" \"$@\"\n")
 }
 pub(crate) fn release(name: &str) -> bool {
     name.strip_prefix("release.").is_some_and(|s| {
@@ -197,13 +200,15 @@ pub(crate) fn matches_launcher(root: &Path, name: &str, text: &str) -> bool {
         return false;
     }
     let escaped = shell_path(&root.join(name));
-    let home = format!("$HOME/.local/share/qbase/preview/{name}");
     text == template(name, &escaped, cfg!(windows))
-        || (!cfg!(windows) && text == template(name, &home, false))
+        || crate::bootstrap::legacy_preview::matches_unix(root, name, text)
 }
 
 pub fn launcher() -> Result<Launcher> {
-    let root = dunce::canonicalize(preview())?;
+    launcher_at(&managed())
+}
+pub(crate) fn launcher_at(root: &Path) -> Result<Launcher> {
+    let root = dunce::canonicalize(root)?;
     match fs::symlink_metadata(root.join("bin")) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         result => {
@@ -236,7 +241,7 @@ pub fn launcher() -> Result<Launcher> {
             plain(&entry.path(), true)?;
             let dir = dunce::canonicalize(entry.path())?;
             ensure!(dir.parent() == Some(root.as_path()));
-            let receipt = metadata(&dir, "preview.json")?;
+            let receipt = metadata(&dir, crate::bootstrap::legacy_preview::receipt_name(&dir)?)?;
             let install = metadata(&dir, "install.json")?;
             if let Some(v) = &receipt {
                 ensure!(v["version"].is_string());
@@ -334,6 +339,6 @@ mod tests {
             template("release.a", "", true),
             "@\"%~dp0..\\release.a\\node.exe\" \"%~dp0..\\release.a\\cli.mjs\" %*\r\n"
         );
-        assert_eq!(template("release.a","$HOME/x",false),"#!/bin/sh\n# qbase-preview\ndir=\"$HOME/x\"\nexec \"$dir/bin/node\" \"$dir/cli.mjs\" \"$@\"\n");
+        assert_eq!(template("release.a","$HOME/x",false),"#!/bin/sh\n# qbase-managed\ndir=\"$HOME/x\"\nexec \"$dir/bin/node\" \"$dir/cli.mjs\" \"$@\"\n");
     }
 }

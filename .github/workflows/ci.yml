@@ -38,7 +38,7 @@ jobs:
         run: pnpm --filter @qbase/ui exec node bundle.mjs --verify
 
       - name: Verify release policy and packaging
-        run: node --test scripts/preview/release.test.mjs scripts/preview/sign-macos-git.test.mjs
+        run: node --test scripts/release/release.test.mjs scripts/release/sign-macos-git.test.mjs
 
       - name: Check site sync drift
         run: |
@@ -70,7 +70,7 @@ jobs:
           pnpm build
           ./scripts/daemon-windows.ps1
       - run: pnpm --filter @qbase/ui... build
-      - run: node --test scripts/preview/migration.test.mjs
+      - run: node --test scripts/release/migration.test.mjs
 
   daemon-baseline:
     strategy:

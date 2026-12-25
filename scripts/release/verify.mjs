@@ -5,12 +5,12 @@ import { symlinkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const root = mkdtempSync(join(tmpdir(), "qbase-preview-"));
+const root = mkdtempSync(join(tmpdir(), "qbase-release-"));
 const source = resolve(process.argv[2] ?? "build/preview");
 const manifest = JSON.parse(readFileSync(join(source, "channels/preview.json"), "utf8"));
 const platform = `${process.platform}-${process.arch}`;
 const key = `${platform}-cli`;
-const home = join(root, "preview home");
+const home = join(root, "managed home");
 const launcher = join(home, ".local/bin/qbase");
 const vault = join(home, "试装 vault");
 const installer = resolve("site/install.sh");
@@ -62,10 +62,10 @@ try {
     assert.equal(readFileSync(launcher, "utf8"), previous);
     assert.equal(run(launcher, ["--version"]), version);
   }
-  assert.match(previous, /# qbase-preview-forwarder/);
-  const release = readFileSync(join(home, ".local/share/qbase/preview/bin/qbase"), "utf8").match(/release\.[a-zA-Z0-9]+/)?.[0];
+  assert.match(previous, /# qbase-managed-forwarder/);
+  const release = readFileSync(join(home, ".local/share/qbase/managed/bin/qbase"), "utf8").match(/release\.[a-zA-Z0-9]+/)?.[0];
   assert.ok(release);
-  const git = join(home, ".local/share/qbase/preview", release, "git/bin/git");
+  const git = join(home, ".local/share/qbase/managed", release, "git/bin/git");
   renameSync(git, `${git}.missing`);
   const result = spawnSync(launcher, ["snapshot", "status"], { cwd: vault, env, encoding: "utf8" });
   assert.equal(result.status, 1);

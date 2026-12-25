@@ -1,3 +1,4 @@
+pub(crate) mod legacy_preview;
 mod uninstall;
 #[cfg(windows)]
 mod user_path;
@@ -44,7 +45,7 @@ pub fn lock(root: &Path) -> Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    let f = options.open(dir.join("preview.install.lock"))?;
+    let f = options.open(dir.join(legacy_preview::lock_name(root)))?;
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
@@ -507,7 +508,7 @@ pub fn install(
 
 fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
     let platform = platform(std::env::consts::OS, std::env::consts::ARCH)?;
-    let root = paths::preview();
+    let root = paths::managed();
     let m = manifest(channel)?;
     ensure!(validate_v2_manifest_structure(&m, channel, platform));
     let id = nonce()?;
@@ -515,7 +516,7 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
     fs::create_dir_all(root.parent().unwrap())?;
     fs::create_dir(&temp)?;
     let result = (|| -> Result<()> {
-        let mut preview = json!({"schema_version":1,"version":m["version"],"channel":channel});
+        let mut v1_receipt = json!({"schema_version":1,"version":m["version"],"channel":channel});
         let ui = &m["components"]["ui"];
         let mut receipt = json!({"schema_version":2,"version":m["version"],"channel":channel,"release_plan_id":m["release_plan_id"],
  "ui_version":ui["ui_version"],"ui_archive_sha256":ui["sha256"],"ui_manifest_sha256":ui["ui_manifest_sha256"]});
@@ -537,7 +538,7 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
         for (part, r) in parts {
             archives.push((part, download(part, r, &temp, progress)?));
             if part != "ui" {
-                preview[format!("{platform}-{part}")] = r["sha256"].clone();
+                v1_receipt[format!("{platform}-{part}")] = r["sha256"].clone();
                 receipt[part] = r["sha256"].clone();
             }
         }
@@ -555,6 +556,7 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
         );
         let _lock = lock(&root)?;
         ensure!(!root.is_symlink());
+        legacy_preview::retire_before_fresh_install(&root, crate::daemon::stop_at)?;
         fs::create_dir_all(&root)?;
         paths::plain(&root, true)?;
         let db_path = root.join("update.lock.sqlite");
@@ -576,7 +578,7 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
         let cli = None;
         let name = format!("release.{id}");
 
-        fs::write(stage.join("preview.json"), preview.to_string())?;
+        fs::write(stage.join("release.json"), v1_receipt.to_string())?;
         fs::write(stage.join("release-v2.json"), receipt.to_string())?;
         fs::write(stage.join("install.json"),json!({"schema_version":1,"install_kind":"managed","channel":channel,"install_root":root}).to_string())?;
         commit_release(
@@ -734,7 +736,7 @@ fn commit_release(
             &target,
             &paths::template(
                 name,
-                &format!("$HOME/.local/share/qbase/preview/{name}"),
+                &format!("$HOME/.local/share/qbase/managed/{name}"),
                 cfg!(windows),
             ),
             &old_launcher,
@@ -932,7 +934,7 @@ mod tests {
     fn failed_publication_preserves_unowned_files_and_allows_retry() -> Result<()> {
         for failure in ["rename", "verification", "launcher"] {
             let temp = std::env::temp_dir().join(nonce()?);
-            let root = temp.join("preview");
+            let root = temp.join("managed");
             let stage = temp.join("stage");
             fs::create_dir_all(&root)?;
             fs::create_dir(&stage)?;
@@ -983,7 +985,7 @@ mod tests {
     #[test]
     fn repair_preserves_old_release_and_refuses_foreign_entry() -> Result<()> {
         let temp = std::env::temp_dir().join(nonce()?);
-        let root = temp.join("preview");
+        let root = temp.join("managed");
         fs::create_dir_all(&root)?;
         let target = root.join(if cfg!(windows) {
             "bin/qbase.cmd"
@@ -1194,5 +1196,5 @@ mod tests {
 #[test]
 #[ignore = "cross-installer test with temporary home"]
 fn installer_probe() {
-    let _lock = lock(&paths::preview()).unwrap();
+    let _lock = lock(&paths::managed()).unwrap();
 }

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 
 export const site = "https://qbase.zgq.me";
-export const previewBase = "https://dl-qbase.zgq.me";
+export const distributionBase = "https://dl-qbase.zgq.me";
 export const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 
 export class MissingManifest extends Error {}

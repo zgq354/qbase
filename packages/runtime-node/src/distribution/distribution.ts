@@ -1,3 +1,4 @@
+import { readReleaseReceiptPath, writeReleaseReceipt, forwarderForRoot } from "./legacy-preview-compat.js";
 import type { DaemonInfo, UpdateHost } from "./update-host.js";
 import { cliDirectory } from "./cli-directory.js";
 import { guiOperation, guiStatusReadOnly } from "./gui.js";
@@ -27,8 +28,8 @@ import { acquireUpdateLock, assertLauncher, launcherFor, launcherPathFor, window
 export { acquireUpdateLock, UpdateLockBusyError } from "./managed-launcher.js";
 export { version } from "./install-identity.js";
 
-import { digest, download, previewBase, readOptional, replaceFile, site } from "./distribution-io.js";
-import { parts, planUpdate, route, supportedPreviewPlatform } from "./update-check.js";
+import { digest, download, distributionBase, readOptional, replaceFile, site } from "./distribution-io.js";
+import { parts, planUpdate, route, supportedManagedPlatform } from "./update-check.js";
 export { checkUpdates } from "./update-check.js";
 const execFileAsync = promisify(execFile);
 const RETRYABLE_RENAME_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
@@ -196,8 +197,8 @@ async function atomicWriteAndSwapLauncher(
   }
 }
 
-async function writeUpdateState(previewRoot: string, state: UpdateTransactionState): Promise<void> {
-  await replaceFile(join(previewRoot, "update-state.json"), `${JSON.stringify(state, null, 2)}\n`);
+async function writeUpdateState(managedRoot: string, state: UpdateTransactionState): Promise<void> {
+  await replaceFile(join(managedRoot, "update-state.json"), `${JSON.stringify(state, null, 2)}\n`);
 }
 
 function runtime(dir: string) {
@@ -322,15 +323,15 @@ function updateTransaction(host: UpdateHost, root: string, launcher: string, opt
       throw new Error("Invalid recovery release path");
     }
     const identity = resolveInstallIdentity(dir);
-    const receipt = JSON.parse((await readFile(join(dir, "preview.json"), "utf8")).replace(/^\uFEFF/, ""));
+    const receipt = JSON.parse((await readFile(readReleaseReceiptPath(dir), "utf8")).replace(/^\uFEFF/, ""));
     if (identity.kind !== "managed" || identity.installRoot !== root || !expected || receipt.version !== expected) {
       throw new Error("Invalid recovery release metadata");
     }
-    for (const part of parts) checksum(receipt[`${supportedPreviewPlatform()}-${part}`]);
+    for (const part of parts) checksum(receipt[`${supportedManagedPlatform()}-${part}`]);
     const local=await readOptional(join(dir,"release-v2.json"));
     if(local){
       const v2=JSON.parse(local.toString());
-      validateReceipt(v2,receipt,supportedPreviewPlatform());
+      validateReceipt(v2,receipt,supportedManagedPlatform());
       if(!await fullUi(dir,v2))throw Error("Corrupt recovery UI");
     } else if(existsSync(join(dir,"ui")))throw Error("Missing v2 recovery receipt");
     await testRelease(dir, expected);
@@ -411,7 +412,7 @@ async function collectReferencedArchives(releaseDir: string, keep: Set<string>):
     }
     count++;
   };
-  const v1Raw = await readOptional(join(releaseDir, "preview.json"));
+  const v1Raw = await readOptional(readReleaseReceiptPath(releaseDir));
   if (v1Raw) {
     const v1 = JSON.parse(v1Raw.toString("utf8")) as Record<string, unknown>;
     for (const [key, value] of Object.entries(v1)) {
@@ -432,16 +433,16 @@ async function collectReferencedArchives(releaseDir: string, keep: Set<string>):
 // Best-effort post-commit GC under installer/update/startup locks.
 // Preserves active release, previous rollback release, and any running daemon's release.
 async function pruneManagedRoot(
-  previewRoot: string,
+  managedRoot: string,
   activeRelease: string,
   launcher: string,
   discover: () => Promise<Awaited<ReturnType<UpdateHost["getDaemonStatus"]>>>,
 ): Promise<void> {
   const keepDirs = new Set<string>([canonicalPath(activeRelease)]);
   try {
-    const stateRaw = await readOptional(join(previewRoot, "update-state.json"));
+    const stateRaw = await readOptional(join(managedRoot, "update-state.json"));
     if (stateRaw) {
-      const tx = decodeUpdateState(stateRaw, previewRoot, launcher, activeRelease);
+      const tx = decodeUpdateState(stateRaw, managedRoot, launcher, activeRelease);
       if (tx.state !== "committed" && tx.state !== "rolled_back") return;
       if (tx.from_release) keepDirs.add(canonicalPath(tx.from_release));
       if (tx.state === "committed" && tx.to_release) keepDirs.add(canonicalPath(tx.to_release));
@@ -458,12 +459,12 @@ async function pruneManagedRoot(
     return;
   }
 
-  const entries = await readdir(previewRoot, { withFileTypes: true }).catch(() => null);
+  const entries = await readdir(managedRoot, { withFileTypes: true }).catch(() => null);
   if (!entries) return;
   const survivingReleases: string[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || !/^release\.[\w-]+$/.test(entry.name)) continue;
-    const fullPath = join(previewRoot, entry.name);
+    const fullPath = join(managedRoot, entry.name);
     const canon = canonicalPath(fullPath);
     if (keepDirs.has(canon) || (runningReleaseId && digest(Buffer.from(canon)) === runningReleaseId)) {
       survivingReleases.push(fullPath);
@@ -488,7 +489,7 @@ async function pruneManagedRoot(
   } catch {
     return;
   }
-  const cacheDir = join(previewRoot, "cache");
+  const cacheDir = join(managedRoot, "cache");
   await checkCache(cacheDir);
   const cacheEntries = await readdir(cacheDir, { withFileTypes: true }).catch(() => null);
   if (!cacheEntries) return;
@@ -506,7 +507,7 @@ async function pruneManagedRoot(
 
 export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOptions): Promise<SelfUpdateResult> {
   const step = options?.onStep ?? (() => {});
-  const platform = supportedPreviewPlatform();
+  const platform = supportedManagedPlatform();
   const windows = windowsHost;
   const ext = windows ? "zip" : "tar.gz";
 
@@ -514,9 +515,9 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
   if (identity.kind === "portable") {
     throw new PortableInstallUnsupportedError(identity.installDir);
   }
-  if (identity.kind === "source" || !existsSync(join(identity.installDir, "preview.json"))) {
+  if (identity.kind === "source" || !existsSync(readReleaseReceiptPath(identity.installDir))) {
     throw new Error(
-      "Self-update is only available for managed preview installs (missing preview.json); in a source checkout, run `git pull && pnpm build`.",
+      "Self-update is only available for managed installs (missing release.json); in a source checkout, run `git pull && pnpm build`.",
     );
   }
 
@@ -525,8 +526,8 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
     throw new Error("Invalid managed release root");
   }
   const routing = route(identity.channel, options?.channel);
-  const previewRoot = identity.installRoot;
-  const cacheDir = join(previewRoot, "cache");
+  const managedRoot = identity.installRoot;
+  const cacheDir = join(managedRoot, "cache");
 
 
   const renameOptions = {
@@ -536,32 +537,32 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
   };
   const drainTimeoutMs = options?.drainTimeoutMs ?? 5000;
 
-  const unlock = await lockInstaller(previewRoot);
+  const unlock = await lockInstaller(managedRoot);
   try {
-  const updateLock = await acquireUpdateLock(previewRoot);
+  const updateLock = await acquireUpdateLock(managedRoot);
   let gate: DatabaseSync | undefined;
   try {
     gate = await host.acquireStartupGate();
-    let launcherPath = resolve(options?.launcherPath ?? launcherPathFor(previewRoot));
+    let launcherPath = resolve(options?.launcherPath ?? launcherPathFor(managedRoot));
     const existingLauncher = await readFile(launcherPath, "utf8");
     assertLauncher(existingLauncher, installDir);
-    let transaction = updateTransaction(host, previewRoot, launcherPath, options, renameOptions);
+    let transaction = updateTransaction(host, managedRoot, launcherPath, options, renameOptions);
     await transaction.recover(installDir);
     await checkCache(cacheDir);
     await guiOperation(host, identity,guiServices(identity,transaction));
     if (!windows && !options?.launcherPath) {
       const external = join(homedir(), ".local/bin/qbase");
-      const internal = join(previewRoot, "bin/qbase");
+      const internal = join(managedRoot, "bin/qbase");
       if (!ownedFile(internal)) {
         await mkdir(dirname(internal), { recursive: true });
         await atomicWriteAndSwapLauncher(internal, existingLauncher, false, renameOptions);
       }
       assertLauncher(await readFile(internal, "utf8"), installDir);
       if (await legacyDirectLauncher(external, installDir)) {
-        await atomicWriteAndSwapLauncher(external, forward, false, renameOptions, installDir);
+        await atomicWriteAndSwapLauncher(external, forwarderForRoot(managedRoot, forward), false, renameOptions, installDir);
       }
       launcherPath = internal;
-      transaction = updateTransaction(host, previewRoot, internal, options, renameOptions);
+      transaction = updateTransaction(host, managedRoot, internal, options, renameOptions);
     }
     step(`1/7 检查 ${platform} ${routing.targetChannel} (${routing.channelSource})...`);
     const { v2, report, manifestBytes, hashes, outdatedSkills } = await planUpdate(installDir, routing);
@@ -580,7 +581,7 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
     if (!report.needsUpdate) {
       // Transitional catch-up patch: prune legacy pre-GC leftovers even when already up to date.
       // May be retired once pre-GC installations have aged out.
-      await pruneManagedRoot(previewRoot, installDir, launcherPath, transaction.discover);
+      await pruneManagedRoot(managedRoot, installDir, launcherPath, transaction.discover);
       return {
         ...routing,
         updated: false,
@@ -599,7 +600,7 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
     await mkdir(dirname(launcherPath), { recursive: true });
 
     const releaseName = `release.${randomUUID().replace(/-/g, "").slice(0, 12)}`;
-    const stageDir = join(previewRoot, releaseName);
+    const stageDir = join(managedRoot, releaseName);
     await mkdir(stageDir, { recursive: true });
 
     const downloaded: string[] = [];
@@ -624,7 +625,7 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
         return {
           name: part,
           hash,
-          url: ref ? `${previewBase}/${ref.path}` : `${previewBase}/objects/${hash}.${ext}`,
+          url: ref ? `${distributionBase}/${ref.path}` : `${distributionBase}/objects/${hash}.${ext}`,
           archivePath: join(cacheDir, `${hash}.${ext}`),
           ...(ref ? { size: ref.size } : {}),
           maxBytes: ref?.size ?? 96 * 1024 * 1024,
@@ -637,7 +638,7 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
         stageParts.push({
           name: "ui",
           hash: archive.sha256,
-          url: `${previewBase}/${archive.path}`,
+          url: `${distributionBase}/${archive.path}`,
           archivePath: join(cacheDir, `${archive.sha256}.tar.gz`),
           size: archive.size,
           maxBytes: archive.size,
@@ -676,8 +677,8 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
         await writeFile(join(stageDir, "release-v2.json"), JSON.stringify(v2.receipt));
       }
 
-      await writeFile(join(stageDir, "preview.json"), manifestBytes);
-      await writeFile(join(stageDir, "install.json"), formatInstallMetadata("managed", previewRoot, routing.targetChannel), "utf8");
+      await writeReleaseReceipt(stageDir, manifestBytes);
+      await writeFile(join(stageDir, "install.json"), formatInstallMetadata("managed", managedRoot, routing.targetChannel), "utf8");
 
       step("3/7 校验新版本与离线初始化自检...");
       if (v2 && !await fullUi(stageDir,v2.receipt)) throw Error("Invalid UI bundle");
@@ -691,7 +692,7 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
         from_release: installDir, to_release: stageDir, launcher_path: launcherPath,
         previous_launcher: existingLauncher, daemon_was_running: daemonRestarted, started_at: new Date().toISOString(),
       };
-      await writeUpdateState(previewRoot, tx);
+      await writeUpdateState(managedRoot, tx);
       keepStageDir = true;
       if (status.running) {
         step("4/7 排空并停止当前 Daemon...");
@@ -706,7 +707,7 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
         await atomicWriteAndSwapLauncher(launcherPath, launcherFor(stageDir), windows, renameOptions);
         if (daemonRestarted) {
           step("6/7 启动新版 Daemon 并校验 IPC 身份...");
-          await writeUpdateState(previewRoot, { ...tx, state: "verifying" });
+          await writeUpdateState(managedRoot, { ...tx, state: "verifying" });
           await transaction.start(stageDir, toVersion);
         }
       } catch (error) {
@@ -714,9 +715,9 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
         throw error;
       }
       step("7/7 确认升级完成并保留上一可用版本...");
-      if (v2) await markMigrated(previewRoot,stageDir,v2.receipt.release_plan_id);
-      await writeUpdateState(previewRoot, { ...tx, state: "committed", finished_at: new Date().toISOString() });
-      await pruneManagedRoot(previewRoot, stageDir, launcherPath, transaction.discover);
+      if (v2) await markMigrated(managedRoot,stageDir,v2.receipt.release_plan_id);
+      await writeUpdateState(managedRoot, { ...tx, state: "committed", finished_at: new Date().toISOString() });
+      await pruneManagedRoot(managedRoot, stageDir, launcherPath, transaction.discover);
       return {
         ...routing,
         updated: true,

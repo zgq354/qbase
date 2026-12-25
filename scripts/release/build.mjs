@@ -9,11 +9,11 @@ import metadata from "../../packages/runtime-node/package.json" with { type: "js
 
 const input = resolve("build/preview-input");
 const fullMac = process.argv[2] === "--mac-full-git";
-if (process.argv.length > (fullMac ? 3 : 2)) throw new Error("Usage: node scripts/preview/build.mjs [--mac-full-git]");
+if (process.argv.length > (fullMac ? 3 : 2)) throw new Error("Usage: node scripts/release/build.mjs [--mac-full-git]");
 const output = resolve(fullMac ? "build/preview-mac-full" : "build/preview");
 const objects = join(output, "objects");
 const revision = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
-const dirty = execFileSync("git", ["status", "--porcelain", "--", "packages", "scripts/preview/build.mjs", "pnpm-lock.yaml"]).length > 0;
+const dirty = execFileSync("git", ["status", "--porcelain", "--", "packages", "scripts/release/build.mjs", "pnpm-lock.yaml"]).length > 0;
 const version = `${metadata.version}-preview.${revision}${fullMac ? ".full.local" : dirty ? ".local" : ""}`;
 const manifest = { schema_version: 1, channel: "preview", version };
 const sha = path => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -78,7 +78,7 @@ function prepareGit(platform, cwd) {
 
 try {
   const store=directoryStore(output);
-  const init=store.read("channels/preview.json") ? undefined : "scripts/preview/fixtures/e608a4c.json";
+  const init=store.read("channels/preview.json") ? undefined : "scripts/release/fixtures/e608a4c.json";
   const writer=!fullMac && await publisher(store,"preview",init);
   await build({
     entryPoints: ["packages/runtime-node/dist/cli.js"], outfile: join(work, "cli.mjs"),
@@ -118,8 +118,8 @@ try {
   if(writer) await writer.commit(manifest);
   else {
     // Standalone upstream Mac Git inspection never creates a channel plan.
-    writeFileSync(join(work, "preview.json"), JSON.stringify(manifest, null, 2) + "\n");
-    renameSync(join(work, "preview.json"), join(output, "channels/preview.json"));
+    writeFileSync(join(work, "channel.json"), JSON.stringify(manifest, null, 2) + "\n");
+    renameSync(join(work, "channel.json"), join(output, "channels/preview.json"));
   }
 } finally {
   rmSync(work, { recursive: true, force: true });

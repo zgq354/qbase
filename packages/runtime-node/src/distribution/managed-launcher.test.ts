@@ -9,7 +9,7 @@ import { forwarder, launcherFor, probeCliLauncher, windowsHost } from "./managed
 test("integration probe reports only managed entries and preserves conflicts", async t => {
   const home = await mkdtemp(join(tmpdir(), "launcher-"));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const installRoot = join(home, ".local", "share", "qbase", "preview");
+  const installRoot = join(home, ".local", "share", "qbase", "managed");
   const installDir = join(installRoot, "release.active");
   const id = { ...resolveInstallIdentity(), kind: "managed" as const, installRoot, installDir };
   const bin = windowsHost ? join(installRoot, "bin") : join(home, ".local", "bin");

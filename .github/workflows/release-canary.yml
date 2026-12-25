@@ -8,13 +8,13 @@ on:
       - "packages/core/**"
       - "packages/runtime-node/**"
       - "packages/ui/**"
-      - "scripts/preview/release.mjs"
-      - "scripts/preview/ui.mjs"
-      - "scripts/preview/stage.mjs"
+      - "scripts/release/release.mjs"
+      - "scripts/release/ui.mjs"
+      - "scripts/release/stage.mjs"
       - ".github/workflows/release-canary.yml"
       - "package.json"
       - "pnpm-workspace.yaml"
-      - "scripts/preview/publish-cli.mjs"
+      - "scripts/release/publish-cli.mjs"
       - "pnpm-lock.yaml"
       - "LICENSE"
   workflow_dispatch:
@@ -25,7 +25,7 @@ on:
         type: string
         default: ""
       init_from:
-        description: "首次建轨使用的已提交基线清单路径（如 scripts/preview/fixtures/e608a4c.json），已有 canary 轨时留空"
+        description: "首次建轨使用的已提交基线清单路径（如 scripts/release/fixtures/e608a4c.json），已有 canary 轨时留空"
         required: false
         type: string
         default: ""
@@ -80,7 +80,7 @@ jobs:
       - name: Install dependencies and build
         run: pnpm install --frozen-lockfile --config.strict-dep-builds=false && pnpm build
 
-      - run: node --test scripts/preview/release.test.mjs scripts/preview/sign-macos-git.test.mjs
+      - run: node --test scripts/release/release.test.mjs scripts/release/sign-macos-git.test.mjs
       - name: Publish canary CLI to dl-qbase.zgq.me (R2)
         env:
           ROLLBACK_PLAN_ID: ${{ inputs.rollback_plan_id }}
@@ -95,9 +95,9 @@ jobs:
           fi
           npm i -g wrangler@4
           if [ -n "$ROLLBACK_PLAN_ID" ]; then
-            node scripts/preview/publish-cli.mjs --publish --channel canary --rollback "$ROLLBACK_PLAN_ID"
+            node scripts/release/publish-cli.mjs --publish --channel canary --rollback "$ROLLBACK_PLAN_ID"
           elif [ -n "$INIT_FROM" ]; then
-            node scripts/preview/publish-cli.mjs --publish --channel canary --init-from "$INIT_FROM"
+            node scripts/release/publish-cli.mjs --publish --channel canary --init-from "$INIT_FROM"
           else
-            node scripts/preview/publish-cli.mjs --publish --channel canary
+            node scripts/release/publish-cli.mjs --publish --channel canary
           fi

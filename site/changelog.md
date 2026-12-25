@@ -7,7 +7,7 @@
 - **显式卸载与首装保护（D1e）**：`install.sh --uninstall` 与 `install.ps1 -Uninstall` 支持离线尽力停服并安全移除已确认归属的受管入口与程序目录（保留知识库、`backups/`、`runtime/registry.yaml` 与 Skill）；入口丢失但存在残留 `release.*` 或 `update-state.json` 时首装主动拦截并提示先卸载。
 - **Desktop v0 与双清单 v2 分发（D2a–D3b，PR #20）**：
   - 按需启用受保护的本机 Loopback HTTP / SSE API（`127.0.0.1:0`），配套 `packages/ui` 纯静态 Web UI 与 `packages/shell-tauri` 形态 A 瘦身 Tauri v2 托盘壳；面向用户通过 `qbase ui (experimental)` 与 `qbase gui (experimental)` 提供，暂不作为普通用户默认推荐入口。
-  - 引入 `schema_version: 2` 分桶双清单（`channels/v2/<channel>.json`、`blobs/<module>/<aa>/<sha256>.<ext>`、`channels/history/<channel>/<plan_id>.json`）与 Unix Option B 内部启动器 / 外部转发脚本（`# qbase-preview-forwarder`）；历史 D1d 客户端或经 v1 脚本首装的用户需连续执行两次 `qbase update`（两跳迁移）以补齐 v2 静态 UI。
+  - 引入 `schema_version: 2` 分桶双清单（`channels/v2/<channel>.json`、`blobs/<module>/<aa>/<sha256>.<ext>`、`channels/history/<channel>/<plan_id>.json`）与 Unix 内部启动器和外部转发脚本。旧版客户端或经 v1 脚本首装的用户需连续执行两次 `qbase update`（两跳迁移）以补齐 v2 静态 UI。
 - **发布轨解耦（PR #22）**：对外面向普通用户默认仍以手动发版的 **`preview`** 通道为准；`main` 分支合入自动推送 **`canary`** 通道，仅供开发与前沿自测。
 - **受管目录有界 GC（PR #23）**：受管更新器在持锁终态下常规至多保留 2 版 release（当前生效版 + 上一可回滚版，若存活 Daemon 占用其他版本则一并保留），并同步修剪 `cache/` 中未被保留版本引用的悬空归档。
 

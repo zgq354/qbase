@@ -123,7 +123,7 @@ pub(super) async fn run_service_action(
 
 fn verified_launcher() -> Result<paths::Launcher> {
     let file = paths::launcher()?;
-    ensure!(file.launcher_path == maintenance::internal(&dunce::canonicalize(paths::preview())?));
+    ensure!(file.launcher_path == maintenance::internal(&dunce::canonicalize(paths::managed())?));
     Ok(file)
 }
 
@@ -267,7 +267,7 @@ impl Shell {
                 } else {
                     &["gui", "update"]
                 };
-                let start = maintenance::guarded(&paths::preview(), || {
+                let start = maintenance::guarded(&paths::managed(), || {
                     let file = verified_launcher()?;
                     self.target(&job)?;
                     Ok(file)
@@ -292,7 +292,7 @@ impl Shell {
             }
             Operation::Service(action) => self.service(&job, action),
         };
-        if result.is_err() && !is_update_in_progress(&paths::preview()) {
+        if result.is_err() && !is_update_in_progress(&paths::managed()) {
             self.restore_stale(Some("failed"), Some(daemon::probe()));
         }
         let _ = job.reply.send(result.map_err(|_| {
@@ -307,7 +307,7 @@ impl Shell {
     pub(super) fn update_finished(&mut self, done: Completion) {
         self.updating = false;
         if done.action == Action::UpdateCore && self.control.allows_connection() {
-            let state = (!is_update_in_progress(&paths::preview())).then(daemon::probe);
+            let state = (!is_update_in_progress(&paths::managed())).then(daemon::probe);
             let original_current = matches!(&state, Some(State::Running(d))
                 if current(&done.issuer, self.settings.session.as_ref(), d))
                 && self
@@ -408,7 +408,7 @@ impl Shell {
     }
 
     fn service(&mut self, job: &Job, action: Action) -> Result<Value> {
-        let root = paths::preview();
+        let root = paths::managed();
         match action {
             Action::UpdateGui | Action::UpdateCore => unreachable!("handled asynchronously"),
             Action::Restart => {

@@ -12,6 +12,7 @@
 
 ### 1.1 全局运行态目录（`<DATA_HOME>/runtime/`，不进 Git）
 
+- 程序安装根 `managed/` 与运行态目录独立。旧安装退役时仅在维护操作内按旧根和活动版本核验服务身份，再通过现有 IPC 请求排空退出。常规连接仍以当前安装身份为准，保留 `runtime/registry.yaml` 和 `preferences.json`。
 - 本机全局运行态目录位于 OS 标准本地应用数据目录，不进 Git，且与 `<DATA_HOME>/backups/` 严格分离：
   - macOS：`~/Library/Application Support/qbase/runtime/`
   - Windows：`%LOCALAPPDATA%\qbase\runtime\`

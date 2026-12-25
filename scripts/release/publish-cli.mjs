@@ -27,7 +27,7 @@ async function fetchVerified(url, expectedSha) {
 const revision = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
 const version = `${metadata.version}-${channel}.${revision}`;
 
-const work = mkdtempSync(join(tmpdir(), "qbase-preview-cli-"));
+const work = mkdtempSync(join(tmpdir(), "qbase-release-cli-"));
 try {
   if (rollback && (!publish || initFrom)) throw Error("Rollback needs --publish and an existing channel");
   const remote = remoteStore(work, { originRead: publish });
@@ -36,7 +36,7 @@ try {
     await writer.commit(null,new Map(),{rollback});
   } else {
   const currentManifest = writer.base;
-  // 1. Bundle CLI with esbuild (matching scripts/preview/build.mjs)
+  // 1. Bundle CLI with esbuild (matching scripts/release/build.mjs)
   const cliFile = join(work, "cli.mjs");
   await build({
     entryPoints: ["packages/runtime-node/dist/cli.js"],
@@ -86,7 +86,7 @@ try {
       throw new Error(`Invalid remote win32-x64-${part} digest`);
     }
     const zipPath = join(work, `win32-x64-${part}.zip`);
-    console.log(`[preview-cli] Reusing verified win32-x64-${part} (${expected.slice(0, 12)})...`);
+    console.log(`[release-cli] Reusing verified win32-x64-${part} (${expected.slice(0, 12)})...`);
     const bytes = await fetchVerified(`${baseUrl}/objects/${expected}.zip`, expected);
     writeFileSync(zipPath, bytes);
     execFileSync("unzip", ["-q", zipPath, "-d", portableDir]);
@@ -112,7 +112,7 @@ try {
     [`objects/${winCliHash}.zip`, readFileSync(winCliZip)],
     [`objects/${portableHash}.zip`, readFileSync(portableZip)],
   ]), { releaseNotes });
-  if (!publish) console.log(`[preview-cli] DRY RUN OK for ${version}: ${plan.release_plan_id}`);
+  if (!publish) console.log(`[release-cli] DRY RUN OK for ${version}: ${plan.release_plan_id}`);
   }
 } finally {
   rmSync(work, { recursive: true, force: true });

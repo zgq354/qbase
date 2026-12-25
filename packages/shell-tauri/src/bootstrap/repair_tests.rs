@@ -22,7 +22,7 @@ impl Installation {
             .join(".local")
             .join("share")
             .join("qbase")
-            .join("preview");
+            .join("managed");
         fs::create_dir_all(root.join("bin"))?;
         fs::create_dir_all(home.join(".local/bin"))?;
         let root = dunce::canonicalize(root)?;
@@ -51,13 +51,13 @@ impl Installation {
     fn install(&self, name: &str, enable: bool, finish: impl FnOnce() -> Result<()>) -> Result<()> {
         let stage = self.home.join(nonce()?).join("stage");
         fs::create_dir_all(&stage)?;
-        let mut preview = json!({"schema_version":1,"version":"1.0.0","channel":"preview"});
+        let mut v1_receipt = json!({"schema_version":1,"version":"1.0.0","channel":"preview"});
         if let Ok(target) = platform(std::env::consts::OS, std::env::consts::ARCH) {
             for part in ["node", "git", "cli"] {
-                preview[format!("{target}-{part}")] = json!("a".repeat(64));
+                v1_receipt[format!("{target}-{part}")] = json!("a".repeat(64));
             }
         }
-        fs::write(stage.join("preview.json"), preview.to_string())?;
+        fs::write(stage.join("release.json"), v1_receipt.to_string())?;
         let _guard = lock(&self.root)?;
         let mut db = rusqlite::Connection::open(self.root.join("update.lock.sqlite"))?;
         let _tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -263,7 +263,7 @@ fn windows_transaction_paths_handle_mixed_separators_case_and_verbatim_prefixes(
             let variant = if verbatim {
                 format!(r"\\?\{raw}")
             } else {
-                raw.replace('\\', "/").replacen("preview", "PREVIEW", 1)
+                raw.replace('\\', "/").replacen("managed", "MANAGED", 1)
             };
             tx[key] = json!(variant);
         }
@@ -578,7 +578,7 @@ fn forged_release_never_authorizes_shutdown_or_deletion() -> Result<()> {
     let dir = f.root.join("release.personal");
     fs::create_dir(&dir)?;
     fs::write(
-        dir.join("preview.json"),
+        dir.join("release.json"),
         r#"{"schema_version":1,"version":"personal"}"#,
     )?;
     for name in ["LICENSE", "cli.mjs"] {
@@ -602,13 +602,13 @@ fn migrated_release_cannot_fall_back_to_legacy_receipt_before_shutdown() -> Resu
     let f = Installation::new()?;
     let marker = f.root.join("v2-migrated.json");
     let before = fs::read(&marker)?;
-    let preview = f.root.join("release.active/preview.json");
-    let receipt = fs::read(&preview)?;
+    let v1_path = f.root.join("release.active/release.json");
+    let receipt = fs::read(&v1_path)?;
     assert!(
         maintenance::remove(&f.root, &f.external, &f.home, || panic!("unexpected stop")).is_err()
     );
     assert_eq!(fs::read(marker)?, before);
-    assert_eq!(fs::read(preview)?, receipt);
+    assert_eq!(fs::read(v1_path)?, receipt);
     assert!(f.internal.exists());
     Ok(())
 }

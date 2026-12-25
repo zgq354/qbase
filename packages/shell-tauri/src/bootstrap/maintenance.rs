@@ -15,7 +15,7 @@ pub fn internal(root: &Path) -> PathBuf {
     })
 }
 
-fn external(root: &Path) -> Result<PathBuf> {
+pub(super) fn external(root: &Path) -> Result<PathBuf> {
     if cfg!(windows) {
         return Ok(internal(root));
     }
@@ -34,11 +34,7 @@ pub(super) fn entry(root: &Path, path: &Path) -> Result<Option<String>> {
         return Ok(None);
     }
     let text = paths::read_launcher(path)?;
-    if text != repair::FORWARDER
-        && text
-            != repair::FORWARDER
-                .replace("$HOME/.local/share/qbase/preview", &paths::shell_path(root))
-    {
+    if !super::legacy_preview::is_forwarder(root, &text) {
         repair::direct_release(root, &text)?;
     }
     Ok(Some(text))
@@ -94,7 +90,7 @@ pub(super) fn status_at(root: &Path, path: &Path, set: Option<bool>) -> Result<V
 }
 
 pub fn status(ensure: bool, authorize: impl FnOnce() -> Result<()>) -> Result<Value> {
-    let root = paths::preview();
+    let root = paths::managed();
     let path = external(&root)?;
     let current = status_at(&root, &path, None)?;
     if !ensure || current["state"] == "conflict" {
@@ -149,7 +145,7 @@ fn locked<T>(root: &Path, external_path: &Path, work: impl FnOnce() -> Result<T>
 }
 
 pub fn uninstall(stop: impl FnOnce() -> Result<()>) -> Result<()> {
-    let root = paths::preview();
+    let root = paths::managed();
     let path = external(&root)?;
     remove(&root, &path, &paths::data()?, || {
         ensure!(paths::launcher()?.launcher_path == internal(&dunce::canonicalize(&root)?));

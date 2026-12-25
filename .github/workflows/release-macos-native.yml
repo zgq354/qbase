@@ -36,7 +36,7 @@ jobs:
           version: 11
       - run: pnpm install --frozen-lockfile --config.strict-dep-builds=false && pnpm build
       - name: Run packaging and manifest unit tests
-        run: node --test scripts/preview/sign-macos-git.test.mjs
+        run: node --test scripts/release/sign-macos-git.test.mjs
 
       - name: Import Developer ID certificate into ephemeral keychain
         env:
@@ -108,7 +108,7 @@ jobs:
           if [ "${{ inputs.publish }}" = "true" ]; then
             MODE="--publish"
           fi
-          node scripts/preview/sign-macos-git.mjs "$MODE" --out-dir build/macos-signed
+          node scripts/release/sign-macos-git.mjs "$MODE" --out-dir build/macos-signed
 
       - name: Upload signed artifact for Mac quarantine verification
         uses: actions/upload-artifact@v7

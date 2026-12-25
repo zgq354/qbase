@@ -71,7 +71,7 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
   assert.match(macosShell, /dl-qbase-canary-channel/);
   assert.match(macosShell, /format\('dl-qbase-\{0\}-channel', inputs\.channel\)/);
   assert.match(macosShell, /publish-shell\.mjs --channel "\$TARGET_CHANNEL"/);
-  const publishShell = readFileSync("scripts/preview/publish-shell.mjs", "utf8");
+  const publishShell = readFileSync("scripts/release/publish-shell.mjs", "utf8");
   assert.match(publishShell, /'=anchor apple generic and certificate leaf\[subject\.OU\] = "/);
   assert.match(publishShell, /execFileSync\("lipo", \[join\(app, "Contents\/MacOS\/qbase-tray"\), "-verify_arch", "arm64"\]\)/);
 
@@ -82,7 +82,7 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
     ["stage", ["--publish-reviewed-preview"]],
     ["sign-macos-git", ["--publish"]],
   ]) {
-    const child = spawnSync(process.execPath, ["scripts/preview/" + file + ".mjs", ...args], {
+    const child = spawnSync(process.execPath, ["scripts/release/" + file + ".mjs", ...args], {
       encoding: "utf8", env: { ...process.env, GITHUB_REF: "refs/heads/desktop-v0" },
     });
     assert.notEqual(child.status, 0);
@@ -146,8 +146,8 @@ test("portable ZIP includes install.json and rejects kind, channel and self-refe
   const valid = JSON.parse(readFileSync(install));
   for (const change of [{ install_kind: "managed" }, { channel: "stable" }, {}]) {
     writeFileSync(install, JSON.stringify({ ...valid, ...change }));
-    if (!Object.keys(change).length) writeFileSync(join(dir, "preview.json"), JSON.stringify(manifest));
-    execFileSync("python3", ["-m", "zipfile", "-c", zip, ...files, "install.json", "preview.json", "qbase.cmd"], { cwd: dir });
+    if (!Object.keys(change).length) writeFileSync(join(dir, "release.json"), JSON.stringify(manifest));
+    execFileSync("python3", ["-m", "zipfile", "-c", zip, ...files, "install.json", "release.json", "qbase.cmd"], { cwd: dir });
     assert.throws(check, /Invalid portable metadata/);
   }
 });

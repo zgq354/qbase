@@ -89,7 +89,11 @@ form.addEventListener("submit", async event => {
     statusText.className = "error";
     const hint = ["manifest", "download"].includes(failure.stage)
       ? "请检查网络后重试。" : "请检查磁盘空间，确认其他更新已结束后重试。";
-    statusText.textContent = `在「${title.textContent}」阶段未完成，${hint}`;
+    if (failure.stage === "verify") {
+      statusText.textContent = "安装校验未通过。请检查磁盘空间，等待更新结束。若有旧安装，请确认目录内没有个人文件，再按卸载说明清理后重试。";
+    } else {
+      statusText.textContent = `在「${title.textContent}」阶段未完成，${hint}`;
+    }
     button.textContent = "重新下载并安装";
     button.disabled = channel.disabled = false;
     button.setAttribute("aria-describedby", statusText.id);

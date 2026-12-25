@@ -87,7 +87,7 @@ test("buildNextManifest updates only darwin-arm64-git and validates inputs", () 
   assert.equal(next["darwin-arm64-cli"], prev["darwin-arm64-cli"]);
   assert.equal(next.version, prev.version);
   assert.throws(() => buildNextManifest(prev, "not-a-sha"), /Invalid darwin-arm64-git digest/);
-  assert.throws(() => buildNextManifest({ ...prev, channel: "stable" }, digest), /Invalid remote preview\.json/);
+  assert.throws(() => buildNextManifest({ ...prev, channel: "stable" }, digest), /Invalid remote preview manifest/);
 });
 
 import {dryRunStore, publisher} from "./release.mjs";
@@ -145,7 +145,7 @@ test("recover interrupted legacy bootstrap, Git-only revision and rollback",asyn
   await assert.rejects(open(),/conflict/);
   objects.delete("channels/v2/preview.json");
   await assert.rejects(open(),/init-from/);
-  const initial = await publisher(store,"preview","scripts/preview/fixtures/e608a4c.json");
+  const initial = await publisher(store,"preview","scripts/release/fixtures/e608a4c.json");
   crash = true;
   await assert.rejects(initial.commit(v1),/interrupted/);
   crash = false;

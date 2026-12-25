@@ -77,8 +77,8 @@ description: >-
 
 优先直接调用 PATH 中的 `qbase`。仅遇到 `command not found`（例如 macOS 图形应用没有加载 `~/.zshrc`）时，按以下顺序查找受管入口，跳过不存在、归属不明或已知冲突的路径。保留原参数，路径含空格时加引号。命令已执行但报错时不要重复执行。
 
-- macOS / Linux：`$HOME/.local/bin/qbase` → `$HOME/.local/share/qbase/preview/bin/qbase`。
-- Windows：`%LOCALAPPDATA%\qbase\preview\bin\qbase.cmd`。
+- macOS / Linux：`$HOME/.local/bin/qbase` → `$HOME/.local/share/qbase/managed/bin/qbase`。
+- Windows：`%LOCALAPPDATA%\qbase\managed\bin\qbase.cmd`。
 
 入口随升级保持稳定，卸载时清除。不要拼接版本目录。
 

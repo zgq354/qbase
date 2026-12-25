@@ -288,10 +288,10 @@ fn update_lock_busy(path: &Path) -> bool {
 
 /// Mandatory Yield #1 check: returns true if an update lock is held or either
 /// `update-state.json` / `gui-update-state.json` is in a non-terminal state.
-pub fn is_update_in_progress(preview_root: &Path) -> bool {
-    state_file_in_progress(&preview_root.join("update-state.json"))
-        || state_file_in_progress(&preview_root.join("gui-update-state.json"))
-        || update_lock_busy(&preview_root.join("update.lock.sqlite"))
+pub fn is_update_in_progress(managed_root: &Path) -> bool {
+    state_file_in_progress(&managed_root.join("update-state.json"))
+        || state_file_in_progress(&managed_root.join("gui-update-state.json"))
+        || update_lock_busy(&managed_root.join("update.lock.sqlite"))
 }
 
 #[cfg(test)]

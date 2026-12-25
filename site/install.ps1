@@ -4,9 +4,62 @@ if ($Uninstall -and $PSBoundParameters.ContainsKey('SourceDir')) { throw 'Cannot
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if (($env:PROCESSOR_ARCHITEW6432 + $env:PROCESSOR_ARCHITECTURE) -notmatch '^AMD64') {
-    throw 'Unsupported qbase preview platform'
+    throw 'Unsupported qbase managed platform'
 }
-$root = Join-Path $env:LOCALAPPDATA 'qbase\preview'
+$managed = Join-Path $env:LOCALAPPDATA 'qbase\managed'
+$roots = @($managed)
+# --- legacy preview/ compat (removable) ---
+$legacy = Join-Path $env:LOCALAPPDATA 'qbase\preview'
+$legacyReceipt = 'preview.json'
+if (Get-Item -LiteralPath $legacy -Force -ErrorAction SilentlyContinue) {
+    if (!$Uninstall) { throw '旧安装请使用 qbase update，重装前请运行 -Uninstall。' }
+    $roots = @($legacy, $managed)
+}
+function Add-CompatibleReceipt {
+    # Windows PowerShell 5.1 treats stderr from old CLIs as an error record.
+    $ErrorActionPreference = 'Continue'
+    $caps = & $node $cli --distribution-capabilities 2>$null
+    $ErrorActionPreference = 'Stop'
+    if ($LASTEXITCODE -ne 0 -or !($caps | ConvertFrom-Json).managed_layout) {
+        [IO.File]::Copy($index, (Join-Path $stage $legacyReceipt))
+    }
+}
+# --- end compat ---
+
+function Test-InstallationTree($directory, $prefix = '') {
+    foreach ($item in Get-ChildItem -LiteralPath $directory -Force) {
+        $name = $prefix + $item.Name
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked path: $name" }
+        if ($name -cmatch '^release\.[\w-]+$' -and $item.PSIsContainer) {
+            $receipt = Join-Path $item.FullName 'release.json'
+            if (!(Test-Path -LiteralPath $receipt)) { $receipt = Join-Path $item.FullName $legacyReceipt }
+            $file = Get-Item -LiteralPath $receipt -Force
+            if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 1MB) { throw "Unsafe receipt: $name" }
+            $v = Get-Content -Raw -LiteralPath $receipt | ConvertFrom-Json
+            if ($v.schema_version -ne 1 -or !$v.version) { throw "Invalid receipt: $name" }
+            foreach ($part in 'node','git','cli') {
+                if ($v."win32-x64-$part" -cnotmatch '^[a-f0-9]{64}$') { throw "Invalid receipt: $name" }
+            }
+        } elseif ($name -cmatch '^release\.[\w-]+/(.+)$') {
+            $part = $Matches[1]
+            $allowed = $part -ceq $legacyReceipt -or
+                $part -cmatch '^(install\.json|release(-v2)?\.json|cli\.mjs|node\.exe|previous\.cmd|((node|yaml)\.)?LICENSE)$' -or
+                $part -cmatch '^ui(/index\.html|/ui-manifest\.json|/assets(/[a-f0-9]{64}\.(js|css))?)?$' -or
+                $part -cmatch '^git(/LICENSE\.txt|/bin|/ucrt64(/share(/licenses)?)?)?$' -or
+                $part -cmatch '^git/bin/((git(-(upload|receive)-pack)?|busybox|sh)\.exe|lib(iconv-2|intl-8|pcre2-8-0|z-1)\.dll)$' -or
+                $part -cmatch '^git/ucrt64/share/licenses/[\w.+-]+(/(gettext-runtime|libcharset))?/(LICENSE(\.LIB)?|COPYING(\.LESSERv2|\.LIB|\.RUNTIME)?|LICENCE\.md|README)$' -or
+                ($item.PSIsContainer -and $part -cmatch '^git/ucrt64/share/licenses/[\w.+-]+(/(gettext-runtime|libcharset))?$')
+            if (!$allowed) {
+                throw "Unknown installation content: $name"
+            }
+        } elseif ($name -cnotmatch '^(bin(/qbase\.cmd)?|cache(/[a-f0-9]{64}\.zip)?|launcher-migrated-v1|v2-migrated\.json|(gui-)?update-state\.json|update\.lock\.sqlite)$') {
+            throw "Unknown installation content: $name"
+        }
+        if ($item.PSIsContainer) { Test-InstallationTree $item.FullName "$name/" }
+    }
+}
+
+foreach ($root in $roots) {
 [void][IO.Directory]::CreateDirectory((Split-Path $root))
 $installLock = [IO.File]::Open("$root.install.lock", 'OpenOrCreate', 'ReadWrite', 'None')
 try {
@@ -45,7 +98,11 @@ if ($Uninstall) {
                 $dir = $dir.Parent
             }
         }
-        if ("$data\".StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { throw 'Data home inside preview' }
+        if ("$data\".StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { throw 'Data home inside installation' }
+    }
+    if (Test-Path -LiteralPath $root) {
+        if ($root -eq $legacy -and (!$hasLauncher -or !(Test-Path -LiteralPath (Join-Path $root $previousRelease) -PathType Container))) { throw 'Cannot verify old installation' }
+        Test-InstallationTree $root
     }
     if ($hasLauncher) {
         try {
@@ -56,18 +113,18 @@ if ($Uninstall) {
     try {
         # Directory.Delete skips traversal into nested junctions on Windows PowerShell 5.1.
         if (Test-Path -LiteralPath $root) { [IO.Directory]::Delete($root, $true) }
-    } catch { throw "Cannot remove preview. Stop the qbase daemon and retry -Uninstall. $_" }
+    } catch { throw "Cannot remove installation. Stop the qbase daemon and retry -Uninstall. $_" }
     $userPath = [Environment]::GetEnvironmentVariable('Path','User')
     if ($userPath -and ($userPath.Split(';') -contains $bin)) {
         $remaining = @($userPath.Split(';') | Where-Object { $_ -ne $bin })
         [Environment]::SetEnvironmentVariable('Path', ($remaining -join ';'), 'User')
     }
     Write-Output '已卸载 qbase 程序，所有知识库与 backups/ 完整保留。如需重装，直接运行安装脚本。'
-    return
+    continue
 }
 if ($hasLauncher) {
     $old = Join-Path $root $previousRelease
-    if ((Test-Path (Join-Path $old 'install.json')) -or !(Test-Path (Join-Path $old 'preview.json'))) { throw $blocked }
+    if ((Test-Path (Join-Path $old 'install.json')) -or !(Test-Path (Join-Path $old 'release.json'))) { throw $blocked }
     $usage = & (Join-Path $old 'node.exe') (Join-Path $old 'cli.mjs') --help
     if ($LASTEXITCODE -ne 0 -or (($usage -cmatch 'qbase update') -join ' ') -cne '  qbase update check [--json]') { throw $blocked }
 } elseif ((Test-Path -LiteralPath (Join-Path $root 'update-state.json')) -or
@@ -81,7 +138,7 @@ function Write-Step($Message) {
     Write-Host "[qbase] $Message"
 }
 
-function Get-PreviewFile($Key, $Destination) {
+function Get-ReleaseFile($Key, $Destination) {
     if ($SourceDir) {
         Copy-Item -LiteralPath (Join-Path $SourceDir $Key) -Destination $Destination
     } else {
@@ -92,8 +149,8 @@ function Get-PreviewFile($Key, $Destination) {
 $activated = $false
 try {
     Write-Step '1/5 检测平台 (win32-x64) 并获取 preview 频道清单...'
-    $index = Join-Path $stage 'preview.json'
-    Get-PreviewFile 'channels/preview.json' $index
+    $index = Join-Path $stage 'release.json'
+    Get-ReleaseFile 'channels/preview.json' $index
     $manifest = Get-Content -LiteralPath $index -Raw | ConvertFrom-Json
     if ($manifest.schema_version -ne 1 -or $manifest.channel -cne 'preview') { throw 'Invalid preview manifest' }
     Write-Step "目标版本: qbase $($manifest.version)"
@@ -108,7 +165,7 @@ try {
         if (!(Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive).Hash -ne $hash) {
             Write-Step "$idx/5 下载组件 $part ($shortHash)..."
             $temporary = Join-Path $stage 'download.zip'
-            Get-PreviewFile "objects/$hash.zip" $temporary
+            Get-ReleaseFile "objects/$hash.zip" $temporary
             if ((Get-FileHash -LiteralPath $temporary).Hash -ne $hash) { throw "$part SHA-256 mismatch" }
             Move-Item -LiteralPath $temporary -Destination $archive -Force
             Write-Step "$idx/5 校验 $part SHA-256 通过，正在解压..."
@@ -131,6 +188,7 @@ try {
     Remove-Item -LiteralPath (Join-Path $stage 'probe') -Recurse -Force
     $installMeta = (@{ schema_version = 1; install_kind = 'managed'; channel = 'preview'; install_root = $root } | ConvertTo-Json) + "`n"
     [IO.File]::WriteAllText((Join-Path $stage 'install.json'), $installMeta, [Text.UTF8Encoding]::new($false))
+    Add-CompatibleReceipt
     Set-Content -LiteralPath $pending -Encoding Ascii -Value "@`"%~dp0..\$release\node.exe`" `"%~dp0..\$release\cli.mjs`" %*"
     $swapped = $false
     for ($attempt = 1; $attempt -le 8; $attempt++) {
@@ -164,3 +222,4 @@ try {
 }
 
 } finally { $installLock.Dispose() }
+}

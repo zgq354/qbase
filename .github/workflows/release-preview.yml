@@ -59,7 +59,7 @@ jobs:
       - name: Install dependencies and build
         run: pnpm install --frozen-lockfile --config.strict-dep-builds=false && pnpm build
 
-      - run: node --test scripts/preview/sign-macos-git.test.mjs
+      - run: node --test scripts/release/sign-macos-git.test.mjs
       - name: Publish preview CLI to dl-qbase.zgq.me (R2)
         env:
           ROLLBACK_PLAN_ID: ${{ inputs.rollback_plan_id }}
@@ -74,7 +74,7 @@ jobs:
           fi
           npm i -g wrangler@4
           if [ -n "$ROLLBACK_PLAN_ID" ]; then
-            node scripts/preview/publish-cli.mjs --publish --channel preview --rollback "$ROLLBACK_PLAN_ID"
+            node scripts/release/publish-cli.mjs --publish --channel preview --rollback "$ROLLBACK_PLAN_ID"
           else
-            node scripts/preview/publish-cli.mjs --publish --channel preview
+            node scripts/release/publish-cli.mjs --publish --channel preview
           fi
