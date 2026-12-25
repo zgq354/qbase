@@ -37,9 +37,17 @@ function render({ stage, downloaded_bytes: bytes, total_bytes: total, failed = f
   }
 }
 
+function isSnapshot(value) {
+  return steps.some(step => step.dataset.stage === value?.stage) &&
+    Number.isSafeInteger(value.downloaded_bytes) && value.downloaded_bytes >= 0 &&
+    Number.isSafeInteger(value.total_bytes) && value.total_bytes >= value.downloaded_bytes;
+}
+
+let runId = 0;
 form.addEventListener("submit", async event => {
   event.preventDefault();
   if (window !== window.top || button.disabled) return;
+  const currentRun = ++runId;
   button.disabled = channel.disabled = true;
   button.removeAttribute("aria-describedby");
   details.open = false;
@@ -57,7 +65,7 @@ form.addEventListener("submit", async event => {
     // Tauri v2 sends indexed snapshots and a final { end, index } envelope.
     let lastIndex = -1;
     callback = ipc.transformCallback(({ message, index }) => {
-      if (!message || index <= lastIndex) return;
+      if (currentRun !== runId || index <= lastIndex || !isSnapshot(message)) return;
       lastIndex = index;
       latest = message;
       render(message);
@@ -73,11 +81,13 @@ form.addEventListener("submit", async event => {
     const open = document.querySelector("a");
     open.hidden = false;
     open.focus({ preventScroll: true });
-  } catch {
-    render({ ...latest, failed: true });
+  } catch (error) {
+    // The invoke response can arrive before the final Channel message.
+    const failure = isSnapshot(error) ? error : latest;
+    render({ ...failure, failed: true });
     details.hidden = false;
     statusText.className = "error";
-    const hint = ["manifest", "download"].includes(latest.stage)
+    const hint = ["manifest", "download"].includes(failure.stage)
       ? "请检查网络后重试。" : "请检查磁盘空间，确认其他更新已结束后重试。";
     statusText.textContent = `在「${title.textContent}」阶段未完成，${hint}`;
     button.textContent = "重新下载并安装";
@@ -86,6 +96,7 @@ form.addEventListener("submit", async event => {
     button.focus();
     statusText.scrollIntoView({ block: "nearest" });
   } finally {
+    ++runId;
     if (callback !== undefined) ipc.unregisterCallback(callback);
   }
 });

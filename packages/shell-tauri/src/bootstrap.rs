@@ -306,8 +306,18 @@ fn stream_archive(
         }
         remaining = remaining.checked_sub(n as u64).context("oversized archive")?;
         sha.update(&buf[..n]);
-        out.write_all(&buf[..n])?;
-        progress.advance(n as u64);
+        let mut written = 0;
+        while written < n {
+            match out.write(&buf[written..n]) {
+                Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
+                Ok(k) => {
+                    written += k;
+                    progress.advance(k as u64);
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
     }
     ensure!(remaining == 0 && format!("{:x}", sha.finalize()) == hash);
     Ok(())
@@ -414,14 +424,15 @@ fn publish(path: &Path, text: &str) -> Result<()> {
     let _ = fs::remove_file(tmp);
     result
 }
-pub fn install(channel: &str, mut send: impl FnMut(InstallProgress)) -> Result<()> {
+pub fn install(
+    channel: &str,
+    mut send: impl FnMut(InstallProgress),
+) -> Result<(), InstallProgress> {
     let mut progress = Progress::new(&mut send);
-    let result = install_release(channel, &mut progress)
-        .and_then(|_| crate::control::connected(Value::Null));
-    if result.is_err() {
-        progress.fail();
-    }
-    result
+    install_release(channel, &mut progress)
+        .and_then(|_| crate::control::connected(Value::Null))
+        // Return the same bounded snapshot even when the Channel is absent or delayed.
+        .map_err(|_| progress.fail())
 }
 
 fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
@@ -711,6 +722,52 @@ fn commit_release(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejection_exposes_only_the_final_snapshot() {
+        let mut events = Vec::new();
+        let failure = install("invalid/private/path", |event| events.push(event)).unwrap_err();
+        let snapshot = serde_json::to_value(failure).unwrap();
+        assert_eq!(snapshot, json!({
+            "stage": "manifest", "downloaded_bytes": 0, "total_bytes": 0, "failed": true
+        }));
+        assert_eq!(snapshot, serde_json::to_value(events.last()).unwrap());
+    }
+
+    #[test]
+    fn interrupted_then_partial_write_counts_only_committed_bytes() {
+        struct Writer {
+            calls: usize,
+            zero: bool,
+        }
+        impl Write for Writer {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.calls += 1;
+                match self.calls {
+                    1 => Err(io::ErrorKind::Interrupted.into()),
+                    2 => Ok(buf.len() / 2),
+                    3 => {
+                        assert_eq!(buf, b"efgh");
+                        if self.zero { Ok(0) } else { Err(io::Error::other("disk full")) }
+                    }
+                    _ => panic!("unexpected retry"),
+                }
+            }
+            fn flush(&mut self) -> io::Result<()> { Ok(()) }
+        }
+        for zero in [false, true] {
+            let mut ignore = |_| {};
+            let mut progress = Progress::new(&mut ignore);
+            progress.start_download(8);
+            let writer = Writer { calls: 0, zero };
+            let error = stream_archive(&b"abcdefgh"[..], writer, 8, "", &mut progress).unwrap_err();
+            let expected = if zero { io::ErrorKind::WriteZero } else { io::ErrorKind::Other };
+            assert_eq!(error.downcast_ref::<io::Error>().unwrap().kind(), expected);
+            assert_eq!(serde_json::to_value(progress.fail()).unwrap(), json!({
+                "stage": "download", "downloaded_bytes": 4, "total_bytes": 8, "failed": true
+            }));
+        }
+    }
+
     #[test]
     fn archive_progress_spans_files_and_rejects_invalid_streams() -> Result<()> {
         let mut events = vec![];

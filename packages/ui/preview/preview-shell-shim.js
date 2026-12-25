@@ -59,9 +59,11 @@
       const pause = units => new Promise(resolve =>
         setTimeout(resolve, units * (outcome === "slow" ? 160 : 40)));
       function send(stage, bytes, failed = false) {
-        callback({ index: index++, message: {
+        const message = {
           stage, downloaded_bytes: bytes, total_bytes: stage === "manifest" ? 0 : total, failed,
-        } });
+        };
+        callback({ index: index++, message });
+        return message;
       }
       try {
         send("manifest", 0);
@@ -69,8 +71,7 @@
         for (let step = 0; step <= 25; step++) {
           const bytes = step === 10 ? 18_400_000 : total * step / 25;
           if (step >= 10 && outcome === "error") {
-            send("download", bytes, true);
-            throw new Error("模拟下载失败");
+            throw send("download", bytes, true);
           }
           send("download", bytes);
           await pause(1);

@@ -19,26 +19,39 @@ pub struct InstallProgress {
     failed: bool,
 }
 
+impl InstallProgress {
+    pub const REJECTED: Self = Self {
+        stage: Stage::Manifest,
+        downloaded_bytes: 0,
+        total_bytes: 0,
+        failed: true,
+    };
+}
+
 pub(super) struct Progress<'a> {
     event: InstallProgress,
     sent: u64,
     last: Instant,
+    now: &'a dyn Fn() -> Instant,
     send: &'a mut dyn FnMut(InstallProgress),
 }
 
 impl<'a> Progress<'a> {
     pub fn new(send: &'a mut dyn FnMut(InstallProgress)) -> Self {
+        Self::with_clock(send, &Instant::now)
+    }
+
+    fn with_clock(send: &'a mut dyn FnMut(InstallProgress), now: &'a dyn Fn() -> Instant) -> Self {
         let event = InstallProgress {
-            stage: Stage::Manifest,
-            downloaded_bytes: 0,
-            total_bytes: 0,
             failed: false,
+            ..InstallProgress::REJECTED
         };
         send(event);
         Self {
             event,
             sent: 0,
-            last: Instant::now(),
+            last: now(),
+            now,
             send,
         }
     }
@@ -57,20 +70,21 @@ impl<'a> Progress<'a> {
         self.event.downloaded_bytes += bytes;
         if self.event.downloaded_bytes == self.event.total_bytes
             || self.event.downloaded_bytes - self.sent >= 128 * 1024
-            || self.last.elapsed() >= Duration::from_millis(80)
+            || (self.now)().duration_since(self.last) >= Duration::from_millis(80)
         {
             self.emit();
         }
     }
 
-    pub fn fail(&mut self) {
+    pub fn fail(&mut self) -> InstallProgress {
         self.event.failed = true;
         self.emit();
+        self.event
     }
 
     fn emit(&mut self) {
         self.sent = self.event.downloaded_bytes;
-        self.last = Instant::now();
+        self.last = (self.now)();
         (self.send)(self.event);
     }
 }
@@ -83,12 +97,17 @@ mod tests {
     fn cumulative_download_flushes_on_bytes_time_and_completion() {
         let mut events = vec![];
         let mut record = |event| events.push(event);
-        let mut p = Progress::new(&mut record);
+        let start = Instant::now();
+        let elapsed = std::cell::Cell::new(0);
+        let now = || start + Duration::from_millis(elapsed.get());
+        let mut p = Progress::with_clock(&mut record, &now);
         p.start_download(131080);
         p.advance(65536);
         p.advance(65536);
-        p.last -= Duration::from_millis(81);
-        p.advance(3);
+        elapsed.set(79);
+        p.advance(2);
+        elapsed.set(80);
+        p.advance(1);
         p.advance(5);
         p.stage(Stage::Unpack);
         p.stage(Stage::Verify);
