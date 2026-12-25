@@ -142,11 +142,16 @@ export default function SettingsModule({ client, active, showHeader = true, them
         const offer = action === "uninstall" && offerDisableAutostart(autostart);
         if (!await confirm({
           size: "sm",
-          content: offer ? <>
-            <label><input type="checkbox" defaultChecked={false}
-              onChange={event => { disable = event.currentTarget.checked; }} /> 同时关闭桌面端开机自动启动</label>
-            <p className="muted-copy">卸载本地服务不会删除桌面应用；若计划彻底移除 qbase，可顺手关闭开机自启。</p>
-          </> : null,
+          content: offer ? (
+            <label className="confirm-option-card">
+              <input type="checkbox" defaultChecked={false}
+                onChange={event => { disable = event.currentTarget.checked; }} />
+              <span className="confirm-option-text">
+                <span className="confirm-option-title">同时关闭桌面端开机自动启动</span>
+                <span className="confirm-option-hint">卸载本地服务不会删除桌面应用；若计划彻底移除 qbase，可顺手关闭开机自启。</span>
+              </span>
+            </label>
+          ) : null,
           title: label + "？", description, confirmLabel: label,
           destructive: action === "uninstall",
         }).result.catch(() => false)) return;

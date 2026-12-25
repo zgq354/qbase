@@ -1132,7 +1132,7 @@ export function createMockClient({
       return initialHealth;
     },
     async checkUpdates(signal: AbortSignal): Promise<UpdateCheckReport> {
-      if (config.slow) await delayRead(signal);
+      await delayRead(signal, config.slow ? undefined : 400);
       requireActive();
       const outdatedSkills = integrations.clients.filter((c) => c.skillInstalled && c.outdated).map((c) => c.target);
       if (config.scenario === "channel-skew") {
@@ -1475,13 +1475,13 @@ export function createMockClient({
   return client;
 }
 
-function delayRead(signal: AbortSignal): Promise<void> {
+function delayRead(signal: AbortSignal, durationMs = 700): Promise<void> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", abort);
       resolve();
-    }, 700);
+    }, durationMs);
     function abort() {
       clearTimeout(timer);
       reject(signal.reason);

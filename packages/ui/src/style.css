@@ -15,6 +15,7 @@
   --warn-text: #8f5c16;
   --err-bg: #fee2e2;
   --err-text: #991b1b;
+  --destructive-bg: #991b1b;
   --ok-bg: #e3f3eb;
   --ok-text: #1d6140;
   --shadow: 0 8px 24px rgba(18, 24, 33, 0.12);
@@ -50,6 +51,7 @@
     --warn-text: #ecc072;
     --err-bg: #3f1515;
     --err-text: #fca5a5;
+    --destructive-bg: #b91c1c;
     --ok-bg: #153224;
     --ok-text: #73ca9b;
     --shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
@@ -78,6 +80,7 @@
   --warn-text: #ecc072;
   --err-bg: #3f1515;
   --err-text: #fca5a5;
+  --destructive-bg: #b91c1c;
   --ok-bg: #153224;
   --ok-text: #73ca9b;
   --shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
@@ -120,6 +123,7 @@ body,
   background: var(--sidebar-bg);
   border-right: 1px solid var(--line);
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .sidebar-inner {
@@ -241,6 +245,7 @@ body,
   gap: 2px;
   max-height: 280px;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .switcher-listbox {
@@ -355,6 +360,7 @@ body,
 
 .workspace-pane,
 .settings-shell {
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -429,6 +435,7 @@ body,
   min-height: 0;
   width: 100%;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 0;
 }
 
@@ -455,6 +462,7 @@ body,
   min-height: 0;
   width: 100%;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 0;
 }
 
@@ -465,6 +473,32 @@ body,
   min-height: 0;
   overflow: hidden;
   padding: 0;
+}
+
+/* 让内容列和行内子项收缩到滚动区可用宽度，保留各页自己的列宽上限。 */
+.settings-content,
+.module-stack,
+.welcome-main,
+.ds-dialog-header-text,
+:is(.card, .card-head, .action-row, .kv-grid, .list-row, .setting-row,
+    .service-update, .update-action-row, .integration-row, .release-id-row) > :where(div, p, span) {
+  min-width: 0;
+}
+
+.card,
+.card-head,
+.action-row,
+.kv-grid,
+.kv-grid dd,
+.list-row,
+.setting-row,
+.service-update,
+.update-action-row,
+.integration-row,
+.release-id-row,
+.code-block {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .settings-content {
@@ -580,7 +614,7 @@ h2 {
 
 .backup-split-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 10px;
 }
 
@@ -780,6 +814,7 @@ h2 {
 }
 
 .card-head {
+  flex-wrap: wrap;
   min-height: 28px;
   display: flex;
   align-items: center;
@@ -800,8 +835,9 @@ h2 {
 }
 
 .action-row input {
-  flex: 1;
-  min-width: 12rem;
+  flex: 1 1 12rem;
+  min-width: 0;
+  max-width: 100%;
   height: 30px;
   padding: 0 10px;
 }
@@ -822,6 +858,7 @@ h2 {
 }
 
 .list-row {
+  flex-wrap: wrap;
   display: flex;
   align-items: baseline;
   gap: 12px;
@@ -871,6 +908,7 @@ h2 {
 .file-list {
   max-height: 14rem;
   overflow-y: auto;
+  overflow-x: hidden;
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 8px 10px;
@@ -1781,8 +1819,9 @@ button:has(.btn-spinner) {
 }
 
 .check-summary-row .muted-copy {
-  flex: 1;
-  min-width: 12rem;
+  flex: 1 1 12rem;
+  min-width: 0;
+  max-width: 100%;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1804,6 +1843,9 @@ button:has(.btn-spinner) {
 }
 
 .expired-screen {
+  overflow-y: auto;
+  overflow-x: hidden;
+  grid-template-columns: minmax(0, 1fr);
   height: 100vh;
   display: grid;
   place-items: center;
@@ -1811,6 +1853,7 @@ button:has(.btn-spinner) {
 }
 
 .expired-command-row {
+  flex-wrap: wrap;
   margin-top: 12px;
   display: inline-flex;
   align-items: center;
@@ -2212,13 +2255,13 @@ body.ds-dialog-open {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 20px 20px 16px;
+  padding: 18px 20px 14px;
 }
 
 .ds-dialog-header-text {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .ds-dialog-title {
@@ -2232,17 +2275,67 @@ body.ds-dialog-open {
   margin: 0;
   font-size: 13px;
   color: var(--muted);
-  line-height: 1.45;
+  line-height: 1.55;
 }
 
 .ds-dialog-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 20px 20px;
+  overflow-x: hidden;
+  padding: 0 20px 18px;
+}
+
+.confirm-option-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.confirm-option-card:hover {
+  background: color-mix(in srgb, var(--primary) 5%, var(--bg));
+}
+
+.confirm-option-card:focus-within:has(:focus-visible) {
+  border-color: var(--primary);
+}
+
+.confirm-option-card input[type="checkbox"] {
+  margin: 2px 0 0;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.confirm-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.confirm-option-title {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.confirm-option-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
 }
 
 .ds-dialog-footer {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -2257,6 +2350,7 @@ body.ds-dialog-open {
   flex-direction: column;
   height: 100vh;
   overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-gutter: stable both-edges;
   padding: 16px 20px 32px;
   background: var(--bg);
@@ -2620,7 +2714,7 @@ body.ds-dialog-open {
 
 .btn-destructive {
   border: 1px solid transparent;
-  background: var(--err-text);
+  background: var(--destructive-bg);
   color: #ffffff;
 }
 
@@ -2763,7 +2857,7 @@ body.ds-dialog-open {
 
 .integration-row-actions {
   max-width: 100%;
-  overflow-x: auto;
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 6px;
