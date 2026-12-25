@@ -15,6 +15,7 @@
   --warn-text: #8f5c16;
   --err-bg: #fee2e2;
   --err-text: #991b1b;
+  --destructive-bg: #991b1b;
   --ok-bg: #e3f3eb;
   --ok-text: #1d6140;
   --shadow: 0 8px 24px rgba(18, 24, 33, 0.12);
@@ -50,6 +51,7 @@
     --warn-text: #ecc072;
     --err-bg: #3f1515;
     --err-text: #fca5a5;
+    --destructive-bg: #b91c1c;
     --ok-bg: #153224;
     --ok-text: #73ca9b;
     --shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
@@ -78,6 +80,7 @@
   --warn-text: #ecc072;
   --err-bg: #3f1515;
   --err-text: #fca5a5;
+  --destructive-bg: #b91c1c;
   --ok-bg: #153224;
   --ok-text: #73ca9b;
   --shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
@@ -2711,7 +2714,7 @@ body.ds-dialog-open {
 
 .btn-destructive {
   border: 1px solid transparent;
-  background: var(--err-text);
+  background: var(--destructive-bg);
   color: #ffffff;
 }
 

@@ -458,6 +458,24 @@ test("production dist contains zero preview/mock contamination and preview copy 
   assert.match(dialogSrc, /onInteractOutside=\{guardOutside\}/);
 });
 
+test("preview update checks stay cancellable through the default and slow delays", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const [slow, duration] of [[false, 400], [true, 700]]) {
+    const config = { ...DEFAULT_PREVIEW_CONFIG, slow };
+    const client = createMockClient({ config, now: FIXED_NOW });
+    const controller = new AbortController();
+    const pending = client.checkUpdates(controller.signal);
+    t.mock.timers.tick(duration - 1);
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    await assert.rejects(client.checkUpdates(controller.signal), { name: "AbortError" });
+
+    const result = client.checkUpdates(new AbortController().signal);
+    t.mock.timers.tick(duration);
+    await result;
+  }
+});
+
 test("slow preview survives sharing and cancels pending vault reads", async () => {
   assert.equal(parsePreviewConfig("").slow, false);
   assert.doesNotMatch(serializePreviewConfig(DEFAULT_PREVIEW_CONFIG), /slow=/);
@@ -1132,6 +1150,34 @@ if (process.env.QBASE_PREVIEW_URL) {
       assert.deepEqual(failures, []);
     });
 
+    test(`${engine} maintains destructive contrast in system and explicit dark themes`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage();
+      for (const [theme, colorScheme] of [["system", "dark"], ["dark", "light"]]) {
+        await page.emulateMedia({ colorScheme });
+        await page.goto(new URL(`app.html?surface=settings&host=desktop&theme=${theme}`, process.env.QBASE_PREVIEW_URL).href);
+        await page.locator(".remove-service").click();
+        const button = page.getByRole("dialog").locator(".btn-destructive");
+        const [foreground, background] = await button.evaluate(el => {
+          const style = getComputedStyle(el);
+          return [style.color, style.backgroundColor];
+        });
+        const luminance = rgb => {
+          const [r, g, b] = rgb.match(/\d+/g).map(value => {
+            const channel = Number(value) / 255;
+            return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const [dark, light] = [foreground, background].map(luminance).sort((a, b) => a - b);
+        const ratio = (light + 0.05) / (dark + 0.05);
+        assert.ok(ratio >= 4.5, `${theme}: ${foreground} on ${background} has contrast ${ratio}`);
+        assert.equal(background, "rgb(185, 28, 28)");
+      }
+    });
+
     test(`${engine} aligns uninstall options and applies autostart changes only on confirmation`, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();
@@ -1413,8 +1459,26 @@ if (process.env.QBASE_PREVIEW_URL) {
         const guiVersion = current ? "0.2.0-preview.3" : "0.2.0";
         assert.equal((await gui.innerText()).replace(/\s+/g, " "), "桌面端 版本 " + guiVersion);
         assert.equal(await frame.locator(".service-update details").count(), 0);
-        await frame.getByRole("button", { name: "检查更新" }).click();
+        const check = frame.getByRole("button", { name: "检查更新" });
+        // Capture the short pending state in-page, before Playwright makes another round trip.
+        const pending = await check.evaluateHandle(button => {
+          const snapshot = {};
+          const observer = new MutationObserver(() => {
+            if (!button.querySelector(".btn-spinner")) return;
+            snapshot.label = button.innerText.trim();
+            snapshot.rows = [...document.querySelectorAll(".service-update")].map(row => row.innerText.replace(/\s+/g, " "));
+            observer.disconnect();
+          });
+          observer.observe(button, { attributes: true, childList: true, subtree: true });
+          return snapshot;
+        });
+        await check.click();
         await core.getByText(current ? "已是最新" : "立即更新", { exact: true }).waitFor();
+        assert.deepEqual(await pending.jsonValue(), {
+          label: "检查中…",
+          rows: [`本地服务 版本 ${version}`, "桌面端 版本 " + guiVersion],
+        });
+        await pending.dispose();
         assert.ok(await gui.getByText(guiStatus, { exact: true }).isVisible());
         const available = guiStatus === "立即更新";
         assert.ok(await gui.getByText(available ? "0.2.0 → 0.2.1" : "版本 " + guiVersion, { exact: true }).isVisible());
