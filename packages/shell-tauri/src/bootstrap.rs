@@ -506,6 +506,22 @@ pub fn install(
         .map_err(|_| progress.fail())
 }
 
+fn probe_target(dir: &Path, flag: &str) -> Result<Value> {
+    let output = Command::new(dir.join(if cfg!(windows) { "node.exe" } else { "bin/node" }))
+        .arg(dir.join("cli.mjs"))
+        .arg(flag)
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
+        .output()?;
+    ensure!(output.status.success(), "target CLI probe failed");
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+fn verify_then_retire(root: &Path, verify: impl FnOnce() -> Result<()>) -> Result<()> {
+    verify()?;
+    legacy_preview::retire_before_fresh_install(root, crate::daemon::stop_at)
+}
+
 fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
     let platform = platform(std::env::consts::OS, std::env::consts::ARCH)?;
     let root = paths::managed();
@@ -523,7 +539,8 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
         for key in ["version", "release_plan_id", "ui_version"] {
             ensure!(receipt[key].as_str().is_some_and(|s| !s.is_empty()))
         }
-        let stage = temp.join("stage");
+        let name = format!("release.{id}");
+        let stage = temp.join(&name);
         fs::create_dir(&stage)?;
         let platform_parts = &m["components"]["platforms"][platform];
         let parts = [
@@ -556,7 +573,6 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
         );
         let _lock = lock(&root)?;
         ensure!(!root.is_symlink());
-        legacy_preview::retire_before_fresh_install(&root, crate::daemon::stop_at)?;
         fs::create_dir_all(&root)?;
         paths::plain(&root, true)?;
         let db_path = root.join("update.lock.sqlite");
@@ -576,34 +592,25 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
         let cli = Some((external.as_path(), true));
         #[cfg(windows)]
         let cli = None;
-        let name = format!("release.{id}");
-
-        fs::write(stage.join("release.json"), v1_receipt.to_string())?;
-        fs::write(stage.join("release-v2.json"), receipt.to_string())?;
-        fs::write(stage.join("install.json"),json!({"schema_version":1,"install_kind":"managed","channel":channel,"install_root":root}).to_string())?;
+        verify_then_retire(&root, || {
+            let capabilities = probe_target(&stage, "--distribution-capabilities")?;
+            ensure!(capabilities["schema_version"] == 1
+                && capabilities["internal_launcher"] == true
+                && capabilities["manifest_versions"].as_array().is_some_and(|v| v.contains(&json!(2))));
+            legacy_preview::write_receipt(&stage, &v1_receipt, capabilities["managed_layout"] == true)?;
+            fs::write(stage.join("release-v2.json"), receipt.to_string())?;
+            fs::write(stage.join("install.json"),json!({"schema_version":1,"install_kind":"managed","channel":channel,"install_root":root}).to_string())?;
+            let check = probe_target(&stage, "--verify-ui")?;
+            ensure!(check["ui_mode"] == "full" && check["ui_version"] == ui["ui_version"]);
+            Ok(())
+        })?;
         commit_release(
             &root,
             &stage,
             &name,
             &m["release_plan_id"],
             cli,
-            |dir| {
-                let probe = Command::new(dir.join(if cfg!(windows) {
-                    "node.exe"
-                } else {
-                    "bin/node"
-                }))
-                .arg(dir.join("cli.mjs"))
-                .arg("--verify-ui")
-                .env_remove("NODE_OPTIONS")
-                .env_remove("NODE_PATH")
-                .output()?;
-                let check: Value = serde_json::from_slice(&probe.stdout)?;
-                ensure!(
-                    probe.status.success()
-                        && check["ui_mode"] == "full"
-                        && check["ui_version"] == ui["ui_version"]
-                );
+            |_| {
                 progress.stage(Stage::Publish);
                 Ok(())
             },
@@ -734,11 +741,7 @@ fn commit_release(
         created_marker = true;
         replace_launcher(
             &target,
-            &paths::template(
-                name,
-                &format!("$HOME/.local/share/qbase/managed/{name}"),
-                cfg!(windows),
-            ),
+            &legacy_preview::target_launcher(&dir, name)?,
             &old_launcher,
             prior.internal.as_deref(),
         )?;

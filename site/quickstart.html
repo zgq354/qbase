@@ -134,7 +134,7 @@ qbase --help</code></pre>
 <div class="os-tabpanel" role="tabpanel" data-tab-panel="0">
 <pre><code>sh qbase-install.sh --uninstall</code></pre>
 
-<p>断网且脚本不可用，或系统缺少 Perl 的 JSON::PP 模块时，确认本地服务已退出、入口是带有 <code># qbase-managed-forwarder</code> 或 <code># qbase-managed</code> 标记的受管入口脚本后，才可手工执行：</p>
+<p>断网且脚本不可用，或无法使用随附或系统 Node 24 校验安装时，确认本地服务已退出、入口是带有 <code># qbase-managed-forwarder</code> 或 <code># qbase-managed</code> 标记的受管入口脚本后，才可手工执行：</p>
 
 <pre><code>rm -f &quot;$HOME/.local/bin/qbase&quot;
 rm -rf &quot;$HOME/.local/share/qbase/managed&quot;</code></pre>

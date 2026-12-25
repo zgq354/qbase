@@ -1,4 +1,4 @@
-import { isLegacyManagedLauncher, isLegacyForwarder } from "./legacy-preview-compat.js";
+import { isLegacyManagedLauncher, isLegacyForwarder, targetLauncher } from "./legacy-preview-compat.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { lstatSync } from "node:fs";
@@ -49,19 +49,23 @@ export async function acquireUpdateLock(installRoot: string): Promise<{ release:
 }
 
 export const windowsHost = process.platform === "win32";
-export function launcherFor(dir: string) {
+export function launcherFor(dir: string, managedLayout = true) {
   const name = basename(dir);
   if (windowsHost) return `@"%~dp0..\\${name}\\node.exe" "%~dp0..\\${name}\\cli.mjs" %*\r\n`;
   const quoted = dir.startsWith("$HOME/") ? dir : dir.replace(/["$`\\]/g, "\\$&");
-  return `#!/bin/sh\n# qbase-managed\ndir="${quoted}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`;
+  return targetLauncher(`#!/bin/sh\n# qbase-managed\ndir="${quoted}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`, managedLayout);
 }
 
 export function assertLauncher(text: string, dir: string) {
   const expected = launcherFor(dir);
   const homeDir = join(homedir(), ".local/share/qbase/managed", basename(dir));
-  if (text === expected || isLegacyManagedLauncher(dir, text, expected) || (!windowsHost && canonicalPath(homeDir) === dir &&
+  if (text === expected || isLegacyManagedLauncher(dir, text, expected) || (!windowsHost && canonicalPath(homeDir) === canonicalPath(dir) &&
       text === launcherFor(`$HOME/.local/share/qbase/managed/${basename(dir)}`))) return;
   throw new Error("Unmanaged or superseded launcher. Run update from the active qbase launcher.");
+}
+
+export function matchesLauncher(text: string, dir: string) {
+  return text === launcherFor(dir) || text === launcherFor(dir, false);
 }
 
 export function launcherPathFor(root: string) {

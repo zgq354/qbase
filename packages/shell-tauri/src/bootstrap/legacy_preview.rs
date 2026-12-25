@@ -15,6 +15,32 @@ pub(super) fn lock_name(root: &Path) -> &'static str {
     }
 }
 
+pub(super) fn write_receipt(dir: &Path, receipt: &serde_json::Value, current: bool) -> Result<()> {
+    let name = if current {
+        "release.json"
+    } else {
+        "preview.json"
+    };
+    std::fs::write(dir.join(name), receipt.to_string())?;
+    Ok(())
+}
+
+pub(super) fn target_launcher(dir: &Path, name: &str) -> Result<String> {
+    if cfg!(unix) && receipt_name(dir)? == "preview.json" {
+        let absolute = paths::shell_path(&dunce::canonicalize(dir)?);
+        return Ok(paths::template(name, &absolute, false).replacen(
+            "# qbase-managed",
+            "# qbase-preview",
+            1,
+        ));
+    }
+    Ok(paths::template(
+        name,
+        &format!("$HOME/.local/share/qbase/managed/{name}"),
+        cfg!(windows),
+    ))
+}
+
 pub(crate) fn receipt_name(dir: &Path) -> Result<&'static str> {
     if !regular_if_present(&dir.join("release.json"))?
         && regular_if_present(&dir.join("preview.json"))?
@@ -77,8 +103,21 @@ pub(super) fn retire_before_fresh_install(
 
 fn retirement_target(managed: &Path) -> Result<Option<std::path::PathBuf>> {
     let old = managed.with_file_name("preview");
-    if managed.try_exists()? || (!old.is_symlink() && !old.try_exists()?) {
+    if !old.is_symlink() && !old.try_exists()? {
         return Ok(None);
+    }
+    if managed.try_exists()? {
+        paths::plain(managed, true)?;
+        let bin = managed.join("bin");
+        if bin.is_symlink() || bin.try_exists()? {
+            paths::plain(&bin, true)?;
+        }
+        if regular_if_present(&maintenance::internal(managed))? {
+            paths::launcher_at(managed)?;
+            return Ok(None);
+        }
+        // Do not retire a working installation into a conflicting repair.
+        repair::inspect(managed, &maintenance::internal(managed), None)?;
     }
     Ok(Some(old))
 }
@@ -123,7 +162,10 @@ mod tests {
         fs::create_dir_all(&release)?;
         assert_eq!(retirement_target(&managed)?.as_ref(), Some(&old));
         fs::create_dir(&managed)?;
-        assert!(retirement_target(&managed)?.is_none());
+        assert_eq!(retirement_target(&managed)?.as_ref(), Some(&old));
+        fs::create_dir(managed.join("bin"))?;
+        assert_eq!(retirement_target(&managed)?.as_ref(), Some(&old));
+        fs::remove_dir(managed.join("bin"))?;
         fs::remove_dir(&managed)?;
         fs::create_dir(old.join("bin"))?;
         let platform = crate::bootstrap::platform(std::env::consts::OS, std::env::consts::ARCH)?;
@@ -154,6 +196,11 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap())?;
             fs::write(path, "keep")?;
         }
+        assert!(
+            crate::bootstrap::verify_then_retire(&managed, || anyhow::bail!("invalid UI")).is_err()
+        );
+        assert!(!home.join("preview.install.lock").exists());
+        assert!(internal.exists() && external.exists() && release.join("preview.json").exists());
         let forwarder = fs::read(&external)?;
         fs::write(&external, "#!/bin/sh\nexit 1\n")?;
         assert!(maintenance::entry(&old, &external).is_err());
@@ -185,6 +232,28 @@ mod tests {
             assert_eq!(fs::read_to_string(path)?, "keep");
         }
         fs::remove_dir_all(home)?;
+        Ok(())
+    }
+
+    #[test]
+    fn launcher_and_receipt_follow_target_capabilities() -> Result<()> {
+        let root = dunce::canonicalize(std::env::temp_dir())?.join(nonce()?);
+        for current in [true, false] {
+            let name = if current {
+                "release.new"
+            } else {
+                "release.old"
+            };
+            let dir = root.join(name);
+            fs::create_dir_all(&dir)?;
+            write_receipt(&dir, &json!({}), current)?;
+            assert_eq!(dir.join("release.json").exists(), current);
+            assert_eq!(dir.join("preview.json").exists(), !current);
+            let text = target_launcher(&dir, name)?;
+            assert_eq!(text.contains("# qbase-managed"), current);
+            assert!(paths::matches_launcher(&root, name, &text));
+        }
+        fs::remove_dir_all(root)?;
         Ok(())
     }
 

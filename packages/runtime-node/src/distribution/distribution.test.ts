@@ -282,7 +282,7 @@ test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and sw
   assert.deepEqual(res.downloaded, ["cli"]);
   assert.deepEqual(res.cached, ["node", "git"]);
   const nextLauncher = await readFile(launcherPath, "utf8");
-  assert.ok(nextLauncher.includes("# qbase-managed"));
+  assert.ok(nextLauncher.includes("# qbase-preview"));
   assert.ok(!nextLauncher.includes(oldRelease));
   assert.ok(existsSync(oldRelease), "previous known-good release directory must be retained");
 
@@ -862,7 +862,9 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
       assert.equal(network, blocked || rollback ? 0 : 1);
       assert.equal(starts, scenario.restart ? 1 : 0);
       assert.equal((await readState()).state, scenario.terminal);
-      assert.equal(await readFile(launcherPath, "utf8"), rollback ? oldLauncherText : before);
+      // Without a snapshot, reconstruct the template the old target actually understands.
+      const rollbackText = scenario.legacy ? launcherFor(oldRelease, false) : oldLauncherText;
+      assert.equal(await readFile(launcherPath, "utf8"), rollback ? rollbackText : before);
     });
   }
 

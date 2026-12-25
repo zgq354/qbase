@@ -1,7 +1,9 @@
+import { canonicalPath } from "./canonical-path.js";
+export { canonicalPath } from "./canonical-path.js";
 import { readReleaseReceiptPath } from "./legacy-preview-compat.js";
 import { cliDirectory } from "./cli-directory.js";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import metadata from "../../package.json" with { type: "json" };
 
@@ -37,15 +39,6 @@ export interface InstallIdentity {
 }
 
 const RELEASE_DIR_PATTERN = /^release\.[A-Za-z0-9_-]+$/;
-
-export function canonicalPath(targetPath: string): string {
-  const resolved = resolve(targetPath);
-  try {
-    return realpathSync(resolved);
-  } catch {
-    return resolved;
-  }
-}
 
 export function hashInstallRoot(rootPath: string): string {
   return createHash("sha256").update(canonicalPath(rootPath)).digest("hex").slice(0, 12);

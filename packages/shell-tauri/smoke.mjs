@@ -10,6 +10,7 @@ import { spawnSync, spawn } from "node:child_process";
 import { buildSync } from "esbuild";
 import { launcherFor } from "../runtime-node/dist/distribution/managed-launcher.js";
 
+process.chdir(import.meta.dirname);
 const build = spawnSync("cargo", ["test", "--locked", "--no-run", "--message-format=json", ...process.argv.slice(2)], {
   encoding: "utf8",
   maxBuffer: 32 * 1024 * 1024,
@@ -84,6 +85,7 @@ try {
   for (let n = 0; n < 50 && probe().status !== 0; n++) await delay(50);
   assert.equal(probe().status, 0);
   buildSync({
+    absWorkingDir: import.meta.dirname,
     entryPoints: ["../runtime-node/dist/cli.js"],
     platform: "node",
     format: "esm",

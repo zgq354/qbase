@@ -32,3 +32,25 @@ test("old and current roots select independent locks and prefer the current rece
     assert.equal(readReleaseReceiptPath(dir), old);
   }
 });
+
+test("legacy HOME launcher resolves a symlinked share directory", { skip: process.platform === "win32" }, async t => {
+  const { symlink } = await import("node:fs/promises");
+  const { execFileSync } = await import("node:child_process");
+  const home = await mkdtemp(join(tmpdir(), "launcher-home-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dir = join(home, "share", "qbase", "preview", "release.active");
+  await mkdir(dir, { recursive: true });
+  await mkdir(join(home, ".local"));
+  await symlink(join(home, "share"), join(home, ".local/share"));
+  const module = new URL("./managed-launcher.js", import.meta.url);
+  execFileSync(process.execPath, ["--input-type=module", "-e", `
+    import { assertLauncher, launcherFor } from ${JSON.stringify(module.href)};
+    import { realpathSync } from "node:fs";
+    const text = launcherFor("$HOME/.local/share/qbase/preview/release.active", false);
+    assertLauncher(text, realpathSync(process.argv[1]));
+  `, dir], { env: { ...process.env, HOME: home } });
+});
+
+test("Windows preserves the old lock for case variants", { skip: process.platform !== "win32" }, () => {
+  assert.equal(installLockPathForRoot(join(tmpdir(), "PREVIEW")), join(tmpdir(), "preview.install.lock"));
+});

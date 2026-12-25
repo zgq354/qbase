@@ -278,3 +278,67 @@ test("notes files require UTF-8 and cannot override rollback history", t => {
   writeFileSync(file, '{"summary":" 更新 "}');
   assert.deepEqual(readReleaseNotesFile(file), { summary: "更新" });
 });
+
+test("standalone uninstallers embed the shell payload lists and raw Windows PATH editor", () => {
+  const rust = readFileSync("packages/shell-tauri/src/bootstrap/uninstall.rs", "utf8");
+  const scripts = ["sh", "ps1"].map(ext => readFileSync("site/install." + ext, "utf8").replaceAll("\r\n", "\n"));
+  const shared = readFileSync("scripts/release/uninstall.cjs", "utf8").trim();
+  for (const script of scripts) assert.ok(script.includes(shared));
+  for (const [index, target] of ["unix", "windows"].entries()) {
+    const parts = rust.split("#[cfg(" + target + ")]\nconst PLATFORM_PARTS")[1].split("];")[0];
+    for (const [, name] of parts.matchAll(/"([^"]+)"/g)) assert.ok(scripts[index].includes(JSON.stringify(name)), name);
+  }
+  assert.ok(scripts[1].includes(readFileSync("packages/shell-tauri/src/bootstrap/user-path.ps1", "utf8").trim()));
+});
+
+test("dual-root removal validates all content, transactions and SQLite writers before deleting either tree", async t => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { existsSync } = await import("node:fs");
+  const win = process.platform === "win32";
+  const home = mkdtempSync(join(tmpdir(), "qbase-uninstall-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const parent = join(home, win ? "qbase" : ".local/share/qbase");
+  const current = join(parent, "managed"), old = join(parent, "preview");
+  const roots = [current, old];
+  const env = { ...process.env, HOME: home, LOCALAPPDATA: home, USERPROFILE: home, QBASE_DATA_HOME: join(home, "data") };
+  const remove = () => spawnSync(win ? "powershell.exe" : "sh", win
+    ? ["-NoProfile", "-File", "site/install.ps1", "-Uninstall"]
+    : ["site/install.sh", "--uninstall"], { env, timeout: 15000, encoding: "utf8" });
+  const receipts = roots.map((root, index) => {
+    const dir = join(root, "release.active");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, index ? "preview.json" : "release.json");
+    writeFileSync(file, JSON.stringify(manifest));
+    return file;
+  });
+  const refuse = () => {
+    const result = remove();
+    assert.ok(result.status > 0, result.stderr);
+    for (const file of receipts) assert.deepEqual(JSON.parse(readFileSync(file)), manifest);
+  };
+  for (const [name, contents] of [
+    ["cache", "private"], ["bin", "private"], ["release.active/ui", "private"],
+    ["release.active/previous.cmd", "custom"], ["release.active/release-v2.json", "{}"],
+    ["v2-migrated.json", "{}"], ["update-state.json", '{"schema_version":1,"state":"swapping"}'],
+    ["gui-update-state.json", '{"schema_version":1,"state":"verifying"}'],
+  ]) {
+    const path = join(old, name);
+    writeFileSync(path, contents);
+    refuse();
+    assert.equal(readFileSync(path, "utf8"), contents);
+    rmSync(path);
+  }
+  mkdirSync(join(old, "cache"));
+  const archive = join(old, "cache", "a".repeat(64) + ".tar.gz");
+  writeFileSync(archive, "not an archive");
+  refuse();
+  rmSync(archive);
+  const db = new DatabaseSync(join(old, "update.lock.sqlite"));
+  try {
+    db.exec("CREATE TABLE probe(id); DROP TABLE probe; BEGIN IMMEDIATE");
+    refuse();
+  } finally { db.close(); }
+  const result = remove();
+  assert.equal(result.status, 0, result.stderr);
+  for (const root of roots) assert.ok(!existsSync(root));
+});

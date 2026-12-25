@@ -11,7 +11,7 @@
 ## 1. 安装身份、通道与收据
 
 - **程序目录与通道独立**。Unix 使用 `~/.local/share/qbase/managed/`，Windows 使用 `%LOCALAPPDATA%\qbase\managed\`。切轨不迁目录。Unix 内部入口标记为 `# qbase-managed`，外部入口标记为 `# qbase-managed-forwarder`，转发到 `$HOME/.local/share/qbase/managed/bin/qbase`。
-- **旧版兼容**。仅当 `release.json` 缺席时读取旧收据。旧根原地升级继续持有 `preview.install.lock`，并为旧更新器保留同内容的 `preview.json`。安装脚本遇到旧根时提示先显式卸载，卸载分别检查两个根及其入口。目标 CLI 未声明 `managed_layout: true` 时，脚本为该版本补写旧收据，Unix 用旧标记和绝对路径，避免旧 CLI 拒绝首次升级。
+- **旧版兼容**。仅当 `release.json` 缺席时读取旧收据。旧根原地升级继续持有 `preview.install.lock`，并为旧更新器保留同内容的 `preview.json`。安装脚本遇到旧根时提示先显式卸载。桌面首装、修复和 CLI 原地升级、切轨、回滚均先探测目标 CLI。旧版目标使用 `preview.json` 和 Unix 绝对路径 `# qbase-preview` 入口，新版目标使用 `release.json` 和 `# qbase-managed`。目标 CLI 未声明 `managed_layout: true` 时，脚本为该版本补写旧收据，Unix 用旧标记和绝对路径，避免旧 CLI 拒绝首次升级。
 - **不可变运行身份（权威定义）**：`install_id` 为规范化安装根的摘要，`release_id` 为规范化 release 目录的 SHA-256。本地服务启动后 `install_id`、`release_id` 与 `channel` 固定不变，发现元数据（`daemon.json`）与 IPC `health` 必须一致（CLI 写转发对版本与 `release_id` 的校验见 [runtime-and-ipc.md](runtime-and-ipc.md) §1.2）。
 - **安装模式区分**：`install.json`（schema 1）区分 `managed` 与 `portable`，`portable` 模式禁止原地自更新。
 - **通道声明一致性**：受管版保留每版 `release.json` 作为组件收据。可选 `install.json.channel` 必须与收据一致；旧版缺字段时读取收据，两者均未声明时沿用 `preview`；非法值或冲突立即中止更新。
@@ -55,7 +55,7 @@
 
 ## 5. 内部受管入口与跨安装器锁
 
-- **能力探测与转发入口**：Unix 首装探测目标 CLI 的 `--distribution-capabilities`，仅当返回 `internal_launcher: true` 时写入 `<managedRoot>/bin/qbase` 与外部 `~/.local/bin/qbase` 转发脚本（`# qbase-managed-forwarder`）；旧版 CLI 继续保留外部直接入口（`# qbase-managed`）。
+- **能力探测与转发入口**：Unix 首装探测目标 CLI 的 `--distribution-capabilities`，仅当返回 `internal_launcher: true` 时写入 `<managedRoot>/bin/qbase` 与外部 `~/.local/bin/qbase` 转发脚本（`# qbase-managed-forwarder`）；不支持内部入口的历史 CLI 使用带 `# qbase-preview` 标记的绝对路径直接入口。
 - **桥接切换与 Windows 入口**：桥接更新器在锁内先创建内部入口再替换外部入口，中断后可安全重试；Windows 沿用内部 `bin/qbase.cmd`。
 - **跨安装器锁顺序**：安装脚本、更新器与桌面引导共用稳定父目录的 `<managedRoot>/../managed.install.lock`（Unix 依赖 Perl）。锁序固定为先取安装锁、再取更新锁；卸载持锁直至清理结束。历史更新器未参与安装锁，首跳迁移前建议先停服，避免并发安装、卸载与更新。
 
@@ -99,7 +99,7 @@
 6. 原子替换受管入口（Windows 遇 `EBUSY / EPERM / EACCES` 执行有界重试）；
 7. 按需拉起并验证新实例，全部通过后提交 `committed`。
 
-- 首次从旧版迁入由历史更新器执行，兼容仅带 `release.json` 收据的版本；只有完全不含更新器的早期旧版允许重跑首装脚本。
+- 首次从旧版迁入由历史更新器执行，兼容仅带 `preview.json` 收据的版本。旧根重装必须先显式卸载。
 
 ### 7.3 五态崩溃恢复决策
 
@@ -139,6 +139,7 @@
 - **设置窗卸载**先取得 `managed.install.lock` 和 `update.lock.sqlite` 的立即事务，再复用安装修复的终态检查。拒绝更新进行中、记录损坏、回滚缺少恢复证据、数据根位于安装根内或进程归属不明。停服前逐层核对入口、发布收据、组件路径、界面清单、缓存摘要和事务文件。发现未知条目、异常链接或遗留 SQLite 辅助文件时拒绝操作。仅允许打包约定的两个 Git 辅助链接，核对相对链接值后只删除链接本身。停服后复核清单，保留外部冲突文件。双锁下按清单逐项删除，关闭 SQLite 后仍持安装锁删除锁文件和空目录。卸载后进入安装页，可重新初始化或退出并移除应用。
 
 - **首装守卫**：受管入口丢失时，若 `managed/` 下仍存在 `release.*` 目录或 `update-state.json`，首装必须拒绝并提示先执行卸载；仅残留 `cache/` 时允许重试。
+- 脚本卸载先锁 `managed.install.lock`，再锁 `preview.install.lock`。用本地 Node 核对两根的数据目录、目录和文件类型、收据、缓存摘要与终态事务。已有 SQLite 更新锁须取得立即写事务。两根预检均通过后才停服，复扫一致后逐项删除，最后移除空目录。Windows 保留用户 PATH 的注册表类型与其他项原始变量引用。
 - **独立卸载入口**：`install.sh --uninstall` 与 `install.ps1 -Uninstall` 不依赖旧 CLI 可用。
 - **入口归属校验**：Unix 以完整的直接入口或转发脚本模板及 `0755` 权限、Windows 以受管单行 `qbase.cmd` 模板确认入口归属，遇软链或用户自定义入口拒绝删除。
 - **停服与残余运行态清理**：存在受管入口时限时尝试 `qbase daemon stop`。Unix 核对当前数据根下的 `runtime/daemon.json`，PID 存活时拒删并提示 PID 与手工停服命令（无法确认时保留现场）；确认陈旧后只清理该元数据和经 `lstat` 确认为 socket 的 `runtime/daemon.sock`。Windows 遇文件占用时提示停服后重试。

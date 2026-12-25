@@ -82,7 +82,7 @@ qbase --help
 sh qbase-install.sh --uninstall
 ```
 
-断网且脚本不可用，或系统缺少 Perl 的 JSON::PP 模块时，确认本地服务已退出、入口是带有 `# qbase-managed-forwarder` 或 `# qbase-managed` 标记的受管入口脚本后，才可手工执行：
+断网且脚本不可用，或无法使用随附或系统 Node 24 校验安装时，确认本地服务已退出、入口是带有 `# qbase-managed-forwarder` 或 `# qbase-managed` 标记的受管入口脚本后，才可手工执行：
 
 ```bash
 rm -f "$HOME/.local/bin/qbase"

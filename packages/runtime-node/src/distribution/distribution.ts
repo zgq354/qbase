@@ -24,7 +24,7 @@ import {
   version,
 } from "./install-identity.js";
 
-import { acquireUpdateLock, assertLauncher, launcherFor, launcherPathFor, windowsHost } from "./managed-launcher.js";
+import { acquireUpdateLock, assertLauncher, launcherFor, matchesLauncher, launcherPathFor, windowsHost } from "./managed-launcher.js";
 export { acquireUpdateLock, UpdateLockBusyError } from "./managed-launcher.js";
 export { version } from "./install-identity.js";
 
@@ -209,7 +209,7 @@ function runtime(dir: string) {
   return { env, cliEntryPath: join(dir, "cli.mjs"), nodePath: join(dir, windowsHost ? "node.exe" : "bin/node") };
 }
 
-async function testRelease(dir: string, expected: string) {
+async function testRelease(dir: string, expected: string, receipt?: Uint8Array) {
   const { nodePath, cliEntryPath, env } = runtime(dir);
   const probe = join(dir, `probe-${randomUUID()}`);
   const run = (...args: string[]) => execFileAsync(nodePath, [cliEntryPath, ...args], {
@@ -219,16 +219,23 @@ async function testRelease(dir: string, expected: string) {
     if ((await run("--version")).stdout.trim() !== `qbase ${expected}`) throw new Error("Version mismatch after staging");
     const capability = await run("--update-capabilities");
     if (capability.stdout.trim() !== JSON.stringify(channels)) throw new Error("Missing D1d channel capability");
-    if (existsSync(join(dir,"release-v2.json")) || existsSync(join(dirname(dir),"v2-migrated.json"))) {
-      const dist=JSON.parse((await run("--distribution-capabilities")).stdout);
-      if (dist.schema_version!==1 || !dist.manifest_versions?.includes(2) || dist.internal_launcher!==true)
-        throw Error("Release cannot read the current installation");
-    }
+    const needsV2 = existsSync(join(dir, "release-v2.json")) || existsSync(join(dirname(dir), "v2-migrated.json"));
+    const result = await run("--distribution-capabilities").catch(error => {
+      // Only pre-v2 releases may lack the probe entirely.
+      if (needsV2 || error.code !== 1) throw error;
+      return undefined;
+    });
+    const dist = result && JSON.parse(result.stdout);
+    if (needsV2 && (dist.schema_version !== 1 || !dist.manifest_versions?.includes(2) || dist.internal_launcher !== true))
+      throw Error("Release cannot read the current installation");
+    const managedLayout = dist?.schema_version === 1 && dist.managed_layout === true;
+    if (receipt) await writeReleaseReceipt(dir, receipt, managedLayout);
     if (existsSync(join(dir,"release-v2.json"))) {
       const check = JSON.parse((await run("--verify-ui")).stdout);
       if (check.ui_mode !== "full") throw Error("UI verification failed");
     }
     await run("init", join(probe, "vault"), "--json");
+    return managedLayout;
   } finally {
     await rm(probe, { recursive: true, force: true });
   }
@@ -334,7 +341,7 @@ function updateTransaction(host: UpdateHost, root: string, launcher: string, opt
       validateReceipt(v2,receipt,supportedManagedPlatform());
       if(!await fullUi(dir,v2))throw Error("Corrupt recovery UI");
     } else if(existsSync(join(dir,"ui")))throw Error("Missing v2 recovery receipt");
-    await testRelease(dir, expected);
+    return testRelease(dir, expected);
   }
 
   async function reconcile(tx: UpdateTransactionState, active: string) {
@@ -352,8 +359,8 @@ function updateTransaction(host: UpdateHost, root: string, launcher: string, opt
       const current=await readOptional(join(active,"release-v2.json"));
       if(current) await markMigrated(root,active,JSON.parse(current.toString()).release_plan_id);
     } else if (tx.daemon_was_running) {
-      await validateRelease(tx.from_release, tx.from_version);
-      const previous = tx.previous_launcher ?? launcherFor(tx.from_release);
+      const layout = await validateRelease(tx.from_release, tx.from_version);
+      const previous = tx.previous_launcher ?? launcherFor(tx.from_release, layout);
       assertLauncher(previous, tx.from_release);
       tx.previous_launcher = previous;
       if (swapped) {
@@ -378,7 +385,7 @@ function updateTransaction(host: UpdateHost, root: string, launcher: string, opt
     } catch (error) {
       return halt(tx, error);
     }
-    if (active !== tx.from_release && (await readFile(launcher, "utf8")) !== launcherFor(active)) {
+    if (active !== tx.from_release && !matchesLauncher(await readFile(launcher, "utf8"), active)) {
       throw new Error("Previous release restored. Retry using the active launcher.");
     }
   }
@@ -386,7 +393,7 @@ function updateTransaction(host: UpdateHost, root: string, launcher: string, opt
   async function failed(tx: UpdateTransactionState, error: unknown) {
     tx.error = String(error);
     if ((error as { childExited?: boolean })?.childExited === false) return halt(tx, error);
-    const swapped = (await readFile(launcher, "utf8")) === launcherFor(tx.to_release);
+    const swapped = matchesLauncher(await readFile(launcher, "utf8"), tx.to_release);
     try {
       if (swapped && (await discover()).running) throw new Error("New daemon exit unconfirmed");
       const active = swapped ? tx.to_release : tx.from_release;
@@ -677,12 +684,11 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
         await writeFile(join(stageDir, "release-v2.json"), JSON.stringify(v2.receipt));
       }
 
-      await writeReleaseReceipt(stageDir, manifestBytes);
       await writeFile(join(stageDir, "install.json"), formatInstallMetadata("managed", managedRoot, routing.targetChannel), "utf8");
 
       step("3/7 校验新版本与离线初始化自检...");
-      if (v2 && !await fullUi(stageDir,v2.receipt)) throw Error("Invalid UI bundle");
-      await testRelease(stageDir, toVersion);
+      const managedLayout = await testRelease(stageDir, toVersion, manifestBytes);
+      if (v2 && !await fullUi(stageDir, v2.receipt)) throw Error("Invalid UI bundle");
       const status = await transaction.discover();
       const daemonRestarted = status.running;
       if (status.running) verifyDaemon(status.info, installDir, fromVersion);
@@ -704,7 +710,7 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
       step("5/7 原子切换启动器...");
       try {
         assertLauncher(await readFile(launcherPath, "utf8"), installDir);
-        await atomicWriteAndSwapLauncher(launcherPath, launcherFor(stageDir), windows, renameOptions);
+        await atomicWriteAndSwapLauncher(launcherPath, launcherFor(stageDir, managedLayout), windows, renameOptions);
         if (daemonRestarted) {
           step("6/7 启动新版 Daemon 并校验 IPC 身份...");
           await writeUpdateState(managedRoot, { ...tx, state: "verifying" });
@@ -716,6 +722,9 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
       }
       step("7/7 确认升级完成并保留上一可用版本...");
       if (v2) await markMigrated(managedRoot,stageDir,v2.receipt.release_plan_id);
+      // Old readers validate even terminal launcher snapshots against their own template.
+      // The rollback snapshot is only required until the target has been verified.
+      if (!managedLayout) delete tx.previous_launcher;
       await writeUpdateState(managedRoot, { ...tx, state: "committed", finished_at: new Date().toISOString() });
       await pruneManagedRoot(managedRoot, stageDir, launcherPath, transaction.discover);
       return {

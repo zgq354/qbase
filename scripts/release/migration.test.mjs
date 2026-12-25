@@ -66,7 +66,7 @@ async function migrate(t, root) {
     assert.equal(sha(file), digest);
   }
   const releases = {};
-  for (const ref of [...refs, "current"]) {
+  for (const ref of [...refs, "8711f72", "current"]) {
     const dir = join(root, ref);
     const version = await bundle(ref, dir);
     const archive = join(dir, "cli." + ext);
@@ -128,7 +128,7 @@ async function migrate(t, root) {
   const args = win ? ["-NoProfile", "-File", resolve("site/install.ps1"), "-SourceDir", root, "-NoPath"] : [resolve("site/install.sh"), root];
   const historical = join(root, win ? "historical.ps1" : "historical.sh");
   writeFileSync(historical, execFileSync("git", ["show", "48c5b86:site/install." + (win ? "ps1" : "sh")]));
-  function publishV2() {
+  function publishV2(refName = "current", channel = "preview") {
     const ui = packUi();
     const refs = {};
     const store = (ref,bytes) => {
@@ -138,18 +138,18 @@ async function migrate(t, root) {
     };
     store(ui.ref,ui.bytes);
     for (const part of ["node","git","cli"]) {
-      const bytes = readFileSync(join(objects,releases.current[platform+"-"+part]+"."+ext));
+      const bytes = readFileSync(join(objects,releases[refName][platform+"-"+part]+"."+ext));
       refs[part] = reference(part,bytes,ext);
       store(refs[part],bytes);
     }
-    const pointer = join(root,"channels/v2/preview.json");
+    const pointer = join(root,"channels/v2",channel+".json");
     mkdirSync(dirname(pointer),{recursive:true});
-    write(pointer,{schema_version:2,channel:"preview",version:releases.current.version,
+    write(pointer,{schema_version:2,channel,version:releases[refName].version,
       release_plan_id:"first",published_at:new Date().toISOString(),components:{ui:ui.ref,platforms:{[platform]:refs}}});
     return pointer;
   }
   const historicalArgs = args.map(arg => arg.endsWith("install.sh") || arg.endsWith("install.ps1") ? historical : arg);
-  for (const currentInstaller of win ? [false] : [false, true]) {
+  for (const currentInstaller of [false, true]) {
     await t.test(`48c5b86 via ${currentInstaller ? "current" : "historical"} installer upgrades twice with v2 online`, async scope => {
       const home = join(root, currentInstaller ? "pages" : "legacy");
       const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
@@ -168,6 +168,7 @@ async function migrate(t, root) {
         await runAsync(launcher, ["daemon", "stop"], { env, timeout: 15000 });
       }
       const pointer = publishV2();
+      scope.after(() => rmSync(pointer, { force: true }));
       write(join(root, "channels/preview.json"), { ...releases.current, release_plan_id: "first" });
       const marker = join(managed, "v2-migrated.json");
       assert.equal(JSON.parse(run("update", "--json")).updated, true);
@@ -177,7 +178,26 @@ async function migrate(t, root) {
       const active = join(managed, read(marker).release);
       assert.ok(existsSync(join(active, "release.json")));
       assert.equal(existsSync(join(active, "preview.json")), !currentInstaller);
-      const foreign = join(active, "notes.md");
+      assert.equal(JSON.parse(run("--distribution-capabilities")).managed_layout, true);
+      const reverse = publishV2("8711f72", "canary");
+      scope.after(() => rmSync(reverse, { force: true }));
+      assert.equal(JSON.parse(run("update", "--channel", "canary", "--json")).updated, true);
+      const previous = join(managed, read(marker).release);
+      assert.ok(existsSync(join(previous, "preview.json")));
+      assert.equal(JSON.parse(run("--distribution-capabilities")).managed_layout, undefined);
+      assert.equal(JSON.parse(run("--verify-ui")).ui_mode, "full");
+      if (!win) assert.match(readFileSync(join(managed, "bin/qbase"), "utf8"), /^# qbase-preview$/m);
+      assert.equal(JSON.parse(run("update", "check", "--json")).needsUpdate, false);
+      registerShutdown(scope, env);
+      run("daemon", "start");
+      try {
+        assert.equal(JSON.parse(run("daemon", "status", "--json")).running, true);
+      } finally {
+        run("daemon", "stop");
+      }
+      assert.equal(JSON.parse(run("update", "--channel", "preview", "--json")).updated, true);
+      assert.equal(JSON.parse(run("--distribution-capabilities")).managed_layout, true);
+      const foreign = join(managed, read(marker).release, "notes.md");
       writeFileSync(foreign, "private");
       const uninstall = win ? [...args.slice(0, 3), "-Uninstall"] : [args[0], "--uninstall"];
       assert.notEqual(spawnSync(installer, uninstall, { env }).status, 0);
@@ -242,7 +262,8 @@ async function migrate(t, root) {
       assert.equal(existsSync(join(active(), "install.json")), ref === "a98d963" || ref === "48c5b86");
     }
     assert.match(cli("--version"), /preview.d1d/);
-    assert.equal(JSON.parse(cli("update", "check", "--json")).needsUpdate, false);
+    const report = JSON.parse(cli("update", "check", "--json"));
+    assert.equal(report.needsUpdate, false, JSON.stringify(report));
     assert.match(spawnSync(installer, args, { env, encoding: "utf8", timeout: 30000 }).stderr, /qbase update/);
     if (ref === "48c5b86") {
       try {
@@ -388,6 +409,8 @@ async function migrate(t, root) {
       mkdirSync(managed);
       write(join(managed, "update-state.json"), {});
       assert.match(runInstaller(args).stderr, /-uninstall/i);
+      assert.notEqual(runInstaller(uninstall).status, 0);
+      rmSync(join(managed, "update-state.json"));
       remove();
       execFileSync(installer, args, { env });
       assert.match(cli("--version"), /preview.d1d/);
