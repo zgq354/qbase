@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import test from "node:test";
+import ts from "typescript";
 
 const repoRoot = resolve(import.meta.dirname, "../../../..");
 const specDir = resolve(repoRoot, "docs/spec");
@@ -201,6 +202,7 @@ test("spec-hygiene: top-level docs/spec/*.md contain zero internal milestone or 
 test("spec-hygiene: docs/spec/*.md, site/spec/*.md, and site/manifest.json spec.modules stay bidirectionally synced", () => {
   const docFiles = listMarkdownFiles(specDir);
   assert.ok(docFiles.includes("capability-and-compatibility.md"));
+  assert.ok(docFiles.includes("diagnostics.md"));
   const siteFiles = listMarkdownFiles(siteSpecDir);
   assert.deepEqual(siteFiles, docFiles, "site/spec/*.md file set must exactly match docs/spec/*.md");
 
@@ -271,4 +273,53 @@ test("spec-hygiene: published site/spec/*.md relative Markdown links resolve str
   }
 
   assert.deepEqual(invalid, [], `Invalid published site/spec/ links:\n${invalid.join("\n")}`);
+});
+
+test("spec-hygiene: public copy stays free of internal codes and obsolete examples", () => {
+  for (const file of [
+    "CHANGELOG.md", "README.md", "docs/quickstart.md", "docs/onboarding.md",
+    "docs/skill.md", "docs/roadmap.md", "site/index.html", "skills/qbase-vault/SKILL.md",
+    "site/index.md", "site/llms.txt",
+  ]) {
+    const content = readFileSync(resolve(repoRoot, file), "utf8");
+    assert.doesNotMatch(content, FORBIDDEN_INTERNAL_CODES, file);
+    assert.doesNotMatch(content, /Desktop\s+v0|六种交互模式|scripts\/preview|~\/my-(?:vault|qbase)|桌面壳|登记簿/, file);
+  }
+  for (const file of ["index.md", "llms.txt"]) {
+    assert.ok(readFileSync(resolve(siteDir, file), "utf8").includes("/spec/diagnostics.md"), file);
+  }
+});
+
+function findInternalUiCopy(file: string, source: string): number[] {
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+  const lines: number[] = [];
+  function visit(node: ts.Node): void {
+    if (
+      (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node) || ts.isJsxText(node)) &&
+      /桌面壳|登记簿|受管核心|受管 CLI|\bD[1-4][a-e]?\b/.test(node.text)
+    ) {
+      lines.push(tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return lines;
+}
+
+test("spec-hygiene: UI strings and JSX use public terms, ignoring comments", () => {
+  const sample = [
+    "// 桌面壳",
+    'throw new Error("当前桌面壳版本暂不支持原生目录选择");',
+    "const label = `当前${version}桌面壳`;",
+    "const view = <span>桌面壳</span>;",
+  ].join("\n");
+  assert.deepEqual(findInternalUiCopy("sample.tsx", sample), [2, 3, 4]);
+
+  const dir = resolve(repoRoot, "packages/ui/src");
+  const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((file) => /\.tsx?$/.test(file));
+  assert.ok(files.includes("client.ts"));
+  for (const file of files) {
+    const lines = findInternalUiCopy(file, readFileSync(resolve(dir, file), "utf8"));
+    assert.deepEqual(lines, [], file);
+  }
 });
