@@ -409,8 +409,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
           <dl className="kv-grid">
             <dt>服务进程</dt>
             <dd>{health.error ? "上次连接" : "运行中"}{info.pid ? ` · PID ${info.pid}` : ""}</dd>
-            <dt>宿主模式</dt>
-            <dd>{desktop ? "桌面应用" : "浏览器模式"}</dd>
+            {!desktop && <><dt>打开方式</dt><dd>浏览器</dd></>}
             <dt>Release ID</dt>
             <dd>
               {releaseId ? (

@@ -580,7 +580,7 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
   check.data = report;
   const current = render("not_published_on_channel");
   assert.deepEqual([...current.matchAll(/class="pill">([^<]+)/g)].map(m => m[1]), ["目录不可达", "配置冲突", "暂不可用", "preview 通道"]);
-  assert.match(current, /桌面应用/);
+  assert.doesNotMatch(current, /宿主模式|打开方式|浏览器模式/);
   assert.match(current, /版本 1.0/);
   assert.match(current, /class="pill">preview 通道/);
   assert.match(current, /class="muted-copy about-footnote"/);
@@ -608,7 +608,9 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
   const browser = render("up_to_date", false, "read");
   assert.match(browser, /暂无正在跟踪的知识库/);
   assert.match(browser, /运行状态<\/h2><span class="pill">只读<\/span>/);
-  assert.match(browser, /浏览器模式/);
+  assert.match(browser, /<dt>打开方式<\/dt><dd>浏览器<\/dd>/);
+  assert.doesNotMatch(browser, /宿主模式|浏览器模式/);
+  assert.match(render("up_to_date", false), /<dt>打开方式<\/dt><dd>浏览器<\/dd>/);
   assert.doesNotMatch(browser, /Skill/);
   health = vaults = undefined;
   const pending = render("up_to_date");
