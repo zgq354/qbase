@@ -530,7 +530,7 @@ export function PreviewShell() {
                     >
                       <option value="not_published">当前通道未发布</option>
                       <option value="unavailable">检查不可用</option>
-                      <option value="available">有新版本</option>
+                      <option value="available">有新版本（含更新说明）</option>
                     </select>
                   </label>
                 )}

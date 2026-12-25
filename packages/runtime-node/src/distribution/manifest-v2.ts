@@ -1,3 +1,4 @@
+import { parseReleaseNotes } from "@qbase/core/daemon-protocol";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -59,7 +60,8 @@ export function project(manifest: any, channel: string, platform: string) {
     component("gui", target.gui, "zip");
     hasGui = true;
   }
-  return { preview, receipt, refs, archive, hasGui };
+  const releaseNotes = parseReleaseNotes(manifest.release_notes);
+  return { preview, receipt, refs, archive, hasGui, ...(releaseNotes && { releaseNotes }) };
 }
 export function validateReceipt(receipt: any, installed: any, platform: string) {
   if (

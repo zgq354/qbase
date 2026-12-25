@@ -1200,12 +1200,27 @@ if (process.env.QBASE_PREVIEW_URL) {
         const version = current ? "0.2.0-preview.5" : "0.2.0-preview.3";
         await core.getByText("版本 " + version, { exact: true }).waitFor();
         assert.equal((await core.innerText()).replace(/\s+/g, " "), `本地服务 版本 ${version}`);
-        assert.equal((await gui.innerText()).replace(/\s+/g, " "), "桌面端 版本 0.2.0-preview.3");
+        const guiVersion = current ? "0.2.0-preview.3" : "0.2.0";
+        assert.equal((await gui.innerText()).replace(/\s+/g, " "), "桌面端 版本 " + guiVersion);
         assert.equal(await frame.locator(".service-update details").count(), 0);
         await frame.getByRole("button", { name: "检查更新" }).click();
         await core.getByText(current ? "已是最新" : "立即更新", { exact: true }).waitFor();
         assert.ok(await gui.getByText(guiStatus, { exact: true }).isVisible());
-        assert.ok(await gui.getByText("版本 0.2.0-preview.3", { exact: true }).isVisible());
+        const available = guiStatus === "立即更新";
+        assert.ok(await gui.getByText(available ? "0.2.0 → 0.2.1" : "版本 " + guiVersion, { exact: true }).isVisible());
+        if (available) {
+          for (const [row, title, versions] of [[gui, "桌面端", "0.2.0 → 0.2.1"], [core, "本地服务", "0.2.0-preview.3 → 0.2.0-preview.5"]]) {
+            const trigger = row.getByRole("button", { name: "更新说明" });
+            await trigger.click();
+            const dialog = frame.getByRole("dialog", { name: title + "更新说明" });
+            await dialog.getByText(versions + " · 内测版").waitFor();
+            assert.equal(await dialog.locator("li").count(), 2);
+            assert.equal(await dialog.locator("a").getAttribute("href"), "https://qbase.zgq.me/changelog.html");
+            await page.keyboard.press("Escape");
+            await dialog.waitFor({ state: "hidden" });
+            await row.locator("button.mini-btn:focus").waitFor();
+          }
+        }
       }
       assert.deepEqual(errors, []);
     });

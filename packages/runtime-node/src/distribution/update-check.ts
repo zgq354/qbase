@@ -69,6 +69,7 @@ export async function planUpdate(installDir: string, routing: ReturnType<typeof 
     components.skill = "unavailable";
   }
   return { v2, manifestBytes, hashes, outdatedSkills, report: { ...routing, needsUpdate, components, outdatedSkills, skillSha256,
+    ...(v2?.releaseNotes && { releaseNotes: v2.releaseNotes }),
     version: installed?.version ?? version, available: manifest.version as string, channel: routing.targetChannel } };
 }
 

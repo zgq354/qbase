@@ -2,10 +2,11 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { authorizePublish, parseShellArgs, publisher, remoteStore } from "./release.mjs";
+import { validateReleaseNotes, authorizePublish, parseShellArgs, publisher, remoteStore } from "./release.mjs";
 import { reference, sha256 } from "./ui.mjs";
 
-const { channel } = parseShellArgs(process.argv.slice(2));
+const { channel, notesFile } = parseShellArgs(process.argv.slice(2));
+const releaseNotes = notesFile && validateReleaseNotes(JSON.parse(readFileSync(notesFile, "utf8")));
 authorizePublish("shell", channel);
 const { QBASE_TEAM_ID: team, QBASE_GUI_REVISION: revision, QBASE_GUI_SHA256: digest, GITHUB_SHA } = process.env;
 if (
@@ -53,7 +54,7 @@ try {
   ).trim();
   const expected = readFileSync("packages/shell-tauri/Cargo.toml", "utf8").match(/^version = "([^"]+)"$/m)?.[1];
   if (gui_version !== expected) throw Error("Unexpected GUI version");
-  const gui = { ref: { ...reference("gui", bytes, "zip"), gui_version, bundle_id }, bytes };
+  const gui = { ref: { ...reference("gui", bytes, "zip"), gui_version, bundle_id, ...(releaseNotes && { release_notes: releaseNotes }) }, bytes };
   await writer.commit(writer.base, new Map(), { gitOnly: true, gui });
 } finally {
   rmSync(dir, { recursive: true, force: true });

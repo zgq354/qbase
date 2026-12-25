@@ -1134,6 +1134,10 @@ impl Shell {
             .on_new_window(move |req_url, _| {
                 if surface == Surface::Main && req_url.as_str() == settings_trigger.as_str() {
                     nav_control.send(Event::Open(Surface::Settings));
+                } else if surface == Surface::Settings
+                    && crate::bootstrap::is_allowed_release_notes_url(req_url.as_str())
+                {
+                    let _ = open::that_detached(req_url.as_str());
                 }
                 NewWindowResponse::Deny
             })

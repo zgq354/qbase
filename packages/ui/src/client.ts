@@ -18,6 +18,7 @@ import {
   decodeVaultAttach,
   decodeIntegrationsStatus,
   type DaemonHealth,
+  parseReleaseNotes,
   type GuiUpdate,
   type Scope,
   type Outcome,
@@ -162,7 +163,7 @@ function parseGuiUpdate(raw: unknown): GuiUpdate {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { state: "unavailable" };
   }
-  const obj = raw as { state?: unknown; channel?: unknown };
+  const obj = raw as Record<string, unknown>;
   const channel = typeof obj.channel === "string" && obj.channel ? obj.channel : undefined;
   if (
     obj.state === "available" ||
@@ -170,7 +171,10 @@ function parseGuiUpdate(raw: unknown): GuiUpdate {
     obj.state === "not_published_on_channel" ||
     obj.state === "unavailable"
   ) {
-    return channel ? { state: obj.state, channel } : { state: obj.state };
+    const available = typeof obj.available === "string" && obj.available.trim();
+    const releaseNotes = parseReleaseNotes(obj.release_notes ?? obj.releaseNotes);
+    return { state: obj.state, ...(channel && { channel }), ...(available && { available }),
+      ...(releaseNotes && { releaseNotes }) };
   }
   return { state: "unavailable" };
 }
@@ -594,7 +598,13 @@ export async function connect(
         await (await request("update/check", AbortSignal.any([signal, AbortSignal.timeout(20000)]))).text(),
       );
       if (!reply.ok) throw Error(reply.code);
-      return decodeUpdateCheck(reply.data);
+      const data = reply.data;
+      if (data && typeof data === "object" && "releaseNotes" in data) {
+        const { releaseNotes, ...report } = data;
+        const notes = parseReleaseNotes(releaseNotes);
+        return decodeUpdateCheck(notes ? { ...report, releaseNotes: notes } : report);
+      }
+      return decodeUpdateCheck(data);
     },
     async openBackupDir(key: string, targetName: string): Promise<void> {
       const res = await request("vaults/" + key + "/backup/open", AbortSignal.timeout(10000), { targetName });
