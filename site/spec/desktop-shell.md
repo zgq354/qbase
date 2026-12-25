@@ -18,7 +18,7 @@
 | `settings-*` | `settings-lifecycle` + `SettingsTrust` | `get_cli_launcher_status`、`ensure_cli_launcher`、`run_service_action` | 仅限活跃设置窗的精确回环地址，入队与执行前均复核授权 |
 | `settings-*` | `settings-autostart` + Rust 活跃设置窗门禁 | `get_autostart_status`、`set_autostart_enabled` | 仅限 `http://127.0.0.1:*/*`，精确匹配活跃会话 origin 与请求体字段；会话过期或排空时立即撤销 |
 | `main-*` | `main-directory-picker` + `MainTrust` 代次门禁 | `pick_vault_directory` | 打开对话框前后双重校验活跃代次、标签、会话 origin 与空请求体 `{}`；仅返回规范化目录路径或取消，不执行仓库业务逻辑，经 `host_capabilities.directory_picker` 先扩后收暴露 |
-| `install` | `install-bootstrap`（仅本地安装页） | `bootstrap_managed_core` | 仅接受 `channel`；安装页清晰标注各通道差异，校验 v2 组件与 UI 后提交内部入口并自动配置命令行，外部冲突不阻断内部安装 |
+| `install` | `install-bootstrap`（仅本地安装页） | `bootstrap_managed_core` | 仅接受 `channel` 与可选的单次回调 `progress`，安装页按 GUI 版本名称展示，校验 v2 组件与 UI 后提交内部入口并自动配置命令行，外部冲突不阻断内部安装 |
 | `install`、`aux` | 独立本地 `aux-window-sizing` | `set_window_content_size` | 仅调整调用窗口自身的内容尺寸。安装页权限不向其他辅助页传递。 |
 
 ### 1.1 窗口内容尺寸
@@ -142,5 +142,13 @@
 - **`gui_update` 缓存绑定与失效**：壳侧后台刷新缓存的 `gui_update` 提示必须匹配当前本地服务的 `(channel, release_id)`；发生 `(channel, release_id)` 失配、冷启动尚未刷新、缺少受管启动器，或网络、超时、清单与版本解析失败时统一归为 `unavailable`。
 - **通道未发布与切轨兼容**：目标通道 v2 清单未发布本平台桌面壳时的 `not_published_on_channel` 判定与切轨保留桌面壳策略由 [distribution-and-update.md](distribution-and-update.md) §6 持有；设置界面据此以中性信息横幅展示兼容模式说明。
 - **桌面端安装与修复**：无受管本地服务时拉起本地 `install` 窗口。首装与修复共用 §1 的 `install-bootstrap` ACL，默认选择 preview，自动配置命令行，跳过外部占用路径。按分发规范先取 `preview.install.lock` 再取 SQLite 更新锁，避让未结束的更新。新版本独立落盘并通过 UI 校验后才发布。缺失的内部入口可补建，已有入口须完整匹配受管模板，迁移标记须符合既有格式。内部入口拒绝链接及不明文件。逐文件原子替换，失败在锁内回滚，保留旧版本，不清理知识库、备份、注册表或 Skill。安装不强停旧进程。
+- **安装进度**：仅精确匹配安装窗口标签与本地安装页 URL 后，才可将可选的 Tauri Channel 标识绑定至调用 WebView。拒绝未知参数与无效标识，不增加命令、全局事件或权限。静态脚本按消息序号接收快照，调用结束释放回调。回调失效不影响安装。
+  1. `manifest` 获取版本信息。校验清单并汇总当前平台所有待下载归档的 `size`。
+  2. `download` 下载本地服务。按写入累计 `downloaded_bytes`，以 `total_bytes` 计算百分比和 MB（十进制）。总量未知时使用不定长进度，不放宽清单校验。每增加 128 KiB 或距上次发送达 80 ms 时随写入推送，末字节、换步与失败立即推送。
+  3. `unpack` 解压安装文件。全部归档通过长度与摘要校验后才解压。
+  4. `verify` 校验安装完整性。校验界面清单，并在双锁保护下运行新版本自检。
+  5. `publish` 配置本地服务入口。自检通过后才切换入口，调用成功后显示「打开 qbase」。
+
+  快照仅含 `stage`、两项字节计数与 `failed`。失败保留当前步骤、错误说明与键盘重试焦点。进度面板展开和完成时从固定顶边平滑调整高度，减少动态效果时直接调整。
 - **本地辅助窗口**：安装、等待、重试、升级窗口首帧内尺寸分别为 520×332、520×252、520×398、520×441。四边固定留白 20px，卡片最大宽度 520px，水平居中、顶部锚定。`ResizeObserver` 首次加载及内容变化时将卡片高度与上下留白相加并向上取整，按 §1.1 请求调整高度，相同高度不重复请求。高度受限或宿主不可用时允许页面滚动。页面跟随系统配色，尊重减少动态效果设置。默认拒绝资源、嵌套、对象、基础 URL 与表单提交，只允许本地样式、本地脚本和必要的本地 IPC 连接。
 - **恢复动作**：仅通过当前辅助窗口的导航拦截分发，精确匹配 `tauri://localhost` 或 `http://tauri.localhost` 与固定路径，拒绝查询和片段。重试、升级页可请求 `/install.html`，由宿主另建授权安装窗口。仅升级页可请求 `/website.html`，由系统浏览器打开固定的 `https://qbase.zgq.me/`。重试、升级页和安装完成页可请求 `/wait.html`，走主窗口的完整探测流程与等待延迟。切换到安装页不会解除版本不兼容终态，点击「打开 qbase」属于主动重连。恢复动作不依赖尺寸命令，外部目标由宿主固定。

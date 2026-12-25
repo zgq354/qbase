@@ -197,23 +197,51 @@ fn set_autostart_enabled(
     crate::autostart::set_enabled(enabled).map(|s| s.to_json())
 }
 
+fn installer_progress(body: &serde_json::Value) -> Result<Option<tauri::ipc::JavaScriptChannelId>, String> {
+    let invalid = || "unexpected installer arguments".to_owned();
+    let args = body.as_object().ok_or_else(invalid)?;
+    if !body["channel"].is_string() || args.keys().any(|k| k != "channel" && k != "progress") {
+        return Err(invalid());
+    }
+    args.get("progress")
+        .map(|id| id.as_str().ok_or_else(invalid)?.parse().map_err(|_| invalid()))
+        .transpose()
+}
+
+#[test]
+fn installer_only_accepts_channel_and_optional_callback() {
+    use serde_json::json;
+    assert!(installer_progress(&json!({"channel":"preview"})).unwrap().is_none());
+    assert!(installer_progress(&json!({"channel":"canary","progress":"__CHANNEL__:7"})).unwrap().is_some());
+    for extra in [json!({"progress":null}), json!({"progress":"7"}), json!({"extra":1})] {
+        let mut body = extra;
+        body["channel"] = json!("preview");
+        assert!(installer_progress(&body).is_err());
+    }
+}
+
 #[tauri::command(rename_all = "snake_case")]
 async fn bootstrap_managed_core(
     window: WebviewWindow,
     request: tauri::ipc::Request<'_>,
     channel: String,
 ) -> Result<(), String> {
-    if !matches!(request.body(), tauri::ipc::InvokeBody::Json(v) if v.as_object().is_some_and(|args|args.len()==1 && args.contains_key("channel")))
-    {
-        return Err("unexpected installer arguments".into());
-    }
     let url = window.url().map_err(|_| "invalid window")?;
     if !crate::bootstrap::trusted(window.label(), url.as_str()) {
         return Err("untrusted window".into());
     }
+    let tauri::ipc::InvokeBody::Json(body) = request.body() else {
+        return Err("unexpected installer arguments".into());
+    };
+    let progress = installer_progress(body)?
+        .map(|id| id.channel_on::<_, crate::bootstrap::InstallProgress>(window.as_ref().clone()));
     tauri::async_runtime::spawn_blocking(move || {
-        crate::bootstrap::install(&channel)?;
-        crate::control::connected(serde_json::Value::Null)
+        crate::bootstrap::install(&channel, |event| {
+            if let Some(sink) = &progress {
+                // Closing the page must not interrupt publication or rollback.
+                let _ = sink.send(event);
+            }
+        })
     })
     .await
     .map_err(|_| "安装进程中断")?

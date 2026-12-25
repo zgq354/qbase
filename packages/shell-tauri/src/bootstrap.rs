@@ -3,6 +3,9 @@ mod uninstall;
 mod user_path;
 pub mod maintenance;
 mod repair;
+mod progress;
+pub use progress::InstallProgress;
+use progress::{Progress, Stage};
 #[cfg(test)]
 mod repair_tests;
 
@@ -262,7 +265,7 @@ pub fn refresh() {
         }
     });
 }
-fn download(part: &str, r: &Value, dir: &Path) -> Result<File> {
+fn download(part: &str, r: &Value, dir: &Path, progress: &mut Progress<'_>) -> Result<File> {
     let hash = r["sha256"].as_str().context("hash")?;
     ensure!(
         hash.len() == 64
@@ -280,19 +283,34 @@ fn download(part: &str, r: &Value, dir: &Path) -> Result<File> {
     ensure!(size > 0 && size <= 96 * 1024 * 1024 && r["path"] == path && r["format"] == format);
     let file = dir.join(part);
     let mut out = File::create_new(&file)?;
-    let mut reader = fetch(&path, 180)?.take(size + 1);
+    stream_archive(fetch(&path, 180)?, &mut out, size, hash, progress)?;
+    ensure!(out.metadata()?.len() == size);
+    Ok(File::open(file)?)
+}
+
+fn stream_archive(
+    reader: impl Read,
+    mut out: impl Write,
+    size: u64,
+    hash: &str,
+    progress: &mut Progress<'_>,
+) -> Result<()> {
+    let mut reader = reader.take(size + 1);
     let mut sha = Sha256::new();
     let mut buf = [0; 65536];
+    let mut remaining = size;
     loop {
         let n = reader.read(&mut buf)?;
         if n == 0 {
             break;
         }
+        remaining = remaining.checked_sub(n as u64).context("oversized archive")?;
         sha.update(&buf[..n]);
         out.write_all(&buf[..n])?;
+        progress.advance(n as u64);
     }
-    ensure!(out.metadata()?.len() == size && format!("{:x}", sha.finalize()) == hash);
-    Ok(File::open(file)?)
+    ensure!(remaining == 0 && format!("{:x}", sha.finalize()) == hash);
+    Ok(())
 }
 fn unpack(part: &str, file: File, dir: &Path) -> Result<()> {
     let ui = part == "ui";
@@ -396,7 +414,17 @@ fn publish(path: &Path, text: &str) -> Result<()> {
     let _ = fs::remove_file(tmp);
     result
 }
-pub fn install(channel: &str) -> Result<()> {
+pub fn install(channel: &str, mut send: impl FnMut(InstallProgress)) -> Result<()> {
+    let mut progress = Progress::new(&mut send);
+    let result = install_release(channel, &mut progress)
+        .and_then(|_| crate::control::connected(Value::Null));
+    if result.is_err() {
+        progress.fail();
+    }
+    result
+}
+
+fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
     let platform = platform(std::env::consts::OS, std::env::consts::ARCH)?;
     let root = paths::preview();
     let m = manifest(channel)?;
@@ -415,13 +443,29 @@ pub fn install(channel: &str) -> Result<()> {
         }
         let stage = temp.join("stage");
         fs::create_dir(&stage)?;
-        for part in ["node", "git", "cli"] {
-            let r = &m["components"]["platforms"][platform][part];
-            unpack(part, download(part, r, &temp)?, &stage)?;
-            preview[format!("{platform}-{part}")] = r["sha256"].clone();
-            receipt[part] = r["sha256"].clone();
+        let platform_parts = &m["components"]["platforms"][platform];
+        let parts = [
+            ("node", &platform_parts["node"]),
+            ("git", &platform_parts["git"]),
+            ("cli", &platform_parts["cli"]),
+            ("ui", ui),
+        ];
+        // All sizes are positive and bounded by validate_v2_manifest_structure.
+        progress.start_download(parts.iter().map(|(_, r)| r["size"].as_u64().unwrap()).sum());
+        let mut archives = Vec::new();
+        for (part, r) in parts {
+            archives.push((part, download(part, r, &temp, progress)?));
+            if part != "ui" {
+                preview[format!("{platform}-{part}")] = r["sha256"].clone();
+                receipt[part] = r["sha256"].clone();
+            }
         }
-        unpack("ui", download("ui", ui, &temp)?, &stage.join("ui"))?;
+        progress.stage(Stage::Unpack);
+        let ui_dir = stage.join("ui");
+        for (part, file) in archives {
+            unpack(part, file, if part == "ui" { &ui_dir } else { &stage })?;
+        }
+        progress.stage(Stage::Verify);
         ensure!(
             format!(
                 "{:x}",
@@ -477,6 +521,7 @@ pub fn install(channel: &str) -> Result<()> {
                         && check["ui_mode"] == "full"
                         && check["ui_version"] == ui["ui_version"]
                 );
+                progress.stage(Stage::Publish);
                 Ok(())
             },
             || {
@@ -666,6 +711,35 @@ fn commit_release(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn archive_progress_spans_files_and_rejects_invalid_streams() -> Result<()> {
+        let mut events = vec![];
+        let mut record = |event| events.push(serde_json::to_value(event).unwrap());
+        let mut progress = Progress::new(&mut record);
+        let data = vec![5u8; 65537];
+        let hash = format!("{:x}", Sha256::digest(&data));
+        progress.start_download(2 * data.len() as u64);
+        for _ in 0..2 {
+            stream_archive(&data[..], io::sink(), data.len() as u64, &hash, &mut progress)?;
+        }
+        let last = events.last().unwrap();
+        assert_eq!(last["downloaded_bytes"], 131074);
+        assert_eq!(last["total_bytes"], 131074);
+        for (size, expected_hash) in [(65536, &hash[..]), (65538, &hash[..]), (65537, "invalid")] {
+            let mut events = vec![];
+            let mut record = |event| events.push(serde_json::to_value(event).unwrap());
+            let mut progress = Progress::new(&mut record);
+            progress.start_download(size);
+            assert!(stream_archive(&data[..], io::sink(), size, expected_hash, &mut progress).is_err());
+            progress.fail();
+            let last = events.last().unwrap();
+            assert_eq!(last["stage"], "download");
+            assert_eq!(last["failed"], true);
+            assert!(last["downloaded_bytes"].as_u64().unwrap() <= size);
+        }
+        Ok(())
+    }
+
     #[test]
     fn supported_platforms_are_explicit() {
         assert_eq!(platform("windows", "x86_64").unwrap(), "win32-x64");

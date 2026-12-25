@@ -82,3 +82,27 @@ output.error { color: light-dark(#ad342b, #ffaaa2); }
 @media (prefers-reduced-motion: reduce) {
   .progress::before { animation: none; margin: auto; }
 }
+
+#installation { font-size: 13px; }
+.summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
+#amount { color: var(--muted); font-variant-numeric: tabular-nums; }
+#installation .progress { margin-top: 7px; }
+.progress[aria-valuenow]::before {
+  width: 100%;
+  margin: 0;
+  animation: none;
+  transform-origin: left;
+  transform: scaleX(var(--fraction));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .progress[aria-valuenow]::before { transition: transform 100ms linear; }
+}
+.progress.failed::before { animation: none; }
+.progress.failed:not([aria-valuenow])::before { width: 0; }
+#installation ol { list-style: none; padding: 0; margin: 12px 0 16px; color: var(--muted); }
+li[data-stage]::before { content: "○"; display: inline-block; width: 22px; text-align: center; }
+li[data-state="已完成"]::before { content: "✓"; color: var(--accent); }
+li[data-state="进行中"] { color: var(--accent); font-weight: 600; }
+li[data-state="进行中"]::before { content: "●"; }
+li[data-state="失败"] { color: light-dark(#ad342b, #ffaaa2); font-weight: 600; }
+li[data-state="失败"]::before { content: "✕"; }

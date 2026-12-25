@@ -30,6 +30,15 @@ const themeOptions: Array<{ value: ThemeMode; label: string }> = [
 
 const pathCommand = 'export PATH="$HOME/.local/bin:$PATH"';
 
+function formatChannelLabel(channel: string): string {
+  switch (channel) {
+    case "stable": return "稳定版";
+    case "preview": return "内测版";
+    case "canary": return "开发版";
+    default: return channel;
+  }
+}
+
 function truncateId(value: string): string {
   if (value.length <= 18) return value;
   return `${value.slice(0, 10)}…${value.slice(-6)}`;
@@ -240,7 +249,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
   const checked = Boolean(updateReport) || updateCheck.isError;
   const hasGuiUpdate = checked && effectiveGuiUpdate.state === "available";
   const guiStatus = {
-    not_published_on_channel: "当前通道暂未发布",
+    not_published_on_channel: "当前版本暂未提供",
     unavailable: "暂无法检查",
     up_to_date: "已是最新",
     available: "",
@@ -447,7 +456,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
         <div className="card-head">
           <div className="action-row">
             <h2>关于</h2>
-            {channel && <span className="pill">{channel} 通道</span>}
+            {channel && <span className="pill">{formatChannelLabel(channel)}</span>}
           </div>
           <button type="button" disabled={!active || !!busy || updateCheck.isFetching} onClick={handleCheckUpdates}>
             {updateCheck.isFetching ? "检查中…" : "检查更新"}
