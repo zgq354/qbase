@@ -1,3 +1,4 @@
+use crate::diagnostics::log;
 mod service;
 use crate::tray_menu::MenuMode;
 use crate::{
@@ -38,10 +39,14 @@ enum Recovery {
     Retry,
     Repair,
     Website,
+    OpenLogs,
 }
 
 fn recovery(source: &str, url: &str) -> Option<Recovery> {
     match source {
+        "/install.html" | "/retry.html" if auxiliary_url(url, "/open-logs") => {
+            Some(Recovery::OpenLogs)
+        }
         "/retry.html" | "/upgrade.html" | "/install.html" if auxiliary_url(url, "/wait.html") => {
             Some(Recovery::Retry)
         }
@@ -195,7 +200,9 @@ fn set_autostart_enabled(
     if !crate::autostart::trusted_settings_window(active_ref, window.label(), url.as_str()) {
         return Err("untrusted window".into());
     }
-    crate::autostart::set_enabled(enabled).map(|s| s.to_json())
+    crate::autostart::set_enabled(enabled)
+        .inspect_err(|_| log("ERROR", "autostart", "toggle_failed"))
+        .map(|s| s.to_json())
 }
 
 fn installer_args(
@@ -207,6 +214,7 @@ fn installer_args(
         return Err(invalid);
     }
     let channel = body["channel"].as_str().ok_or(invalid)?;
+    crate::bootstrap::validate_channel(channel)?;
     let progress = args.get("progress")
         .map(|id| id.as_str().ok_or(invalid)?.parse().map_err(|_| invalid))
         .transpose()?;
@@ -224,7 +232,7 @@ fn installer_only_accepts_channel_and_optional_callback() {
         installer_args(&json!({"channel":"canary","progress":"__CHANNEL__:7"})),
         Ok(("canary", Some(_)))
     ));
-    for invalid in [json!({}), json!({"channel": null}), json!({"channel": 7})] {
+    for invalid in [json!({"channel":"/private/file"}), json!({}), json!({"channel": null}), json!({"channel": 7})] {
         assert!(installer_args(&invalid).is_err());
     }
     for extra in [json!({"progress":null}), json!({"progress":"7"}), json!({"extra":1})] {
@@ -663,6 +671,7 @@ trait UpgradeHost {
     fn show_page(&mut self, page: &str);
 
     fn require_upgrade(&mut self, foreground: bool, reverify: bool) {
+        log("WARN", "ipc", "UpgradeRequired");
         let control = self.control();
         let show = foreground || control.has_window.load(Ordering::SeqCst);
         control.upgrading.store(true, Ordering::SeqCst);
@@ -803,7 +812,11 @@ impl Shell {
                     return;
                 }
                 if let Some(tray) = app.tray_by_id("main") {
-                    if tray.set_menu(Some(menu)).is_ok() && seq_handle.load(Ordering::SeqCst) == seq
+                    if tray
+                        .set_menu(Some(menu))
+                        .inspect_err(|_| log("ERROR", "tray", "menu_failed"))
+                        .is_ok()
+                        && seq_handle.load(Ordering::SeqCst) == seq
                     {
                         *status_handle.lock().unwrap() = new_status;
                         let mut actions = actions_handle.lock().unwrap();
@@ -814,6 +827,8 @@ impl Shell {
                         *installed_rev_handle.lock().unwrap() = next_revision;
                     }
                 }
+            } else {
+                log("ERROR", "tray", "build_failed");
             }
         });
     }
@@ -836,9 +851,14 @@ impl Shell {
             self.apply_tray_menu(None);
             return;
         }
-        if let Some(Ok(raw)) = self.accept_ipc(daemon.tray_menu(), false) {
+        let menu = daemon
+            .tray_menu()
+            .inspect_err(|_| log("WARN", "tray", "refresh_failed"));
+        if let Some(Ok(raw)) = self.accept_ipc(menu, false) {
             let gen = self.control.menu_apply_seq.load(Ordering::SeqCst) + 1;
-            self.apply_tray_menu(tray_menu::parse_tray_menu(&raw, gen).ok());
+            let parsed = tray_menu::parse_tray_menu(&raw, gen)
+                .inspect_err(|_| log("WARN", "tray", "invalid_menu"));
+            self.apply_tray_menu(parsed.ok());
         }
     }
     fn refresh_tray_menu_if_running(&mut self) {
@@ -880,6 +900,7 @@ impl Shell {
                     }
                     None => {}
                     Some(Err(_)) => {
+                        log("ERROR", "tray", "action_failed");
                         self.status("打开失败，请确认应用已就绪");
                     }
                 }
@@ -986,6 +1007,9 @@ impl Shell {
             .app
             .run_on_main_thread(move || {
                 let shown = gate.generation() == id && w.show().is_ok();
+                if !shown {
+                    log("WARN", "window", "handoff_failed");
+                }
                 if should_commit_handoff(gate.generation(), id, shown) {
                     let _ = w.set_focus();
                 } else {
@@ -1034,7 +1058,7 @@ impl Shell {
             .app
             .state::<crate::window_sizing::WindowSizing>()
             .begin(label);
-        let dark = crate::preferences::dark(&crate::paths::data_path());
+        let dark = paths::data_path().ok().and_then(|home| crate::preferences::dark(&home));
         let builder =
             WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App(page.into()))
                 .title("qbase")
@@ -1052,6 +1076,7 @@ impl Shell {
                     auxiliary_url(url.as_str(), &path)
                 });
         let Ok(w) = builder.build() else {
+            log("ERROR", "window", "create_failed");
             self.dispose_aux(old_aux);
             if self.control.allows_connection() {
                 self.status("建窗失败，请重试");
@@ -1133,7 +1158,7 @@ impl Shell {
         let used = AtomicBool::new(false);
         let nav_control = self.control.clone();
 
-        let dark = crate::preferences::dark(&crate::paths::data_path());
+        let dark = paths::data_path().ok().and_then(|home| crate::preferences::dark(&home));
         let mut builder = WebviewWindowBuilder::new(&self.app, label.clone(), url)
             .title(surface.title())
             .background_color(window_background(dark.unwrap_or(false)))
@@ -1166,6 +1191,7 @@ impl Shell {
         }
 
         let Ok(w) = builder.build() else {
+            log("ERROR", "window", "create_failed");
             self.destroy_surface(surface);
             self.retire_aux(old_aux);
             if self.control.allows_connection() {
@@ -1216,6 +1242,9 @@ impl Shell {
             .run_on_main_thread(move || {
                 let closing = cleanup.recovery.lock().unwrap().closing(&main_cleanup_label);
                 let shown = !closing && gate.generation() == id && w.show().is_ok();
+                if !shown {
+                    log("WARN", "window", "handoff_failed");
+                }
                 if should_commit_handoff(gate.generation(), id, shown) {
                     let _ = w.set_focus();
                     if notify {
@@ -1399,6 +1428,9 @@ impl Shell {
                     Some(session) => self.control.logout(session),
                     None => self.control.uncertain_issue(d.instance_id()),
                 });
+                if issued.is_err() {
+                    log("ERROR", "ipc", "session_failed");
+                }
                 let Some(issued) = self.accept_ipc(issued, self.active(id)) else {
                     return;
                 };
@@ -1449,6 +1481,7 @@ impl Shell {
         }
     }
     fn worker(mut self, rx: Receiver<(u64, Event)>) {
+        let mut yielded_update = false;
         loop {
             let id = self.control.gate.generation();
             let timeout = self
@@ -1483,6 +1516,11 @@ impl Shell {
                                 continue;
                             };
                             match action {
+                                Recovery::OpenLogs => {
+                                    if crate::diagnostics::open_logs().is_err() {
+                                        log("WARN", "recovery", "open_logs_failed");
+                                    }
+                                }
                                 Recovery::Repair => self.show_aux(id, "install.html"),
                                 Recovery::Website => {
                                     let _ = open::that_detached("https://qbase.zgq.me/");
@@ -1617,11 +1655,16 @@ impl Shell {
                     // Mandatory Yield #1: check update activity BEFORE any daemon::probe()
                     // so we never contend on daemon.lock.sqlite during qbase update.
                     if is_update_in_progress(&paths::managed()) {
+                        if !yielded_update {
+                            log("INFO", "keepalive", "yield_update_lock");
+                            yielded_update = true;
+                        }
                         self.main_trust.0.lock().unwrap().revoke();
                         *self.settings_trust.0.lock().unwrap() = None;
                         self.keepalive_starting = None;
                         continue;
                     }
+                    yielded_update = false;
                     // Wait for the completion receipt before a monitor reconnect
                     // can consume the old slot and lose a rollback notification.
                     if self.updating {
@@ -1901,6 +1944,7 @@ pub fn run() {
             pick_vault_directory
         ])
         .plugin(tauri_plugin_single_instance::init(move |_, args, _| {
+            log("INFO", "process", "handoff");
             if !args.iter().any(|arg| arg == "--background")
                 && crate::control::launch_allowed().unwrap_or(false)
             {
@@ -1910,6 +1954,19 @@ pub fn run() {
         .setup(move |app| {
             let background = std::env::args().any(|arg| arg == crate::autostart::BACKGROUND_ARG)
                 || crate::autostart::launched_as_login_item();
+            let channel = paths::launcher()
+                .map(|file| file.channel)
+                .unwrap_or_else(|_| "unknown".into());
+            log(
+                "INFO",
+                "process",
+                &format!(
+                    "started version={} channel={channel} os={} arch={} background={background}",
+                    app.package_info().version,
+                    std::env::consts::OS,
+                    std::env::consts::ARCH
+                ),
+            );
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let dev_mode =
@@ -2014,6 +2071,9 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if matches!(&event, tauri::RunEvent::Reopen { .. }) {
                 reopen.send(Event::Open(Surface::Main))
+            }
+            if matches!(event, tauri::RunEvent::Exit) {
+                log("INFO", "process", "exit");
             }
             if let tauri::RunEvent::ExitRequested {
                 api, code: None, ..
@@ -2468,4 +2528,21 @@ fn initial_window_colors_match_ui() {
     use tauri::webview::Color;
     assert!(matches!(window_background(true), Color(16, 20, 25, 255)));
     assert!(matches!(window_background(false), Color(245, 247, 250, 255)));
+}
+
+#[test]
+fn only_failure_pages_can_open_logs() {
+    for origin in ["tauri://localhost", "http://tauri.localhost"] {
+        let url = format!("{origin}/open-logs");
+        for page in ["/install.html", "/retry.html"] {
+            assert_eq!(recovery(page, &url), Some(Recovery::OpenLogs));
+            for suffix in ["?path=x", "#x", "/"] {
+                assert_eq!(recovery(page, &format!("{url}{suffix}")), None);
+            }
+            assert_eq!(recovery(page, "https://localhost/open-logs"), None);
+        }
+        for page in ["/wait.html", "/upgrade.html", "/"] {
+            assert_eq!(recovery(page, &url), None);
+        }
+    }
 }

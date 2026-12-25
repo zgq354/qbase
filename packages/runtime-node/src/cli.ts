@@ -1,9 +1,10 @@
 #!/usr/bin/env node
+import { diagnostic, failureCode, logsPath, readDiagnosticLogs } from "./vault/diagnostics-log.js";
 import { spawn } from "node:child_process";
 import { runSelfUpdate } from "./runtime/updates.js";
 import { installSkill, uninstallSkill } from "./integrations/skill-installation.js";
 import { channels, parseChannel } from "./distribution/install-identity.js";
-import { checkUpdates, version } from "./distribution/distribution.js";
+import { checkUpdates, PortableInstallUnsupportedError, version } from "./distribution/distribution.js";
 import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync, type BackupSyncTargetResult } from "./vault/backup.js";
 import {
   runAssetAdd,
@@ -64,6 +65,7 @@ Usage:
   qbase --version
   qbase skill uninstall [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>] [--force]
   qbase skill install [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>]
+  qbase logs [--source shell|daemon|cli|all] [--lines <n>] [--path] [--json]
   qbase gui install | update | status [--json] (experimental)
   qbase update [--channel <name>] [--json]
   qbase update check [--channel <name>] [--json]
@@ -143,6 +145,22 @@ async function main(): Promise<void> {
   const cmd = argv[0];
   const cwd = process.cwd();
 
+  if (cmd === "logs") {
+    let source = "all", lines = 100;
+    for (let i = 1; i < argv.length; i++) {
+      const arg = argv[i];
+      if (arg === "--source") source = argv[++i] ?? "";
+      else if (arg === "--lines") lines = Number(argv[++i]);
+      else if (arg !== "--json" && arg !== "--path") throw Error("Invalid logs option");
+    }
+    if (source !== "shell" && source !== "daemon" && source !== "cli" && source !== "all")
+      throw Error("Invalid log source");
+    if (!Number.isSafeInteger(lines) || lines < 1 || lines > 1000) throw Error("--lines must be an integer from 1 to 1000");
+    const json = argv.includes("--json");
+    if (argv.includes("--path")) return console.log(json ? JSON.stringify(logsPath()) : logsPath());
+    const rows = readDiagnosticLogs({ source, lines });
+    return console.log(json ? JSON.stringify(rows) : rows.join("\n") || "暂无诊断日志");
+  }
   if (cmd === "--version") return console.log(`qbase ${version}`);
   if (cmd === "skill" && argv[1] === "uninstall") return console.log(await uninstallSkill(argv.slice(2)));
   if (cmd === "skill" && argv[1] === "install") return console.log(await installSkill(argv.slice(2)));
@@ -168,6 +186,7 @@ async function main(): Promise<void> {
       result = await gui(action);
     } catch (err) {
       if (json && err instanceof GuiNotPublishedOnChannelError) {
+        diagnostic("cli.gui", "not_published", "ERROR");
         console.log(
           JSON.stringify(
             {
@@ -186,7 +205,10 @@ async function main(): Promise<void> {
       }
       throw err;
     }
-    if (guiExitCode(result)) process.exitCode = 1;
+    if (guiExitCode(result)) {
+      diagnostic("cli.gui", "transaction_failed", "ERROR");
+      process.exitCode = 1;
+    }
     if (json || action !== "status") {
       return console.log(JSON.stringify(result, null, 2));
     }
@@ -830,6 +852,14 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
+  const cmd = process.argv[2];
+  // Portable update refusal must leave the host untouched.
+  if (!(err instanceof PortableInstallUnsupportedError)) {
+    const component = cmd === "update" ? "cli.update" : cmd === "gui" ? "cli.gui" : "cli.main";
+    diagnostic(component, "failed", "ERROR", {
+      code: err instanceof DaemonOutcomeUnknownError ? "OUTCOME_UNKNOWN" : failureCode(err),
+    });
+  }
   const message = err instanceof Error ? err.message : String(err);
   console.error(`qbase error: ${err instanceof DaemonOutcomeUnknownError ? "OUTCOME_UNKNOWN: " : ""}${message}`);
   process.exitCode = 1;

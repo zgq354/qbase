@@ -55,7 +55,7 @@ export type MockDirectoryPreset = {
 };
 
 export type MockNativeActionEvent = {
-  kind: "open-vault" | "open-backup";
+  kind: "open-vault" | "open-backup" | "open-logs";
   target: string;
   platform: PreviewPlatform;
   vaultName: string;
@@ -996,7 +996,7 @@ export function createMockClient({
     ipc_protocol_version: 1,
     capabilities: [
       "vaults", "snapshots", "backups", "onboarding", "integrations",
-      CAPABILITIES.HTTP_PREFERENCES_V1, CAPABILITIES.HTTP_BOOTSTRAP_V1, CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
+      CAPABILITIES.DIAGNOSTICS_OPEN_LOGS, CAPABILITIES.HTTP_PREFERENCES_V1, CAPABILITIES.HTTP_BOOTSTRAP_V1, CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
       CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.VAULTS_UNREGISTER, CAPABILITIES.OBSIDIAN_REGISTER,
     ],
     ui_mode: config.host === "desktop" ? "desktop" : "browser",
@@ -1131,7 +1131,8 @@ export function createMockClient({
       requireActive();
       return initialHealth;
     },
-    async checkUpdates(_signal: AbortSignal): Promise<UpdateCheckReport> {
+    async checkUpdates(signal: AbortSignal): Promise<UpdateCheckReport> {
+      if (config.slow) await delayRead(signal);
       requireActive();
       const outdatedSkills = integrations.clients.filter((c) => c.skillInstalled && c.outdated).map((c) => c.target);
       if (config.scenario === "channel-skew") {
@@ -1154,6 +1155,13 @@ export function createMockClient({
         channel: "preview",
         needsUpdate: false,
         outdatedSkills,
+      });
+    },
+    async openLogs() {
+      requireWritable();
+      onNativeAction?.({
+        kind: "open-logs", target: "logs", platform: config.platform, vaultName: "",
+        path: "runtime/logs", message: "模拟动作：打开本地日志目录 runtime/logs",
       });
     },
     async openBackupDir(key: string, targetName: string): Promise<void> {

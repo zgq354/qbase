@@ -1417,6 +1417,7 @@ test("authenticated preferences are global, scoped and broadcast after commit", 
   const path = "/v1/preferences";
   assert.equal((await client(origin)(path)).status, 401);
   assert.ok((await (await read("/v1/health")).json()).data.capabilities.includes("http.preferences.v1"));
+  assert.ok((await (await read("/v1/health")).json()).data.capabilities.includes("diagnostics.open_logs"));
   assert.equal((await read(path, { theme: "dark" })).status, 403);
   for (const invalid of [{}, { autostart: true }, { theme: "bad" }, { preferredAiLauncher: "A!" }])
     assert.equal((await write(path, invalid)).status, 400);
@@ -1442,4 +1443,54 @@ test("authenticated preferences are global, scoped and broadcast after commit", 
   } finally {
     await rm(file);
   }
+});
+
+test("open logs requires a writable session, empty object and tracked fixed path", async t => {
+  const calls: string[] = [];
+  let tracked = false;
+  let now = 0;
+  const http = new Loopback(new VaultEvents(), {
+    health: () => ({}),
+    outcome: () => null,
+    async execute() { throw Error("unexpected exec"); },
+    async trackWrite(fn) {
+      tracked = true;
+      try { return await fn(); } finally { tracked = false; }
+    },
+    async openLogs(path) {
+      assert.ok(tracked);
+      calls.push(path);
+    },
+  }, () => {}, new StaticUi(resolveInstallIdentity(await stageUi(home))),
+    { monotonicNow: () => now, browserIdleTtlMs: 100 });
+  t.after(async () => { http.drain(); await http.finish(); });
+  const session = async (scope: "read" | "read_write") => {
+    const grant = await http.issue("http.issue_ticket", scope, true);
+    assert.ok("ticket" in grant);
+    const response = await client(grant.origin)("/v1/auth/exchange", { ticket: grant.ticket }, { origin: grant.origin });
+    assert.equal(response.status, 200);
+    return client(grant.origin, (await response.json()).data.session_token);
+  };
+  const path = "/v1/diagnostics/open-logs";
+  const read = await session("read");
+  const invalid = await session("read_write");
+  const write = await session("read_write");
+  now = 75;
+  assert.equal((await read(path, {})).status, 403);
+  assert.equal((await invalid(path, { path: "other" })).status, 400);
+  assert.equal((await write(path, {})).status, 200);
+  now = 125;
+  assert.equal((await read("/v1/health")).status, 401);
+  assert.equal((await invalid("/v1/health")).status, 401);
+  assert.equal((await write("/v1/health")).status, 200);
+  const link = join(home, "linked-data");
+  await symlink(home, link, "junction");
+  try {
+    process.env.QBASE_DATA_HOME = link;
+    assert.equal((await write(path, {})).status, 500);
+  } finally {
+    process.env.QBASE_DATA_HOME = home;
+    await rm(link);
+  }
+  assert.deepEqual(calls, [join(home, "runtime", "logs")]);
 });

@@ -46,6 +46,7 @@ impl<'a> Progress<'a> {
             failed: false,
             ..InstallProgress::REJECTED
         };
+        crate::diagnostics::log("INFO", "install", "stage_start stage=Manifest");
         send(event);
         Self {
             event,
@@ -62,6 +63,8 @@ impl<'a> Progress<'a> {
     }
 
     pub fn stage(&mut self, stage: Stage) {
+        self.done();
+        crate::diagnostics::log("INFO", "install", &format!("stage_start stage={stage:?}"));
         self.event.stage = stage;
         self.emit();
     }
@@ -74,6 +77,30 @@ impl<'a> Progress<'a> {
         {
             self.emit();
         }
+    }
+
+    pub fn done(&self) {
+        crate::diagnostics::log(
+            "INFO",
+            "install",
+            &format!(
+                "stage_done stage={:?} bytes={}",
+                self.event.stage, self.event.downloaded_bytes
+            ),
+        );
+    }
+
+    pub fn failed(&self, error: &anyhow::Error) {
+        crate::diagnostics::log(
+            "ERROR",
+            "install",
+            &format!(
+                "stage_failed stage={:?} code={} bytes={}",
+                self.event.stage,
+                crate::diagnostics::reason(error),
+                self.event.downloaded_bytes
+            ),
+        );
     }
 
     pub fn fail(&mut self) -> InstallProgress {

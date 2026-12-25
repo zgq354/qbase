@@ -1,3 +1,6 @@
+import { diagnostic, failureCode } from "./diagnostics-log.js";
+import { resolveLocalDataHome } from "./data-home.js";
+export { resolveLocalDataHome };
 import metadata from "../../package.json" with { type: "json" };
 import type { QbaseConfig } from "@qbase/core/config";
 import { git, hasGitHead, checkLocalPath, pushMirror, inspectBareRepo } from "./git.js";
@@ -110,22 +113,6 @@ interface RawBackupTarget {
 
 interface RawBackupConfig {
   targets?: RawBackupTarget[];
-}
-
-export function resolveLocalDataHome(): string {
-  const override = process.env.QBASE_DATA_HOME?.trim();
-  if (override) return resolve(override);
-
-  const home = homedir();
-  if (process.platform === "darwin") {
-    return join(home, "Library", "Application Support", "qbase");
-  }
-  if (process.platform === "win32") {
-    const localAppData = process.env.LOCALAPPDATA?.trim() || join(home, "AppData", "Local");
-    return join(localAppData, "qbase");
-  }
-  const xdgData = process.env.XDG_DATA_HOME?.trim() || join(home, ".local", "share");
-  return join(xdgData, "qbase");
 }
 
 export function resolveDefaultBackupDir(vaultName: string, repoRoot: string): string {
@@ -649,6 +636,7 @@ async function syncTarget(repoRoot: string, config: QbaseConfig, target: BackupT
     });
   } catch (error) {
     const code = error instanceof Error && "code" in error ? ` (${error.code})` : "";
+    diagnostic("daemon.backup", "sync_failed", "ERROR", { target_kind: target.isDefault ? "default" : "custom", code: failureCode(error) });
     result.status = "failed";
     result.error = error instanceof BackupManifestError ? error.message : `${stage} failed${code}`;
   }

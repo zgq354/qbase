@@ -390,7 +390,8 @@ fn stream_archive(
             }
         }
     }
-    ensure!(remaining == 0 && format!("{:x}", sha.finalize()) == hash);
+    ensure!(remaining == 0, "incomplete archive");
+    ensure!(format!("{:x}", sha.finalize()) == hash, "checksum mismatch");
     Ok(())
 }
 fn unpack(part: &str, file: File, dir: &Path) -> Result<()> {
@@ -495,15 +496,29 @@ fn publish(path: &Path, text: &str) -> Result<()> {
     let _ = fs::remove_file(tmp);
     result
 }
+pub(crate) fn validate_channel(channel: &str) -> Result<(), InstallProgress> {
+    if matches!(channel, "preview" | "canary" | "stable") {
+        return Ok(());
+    }
+    crate::diagnostics::log("WARN", "install", "invalid_channel");
+    Err(InstallProgress::REJECTED)
+}
+
 pub fn install(
     channel: &str,
     mut send: impl FnMut(InstallProgress),
 ) -> Result<(), InstallProgress> {
+    validate_channel(channel).inspect_err(|failure| send(*failure))?;
+    crate::diagnostics::log("INFO", "install", &format!("started channel={channel}"));
     let mut progress = Progress::new(&mut send);
     install_release(channel, &mut progress)
         .and_then(|_| crate::control::connected(Value::Null))
         // Return the same bounded snapshot even when the Channel is absent or delayed.
-        .map_err(|_| progress.fail())
+        .inspect(|_| progress.done())
+        .map_err(|err| {
+            progress.failed(&err);
+            progress.fail()
+        })
 }
 
 fn probe_target(dir: &Path, flag: &str) -> Result<Value> {
@@ -520,6 +535,8 @@ fn probe_target(dir: &Path, flag: &str) -> Result<Value> {
 fn verify_then_retire(root: &Path, verify: impl FnOnce() -> Result<()>) -> Result<()> {
     verify()?;
     legacy_preview::retire_before_fresh_install(root, crate::daemon::stop_at)
+        .inspect(|_| crate::diagnostics::log("INFO", "install", "legacy_retirement_checked"))
+        .inspect_err(|_| crate::diagnostics::log("ERROR", "install", "legacy_retirement_failed"))
 }
 
 fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
@@ -791,8 +808,10 @@ fn commit_release(
             }
         }
         if !failures.is_empty() {
+            crate::diagnostics::log("ERROR", "install", "rollback_failed");
             return Err(error.context(RollbackFailed(failures)));
         }
+        crate::diagnostics::log("WARN", "install", "rolled_back");
         return Err(error);
     }
     Ok(())
@@ -855,6 +874,10 @@ mod tests {
     #[test]
     fn rejection_exposes_only_the_final_snapshot() {
         let mut events = Vec::new();
+        for channel in ["preview", "canary", "stable"] {
+            assert!(validate_channel(channel).is_ok());
+        }
+        assert!(validate_channel("preview\nprivate").is_err());
         let failure = install("invalid/private/path", |event| events.push(event)).unwrap_err();
         let snapshot = serde_json::to_value(failure).unwrap();
         assert_eq!(snapshot, json!({

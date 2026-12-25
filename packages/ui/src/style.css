@@ -806,7 +806,7 @@ h2 {
   padding: 0 10px;
 }
 
-.action-row .primary,
+.action-row .primary:where(:not(.mini-btn)),
 .update-action-row > .action-row > button:not(.mini-btn) {
   height: 30px;
   padding: 0 12px;
@@ -1258,6 +1258,24 @@ button:has(.btn-spinner) {
   gap: 6px;
 }
 
+.settings-action-label {
+  display: inline-grid;
+  place-items: center;
+  white-space: nowrap;
+}
+
+.settings-action-label > span {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-action-label > [aria-hidden="true"] {
+  visibility: hidden;
+}
+
+.settings-action-label .spinner-placeholder,
 .btn-spinner {
   display: inline-block;
   vertical-align: middle;
@@ -2844,7 +2862,8 @@ body.ds-dialog-open {
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
-.service-actions .remove-service {
+.service-actions .remove-service,
+.service-actions .remove-service:hover:enabled {
   color: var(--err-text);
 }
 details {

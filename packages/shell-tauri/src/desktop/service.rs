@@ -17,7 +17,7 @@ struct Envelope {
 struct Request {
     action: Action,
 }
-#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Action {
     Restart,
@@ -257,6 +257,9 @@ impl Shell {
         {
             return;
         }
+        if let Operation::Service(action) = job.operation {
+            log("INFO", "service", &format!("started action={action:?}"));
+        }
         let result = match job.operation {
             Operation::Cli { ensure } => {
                 maintenance::status(ensure, || self.target(&job).map(|_| ()))
@@ -292,6 +295,19 @@ impl Shell {
             }
             Operation::Service(action) => self.service(&job, action),
         };
+        if let Operation::Service(action) = job.operation {
+            match &result {
+                Ok(_) => log("INFO", "service", &format!("completed action={action:?}")),
+                Err(err) => log(
+                    "ERROR",
+                    "service",
+                    &format!(
+                        "failed action={action:?} code={}",
+                        crate::diagnostics::reason(err)
+                    ),
+                ),
+            }
+        }
         if result.is_err() && !is_update_in_progress(&paths::managed()) {
             self.restore_stale(Some("failed"), Some(daemon::probe()));
         }
@@ -305,6 +321,11 @@ impl Shell {
     }
 
     pub(super) fn update_finished(&mut self, done: Completion) {
+        log(
+            if done.success { "INFO" } else { "ERROR" },
+            "update",
+            &format!("finished action={:?} success={}", done.action, done.success),
+        );
         self.updating = false;
         if done.action == Action::UpdateCore && self.control.allows_connection() {
             let state = (!is_update_in_progress(&paths::managed())).then(daemon::probe);

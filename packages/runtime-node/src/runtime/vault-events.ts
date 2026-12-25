@@ -1,3 +1,4 @@
+import { diagnostic } from "../vault/diagnostics-log.js";
 import { stat } from "node:fs/promises";
 import { Worker } from "node:worker_threads";
 import { encode, type DaemonEvent } from "@qbase/core/daemon-protocol";
@@ -108,6 +109,7 @@ export class VaultEvents {
     }
     if (reason) {
       this.emit("vault.dirty", slot.key);
+      diagnostic("daemon.watch", "watch.degraded", "WARN", { reason });
       this.emit("watch.degraded", slot.key, { reason });
     }
   }

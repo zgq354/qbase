@@ -418,6 +418,7 @@ impl Daemon {
         )?;
         input.push(b'\n');
         transport::exchange(self.0["ipc_path"].as_str().unwrap(), &input)
+            .inspect_err(|_| crate::diagnostics::log("WARN", "ipc", "exchange_failed"))
     }
     pub fn current(&self, s: &Session) -> bool {
         self.0["instance_id"] == s.instance

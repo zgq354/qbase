@@ -657,7 +657,7 @@ test("desktop clamps drag and all eight resize handles with anchored opposite ed
     ["settings", 680, 560, 520, 440],
     ["shell-install", 520, 332 + 35, 320, 235],
     ["shell-wait", 520, 252 + 35, 320, 235],
-    ["shell-retry", 520, 398 + 35, 320, 235],
+    ["shell-retry", 520, 441 + 35, 320, 235],
     ["shell-upgrade", 520, 441 + 35, 320, 235],
   ]) {
     store.open(surface);
@@ -892,7 +892,7 @@ test("reset drops auxiliary layers and restores a single centered, unminimized s
   assert.equal(entry.minimized, false);
   assert.ok(store.z("bar") < entry.zIndex && entry.zIndex < store.z("dock"));
   store.reset("shell-retry");
-  assert.deepEqual(store.getSnapshot()[0].rect, { x: 540, y: 283.5, width: 520, height: 433 });
+  assert.deepEqual(store.getSnapshot()[0].rect, { x: 540, y: 262, width: 520, height: 476 });
 });
 
 test("toolbar resets moved and resized Chrome windows, reloads only the frame and launches shell pages", async t => {
@@ -1082,6 +1082,32 @@ async function assertDisclosurePanels(container) {
 // Playwright module entry when using an external browser installation.
 if (process.env.QBASE_PREVIEW_URL) {
   for (const engine of ["chromium", "firefox"]) {
+    test(`${engine} exposes local log recovery only on failure and retry pages`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const { width, height } = VIEWPORT_PRESETS["aux-retry"];
+      const page = await browser.newPage({ viewport: { width, height } });
+      for (const name of ["install", "retry"]) {
+        await page.goto(new URL(`shell-pages/${name}.html?shellInstallOutcome=error`, process.env.QBASE_PREVIEW_URL).href);
+        const link = page.locator('a[href="open-logs"]');
+        if (name === "install") {
+          assert.equal(await link.isVisible(), false);
+          await page.locator("button").click();
+          await page.locator("output.error").waitFor();
+        } else {
+          const fitted = await page.locator("main").evaluate(main => {
+            const style = getComputedStyle(document.body);
+            return Math.ceil(main.getBoundingClientRect().height + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
+          });
+          assert.equal(fitted, height, "retry window should fit without an initial resize");
+        }
+        await link.click();
+        assert.match(await link.innerText(), /预览模式.*日志目录/);
+        assert.equal(await page.evaluate(() => document.body.scrollWidth), 520);
+      }
+    });
+
     test(`${engine} tracks installation stages, window geometry and keyboard retry`, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();
@@ -1175,12 +1201,63 @@ if (process.env.QBASE_PREVIEW_URL) {
       assert.deepEqual(await row.boundingBox(), before);
       await summary.click();
       assert.deepEqual(await row.boundingBox(), before);
-      await frame.getByRole("button", { name: "重启本地服务" }).click();
+      const restart = frame.getByRole("button", { name: "重启本地服务" });
+      const idleHeight = await restart.evaluate(el => el.getBoundingClientRect().height);
+      await restart.click();
       assert.deepEqual(await frame.locator(".btn-spinner").evaluate(el => {
-        const { width, height } = el.getBoundingClientRect();
+        const ring = el.getBoundingClientRect();
+        const button = el.closest("button").getBoundingClientRect();
         const { gap, alignItems } = getComputedStyle(el.parentElement);
-        return [width, height, gap, alignItems];
-      }), [12, 12, "6px", "center"]);
+        const offset = (ring.top + ring.bottom - button.top - button.bottom) / 2;
+        return [ring.width, ring.height, gap, alignItems, button.height, Math.abs(offset) < 0.1];
+      }), [12, 12, "6px", "center", idleHeight, true]);
+    });
+
+    test(`${engine} keeps settings actions fixed during loading`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const url = new URL("app.html", process.env.QBASE_PREVIEW_URL);
+      url.search = "surface=settings&host=desktop&scenario=channel-skew&channelSkewMode=available&slow=1";
+      for (const width of [494, 500, 680, 380]) {
+        const page = await browser.newPage({ viewport: { width, height: 1600 } });
+        page.setDefaultTimeout(5000);
+        await page.goto(url.href);
+        const service = page.locator(".service-actions");
+        const about = page.locator(".about-card .card-head");
+        const core = page.getByRole("group", { name: "本地服务", exact: true }).locator(".update-action-row");
+        await service.getByRole("button", { name: "打开日志目录" }).waitFor();
+        const geometry = row => row.evaluate(el => [el, ...el.querySelectorAll("button")].map(node => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return [x, y, width, height];
+        }));
+        for (const [row, label, pending, confirm] of [
+          [about, "检查更新", "检查中…"],
+          [service, "重启本地服务", "重启中…"],
+          [service, "修复本地服务", "修复中…", "修复本地服务"],
+          [service, "卸载本地服务…", "卸载中…", "卸载本地服务"],
+          [core, "立即更新", "更新中…"],
+        ]) {
+          const idle = row.getByRole("button", { name: label, exact: true });
+          await idle.waitFor();
+          assert.equal(await row.locator(".btn-spinner").count(), 0);
+          const before = await geometry(row);
+          await idle.click();
+          if (confirm) await page.getByRole("dialog").getByRole("button", { name: confirm, exact: true }).click();
+          const loading = row.getByRole("button", { name: pending, exact: true });
+          const spinner = loading.locator(".btn-spinner");
+          await spinner.waitFor();
+          assert.deepEqual(await geometry(row), before, `${width}px ${label}`);
+          assert.deepEqual(await spinner.evaluate(el => {
+            const ring = el.getBoundingClientRect();
+            const button = el.closest("button").getBoundingClientRect();
+            const offset = (ring.top + ring.bottom - button.top - button.bottom) / 2;
+            return [ring.width, ring.height, Math.abs(offset) < 0.1];
+          }), [12, 12, true]);
+          await idle.waitFor();
+        }
+        await page.close();
+      }
     });
 
     test(`${engine} reveals both update results together after a manual check`, async t => {
@@ -1216,10 +1293,19 @@ if (process.env.QBASE_PREVIEW_URL) {
         const available = guiStatus === "立即更新";
         assert.ok(await gui.getByText(available ? "0.2.0 → 0.2.1" : "版本 " + guiVersion, { exact: true }).isVisible());
         if (available) {
+          // Firefox DOMRect heights can differ by a few millionths of a pixel across rows.
+          const height = button => button.evaluate(el => [getComputedStyle(el).height, el.offsetHeight]);
+          const button = name => frame.getByRole("button", { name, exact: true });
+          const miniHeight = await height(button("打开日志目录"));
+          assert.ok(miniHeight[1] > 0 && miniHeight[1] < 30);
+          for (const name of ["重启本地服务", "修复本地服务", "卸载本地服务…", "检查更新"]) {
+            assert.deepEqual(await height(button(name)), miniHeight, name);
+          }
           for (const [row, title, versions] of [[gui, "桌面端", "0.2.0 → 0.2.1"], [core, "本地服务", "0.2.0-preview.3 → 0.2.0-preview.5"]]) {
             const trigger = row.getByRole("button", { name: "更新说明" });
             const update = row.getByRole("button", { name: "立即更新" });
-            assert.equal((await trigger.boundingBox()).height, (await update.boundingBox()).height);
+            assert.deepEqual(await height(trigger), miniHeight, title + "更新说明");
+            assert.deepEqual(await height(update), miniHeight, title + "立即更新");
             await trigger.click();
             const dialog = frame.getByRole("dialog", { name: title + "更新说明" });
             await dialog.getByText(versions + " · 内测版").waitFor();
@@ -1322,7 +1408,7 @@ if (process.env.QBASE_PREVIEW_URL) {
           assert.ok(await check() > initial);
           await page.locator('select:has(option[value="success"])').selectOption("success");
           await frame.locator("button").click();
-          await frame.locator("a").waitFor();
+          await frame.getByRole("link", { name: "打开 qbase", exact: true }).waitFor();
           assert.ok(await check() < initial);
         }
       }
@@ -1719,4 +1805,19 @@ test("integration status and vault paths decode across preview and legacy respon
     delete vault.path;
     assert.equal(decodeVaults([vault])[0].path, undefined);
   }
+});
+
+test("preview logs action reports a simulated directory and enforces scope", async () => {
+  const events = [];
+  for (const host of ["desktop", "browser-rw", "browser-ro"]) {
+    const client = createMockClient({
+      config: { ...DEFAULT_PREVIEW_CONFIG, host },
+      onNativeAction: event => events.push(event),
+    });
+    assert.ok(client.initialHealth.capabilities.includes("diagnostics.open_logs"));
+    if (host === "browser-ro") await assert.rejects(client.openLogs());
+    else await client.openLogs();
+  }
+  assert.deepEqual(events.map(e => e.kind), ["open-logs", "open-logs"]);
+  assert.match(events[0].message, /模拟动作.*日志目录/);
 });

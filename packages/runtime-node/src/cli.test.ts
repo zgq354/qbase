@@ -256,8 +256,17 @@ test("backup distinguishes an unborn branch, a missing repository and target fai
   const vault = join(sandbox, "vault");
   await runInit(vault, { skipGit: true });
   const broken = join(sandbox, "broken");
-  await runBackupAdd(vault, broken);
+  const original = process.env.QBASE_DATA_HOME;
+  process.env.QBASE_DATA_HOME = sandbox;
+  context.after(() => {
+    if (original === undefined) delete process.env.QBASE_DATA_HOME;
+    else process.env.QBASE_DATA_HOME = original;
+  });
+  await runBackupAdd(vault, broken, { name: "/private/财务标题.md Bearer\tsecret\x1b[31m" });
   assert.equal((await runBackupSync(vault))[0]?.status, "failed");
+  const log = await readFile(join(sandbox, "runtime", "logs", "daemon.log"), "utf8");
+  assert.match(log, /sync_failed target_kind=custom code=\w+/);
+  assert.doesNotMatch(log, /private|财务标题|Bearer|secret|31m/);
   await execFileAsync("git", ["init", "-b", "main"], { cwd: vault });
   assert.equal((await runBackupSync(vault))[0]?.status, "no-commits");
   const manifest = JSON.parse(await readFile(join(broken, "backup-manifest.json"), "utf8"));
@@ -568,4 +577,23 @@ test("snapshot save Binary Guard blocks unmanaged binaries, supports --auto-inge
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
+});
+
+test("logs reads local tails without starting a service", async t => {
+  const home = await mkdtemp(join(tmpdir(), "qbase-log-cli-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const logs = async (...args: string[]) => (await execFileAsync(process.execPath,
+    [join(import.meta.dirname, "cli.js"), "logs", ...args], { env: { ...process.env, QBASE_DATA_HOME: home } })).stdout.trim();
+  const dir = join(home, "runtime", "logs");
+  assert.equal(await logs("--path"), dir);
+  assert.deepEqual(JSON.parse(await logs("--json")), []);
+  assert.deepEqual(await readdir(home), []);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(join(dir, "cli.log"), "first\nsecond\n", { mode: 0o600 });
+  await writeFile(join(dir, "shell.log"), "shell\n", { mode: 0o600 });
+  assert.deepEqual(JSON.parse(await logs("--json", "--source", "cli", "--lines", "1")), ["second"]);
+  assert.equal(await logs("--source", "shell"), "shell");
+  await assert.rejects(logs("--source", "../other"));
+  for (const n of ["-1", "0", "1.5", "1001"]) await assert.rejects(logs("--lines", n), /1 to 1000/);
+  assert.equal(await logs("--lines", "1000", "--source", "shell"), "shell");
 });

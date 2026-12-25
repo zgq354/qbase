@@ -529,5 +529,9 @@ async function migrate(t, root) {
   assert.throws(() => run("update"), /portable installs/);
   write(join(portable, "install.json"), { schema_version: 1, install_kind: "portable", channel: "preview" });
   assert.throws(() => run("update"), /portable installs/);
+  assert.equal(existsSync(isolated.QBASE_DATA_HOME), false);
+  delete isolated.QBASE_DATA_HOME;
+  isolated.XDG_DATA_HOME = parent;
+  assert.throws(() => run("update"), /portable installs/);
   assert.deepEqual(readdirSync(parent), before);
 }

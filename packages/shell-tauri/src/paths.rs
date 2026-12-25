@@ -13,32 +13,48 @@ fn setting(key: &str) -> Option<PathBuf> {
         .filter(|s| !s.is_empty())
         .map(Into::into)
 }
-fn local() -> PathBuf {
-    let home = env::home_dir().expect("home directory");
+fn home() -> Result<PathBuf> {
+    env::home_dir().ok_or_else(|| anyhow::anyhow!("missing home directory"))
+}
+
+fn local() -> Result<PathBuf> {
     if cfg!(windows) {
-        setting("LOCALAPPDATA").unwrap_or(home.join("AppData/Local"))
-    } else {
-        home.join(".local/share")
+        if let Some(path) = setting("LOCALAPPDATA") {
+            return Ok(path);
+        }
+        return Ok(home()?.join("AppData/Local"));
     }
+    Ok(home()?.join(".local/share"))
 }
+
+fn managed_path() -> Result<PathBuf> {
+    Ok(local()?.join("qbase").join("managed"))
+}
+
 pub fn managed() -> PathBuf {
-    local().join("qbase").join("managed")
+    managed_path().expect("home directory")
 }
-pub(crate) fn data_path() -> PathBuf {
-    setting("QBASE_DATA_HOME").unwrap_or_else(|| {
-        let base = if cfg!(target_os = "macos") {
-            env::home_dir().unwrap().join("Library/Application Support")
-        } else if cfg!(windows) {
-            local()
-        } else {
-            setting("XDG_DATA_HOME").unwrap_or_else(local)
-        };
-        base.join("qbase")
-    })
+
+// Resolve the configured path without creating or following it.
+pub(crate) fn data_path() -> Result<PathBuf> {
+    if let Some(path) = setting("QBASE_DATA_HOME") {
+        return Ok(path);
+    }
+    let base = if cfg!(target_os = "macos") {
+        home()?.join("Library/Application Support")
+    } else if cfg!(windows) {
+        local()?
+    } else {
+        match setting("XDG_DATA_HOME") {
+            Some(path) => path,
+            None => local()?,
+        }
+    };
+    Ok(base.join("qbase"))
 }
 
 pub(crate) fn data() -> Result<PathBuf> {
-    let path = data_path();
+    let path = data_path()?;
     fs::create_dir_all(&path)?;
     Ok(dunce::canonicalize(path)?)
 }
@@ -205,7 +221,7 @@ pub(crate) fn matches_launcher(root: &Path, name: &str, text: &str) -> bool {
 }
 
 pub fn launcher() -> Result<Launcher> {
-    launcher_at(&managed())
+    launcher_at(&managed_path()?)
 }
 pub(crate) fn launcher_at(root: &Path) -> Result<Launcher> {
     let root = dunce::canonicalize(root)?;
@@ -222,7 +238,7 @@ pub(crate) fn launcher_at(root: &Path) -> Result<Launcher> {
         let internal = root.join("bin/qbase");
         match fs::symlink_metadata(&internal) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                env::home_dir().unwrap().join(".local/bin/qbase")
+                home()?.join(".local/bin/qbase")
             }
             result => {
                 result?;

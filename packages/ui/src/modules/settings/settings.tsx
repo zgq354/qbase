@@ -4,7 +4,7 @@ import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
 import type { CliLauncherStatus, ServiceAction } from "../../platform/runtime";
 import { SkeletonRows } from "../../components/ModuleSkeleton";
 import { useEffect, useRef, useState } from "react";
-import type { GuiUpdate } from "@qbase/core/daemon-protocol";
+import { CAPABILITIES, hasDaemonCapability, type GuiUpdate } from "@qbase/core/daemon-protocol";
 import { ReleaseNotesDialog } from "./ReleaseNotesDialog";
 import { useHostBridge, type AutostartStatus, type Client } from "../../platform/runtime";
 import { StableCopyLabel } from "../../components/StableCopyLabel";
@@ -44,6 +44,16 @@ function formatChannelLabel(channel: string): string {
 function truncateId(value: string): string {
   if (value.length <= 18) return value;
   return `${value.slice(0, 10)}…${value.slice(-6)}`;
+}
+
+function ActionLabel({ idle, pending, loading }: { idle: string; pending: string; loading: boolean }) {
+  return <span className="settings-action-label">
+    <span aria-hidden={loading || undefined}>{idle}</span>
+    <span aria-hidden={!loading || undefined}>
+      <span className={loading ? "btn-spinner" : "spinner-placeholder"} aria-hidden="true" />
+      {pending}
+    </span>
+  </span>;
 }
 
 export default function SettingsModule({ client, active, showHeader = true, theme, onThemeChange, guiUpdate, desktop }: SettingsProps) {
@@ -171,10 +181,11 @@ export default function SettingsModule({ client, active, showHeader = true, them
   }
 
   function actionButton(action: ServiceAction, label: string, progress: string) {
-    return <button ref={action === "uninstall" ? uninstallButton : undefined}
+    const loading = executing === action;
+    return <button aria-label={loading ? progress : label} ref={action === "uninstall" ? uninstallButton : undefined}
       type="button" disabled={!active || !!busy} onClick={() => void run(action)}
-      className={action === "uninstall" ? "remove-service" : action.startsWith("update") ? "primary" : ""}>
-      {executing === action ? <><span className="btn-spinner" aria-hidden="true" />{progress}…</> : label}
+      className={action === "uninstall" ? "mini-btn remove-service" : action.startsWith("update") ? "mini-btn primary" : "mini-btn"}>
+      <ActionLabel idle={label} pending={progress} loading={loading} />
     </button>;
   }
 
@@ -195,11 +206,11 @@ export default function SettingsModule({ client, active, showHeader = true, them
           <p className="muted-copy">{note}</p>
         </div>
         {available ? <div className="action-row">
-          {notes && <button type="button" className={lifecycle ? undefined : "mini-btn"} onClick={event => {
+          {notes && <button type="button" className="mini-btn" onClick={event => {
             trigger.current = event.currentTarget;
             setNotesFor(key);
           }}>更新说明</button>}
-          {lifecycle ? actionButton(key === "gui" ? "update_gui" : "update_core", "立即更新", "正在更新") : copy}
+          {lifecycle ? actionButton(key === "gui" ? "update_gui" : "update_core", "立即更新", "更新中…") : copy}
         </div> : status && <span className="muted-copy">{status}</span>}
       </div>
       {available && lifecycle && <details><summary>或使用命令行更新</summary>{copy}</details>}
@@ -272,6 +283,18 @@ export default function SettingsModule({ client, active, showHeader = true, them
   }
 
   const info = health.data;
+  const canOpenLogs = client.scope === "read_write" && hasDaemonCapability(info, CAPABILITIES.DIAGNOSTICS_OPEN_LOGS);
+  const [openingLogs, setOpeningLogs] = useState(false);
+  async function openLogs() {
+    setOpeningLogs(true);
+    try {
+      await client.openLogs();
+    } catch {
+      if (client.isActive()) toast.error("无法打开日志目录，请检查目录权限。");
+    } finally {
+      setOpeningLogs(false);
+    }
+  }
   const releaseId = info?.release_id ?? "";
   const isLongRelease = releaseId.length > 18;
   const updateReport = updateCheck.data;
@@ -497,10 +520,14 @@ export default function SettingsModule({ client, active, showHeader = true, them
             </dd>
           </dl>
         )}
-        {lifecycle && <div className="action-row service-actions">
-          {actionButton("restart", "重启本地服务", "正在重启")}
-          {actionButton("repair", "修复本地服务", "正在打开修复页")}
-          {actionButton("uninstall", "卸载本地服务…", "正在卸载")}
+        {(lifecycle || canOpenLogs) && <div className="action-row service-actions">
+          {lifecycle && <>
+            {actionButton("restart", "重启本地服务", "重启中…")}
+            {actionButton("repair", "修复本地服务", "修复中…")}
+            {actionButton("uninstall", "卸载本地服务…", "卸载中…")}
+          </>}
+          {canOpenLogs && <button type="button" className="mini-btn" disabled={!active || openingLogs || !!busy}
+            onClick={() => void openLogs()}>打开日志目录</button>}
         </div>}
       </section>
 
@@ -510,8 +537,8 @@ export default function SettingsModule({ client, active, showHeader = true, them
             <h2>关于</h2>
             {channel && <span className="pill">{formatChannelLabel(channel)}</span>}
           </div>
-          <button ref={checkButtonRef} type="button" disabled={!active || !!busy || updateCheck.isFetching} onClick={handleCheckUpdates}>
-            {updateCheck.isFetching ? "检查中…" : "检查更新"}
+          <button ref={checkButtonRef} type="button" className="mini-btn" disabled={!active || !!busy || updateCheck.isFetching} onClick={handleCheckUpdates}>
+            <ActionLabel idle="检查更新" pending="检查中…" loading={updateCheck.isFetching} />
           </button>
         </div>
 

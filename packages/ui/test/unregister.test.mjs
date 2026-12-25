@@ -42,7 +42,8 @@ async function until(check) {
   }
   assert.fail(String(check) + " timed out: " + document.body.textContent.slice(0, 300));
 }
-const button = label => [...document.querySelectorAll("button")].find(b => b.textContent.trim() === label);
+const buttonLabel = el => (el.querySelector(".settings-action-label > span:not([aria-hidden])") ?? el).textContent.trim();
+const button = label => [...document.querySelectorAll("button")].find(b => buttonLabel(b) === label);
 const click = async label => (await until(() => button(label))).click();
 
 async function mount(t, host = "browser-rw", surface = "main", missing = false, configureClient, overrides = {}) {
@@ -456,3 +457,26 @@ test("legacy service accepts same-origin theme storage events without preference
   await until(() => document.documentElement.dataset.theme === "dark");
   assert.equal(calls, 0);
 });
+
+for (const host of ["browser-ro", "browser-rw", "desktop", "legacy"]) {
+  test("settings log action " + host, async t => {
+    let calls = 0;
+    const { router } = await mount(t, host === "legacy" ? "browser-rw" : host,
+      host === "desktop" ? "settings" : "main", false, client => {
+        if (host === "legacy") client.initialHealth.capabilities = [];
+        client.openLogs = async () => { calls++; };
+      });
+    if (host !== "desktop") await router.navigate({ to: "/settings" });
+    await until(() => document.body.textContent.includes("运行中"));
+    if (host === "browser-ro" || host === "legacy") assert.equal(button("打开日志目录"), undefined);
+    else {
+      await until(() => button("打开日志目录"));
+      const actions = [...document.querySelectorAll(".service-actions button")].map(buttonLabel);
+      assert.deepEqual(actions, host === "desktop"
+        ? ["重启本地服务", "修复本地服务", "卸载本地服务…", "打开日志目录"]
+        : ["打开日志目录"]);
+      await click("打开日志目录");
+      assert.equal(calls, 1);
+    }
+  });
+}
