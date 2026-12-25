@@ -657,7 +657,7 @@ test("desktop clamps drag and all eight resize handles with anchored opposite ed
     ["settings", 680, 560, 520, 440],
     ["shell-install", 520, 332 + 35, 320, 235],
     ["shell-wait", 520, 252 + 35, 320, 235],
-    ["shell-retry", 520, 398 + 35, 320, 235],
+    ["shell-retry", 520, 441 + 35, 320, 235],
     ["shell-upgrade", 520, 441 + 35, 320, 235],
   ]) {
     store.open(surface);
@@ -892,7 +892,7 @@ test("reset drops auxiliary layers and restores a single centered, unminimized s
   assert.equal(entry.minimized, false);
   assert.ok(store.z("bar") < entry.zIndex && entry.zIndex < store.z("dock"));
   store.reset("shell-retry");
-  assert.deepEqual(store.getSnapshot()[0].rect, { x: 540, y: 283.5, width: 520, height: 433 });
+  assert.deepEqual(store.getSnapshot()[0].rect, { x: 540, y: 262, width: 520, height: 476 });
 });
 
 test("toolbar resets moved and resized Chrome windows, reloads only the frame and launches shell pages", async t => {
@@ -1086,7 +1086,8 @@ if (process.env.QBASE_PREVIEW_URL) {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();
       t.after(() => browser.close());
-      const page = await browser.newPage({ viewport: { width: 520, height: 520 } });
+      const { width, height } = VIEWPORT_PRESETS["aux-retry"];
+      const page = await browser.newPage({ viewport: { width, height } });
       for (const name of ["install", "retry"]) {
         await page.goto(new URL(`shell-pages/${name}.html?shellInstallOutcome=error`, process.env.QBASE_PREVIEW_URL).href);
         const link = page.locator('a[href="open-logs"]');
@@ -1094,6 +1095,12 @@ if (process.env.QBASE_PREVIEW_URL) {
           assert.equal(await link.isVisible(), false);
           await page.locator("button").click();
           await page.locator("output.error").waitFor();
+        } else {
+          const fitted = await page.locator("main").evaluate(main => {
+            const style = getComputedStyle(document.body);
+            return Math.ceil(main.getBoundingClientRect().height + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
+          });
+          assert.equal(fitted, height, "retry window should fit without an initial resize");
         }
         await link.click();
         assert.match(await link.innerText(), /预览模式.*日志目录/);

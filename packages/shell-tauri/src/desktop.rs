@@ -214,6 +214,7 @@ fn installer_args(
         return Err(invalid);
     }
     let channel = body["channel"].as_str().ok_or(invalid)?;
+    crate::bootstrap::validate_channel(channel)?;
     let progress = args.get("progress")
         .map(|id| id.as_str().ok_or(invalid)?.parse().map_err(|_| invalid))
         .transpose()?;
@@ -231,7 +232,7 @@ fn installer_only_accepts_channel_and_optional_callback() {
         installer_args(&json!({"channel":"canary","progress":"__CHANNEL__:7"})),
         Ok(("canary", Some(_)))
     ));
-    for invalid in [json!({}), json!({"channel": null}), json!({"channel": 7})] {
+    for invalid in [json!({"channel":"/private/file"}), json!({}), json!({"channel": null}), json!({"channel": 7})] {
         assert!(installer_args(&invalid).is_err());
     }
     for extra in [json!({"progress":null}), json!({"progress":"7"}), json!({"extra":1})] {
@@ -1057,7 +1058,7 @@ impl Shell {
             .app
             .state::<crate::window_sizing::WindowSizing>()
             .begin(label);
-        let dark = crate::preferences::dark(&crate::paths::data_path());
+        let dark = paths::data_path().ok().and_then(|home| crate::preferences::dark(&home));
         let builder =
             WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App(page.into()))
                 .title("qbase")
@@ -1157,7 +1158,7 @@ impl Shell {
         let used = AtomicBool::new(false);
         let nav_control = self.control.clone();
 
-        let dark = crate::preferences::dark(&crate::paths::data_path());
+        let dark = paths::data_path().ok().and_then(|home| crate::preferences::dark(&home));
         let mut builder = WebviewWindowBuilder::new(&self.app, label.clone(), url)
             .title(surface.title())
             .background_color(window_background(dark.unwrap_or(false)))

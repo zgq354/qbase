@@ -332,6 +332,7 @@ export async function application(
     if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
     if (request.signal.aborted || context.health().draining) return fail("DRAINING");
     const run = async () => {
+      credentials.touch(session);
       const dir = diagnosticDirectory();
       if (context.openLogs) await context.openLogs(dir);
       else await launchSystemDirectory(dir, undefined, undefined, undefined, "open");

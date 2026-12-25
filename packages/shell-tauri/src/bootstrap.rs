@@ -496,10 +496,19 @@ fn publish(path: &Path, text: &str) -> Result<()> {
     let _ = fs::remove_file(tmp);
     result
 }
+pub(crate) fn validate_channel(channel: &str) -> Result<(), InstallProgress> {
+    if matches!(channel, "preview" | "canary" | "stable") {
+        return Ok(());
+    }
+    crate::diagnostics::log("WARN", "install", "invalid_channel");
+    Err(InstallProgress::REJECTED)
+}
+
 pub fn install(
     channel: &str,
     mut send: impl FnMut(InstallProgress),
 ) -> Result<(), InstallProgress> {
+    validate_channel(channel).inspect_err(|failure| send(*failure))?;
     crate::diagnostics::log("INFO", "install", &format!("started channel={channel}"));
     let mut progress = Progress::new(&mut send);
     install_release(channel, &mut progress)
@@ -865,6 +874,10 @@ mod tests {
     #[test]
     fn rejection_exposes_only_the_final_snapshot() {
         let mut events = Vec::new();
+        for channel in ["preview", "canary", "stable"] {
+            assert!(validate_channel(channel).is_ok());
+        }
+        assert!(validate_channel("preview\nprivate").is_err());
         let failure = install("invalid/private/path", |event| events.push(event)).unwrap_err();
         let snapshot = serde_json::to_value(failure).unwrap();
         assert_eq!(snapshot, json!({

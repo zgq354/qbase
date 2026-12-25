@@ -33,7 +33,7 @@ pub fn aux_window_size(page: &str) -> (f64, f64) {
     match page {
         "install.html" => (520.0, 332.0),
         "upgrade.html" => (520.0, 441.0),
-        "retry.html" => (520.0, 398.0),
+        "retry.html" => (520.0, 441.0),
         _ => (520.0, 252.0),
     }
 }
@@ -367,7 +367,7 @@ mod tests {
         assert_eq!(aux_window_size("install.html"), (520.0, 332.0));
         assert_eq!(aux_window_size("upgrade.html"), (520.0, 441.0));
         assert_eq!(aux_window_size("wait.html"), (520.0, 252.0));
-        assert_eq!(aux_window_size("retry.html"), (520.0, 398.0));
+        assert_eq!(aux_window_size("retry.html"), (520.0, 441.0));
     }
 
     #[test]

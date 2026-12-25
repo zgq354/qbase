@@ -10,25 +10,54 @@ use std::{
 const LIMIT: u64 = 2 * 1024 * 1024;
 static WRITER: Mutex<()> = Mutex::new(());
 
-fn directory(runtime: &Path) -> Result<PathBuf> {
-    paths::private(runtime, true)?;
+fn ensure_dir(path: &Path, home: bool) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(home);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(path)?;
+        }
+        result => {
+            result?;
+        }
+    }
+    if home {
+        paths::plain(path, true)?;
+        Ok(())
+    } else {
+        paths::private(path, true)
+    }
+}
+
+// Do not use paths::runtime(), which canonicalizes the data home first.
+fn directory(home: &Path) -> Result<PathBuf> {
+    let home: PathBuf = home.components().collect();
+    ensure_dir(&home, true)?;
+    let runtime = home.join("runtime");
+    ensure_dir(&runtime, false)?;
     let dir = runtime.join("logs");
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+    ensure_dir(&dir, false)?;
+    Ok(dir)
+}
+
+#[cfg(any(feature = "desktop", test))]
+fn checked_directory(home: &Path) -> Result<PathBuf> {
+    let dir = directory(home)?;
+    for source in ["shell", "daemon", "cli"] {
+        validate(&dir.join(format!("{source}.log")))?;
+        validate(&dir.join(format!("{source}.log.1")))?;
     }
-    if let Err(err) = builder.create(&dir) {
-        ensure!(err.kind() == std::io::ErrorKind::AlreadyExists);
-    }
-    paths::private(&dir, true)?;
     Ok(dir)
 }
 
 #[cfg(feature = "desktop")]
 pub fn open_logs() -> Result<()> {
-    open::that_detached(directory(&paths::runtime()?)?)?;
+    open::that_detached(checked_directory(&paths::data_path()?)?)?;
     Ok(())
 }
 
@@ -39,9 +68,15 @@ fn validate(path: &Path) -> Result<()> {
     }
 }
 
-fn append(runtime: &Path, line: &str) -> Result<()> {
-    let dir = directory(runtime)?;
+fn append(home: &Path, line: &str) -> Result<()> {
+    let dir = directory(home)?;
     let path = dir.join("shell.log");
+    let previous = dir.join("shell.log.1");
+    validate(&path)?;
+    validate(&previous)?;
+    if fs::symlink_metadata(&previous).is_ok_and(|meta| meta.len() > LIMIT) {
+        fs::remove_file(&previous)?;
+    }
     let mut opts = OpenOptions::new();
     opts.append(true).create(true);
     #[cfg(unix)]
@@ -74,17 +109,41 @@ fn append(runtime: &Path, line: &str) -> Result<()> {
                     && meta.uid() == unsafe { libc::getuid() }
             );
         }
-        if meta.len() + line.len() as u64 <= LIMIT {
+        if meta.len() <= LIMIT && meta.len() + line.len() as u64 <= LIMIT {
             file.write_all(line.as_bytes())?;
             return Ok(());
         }
         drop(file);
-        let previous = dir.join("shell.log.1");
-        validate(&previous)?;
-        fs::rename(&path, previous)?;
+        validate(&path)?;
+        if meta.len() > LIMIT {
+            // Windows append-only handles cannot always truncate.
+            fs::remove_file(&path)?;
+        } else {
+            validate(&previous)?;
+            fs::rename(&path, &previous)?;
+        }
         opts.create_new(true);
     }
     Ok(())
+}
+
+fn normalize(input: &str) -> String {
+    let mut chars = input.chars().peekable();
+    let mut output = String::with_capacity(input.len());
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.next_if_eq(&'[').is_some() {
+            while chars.next_if(|c| (' '..='?').contains(c)).is_some() {}
+            if chars.next_if(|c| ('@'..='~').contains(c)).is_some() {
+                continue;
+            }
+        }
+        output.push(if c.is_control() || c.is_whitespace() {
+            ' '
+        } else {
+            c
+        });
+    }
+    output
 }
 
 fn record(level: &str, component: &str, event: &str) -> String {
@@ -97,7 +156,7 @@ fn record(level: &str, component: &str, event: &str) -> String {
         now.second(),
         now.millisecond()
     );
-    line.retain(|c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'));
+    line = normalize(&line);
     let lower = line.to_ascii_lowercase();
     let credential = ["token", "ticket", "authorization", "bearer"]
         .iter()
@@ -111,6 +170,7 @@ fn record(level: &str, component: &str, event: &str) -> String {
         line.truncate(pos);
         line.push_str("[redacted]");
     }
+    line = line.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.len() > 2047 {
         let mut end = 2044;
         while !line.is_char_boundary(end) {
@@ -127,10 +187,12 @@ pub fn log(level: &str, component: &str, event: &str) {
     if cfg!(test) {
         return;
     }
-    if let Ok(_guard) = WRITER.lock() {
-        if let Ok(runtime) = paths::runtime() {
-            let _ = append(&runtime, &record(level, component, event));
-        }
+    try_write(|| append(&paths::data_path()?, &record(level, component, event)));
+}
+
+fn try_write(write: impl FnOnce() -> Result<()>) {
+    if let Ok(_guard) = WRITER.try_lock() {
+        let _ = write();
     }
 }
 
@@ -175,15 +237,72 @@ mod tests {
             "ticket=private",
             "Authorization: private",
             "Bearer private",
+            "Bearer\tprivate",
+            "Be\x1b[31marer\x1b[0m private",
             &"a".repeat(64),
         ] {
             let line = record("ERROR", "ipc", &format!("failed\r\n\x1b {secret}"));
             assert!(line.ends_with("[redacted]\n"));
-            assert!(!line.contains("private"));
+            assert!(!line.contains("private") && !line.contains("31m"));
             assert_eq!(line.chars().filter(|c| c.is_control()).count(), 1);
         }
         let line = record("INFO", "ipc", &"雪".repeat(3000));
         assert!(line.len() <= 2048 && line.ends_with("...\n"));
+    }
+
+    #[test]
+    fn busy_writer_drops_without_waiting() -> Result<()> {
+        let _held = WRITER.try_lock().map_err(|_| anyhow::anyhow!("busy"))?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            try_write(|| panic!("contended writer executed"));
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(1))?;
+        worker.join().map_err(|_| anyhow::anyhow!("writer failed"))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_home_is_rejected_before_creation_or_open() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(crate::bootstrap::nonce()?);
+        fs::create_dir(&root)?;
+        let link = root.join("link");
+        symlink(&root, &link)?;
+        assert!(checked_directory(&link).is_err());
+        assert!(append(&link, "secret").is_err());
+        assert!(!root.join("runtime").exists());
+        append(&root, "original")?;
+        assert!(checked_directory(&link).is_err());
+        assert!(append(&link, "secret").is_err());
+        assert_eq!(
+            fs::read_to_string(directory(&root)?.join("shell.log"))?,
+            "original"
+        );
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_history_is_discarded() -> Result<()> {
+        let root = std::env::temp_dir().join(crate::bootstrap::nonce()?);
+        append(&root, "start")?;
+        let file = directory(&root)?.join("shell.log");
+        let old = file.with_extension("log.1");
+        OpenOptions::new().write(true).open(&file)?.set_len(LIMIT)?;
+        append(&root, "rotate")?;
+        for path in [&file, &old] {
+            OpenOptions::new()
+                .write(true)
+                .open(path)?
+                .set_len(LIMIT + 1)?;
+        }
+        append(&root, "next")?;
+        assert_eq!(fs::read_to_string(file)?, "next");
+        assert!(!old.exists() || fs::metadata(old)?.len() <= LIMIT);
+        fs::remove_dir_all(root)?;
+        Ok(())
     }
 
     #[cfg(unix)]

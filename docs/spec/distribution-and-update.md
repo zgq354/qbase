@@ -123,7 +123,7 @@
 | 类别 | 路径范围 | 生命周期与清理边界 |
 |---|---|---|
 | 用户资产 | `<DATA_HOME>/backups/`、`<DATA_HOME>/runtime/registry.yaml`、用户配置与 Skill | 永不自动清理，显式卸载时完整保留 |
-| 本地诊断 | `<DATA_HOME>/runtime/logs/{shell,daemon,cli}.log` 及各自的 `.1` | 每份最多 2 MiB，超限前原子替换上一份，合计最多 12 MiB。Unix 目录 `0700`、文件 `0600`，拒绝软链及 Windows 重解析点。记录失败静默跳过。卸载可保留，日志不进入知识库、备份或自动上传流程 |
+| 本地诊断 | `<DATA_HOME>/runtime/logs/{shell,daemon,cli}.log` 及各自的 `.1` | 每份最多 2 MiB，超限前原子替换上一份，合计最多 12 MiB。Unix 目录 `0700`、文件 `0600`，拒绝数据根、运行目录与日志文件的软链。Windows 上 Node 使用原生 `fs` 的 `lstat` 与打开后句柄身份校验，识别范围受系统和 libuv 限制；Rust 检查重解析属性并使用 `FILE_FLAG_OPEN_REPARSE_POINT`。记录失败静默跳过。卸载可保留，日志不进入知识库、备份或自动上传流程 |
 | 运行态与锁 | `<DATA_HOME>/runtime/daemon.{json,sock,lock.sqlite}`、启动门锁、`<DATA_HOME>/runtime/shell.{json,sock}` 与各类锁/事务文件 | 进程级或事务级生命周期，按规程核验清理 |
 | 受管程序与缓存 | 单一固定受管根 `<managedRoot>` 下的 `release.*` 与 `cache/` | 所有通道共享该安装根原地切轨，有界 GC 清理历史残留，设置窗卸载按受管清单逐项移除 |
 

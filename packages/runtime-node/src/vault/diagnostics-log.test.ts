@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, truncateSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { diagnostic, logsPath, readDiagnosticLogs } from "./diagnostics-log.js";
+import { diagnostic, diagnosticDirectory, logsPath, readDiagnosticLogs } from "./diagnostics-log.js";
 
 let home: string;
 test.beforeEach(() => {
@@ -15,14 +15,14 @@ test.afterEach(() => rmSync(home, { recursive: true, force: true }));
 test("diagnostics are single-line, credential-free and byte bounded", () => {
   const file = join(logsPath(), "daemon.log");
   for (const secret of ["token=private", "session_token=private", "ticket=private", "Authorization: private",
-    "Bearer private", "a".repeat(64)]) {
+    "Bearer private", "Bearer\tprivate", "Be\x1b[31marer\x1b[0m private", "a".repeat(64)]) {
     diagnostic("daemon.http", "failed", "ERROR", { code: "bad\r\n\x1b" + " " + secret });
   }
   const records = readFileSync(file, "utf8").trimEnd().split("\n");
-  assert.equal(records.length, 6);
+  assert.equal(records.length, 8);
   for (const line of records) {
     assert.match(line, /^\d{4}-.*Z ERROR \[daemon.http\] failed code=bad /);
-    assert.doesNotMatch(line, /private|a{64}|[\x00-\x1f]/);
+    assert.doesNotMatch(line, /private|31m|a{64}|[\x00-\x1f]/);
     assert.match(line, /redacted/);
   }
   diagnostic("cli.main", "failed", "WARN", { code: "字".repeat(3000) });
@@ -46,7 +46,7 @@ test("rotate twice, keep one previous file, read bounded tails across rotation",
     assert.equal(readdirSync(logsPath()).length, 2);
     assert.equal(readDiagnosticLogs({ source: "daemon", lines: 2 })[0], "last");
   }
-  writeFileSync(join(logsPath(), "shell.log"), "item\n".repeat(1200));
+  writeFileSync(join(logsPath(), "shell.log"), "item\n".repeat(1200), { mode: 0o600 });
   assert.equal(readDiagnosticLogs({ source: "shell" }).length, 100);
   assert.equal(readDiagnosticLogs({ source: "shell", lines: 2000 }).length, 1000);
   assert.deepEqual(readDiagnosticLogs({ source: "cli" }), []);
@@ -60,7 +60,7 @@ for (const target of ["", "daemon.log", "daemon.log.1"]) {
     if (target) writeFileSync(outside, "secret");
     else mkdirSync(outside);
     symlinkSync(outside, join(dir, target));
-    if (target.endsWith(".1")) writeFileSync(join(dir, "daemon.log"), Buffer.alloc(2097152));
+    if (target.endsWith(".1")) writeFileSync(join(dir, "daemon.log"), Buffer.alloc(2097152), { mode: 0o600 });
     diagnostic("daemon.http", "error");
     if (target) assert.equal(readFileSync(outside, "utf8"), "secret");
     else assert.deepEqual(readdirSync(outside), []);
@@ -79,4 +79,49 @@ test("a busy writer or unavailable directory never interrupts a command", () => 
   writeFileSync(dir, "unchanged");
   diagnostic("cli.main", "failed", "ERROR");
   assert.equal(readFileSync(dir, "utf8"), "unchanged");
+});
+
+test("linked data home prevents creation, reading and directory opening", () => {
+  const link = join(home, "link");
+  const target = join(home, "target");
+  mkdirSync(target);
+  symlinkSync(target, link, "junction");
+  process.env.QBASE_DATA_HOME = link;
+  diagnostic("cli.main", "failed");
+  assert.throws(() => diagnosticDirectory());
+  assert.deepEqual(readdirSync(target), []);
+  mkdirSync(join(target, "runtime", "logs"), { recursive: true, mode: 0o700 });
+  const file = join(target, "runtime", "logs", "cli.log");
+  writeFileSync(file, "private\n", { mode: 0o600 });
+  diagnostic("cli.main", "failed");
+  assert.deepEqual(readDiagnosticLogs(), []);
+  assert.throws(() => diagnosticDirectory());
+  assert.equal(readFileSync(file, "utf8"), "private\n");
+});
+
+for (const [part, mode] of [["runtime", 0o777], ["logs", 0o755], ["file", 0o644]] as const) {
+  test("deny unsafe permissions without repairing " + part, { skip: !process.getuid }, () => {
+    diagnostic("cli.main", "failed");
+    const file = join(logsPath(), "cli.log");
+    const path = part === "runtime" ? join(home, "runtime") : part === "logs" ? logsPath() : file;
+    const original = readFileSync(file, "utf8");
+    chmodSync(path, mode);
+    assert.deepEqual(readDiagnosticLogs(), []);
+    assert.equal(statSync(path).mode & 0o777, mode);
+    diagnostic("cli.main", "again");
+    assert.equal(readFileSync(file, "utf8"), original);
+    assert.equal(statSync(path).mode & 0o777, mode);
+  });
+}
+
+test("oversized sparse files never become oversized history", () => {
+  diagnostic("daemon.http", "start");
+  const file = join(logsPath(), "daemon.log");
+  const limit = 2 * 1024 * 1024;
+  writeFileSync(file + ".1", "", { mode: 0o600 });
+  truncateSync(file, limit + 1);
+  truncateSync(file + ".1", limit + 1);
+  diagnostic("daemon.http", "next");
+  assert.match(readFileSync(file, "utf8"), /next/);
+  assert.ok(!existsSync(file + ".1") || statSync(file + ".1").size <= limit);
 });

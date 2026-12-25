@@ -1448,6 +1448,7 @@ test("authenticated preferences are global, scoped and broadcast after commit", 
 test("open logs requires a writable session, empty object and tracked fixed path", async t => {
   const calls: string[] = [];
   let tracked = false;
+  let now = 0;
   const http = new Loopback(new VaultEvents(), {
     health: () => ({}),
     outcome: () => null,
@@ -1460,17 +1461,36 @@ test("open logs requires a writable session, empty object and tracked fixed path
       assert.ok(tracked);
       calls.push(path);
     },
-  }, () => {}, new StaticUi(resolveInstallIdentity(await stageUi(home))));
+  }, () => {}, new StaticUi(resolveInstallIdentity(await stageUi(home))),
+    { monotonicNow: () => now, browserIdleTtlMs: 100 });
   t.after(async () => { http.drain(); await http.finish(); });
   const session = async (scope: "read" | "read_write") => {
-    const grant = await http.issue("http.issue_session", scope, true);
-    assert.ok("session_token" in grant && typeof grant.session_token === "string");
-    return client(grant.origin, grant.session_token);
+    const grant = await http.issue("http.issue_ticket", scope, true);
+    assert.ok("ticket" in grant);
+    const response = await client(grant.origin)("/v1/auth/exchange", { ticket: grant.ticket }, { origin: grant.origin });
+    assert.equal(response.status, 200);
+    return client(grant.origin, (await response.json()).data.session_token);
   };
   const path = "/v1/diagnostics/open-logs";
-  assert.equal((await (await session("read"))(path, {})).status, 403);
+  const read = await session("read");
+  const invalid = await session("read_write");
   const write = await session("read_write");
-  assert.equal((await write(path, { path: "other" })).status, 400);
+  now = 75;
+  assert.equal((await read(path, {})).status, 403);
+  assert.equal((await invalid(path, { path: "other" })).status, 400);
   assert.equal((await write(path, {})).status, 200);
+  now = 125;
+  assert.equal((await read("/v1/health")).status, 401);
+  assert.equal((await invalid("/v1/health")).status, 401);
+  assert.equal((await write("/v1/health")).status, 200);
+  const link = join(home, "linked-data");
+  await symlink(home, link, "junction");
+  try {
+    process.env.QBASE_DATA_HOME = link;
+    assert.equal((await write(path, {})).status, 500);
+  } finally {
+    process.env.QBASE_DATA_HOME = home;
+    await rm(link);
+  }
   assert.deepEqual(calls, [join(home, "runtime", "logs")]);
 });

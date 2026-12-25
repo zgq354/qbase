@@ -1,5 +1,4 @@
-import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmdirSync, writeSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmdirSync, unlinkSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { resolveLocalDataHome } from "./data-home.js";
 
@@ -26,50 +25,63 @@ export function failureCode(error: unknown) {
 }
 
 function clean(value: string) {
-  return value.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, "")
-    .replace(/[a-f\d]{64,}|\bbearer\s+\S+|(?:authorization|(?:session_)?token|ticket)["']?\s*[:=].*$/gi, "[redacted]");
+  return value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ")
+    .replace(/[a-f\d]{64,}|\bbearer\s+\S+|(?:authorization|(?:session_)?token|ticket)["']?\s*[:=].*$/gi, "[redacted]")
+    .replace(/\s+/g, " ").trim();
 }
 
-// lstat uses FILE_FLAG_OPEN_REPARSE_POINT on Windows. Also reject non-link
-// reparse tags which libuv can expose as ordinary files or directories.
-function inspect(path: string, directory: boolean) {
+function check(stat: import("node:fs").Stats, kind: "home" | "directory" | "file") {
+  const file = kind === "file";
+  if (stat.isSymbolicLink() || !(file ? stat.isFile() && stat.nlink === 1 : stat.isDirectory()))
+    throw Error("Unsafe log path");
+  if (kind !== "home" && process.getuid &&
+      (stat.uid !== process.getuid() || (stat.mode & 0o7777) !== (file ? 0o600 : 0o700)))
+    throw Error("Unsafe log permissions");
+}
+
+function inspect(path: string, kind: "home" | "directory" | "file") {
   const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (!stat) return;
-  if (!(directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1) ||
-      (process.getuid && stat.uid !== process.getuid())) throw Error("Unsafe log path");
-  if (process.platform === "win32") {
-    execFileSync(join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-      ["-NoProfile", "-NonInteractive", "-Command",
-        "$ErrorActionPreference='Stop'; if ([IO.File]::GetAttributes($env:LOG_ITEM) -band 1024) { exit 1 }"],
-      { env: { SystemRoot: process.env.SystemRoot, LOG_ITEM: path }, windowsHide: true, timeout: 2000, stdio: "ignore" });
-  }
+  if (stat) check(stat, kind);
   return stat;
 }
 
-export function diagnosticDirectory(create = true) {
-  const runtime = resolve(resolveLocalDataHome(), "runtime");
-  if (create) mkdirSync(runtime, { recursive: true, mode: 0o700 });
-  if (!inspect(runtime, true)) throw Error("Missing runtime");
-  const path = logsPath();
-  if (create) mkdirSync(path, { recursive: true, mode: 0o700 });
-  const dir = inspect(path, true);
-  if (!dir) throw Error("Missing logs");
-  if (process.getuid && (dir.mode & 0o7777) !== 0o700) {
-    const fd = openSync(path, constants.O_DIRECTORY | constants.O_NOFOLLOW);
-    try { fchmodSync(fd, 0o700); } finally { closeSync(fd); }
+// Inspect the configured root before any creation or resolution through links.
+function directory(create: boolean) {
+  const home = resolve(resolveLocalDataHome());
+  const runtime = join(home, "runtime");
+  const logs = join(runtime, "logs");
+  for (const path of [home, runtime, logs]) {
+    const kind = path === home ? "home" : "directory";
+    if (inspect(path, kind)) continue;
+    if (!create) throw Error("Missing log directory");
+    mkdirSync(path, { recursive: path === home, mode: 0o700 });
+    if (!inspect(path, kind)) throw Error("Missing log directory");
   }
-  return path;
+  return logs;
+}
+
+function inspectPair(path: string) {
+  inspect(path, "file");
+  return inspect(path + ".1", "file");
+}
+
+export function diagnosticDirectory() {
+  const dir = directory(true);
+  for (const source of sources) inspectPair(join(dir, source + ".log"));
+  return dir;
 }
 
 function withFile(path: string, append: boolean, run: (fd: number, size: number) => void) {
-  const before = inspect(path, false);
+  const before = inspect(path, "file");
   const flags = append ? constants.O_WRONLY | constants.O_APPEND |
     (before ? 0 : constants.O_CREAT | constants.O_EXCL) : constants.O_RDONLY;
   const fd = openSync(path, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1 || (before && (stat.ino !== before.ino || stat.dev !== before.dev))) return;
-    if (append && process.getuid && (stat.mode & 0o7777) !== 0o600) fchmodSync(fd, 0o600);
+    check(stat, "file");
+    const expected = before ?? inspect(path, "file");
+    if (!expected || stat.ino !== expected.ino || stat.dev !== expected.dev) throw Error("Log file changed");
     run(fd, stat.size);
   } finally { closeSync(fd); }
 }
@@ -77,23 +89,26 @@ function withFile(path: string, append: boolean, run: (fd: number, size: number)
 // O_APPEND alone cannot serialize the size check and rename across CLI processes.
 // Never wait for a competing writer. Reclaim only an abandoned, empty guard directory.
 function appendRecord(file: string, record: Buffer) {
+  inspectPair(file);
   const guard = file + ".lock";
   const held = lstatSync(guard, { throwIfNoEntry: false });
   if (held) {
-    if (!held.isDirectory() || Date.now() - held.mtimeMs < 60_000 || !inspect(guard, true)) return;
+    if (!held.isDirectory() || Date.now() - held.mtimeMs < 60_000 || !inspect(guard, "directory")) return;
     rmdirSync(guard);
   }
   mkdirSync(guard, { mode: 0o700 });
   try {
-    let rotate = false;
+    const history = inspectPair(file);
+    if (history && history.size > limit) unlinkSync(file + ".1");
+    let fullSize = 0;
     withFile(file, true, (fd, size) => {
-      rotate = size + record.length > limit;
-      if (!rotate) writeSync(fd, record);
+      if (size + record.length > limit) fullSize = size;
+      else writeSync(fd, record);
     });
-    if (rotate) {
-      inspect(file + ".1", false);
-      inspect(file, false);
-      renameSync(file, file + ".1");
+    if (fullSize) {
+      inspectPair(file);
+      if (fullSize > limit) unlinkSync(file);
+      else renameSync(file, file + ".1");
       withFile(file, true, (fd, size) => { if (!size) writeSync(fd, record); });
     }
   } finally {
@@ -114,7 +129,7 @@ export function diagnostic(component: `daemon.${string}` | `cli.${string}`, even
       line = bytes.toString("utf8", 0, end) + "...";
     }
     const record = Buffer.from(line + "\n");
-    const file = join(diagnosticDirectory(), component.startsWith("cli.") ? "cli.log" : "daemon.log");
+    const file = join(directory(true), component.startsWith("cli.") ? "cli.log" : "daemon.log");
     appendRecord(file, record);
   } catch { /* Logging must never fail the operation. */ }
 }
@@ -123,9 +138,10 @@ export function readDiagnosticLogs({ source = "all", lines = 100 }: { source?: L
   const count = Math.min(1000, Math.max(1, Math.trunc(lines) || 100));
   const result: string[] = [];
   let dir: string;
-  try { dir = diagnosticDirectory(false); } catch { return []; }
+  try { dir = directory(false); } catch { return []; }
   for (const name of sources) {
     if (source !== "all" && source !== name) continue;
+    try { inspectPair(join(dir, name + ".log")); } catch { continue; }
     const tail: string[] = [];
     for (const suffix of [".log", ".log.1"]) {
       if (tail.length >= count) break;

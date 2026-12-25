@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { runSelfUpdate } from "./runtime/updates.js";
 import { installSkill, uninstallSkill } from "./integrations/skill-installation.js";
 import { channels, parseChannel } from "./distribution/install-identity.js";
-import { checkUpdates, version } from "./distribution/distribution.js";
+import { checkUpdates, PortableInstallUnsupportedError, version } from "./distribution/distribution.js";
 import { runBackupAdd, runBackupList, runBackupRemove, runBackupSync, type BackupSyncTargetResult } from "./vault/backup.js";
 import {
   runAssetAdd,
@@ -155,7 +155,7 @@ async function main(): Promise<void> {
     }
     if (source !== "shell" && source !== "daemon" && source !== "cli" && source !== "all")
       throw Error("Invalid log source");
-    if (!Number.isSafeInteger(lines) || lines < 1) throw Error("Invalid line count");
+    if (!Number.isSafeInteger(lines) || lines < 1 || lines > 1000) throw Error("--lines must be an integer from 1 to 1000");
     const json = argv.includes("--json");
     if (argv.includes("--path")) return console.log(json ? JSON.stringify(logsPath()) : logsPath());
     const rows = readDiagnosticLogs({ source, lines });
@@ -853,8 +853,13 @@ async function main(): Promise<void> {
 
 main().catch((err: unknown) => {
   const cmd = process.argv[2];
-  diagnostic(cmd === "update" ? "cli.update" : cmd === "gui" ? "cli.gui" : "cli.main", "failed", "ERROR",
-    { code: err instanceof DaemonOutcomeUnknownError ? "OUTCOME_UNKNOWN" : failureCode(err) });
+  // Portable update refusal must leave the host untouched.
+  if (!(err instanceof PortableInstallUnsupportedError)) {
+    const component = cmd === "update" ? "cli.update" : cmd === "gui" ? "cli.gui" : "cli.main";
+    diagnostic(component, "failed", "ERROR", {
+      code: err instanceof DaemonOutcomeUnknownError ? "OUTCOME_UNKNOWN" : failureCode(err),
+    });
+  }
   const message = err instanceof Error ? err.message : String(err);
   console.error(`qbase error: ${err instanceof DaemonOutcomeUnknownError ? "OUTCOME_UNKNOWN: " : ""}${message}`);
   process.exitCode = 1;

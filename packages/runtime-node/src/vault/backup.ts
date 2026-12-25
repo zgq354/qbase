@@ -636,7 +636,7 @@ async function syncTarget(repoRoot: string, config: QbaseConfig, target: BackupT
     });
   } catch (error) {
     const code = error instanceof Error && "code" in error ? ` (${error.code})` : "";
-    diagnostic("daemon.backup", "sync_failed", "ERROR", { target: target.name, code: failureCode(error) });
+    diagnostic("daemon.backup", "sync_failed", "ERROR", { target_kind: target.isDefault ? "default" : "custom", code: failureCode(error) });
     result.status = "failed";
     result.error = error instanceof BackupManifestError ? error.message : `${stage} failed${code}`;
   }
