@@ -1087,6 +1087,40 @@ if (process.env.QBASE_PREVIEW_URL) {
       }), [12, 12, "6px", "center"]);
     });
 
+    test(`${engine} reveals both update results together after a manual check`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+      const errors = [];
+      page.on("pageerror", error => errors.push(error.message));
+      page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+      const url = new URL(process.env.QBASE_PREVIEW_URL);
+      for (const [scenario, guiStatus] of [
+        ["active-workspace", "已是最新"],
+        ["channel-skew", "当前通道暂未发布"],
+        ["channel-skew&channelSkewMode=unavailable", "暂无法检查"],
+        ["channel-skew&channelSkewMode=available", "立即更新"],
+      ]) {
+        url.search = "surface=settings&host=desktop&scenario=" + scenario;
+        await page.goto(url.href);
+        const frame = page.frameLocator('[data-preview-surface="settings"]');
+        const core = frame.getByRole("group", { name: "本地服务", exact: true });
+        const gui = frame.getByRole("group", { name: "桌面端", exact: true });
+        const current = scenario === "active-workspace";
+        const version = current ? "0.2.0-preview.5" : "0.2.0-preview.3";
+        await core.getByText("版本 " + version, { exact: true }).waitFor();
+        assert.equal((await core.innerText()).replace(/\s+/g, " "), `本地服务 版本 ${version}`);
+        assert.equal((await gui.innerText()).replace(/\s+/g, " "), "桌面端 版本 0.2.0-preview.3");
+        assert.equal(await frame.locator(".service-update details").count(), 0);
+        await frame.getByRole("button", { name: "检查更新" }).click();
+        await core.getByText(current ? "已是最新" : "立即更新", { exact: true }).waitFor();
+        assert.ok(await gui.getByText(guiStatus, { exact: true }).isVisible());
+        assert.ok(await gui.getByText("版本 0.2.0-preview.3", { exact: true }).isVisible());
+      }
+      assert.deepEqual(errors, []);
+    });
+
     test(`${engine} keeps component titles and actions fixed when toggling update commands`, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();
@@ -1098,7 +1132,8 @@ if (process.env.QBASE_PREVIEW_URL) {
         if (narrow) url.search += "&frame=0&viewport=fluid";
         await page.goto(url.href);
         const frame = page.frameLocator('[data-preview-surface="settings"]');
-        await frame.getByText("尚未检查", { exact: true }).waitFor();
+        await frame.getByRole("group", { name: "桌面端", exact: true }).waitFor();
+        assert.doesNotMatch(await frame.locator(".about-card").innerText(), /尚未检查|已是最新|当前通道暂未发布|暂无法检查|立即更新/);
         if (narrow) {
           await page.locator("iframe").evaluate(el => {
             el.style.flex = "none";

@@ -817,6 +817,7 @@ test("legacy settings grants do not invoke maintenance commands", async t => {
   } });
   window.__TAURI_INTERNALS__ = { invoke: () => assert.fail("legacy command") };
   const client = await import("../src/client.ts?legacy-settings");
+  assert.equal(client.guiVersion, undefined);
   assert.deepEqual(await client.cliLauncher(), { supported: false });
   assert.deepEqual(await client.cliLauncher(true), { supported: false });
   assert.deepEqual(await client.runServiceAction("repair"), { supported: false });
@@ -825,6 +826,7 @@ test("legacy settings grants do not invoke maintenance commands", async t => {
 test("settings sends only the parameterless launcher repair and service action", async t => {
   setupBrowserEnv(t, { desktopSession: {
     token: VALID_TOKEN, scope: "read_write", surface: "settings",
+    gui_version: "0.2.0-preview.3",
     host_capabilities: { cli_launcher: true, service_lifecycle: true },
   } });
   const calls = [];
@@ -834,6 +836,7 @@ test("settings sends only the parameterless launcher repair and service action",
       { supported: true, state: cmd === "ensure_cli_launcher" ? "enabled" : "disabled", path: "qbase" };
   } };
   const client = await import("../src/client.ts?modern-settings");
+  assert.equal(client.guiVersion, "0.2.0-preview.3");
   assert.equal((await client.cliLauncher()).state, "disabled");
   assert.equal((await client.cliLauncher(true)).state, "enabled");
   assert.equal((await client.runServiceAction("restart")).supported, true);

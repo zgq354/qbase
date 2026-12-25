@@ -260,6 +260,7 @@ impl Plan {
     pub(super) fn scan(root: &Path) -> Result<Self> {
         paths::plain(root, true)?;
         let mut plan = Self::default();
+        let mut migration = None;
         for item in fs::read_dir(root)? {
             let item = item?;
             let path = item.path();
@@ -299,6 +300,7 @@ impl Plan {
                             && v["release"].as_str().is_some_and(paths::release)
                             && v["release_plan_id"].is_string()
                     );
+                    migration = Some(v);
                     plan.file(&path)?;
                 }
                 "launcher-migrated-v1" => {
@@ -326,6 +328,16 @@ impl Plan {
                 }
                 _ => anyhow::bail!("unknown installation content: {:?}", item.file_name()),
             }
+        }
+        // Check after enumeration so only evidence verified by release() counts.
+        if let Some(marker) = migration {
+            let dir = root.join(marker["release"].as_str().context("migration target")?);
+            let receipt = dir.join("release-v2.json");
+            ensure!(
+                plan.0.contains_key(&receipt)
+                    && plan.0.contains_key(&dir.join("ui/ui-manifest.json"))
+            );
+            ensure!(json(&receipt)?["release_plan_id"] == marker["release_plan_id"]);
         }
         Ok(plan)
     }

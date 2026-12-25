@@ -155,7 +155,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
         {available ? lifecycle
           ? actionButton(key === "gui" ? "update_gui" : "update_core", "立即更新", "正在更新")
           : copy
-          : <span className="muted-copy">{status}</span>}
+          : status && <span className="muted-copy">{status}</span>}
       </div>
       {available && lifecycle && <details><summary>或使用命令行更新</summary>{copy}</details>}
     </div>;
@@ -236,7 +236,9 @@ export default function SettingsModule({ client, active, showHeader = true, them
     guiUpdate.channel && info?.channel && guiUpdate.channel !== info.channel
       ? { state: "unavailable" }
       : guiUpdate;
-  const hasGuiUpdate = effectiveGuiUpdate.state === "available";
+  // The shell hint is available at startup. Reveal it only with the manual check.
+  const checked = Boolean(updateReport) || updateCheck.isError;
+  const hasGuiUpdate = checked && effectiveGuiUpdate.state === "available";
   const guiStatus = {
     not_published_on_channel: "当前通道暂未发布",
     unavailable: "暂无法检查",
@@ -464,9 +466,9 @@ export default function SettingsModule({ client, active, showHeader = true, them
 
         {componentRow("core", "本地服务",
           hasCoreUpdate ? `${version} → ${updateReport?.available}` : `版本 ${version}`,
-          hasCoreUpdate, updateCheck.isError ? "暂无法检查" : updateReport ? "已是最新" : "尚未检查")}
+          hasCoreUpdate, updateCheck.isError ? "暂无法检查" : updateReport ? "已是最新" : "")}
         {desktop && componentRow("gui", "桌面端",
-          hasGuiUpdate ? "更新后将自动重启" : "桌面应用", hasGuiUpdate, guiStatus)}
+          host.guiVersion ? `版本 ${host.guiVersion}` : "桌面应用", hasGuiUpdate, checked ? guiStatus : "")}
 
         {!updateCheck.isError && updateReport && updateReport.outdatedSkills.length > 0 && (
           <p className="muted-copy">

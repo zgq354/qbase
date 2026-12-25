@@ -56,6 +56,7 @@ type Grant = {
   expiresAt?: number;
   shell_hint?: ShellHint;
   gui_update?: GuiUpdate;
+  gui_version?: string;
   surface?: Surface;
   service_result?: "restart" | "update_core" | "failed";
   host_capabilities?: HostCapabilities;
@@ -211,6 +212,8 @@ delete window.qbaseSession;
 const hint = typeof injected === "object" && injected?.surface === "main" ? injected.shell_hint : undefined;
 export const shellHint: ShellHint | undefined = hint === "welcome" || hint === "workspace" ? hint : undefined;
 export const desktop = !!injected;
+export const guiVersion = typeof injected === "object" && typeof injected?.gui_version === "string"
+  ? injected.gui_version.trim() || undefined : undefined;
 export const guiUpdate: GuiUpdate =
   typeof injected === "object" ? parseGuiUpdate(injected?.gui_update) : { state: "unavailable" };
 export const serviceResult = typeof injected === "object" && injected?.surface === "settings"

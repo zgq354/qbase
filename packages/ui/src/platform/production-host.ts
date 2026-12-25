@@ -6,6 +6,7 @@ import {
   expired,
   getAutostartStatus,
   guiUpdate,
+  guiVersion,
   hostCapabilities,
   initialSurface,
   openSurface,
@@ -20,6 +21,7 @@ export function createProductionHost(): HostBridge {
     platform: detectHostPlatform(),
     initialSurface,
     guiUpdate,
+    ...(guiVersion && { guiVersion }),
     expiredMessage: expired,
     openSurface,
     cliLauncher: {

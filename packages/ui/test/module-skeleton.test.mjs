@@ -544,11 +544,12 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
   let vaults = ["ready", "missing", "conflict", "unavailable"].map(status => ({ vaultKey: status, name: status, path: `/vaults/${status}`, status }));
   let health = { channel: "preview" };
   const report = { version: "1.0", available: "1.1", channel: "preview", needsUpdate: false, outdatedSkills: ["codex", "agy"] };
-  const check = { data: report, isError: false };
+  const check = { data: undefined, isError: false };
+  let guiVersion = "2.0";
   const { default: Settings } = loadTsx("modules/settings/settings.tsx", id => ({
     react: React,
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
-    "../../platform/runtime": { useHostBridge: () => ({ serviceLifecycle: { supported: true } }) },
+    "../../platform/runtime": { useHostBridge: () => ({ guiVersion, serviceLifecycle: { supported: true } }) },
     "../../components/Tooltip": { Tooltip: ({children}) => children },
     "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => {} },
     "../../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
@@ -567,6 +568,16 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
     assert.doesNotMatch(html, /就绪|可读写会话|桌面壳|原子替换|偏好设置|自动同步|codex|agy/);
     return html;
   }
+  health.daemon_version = "1.0";
+  for (const state of ["available", "not_published_on_channel", "unavailable", "up_to_date"]) {
+    const initial = render(state);
+    assert.match(initial, /版本 1.0[\s\S]*版本 2.0/);
+    assert.doesNotMatch(initial, /尚未检查|已是最新|当前通道暂未发布|暂无法检查|立即更新|qbase gui update/);
+  }
+  guiVersion = undefined;
+  assert.match(render("available"), /aria-label="桌面端"[\s\S]*桌面应用/);
+  guiVersion = "2.0";
+  check.data = report;
   const current = render("not_published_on_channel");
   assert.deepEqual([...current.matchAll(/class="pill">([^<]+)/g)].map(m => m[1]), ["目录不可达", "配置冲突", "暂不可用", "preview 通道"]);
   assert.match(current, /桌面应用/);
@@ -585,7 +596,7 @@ test("settings reserves pills for exceptions and separates Skill updates from ve
   assert.equal(updates.match(/或使用命令行更新/g).length, 2);
   assert.doesNotMatch(render("up_to_date", false), /立即更新|重启本地服务|<details/);
   assert.match(updates, /1.0 → 1.1/);
-  assert.match(updates, /更新后将自动重启/);
+  assert.match(updates, /版本 2.0/);
   assert.match(current, /可在主窗口「应用接入」页查看或同步 AI 助手 Skill。/);
   assert.match(updates, /更新 qbase 后，可在主窗口「应用接入」页同步最新 Skill。/);
   assert.doesNotMatch(current + updates, /一键更新/);

@@ -51,6 +51,7 @@ export type HostBridge = {
   readonly platform: HostPlatform;
   readonly initialSurface: Surface;
   readonly guiUpdate: GuiUpdate;
+  readonly guiVersion?: string;
   readonly expiredMessage: string;
   readonly openSurface: (surface: Surface) => void;
   readonly cliLauncher: HostCliLauncherBridge;

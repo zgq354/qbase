@@ -42,6 +42,12 @@ impl Installation {
         Ok(fixture)
     }
 
+    fn legacy() -> Result<Self> {
+        let fixture = Self::new()?;
+        fs::remove_file(fixture.root.join("v2-migrated.json"))?;
+        Ok(fixture)
+    }
+
     fn install(&self, name: &str, enable: bool, finish: impl FnOnce() -> Result<()>) -> Result<()> {
         let stage = self.home.join(nonce()?).join("stage");
         fs::create_dir_all(&stage)?;
@@ -407,7 +413,7 @@ fn settings_switch_preserves_conflicts_and_migrates_owned_launchers() -> Result<
 #[cfg(unix)]
 #[test]
 fn settings_uninstall_requires_both_locks_and_terminal_evidence() -> Result<()> {
-    let f = Installation::new()?;
+    let f = Installation::legacy()?;
     let rejected = || {
         assert!(
             maintenance::remove(&f.root, &f.external, &f.home, || panic!("unexpected stop"))
@@ -444,7 +450,7 @@ fn settings_uninstall_requires_both_locks_and_terminal_evidence() -> Result<()> 
 #[test]
 fn settings_uninstall_only_removes_managed_files() -> Result<()> {
     for owned in [true, false] {
-        let f = Installation::new()?;
+        let f = Installation::legacy()?;
         let assets = [
             "vault/note.md",
             "vault/.git/HEAD",
@@ -495,7 +501,7 @@ fn uninstall_rejects_unknown_content_before_touching_the_installation() -> Resul
         "update.lock.sqlite-wal",
         "update.lock.sqlite-shm",
     ] {
-        let f = Installation::new()?;
+        let f = Installation::legacy()?;
         let file = f.root.join(name);
         fs::create_dir_all(file.parent().unwrap())?;
         fs::write(&file, b"user data")?;
@@ -517,7 +523,7 @@ fn uninstall_rejects_unknown_content_before_touching_the_installation() -> Resul
 #[cfg(unix)]
 #[test]
 fn uninstall_rechecks_links_and_content_after_shutdown() -> Result<()> {
-    let f = Installation::new()?;
+    let f = Installation::legacy()?;
     let outside = f.home.join("outside");
     fs::create_dir(&outside)?;
     fs::write(outside.join("note.md"), "keep")?;
@@ -539,7 +545,7 @@ fn uninstall_rechecks_links_and_content_after_shutdown() -> Result<()> {
 
 #[test]
 fn uninstall_inventory_rejects_nested_vault_and_unlisted_cache_bytes() -> Result<()> {
-    let f = Installation::new()?;
+    let f = Installation::legacy()?;
     let vault = f.root.join("release.active/vault");
     let config = include_bytes!("../../../../examples/minimal-vault/.qbase/config.yaml");
     let note = include_bytes!("../../../../examples/minimal-vault/daily/2026/12/2026-12-13.md");
@@ -566,7 +572,7 @@ fn uninstall_inventory_rejects_nested_vault_and_unlisted_cache_bytes() -> Result
 #[cfg(unix)]
 #[test]
 fn forged_release_never_authorizes_shutdown_or_deletion() -> Result<()> {
-    let f = Installation::new()?;
+    let f = Installation::legacy()?;
     let dir = f.root.join("release.personal");
     fs::create_dir(&dir)?;
     fs::write(
@@ -590,6 +596,23 @@ fn forged_release_never_authorizes_shutdown_or_deletion() -> Result<()> {
 
 #[cfg(unix)]
 #[test]
+fn migrated_release_cannot_fall_back_to_legacy_receipt_before_shutdown() -> Result<()> {
+    let f = Installation::new()?;
+    let marker = f.root.join("v2-migrated.json");
+    let before = fs::read(&marker)?;
+    let preview = f.root.join("release.active/preview.json");
+    let receipt = fs::read(&preview)?;
+    assert!(
+        maintenance::remove(&f.root, &f.external, &f.home, || panic!("unexpected stop")).is_err()
+    );
+    assert_eq!(fs::read(marker)?, before);
+    assert_eq!(fs::read(preview)?, receipt);
+    assert!(f.internal.exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
 fn ui_requires_matching_receipt_and_complete_file_set() -> Result<()> {
     let f = Installation::new()?;
     let dir = f.root.join("release.active");
@@ -607,7 +630,7 @@ fn ui_requires_matching_receipt_and_complete_file_set() -> Result<()> {
     };
     reject();
     let part = "a".repeat(64);
-    let receipt = json!({"schema_version":2,"release_plan_id":"id","version":"1.0.0","channel":"preview",
+    let receipt = json!({"schema_version":2,"release_plan_id":"release.active","version":"1.0.0","channel":"preview",
         "node":part,"git":part,"cli":part,"ui_version":"1","ui_archive_sha256":part,"ui_manifest_sha256":hash(manifest.as_bytes())});
     fs::write(dir.join("release-v2.json"), receipt.to_string())?;
     reject();
@@ -618,5 +641,14 @@ fn ui_requires_matching_receipt_and_complete_file_set() -> Result<()> {
     fs::write(ui.join("ui-manifest.json"), format!("{manifest} "))?;
     reject();
     fs::write(ui.join("ui-manifest.json"), manifest)?;
+    let marker = f.root.join("v2-migrated.json");
+    let original = fs::read(&marker)?;
+    fs::write(
+        &marker,
+        json!({"schema_version":1,"release":"release.active","release_plan_id":"different"})
+            .to_string(),
+    )?;
+    reject();
+    fs::write(marker, original)?;
     maintenance::remove(&f.root, &f.external, &f.home, || Ok(()))
 }
