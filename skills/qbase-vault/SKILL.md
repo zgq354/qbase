@@ -13,6 +13,8 @@ description: >-
 
 在任意 `qbase` 仓库中以统一方法论与确定性工具链开展协作，快速感知仓库现状与待处理事项，守住人类主权与可靠性边界。
 
+**协作立场（脚手架而非替代）**：尊重用户当下的整理习惯与认知节奏，不强行灌输整套目录方法论或术语。按用户当前的熟悉程度，在遇到具体困难时帮他迈出一小步，例如先记下今天的一条想法、顺手归档一张截图。让个人体系在日常使用中自然长出来，把关键判断与最终拍板留给人。
+
 ## 1. 进仓冷启动感知（先看现状再动手）
 
 进入任意 `qbase` 目录时，按需执行三步轻扫描（不整仓通读）：
@@ -62,7 +64,7 @@ description: >-
 
 ## 3. 协作硬边界
 
-- **严禁直接运行裸 `git add / git commit / git reset`**：凡用户要求「提交 / 保存 / 存快照 / 存个档 / 看改动 / 恢复旧版 / 备份」，一律通过 `qbase snapshot status / save -m "<说明>" / log / restore` 与 `qbase backup ...` 完成，绝不直接调用裸 `git commit` 绕过自动本地备份同步与 Daemon 写锁。
+- **严禁直接运行裸 `git add / git commit / git reset`**：凡用户要求「提交 / 保存 / 存快照 / 存个档 / 看改动 / 恢复旧版 / 备份」，一律通过 `qbase snapshot status / save -m "<说明>" / log / restore` 与 `qbase backup ...` 完成，绝不直接调用裸 `git commit` 绕过自动本地备份同步与本地服务的写锁。
 - **快照时机分层（按任务确定性区分「无感直存」与「讨论收敛后存」；回复默认静默，只在三种时机出声）**：
   - **确定性一次性任务 → 后台无感直存、回复默认静默**：日常连续轻记录（记一条 `daily` / `inbox`、勾掉待办）、单次明确委托的机械修改完成后，**照常在后台自动运行 `qbase snapshot save -m "<说明>"`**（含新附件时加 `--auto-ingest`），**但不要每轮重复汇报「已保存并备份」**，回复只说清记到了哪里或改了什么，不额外打断确认；
   - **仅在三类时机显式提及存档 / 备份**：① **阶段性大动作**（批量分流 `inbox`、素材规整 `qbase asset ingest`、修断链 `qbase check --fix`、项目结项/归档）；② **出现异常或拦截**（备份失败、客户端沙箱拦截、Binary Guard 拦截、`qbase check` 异常）；③ **用户主动追问**（「存了吗 / 备份成功没 / 快照号是多少」）；
@@ -73,7 +75,7 @@ description: >-
 - **见证优先于静默改写**：低风险整理与摘要（熵减）可直接起草；结构性变更、关键决策或权威规范修改（熵增）须呈现清晰边界并通过 Git diff 由人见证。
 - **保持脱离工具可读**：Markdown 正文互链与素材引用一律使用普通相对路径，保证裸 Obsidian 零插件可读；frontmatter `id`（ULID / UUID）仅在被 `.qbase/data/` 或 API 持久引用时按需生成。
 
-## 4. 确定性工具面（CLI 与 Daemon 透明联动）
+## 4. 确定性工具面（CLI 与本地服务联动）
 
 优先直接调用 PATH 中的 `qbase`。仅遇到 `command not found`（例如 macOS 图形应用没有加载 `~/.zshrc`）时，按以下顺序查找受管入口，跳过不存在、归属不明或已知冲突的路径。保留原参数，路径含空格时加引号。命令已执行但报错时不要重复执行。
 
@@ -81,6 +83,8 @@ description: >-
 - Windows：`%LOCALAPPDATA%\qbase\managed\bin\qbase.cmd` → 已验证归属的旧版 `%LOCALAPPDATA%\qbase\preview\bin\qbase.cmd`。
 
 入口随升级保持稳定，卸载时清除。不要拼接版本目录。
+
+若上述路径均不存在（例如尚未安装或已卸载本地服务），**严禁自行回退到裸 `git commit` 绕过快照与备份，也严禁未经确认静默重装**。请用白话告知用户「当前未检测到 qbase 本地服务」，让用户选择打开桌面端 qbase，按引导一键重新安装本地服务，或在用户明确确认后，按 `https://qbase.zgq.me/onboarding.md` 重新安装命令行工具。若用户只想手动编辑，仅协助普通 Markdown 读写。
 
 严禁手工计算 `sha256`、手改 `.qbase/data/assets/index.yaml` 或直连写入 `.qbase/local/*.sqlite`。所有确定性动作统一调用 `qbase` CLI：
 
@@ -91,14 +95,14 @@ description: >-
 - `qbase asset ingest [--dry-run]` — 收编直接粘贴进 Obsidian 默认目录的未纳管附件，批量改写 Markdown 引用，并在安全落盘后自动清理原未纳管文件（`--dry-run` 仅预览不改动）。
 - `qbase asset checkout <assetId>` / `qbase asset commit <sessionId>` — 通过临时可写会话安全修订已入库只读素材。
 - `qbase workspace init / list / archive` — 在仓库外生成、查看并归档外部代码/草稿工作区。
-- `qbase daemon status / stop`（以及 `start`）— 查看本机用户级 Daemon 运行状态或优雅停服（日常写命令会自动透明联动，仅排障或手动启停时调用）。
+- `qbase daemon status / stop`（以及 `start`）— 查看本地服务运行状态或优雅停服（日常写命令会自动透明联动，仅排障或手动启停时调用）。
 - `qbase init [dir]` — 初始化本地知识库。协助用户新建知识库时，**默认推荐落盘在独立本机目录 `~/qbase/<name>`（Windows 为 `%USERPROFILE%\qbase\<name>`）**，主动避开易被 iCloud「桌面与文稿同步」或 OneDrive 接管的 `~/Documents`、`~/Desktop` 与云盘同步目录，防止云盘占位符破坏本地版本库。
-- `qbase vault list / register [dir] / unregister <vaultKey|path>` — 查看本机多仓发现登记簿、登记或退订仓库。
+- `qbase vault list / register [dir] / unregister <vaultKey|path>` — 查看本机多仓跟踪列表、添加或停止跟踪知识库。
 
-**与本机 Daemon 透明联动**：CLI 执行写命令前会自动探测本机用户级全局 `daemon.sock`（位于系统本地应用数据目录 `qbase/`，搭配 `registry.yaml` 统一管理多仓，写锁仍按单仓 `.qbase/local/write.lock` 隔离）。若本机 `qbase Daemon` 正在运行，CLI 自动转发给 Daemon 执行（保证单仓唯一写权威、自动登记仓库且 UI 实时刷新）；若未启动，则自动回退当前仓库文件锁就地执行。Agent 无需操心 Daemon 启停或硬编码端口与 Token。
+**与本地服务联动**：CLI 会自动把写命令转给正在运行的本地服务。若已安装 CLI 但服务未启动，CLI 会自行获取当前知识库的写锁并就地执行。Agent 无需管理服务启停，也不要硬编码端口或 Token。
 
 **沙箱与权限拦截处理（硬约定）**：
-- `qbase` 的自动本机备份（写入系统应用数据目录 `backups/`）、Daemon / 多仓注册表（`runtime/`）、跨目录素材导入（`qbase asset add`）以及 CLI / Skill 更新（`qbase update`、`qbase skill install`）**天然需要访问当前知识库目录之外的系统路径或网络**。
+- `qbase` 的自动本机备份（写入系统应用数据目录 `backups/`）、本地服务与多仓跟踪列表（`runtime/`）、跨目录素材导入（`qbase asset add`）以及 CLI / Skill 更新（`qbase update`、`qbase skill install`）**天然需要访问当前知识库目录之外的系统路径或网络**。
 - 一旦上述命令因客户端沙箱或审批策略失败（如权限被拒、只读沙箱、网络受限）：
   1. **严禁静默加 `--skip-backup` 绕过自动备份**，也不要把原始终端报错栈直接丢给用户；
   2. 必须先用人话告知被拦截的原因（例如「自动本机备份需要写入系统应用数据目录，目前被客户端的安全限制拦住了」），并引导用户为该知识库项目放开权限（如桌面端切至「完全访问权限」，或在弹窗中放行对应目录 / 命令）；
@@ -121,7 +125,7 @@ description: >-
 
 ## 6. 持续更新闭环（Skill + CLI 与 `qbase.zgq.me` 交互）
 
-先辨认安装方式。**旧 Windows portable 必须重新下载、校验并解压到新目录，禁止运行 `qbase update`**。尚未内置 `qbase update`（仅支持 `update check`）的早期版本走安装脚本覆盖升级。极早期受管预览版首次升级前，**先无条件执行 `qbase daemon stop`** 确认后台服务已退出后再升级；若升级后仍遇到后台 Daemon 未自动退出或健康检查超时，先核对实例并在写入完成后执行 `qbase daemon stop`，确认退出后再从当前入口重启。安装或进程身份不明时保留现场，禁止强制删锁或强行回切。
+先辨认安装方式。**旧 Windows portable 必须重新下载、校验并解压到新目录，禁止运行 `qbase update`**。尚未内置 `qbase update`（仅支持 `update check`）的早期版本走安装脚本覆盖升级。极早期受管预览版首次升级前，**先无条件执行 `qbase daemon stop`** 确认后台服务已退出后再升级；若升级后仍遇到本地服务未自动退出或健康检查超时，先核对实例并在写入完成后执行 `qbase daemon stop`，确认退出后再从当前入口重启。安装或进程身份不明时保留现场，禁止强制删锁或强行回切。
 
 当用户要求「检查 qbase 有没有更新 / 升级 qbase / 看看最近改了什么」时，按以下 4 步完成安全升级：
 
@@ -129,7 +133,7 @@ description: >-
    - **必查 Skill 过期状态**：即使 `qbase update check` 显示 `needsUpdate=false` 或 `qbase update` 显示 CLI 已是最新（`Already up to date`），也**必须核对 `outdatedSkills` 与各 `skill:*` 状态**，不得只看 CLI 版本就结束更新流程。
 2. 若 CLI 或任一客户端 Skill 存在新版本，拉取 `https://qbase.zgq.me/changelog.md` 向用户简报：改了什么、为什么改、以及当前仓库的 `.gitignore` 或 `AGENTS.md` 是否建议顺手补齐。
 3. 获用户确认后（若联网或写入客户端 Skill 目录被沙箱拦截，复用 §4「沙箱与权限拦截处理」先用人话引导放行再由 Agent 代劳）：
-   - 升级 CLI（当 CLI 需要更新时）：受管版运行 `qbase update`（仅增量下载变化组件、校验 SHA-256 并通过离线自检后原子切换，恢复未完成时按诊断提示检查入口与 Daemon）；
+   - 升级 CLI（当 CLI 需要更新时）：受管版运行 `qbase update`（仅增量下载变化组件、校验 SHA-256 并通过离线自检后原子切换，恢复未完成时按诊断提示检查入口与本地服务）；
    - 升级 Skill（只要 `outdatedSkills` 非空或对应客户端 `skill:<name>` 为 `different`，即主动帮用户同步）：运行 `qbase skill install --target <codex|claude|agy|pi|dsh|workbuddy>`；**尊重本地改动不强行覆盖**（若检测到用户手工改动，按提示告知并让用户决定如何保留；若客户端通过本地 git 仓软链安装，则提示拉取对应仓库更新）。
 4. 升级完成后：
    - 若升级了 Skill，**明确提醒用户新开一个会话即可生效新版 Skill**；

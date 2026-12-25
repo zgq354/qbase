@@ -2,7 +2,7 @@
 title: CLI & Skill
 eyebrow: "CLI & SKILL · 确定性工具面与 Agent 协作入口"
 description: "qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、七种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。"
-lead: "Skill 负责方法论与协作节奏，CLI 负责确定性操作与安全底线。两者合在一起构成完整的日常与升级闭环，并与本机 Daemon 及可选的实验性桌面 UI / GUI 透明联动。"
+lead: "用 Skill 约定协作方式，用 CLI 完成快照、备份与更新。也可以通过浏览器工作台或桌面端管理知识库。"
 cta_primary_label: "打开 SKILL.md 原文"
 cta_primary_href: "/skills/qbase-vault/SKILL.md"
 cta_secondary_label: "查看 manifest.json"
@@ -63,12 +63,14 @@ CLI 内置隔离的私有 Node 与精简原生 Git，不依赖用户系统 Git �
 | **备份** | `qbase backup list` / `add <dir> --name <名>` / `sync` | 管理本机备份目标；失败返回退出码 1 但保留本地快照，排除故障后重跑 `sync` 即可 |
 | **工作区** | `qbase workspace init <slug>` / `list` / `archive <slug>` | 在仓库外生成、登记并归档代码/草稿工作区 |
 | **导出** | `qbase eject <out-dir>` | 无损导出人类可读文件名与普通目录结构的脱离 qbase 快照 |
-| **本地诊断** | `qbase logs [--source <source>] [--lines <n>] [--path] [--json]` | 离线读取 shell、daemon、cli 或 all（默认）日志，默认 100 行，范围 1–1000。`--path` 仅显示目录 |
-| **本机 Daemon** | `qbase daemon start [--foreground] [--json]` / `stop [--json]` / `status [--json]` | 启停或查看用户级本机常驻 Daemon 状态 |
-| **多仓登记** | `qbase vault list [--json]` / `register [dir] [--json]` / `unregister <vaultKey / path> [--json]` | 查看、登记或退订本机多仓发现登记簿中的仓库 |
+| **本地诊断** | `qbase logs [--source <source>] [--lines <n>] [--path] [--json]` | 离线读取 shell、daemon、cli 或 all（默认）日志，跨上一份 `.1` 按时间合并，默认 100 行，范围 1–1000。`--path` 仅显示目录 |
+| **本地服务** | `qbase daemon start [--foreground] [--json]` / `stop [--json]` / `status [--json]` | 启停或查看本地服务 状态 |
+| **多仓登记** | `qbase vault list [--json]` / `register [dir] [--json]` / `unregister <vaultKey / path> [--json]` | 查看多仓跟踪列表、添加或停止跟踪知识库 |
 | **Skill 与升级** | `qbase skill install` / `qbase skill uninstall` / `qbase update [check] [--channel <name>] [--json]` | 安装、更新或卸载 Skill，检查或原地原子升级 CLI（对外默认 `preview`） |
-| **桌面界面（实验）** | `qbase ui [--no-open]` (experimental) / `qbase gui install` / `update` / `status [--json]` (experimental) | 可选实验能力：通过受保护的本机 Loopback HTTP 打开静态 Web UI，或管理瘦身托盘壳 |
+| **图形界面** | `qbase ui [--no-open]` (experimental) / `qbase gui install` / `update` / `status [--json]` (experimental) | 打开浏览器工作台，或安装、更新桌面端及查看状态 |
 
-## 4. 演进分层与本机 Daemon 联动
+## 4. 本地服务与可选图形界面
 
-日常使用只需 **CLI + Skill** 两层即可完整运转；本机**用户级常驻 Daemon（配合 `registry.yaml` 统一托管多仓）**已随 CLI 落地，CLI 写操作会自动探测全局 `daemon.sock` 透明转发（未启动则无感回退单仓文件锁），现有仓库结构、Skill 习惯与命令面无需迁移。基于同一本机 Daemon 提供的静态 Web UI（`qbase ui (experimental)`）与瘦身托盘壳（`qbase gui (experimental)`）当前作为可选实验能力提供，不作为普通用户默认必需组件。
+仅用本地文件夹、CLI 和 Skill 就能完成日常协作。CLI 写入时会自动连接本地服务。服务未启动时，CLI 使用单仓写锁，已有知识库无需迁移。
+
+`qbase ui` (experimental) 在浏览器中打开本地工作台。`qbase gui` (experimental) 管理桌面端。首批桌面端将随 `preview` 开放，macOS 安装包经签名公证，Windows x64 安装包为未签名实验预览版。

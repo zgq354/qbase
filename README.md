@@ -36,13 +36,17 @@
 **macOS / Linux：**
 
 ```bash
-curl -fsSL https://qbase.zgq.me/install.sh | sh
+curl -fsS https://qbase.zgq.me/install.sh -o qbase-install.sh && sh qbase-install.sh
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
-**Windows (PowerShell)：**
+**Windows (PowerShell)**
+
+请在允许运行脚本的 PowerShell 中执行。若执行策略受限，无需关闭系统防护，改按[快速上手](docs/quickstart.md)中的便携 ZIP 校验和解压步骤安装。
 
 ```powershell
-irm https://qbase.zgq.me/install.ps1 | iex
+Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qbase-install.ps1
+./qbase-install.ps1
 ```
 
 安装后即可装入 Skill、初始化目录并开始协作：
@@ -52,8 +56,7 @@ irm https://qbase.zgq.me/install.ps1 | iex
 qbase skill install
 
 # 2. 初始化个人知识库目录（或直接映射已有 Obsidian Vault）
-mkdir ~/my-vault && cd ~/my-vault
-qbase init
+qbase init ~/qbase/my-qbase --name my-qbase
 
 # 3. 后续按需自更新 CLI 与 Skill
 qbase update
@@ -75,21 +78,28 @@ qbase/
 │   ├── onboarding.md      # Agent 交互式引导安装说明（官网单源）
 │   ├── roadmap.md         # 对外演进路线图
 │   └── spec/              # 协议与方法论 v0 权威规范、模板及 Delta 变更记录
-│       ├── protocol-v0.md
+│       ├── protocol-v0.md                # 文件协议与子规范索引
+│       ├── runtime-and-ipc.md            # 本地服务与通信
+│       ├── desktop-shell.md              # 桌面端
+│       ├── distribution-and-update.md    # 安装、更新与卸载
+│       ├── diagnostics.md                # 本地诊断与排障
+│       ├── ui-principles.md              # 界面架构与体验
+│       ├── capability-and-compatibility.md # 能力协商与兼容
+│       ├── capabilities.json             # 能力清单
 │       ├── templates/     # config.yaml、schema.yaml、单屏 AGENTS.md
 │       └── changes/       # 轻量 Delta 变更记录
 ├── skills/
 │   └── qbase-vault/       # 对外分发的标准 Agent Skill（SKILL.md）
 ├── packages/              # 开源源码包
 │   ├── core/              # @qbase/core：零宿主依赖的纯 TypeScript 协议内核
-│   ├── runtime-node/      # @qbase/runtime-node：Node 24 CLI / 本机 Daemon 与私有 Git 封装
+│   ├── runtime-node/      # @qbase/runtime-node：Node 24 CLI / 本地服务 与私有 Git 封装
 │   ├── ui/                # @qbase/ui：纯静态 Web UI（experimental）
-│   └── shell-tauri/       # 瘦身 Tauri v2 托盘桌面壳（experimental）
+│   └── shell-tauri/       # Tauri v2 桌面端（experimental）
 ├── examples/
 │   └── minimal-vault/     # 最小可跑示例仓（Obsidian 开箱可读）
 ├── site/                  # qbase.zgq.me 静态站（由 scripts/sync-site.mjs 同步并经 Pages 部署）
-├── scripts/               # 站点同步（sync-site.mjs）与多通道打包发布脚本（preview/）
-├── .github/workflows/     # CI 校验、main 自动发布 canary、手动发布 preview 与 macOS/Windows 签名构建工作流
+├── scripts/               # 站点同步（sync-site.mjs）与多通道打包发布脚本（scripts/release/）
+├── .github/workflows/     # CI 校验、main 自动发布 canary、手动发布 preview 与 macOS 签名与 Windows 预览构建工作流
 └── CHANGELOG.md           # 变更日志（同步发布至 qbase.zgq.me/changelog.md）
 ```
 
@@ -97,11 +107,11 @@ qbase/
 
 ## 当前状态
 
-处于 **`v0.1-dev`（CLI + Agent Skill + 本机 Daemon 底座，对外默认以 `preview` 通道为准）** 阶段：
+日常安装与升级以 **`preview`** 为准。`canary` 供开发自测。本地文件夹、CLI 与 Agent Skill 可以独立完成记录、素材整理、快照和备份。
 
-- **已可用**：`@qbase/core` 零依赖内核、`qbase` CLI（`init / snapshot / asset / check / backup / workspace / eject / daemon / vault / skill install / update`）、本机用户级 Daemon 与多仓登记簿、`qbase-vault` Agent Skill、[`qbase.zgq.me`](https://qbase.zgq.me) 文档与 Skill 分发站，以及 `dl-qbase.zgq.me` 默认 `preview` 通道（手动发版；`main` 每次合入另自动构建 `canary` 供开发与前沿自测）。
-- **已合入 `main`（面向用户标注 `(experimental)`）**：受保护的 Loopback HTTP / SSE API、纯静态 Web UI（`qbase ui (experimental)`）与瘦身 Tauri v2 托盘桌面壳（`qbase gui (experimental)`），以及组件化分发与原子升级底座；当前仍按实验能力渐进打磨，不作为普通用户默认推荐入口。
-- **后续演进**：桌面端交互与多窗口打磨、跨设备同步协议（`qbase Sync`）与 Obsidian 薄视图插件，详见 [`docs/roadmap.md`](docs/roadmap.md)。
+- 运行 `qbase ui` (experimental) 可打开浏览器工作台。工作台与桌面端共用本地服务，支持新建或接入知识库、管理跟踪列表及连接常用应用。
+- 首批桌面端体验已合入 `main`，即将随 `preview` 开放。macOS 安装包经签名公证，Windows 为未签名实验预览包。可用 `qbase gui` (experimental) 管理桌面端。
+- 设置页支持重启、修复和安全卸载本地服务。服务无法启动时，可运行 `qbase logs` 离线排障。
 
 详见 [`docs/spec/protocol-v0.md`](docs/spec/protocol-v0.md)、[`docs/skill.md`](docs/skill.md)、[`docs/roadmap.md`](docs/roadmap.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。
 

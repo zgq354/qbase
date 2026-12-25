@@ -275,7 +275,7 @@ export async function setAutostartEnabled(enabled: boolean): Promise<AutostartSt
   }
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (typeof invoke !== "function") {
-    throw new Error("当前桌面壳版本暂不支持开机自动启动配置");
+    throw new Error("当前桌面端版本暂不支持开机自动启动配置");
   }
   return parseAutostartStatus(await invoke("set_autostart_enabled", { enabled }));
 }
@@ -286,7 +286,7 @@ export async function pickVaultDirectory(): Promise<string | null> {
   }
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (typeof invoke !== "function") {
-    throw new Error("当前桌面壳版本暂不支持原生目录选择");
+    throw new Error("当前桌面端版本暂不支持原生目录选择");
   }
   const result = await invoke("pick_vault_directory", {});
   if (result === null || result === undefined) return null;

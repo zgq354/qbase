@@ -58,7 +58,7 @@
   <main>
     <p class="eyebrow">CLI &amp; SKILL · 确定性工具面与 Agent 协作入口</p>
     <h1>CLI &amp; Skill</h1>
-    <p class="lead">Skill 负责方法论与协作节奏，CLI 负责确定性操作与安全底线。两者合在一起构成完整的日常与升级闭环，并与本机 Daemon 及可选的实验性桌面 UI / GUI 透明联动。</p>
+    <p class="lead">用 Skill 约定协作方式，用 CLI 完成快照、备份与更新。也可以通过浏览器工作台或桌面端管理知识库。</p>
 
 <h2>1. <code>qbase-vault</code> Agent Skill</h2>
 
@@ -113,16 +113,18 @@ Changelog: https://qbase.zgq.me/changelog.md</code></pre>
 <tr><td><strong>备份</strong></td><td><code>qbase backup list</code> / <code>add &lt;dir&gt; --name &lt;名&gt;</code> / <code>sync</code></td><td>管理本机备份目标；失败返回退出码 1 但保留本地快照，排除故障后重跑 <code>sync</code> 即可</td></tr>
 <tr><td><strong>工作区</strong></td><td><code>qbase workspace init &lt;slug&gt;</code> / <code>list</code> / <code>archive &lt;slug&gt;</code></td><td>在仓库外生成、登记并归档代码/草稿工作区</td></tr>
 <tr><td><strong>导出</strong></td><td><code>qbase eject &lt;out-dir&gt;</code></td><td>无损导出人类可读文件名与普通目录结构的脱离 qbase 快照</td></tr>
-<tr><td><strong>本地诊断</strong></td><td><code>qbase logs [--source &lt;source&gt;] [--lines &lt;n&gt;] [--path] [--json]</code></td><td>离线读取 shell、daemon、cli 或 all（默认）日志，默认 100 行，范围 1–1000。<code>--path</code> 仅显示目录</td></tr>
-<tr><td><strong>本机 Daemon</strong></td><td><code>qbase daemon start [--foreground] [--json]</code> / <code>stop [--json]</code> / <code>status [--json]</code></td><td>启停或查看用户级本机常驻 Daemon 状态</td></tr>
-<tr><td><strong>多仓登记</strong></td><td><code>qbase vault list [--json]</code> / <code>register [dir] [--json]</code> / <code>unregister &lt;vaultKey / path&gt; [--json]</code></td><td>查看、登记或退订本机多仓发现登记簿中的仓库</td></tr>
+<tr><td><strong>本地诊断</strong></td><td><code>qbase logs [--source &lt;source&gt;] [--lines &lt;n&gt;] [--path] [--json]</code></td><td>离线读取 shell、daemon、cli 或 all（默认）日志，跨上一份 <code>.1</code> 按时间合并，默认 100 行，范围 1–1000。<code>--path</code> 仅显示目录</td></tr>
+<tr><td><strong>本地服务</strong></td><td><code>qbase daemon start [--foreground] [--json]</code> / <code>stop [--json]</code> / <code>status [--json]</code></td><td>启停或查看本地服务 状态</td></tr>
+<tr><td><strong>多仓登记</strong></td><td><code>qbase vault list [--json]</code> / <code>register [dir] [--json]</code> / <code>unregister &lt;vaultKey / path&gt; [--json]</code></td><td>查看多仓跟踪列表、添加或停止跟踪知识库</td></tr>
 <tr><td><strong>Skill 与升级</strong></td><td><code>qbase skill install</code> / <code>qbase skill uninstall</code> / <code>qbase update [check] [--channel &lt;name&gt;] [--json]</code></td><td>安装、更新或卸载 Skill，检查或原地原子升级 CLI（对外默认 <code>preview</code>）</td></tr>
-<tr><td><strong>桌面界面（实验）</strong></td><td><code>qbase ui [--no-open]</code> (experimental) / <code>qbase gui install</code> / <code>update</code> / <code>status [--json]</code> (experimental)</td><td>可选实验能力：通过受保护的本机 Loopback HTTP 打开静态 Web UI，或管理瘦身托盘壳</td></tr>
+<tr><td><strong>图形界面</strong></td><td><code>qbase ui [--no-open]</code> (experimental) / <code>qbase gui install</code> / <code>update</code> / <code>status [--json]</code> (experimental)</td><td>打开浏览器工作台，或安装、更新桌面端及查看状态</td></tr>
 </tbody></table></div>
 
-<h2>4. 演进分层与本机 Daemon 联动</h2>
+<h2>4. 本地服务与可选图形界面</h2>
 
-<p>日常使用只需 <strong>CLI + Skill</strong> 两层即可完整运转；本机<strong>用户级常驻 Daemon（配合 <code>registry.yaml</code> 统一托管多仓）</strong>已随 CLI 落地，CLI 写操作会自动探测全局 <code>daemon.sock</code> 透明转发（未启动则无感回退单仓文件锁），现有仓库结构、Skill 习惯与命令面无需迁移。基于同一本机 Daemon 提供的静态 Web UI（<code>qbase ui (experimental)</code>）与瘦身托盘壳（<code>qbase gui (experimental)</code>）当前作为可选实验能力提供，不作为普通用户默认必需组件。</p>
+<p>仅用本地文件夹、CLI 和 Skill 就能完成日常协作。CLI 写入时会自动连接本地服务。服务未启动时，CLI 使用单仓写锁，已有知识库无需迁移。</p>
+
+<p><code>qbase ui</code> (experimental) 在浏览器中打开本地工作台。<code>qbase gui</code> (experimental) 管理桌面端。首批桌面端将随 <code>preview</code> 开放，macOS 安装包经签名公证，Windows x64 安装包为未签名实验预览版。</p>
 
     <div class="actions" style="margin-top: 1.8rem;">
       <a class="btn btn-primary" href="/skills/qbase-vault/SKILL.md">打开 SKILL.md 原文</a>

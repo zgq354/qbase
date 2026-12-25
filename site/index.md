@@ -2,6 +2,8 @@
 
 > 把笔记、资料、项目和附件留在本地目录里：平时用 Obsidian / Typora 正常读写，整理、检索、存档和备份交给任意 AI 助手。不绑定特定软件或大模型，随时切换最强 Agent，换工具不用搬家。
 
+只用本地文件夹、CLI 和 Skill 就能独立完成日常工作。喜欢图形界面，可以用 `qbase ui` (experimental) 打开浏览器工作台，也可以等首批桌面端随 preview 开放后，选用 macOS 签名公证安装包或 Windows 未签名实验预览安装包。
+
 ## 给 AI Agent 的阅读路由
 
 > 抓取本站时请按任务意图直接读取对应 Markdown 原文，**不要凭记忆猜测 CLI 命令或路径**；对外默认安装与升级口径以 **`preview`** 轨为准。
@@ -10,7 +12,8 @@
 |---|---|---|
 | 了解全站 Markdown 索引 | [`/index.md`](https://qbase.zgq.me/index.md) · [`/llms.txt`](https://qbase.zgq.me/llms.txt) | 首页纯文本版（本页）与全站 LLMs 索引 |
 | 帮用户安装与初始化 qbase | [`/onboarding.md`](https://qbase.zgq.me/onboarding.md) · [`/docs/quickstart.md`](https://qbase.zgq.me/docs/quickstart.md) | 交互式引导脚本（首选）或快速上手原文（默认 `preview` 轨） |
-| 查已安装命令、Skill 与协议 | [`/docs/skill.md`](https://qbase.zgq.me/docs/skill.md) · [`/skills/qbase-vault/SKILL.md`](https://qbase.zgq.me/skills/qbase-vault/SKILL.md) · [`/spec/protocol-v0.md`](https://qbase.zgq.me/spec/protocol-v0.md) | 完整 CLI 命令、标准 Skill 正文与 `qbase/v0` 协议总览（含运行态、桌面壳、分发、UI 与跨版本兼容子规范路由） |
+| 查已安装命令、Skill 与协议 | [`/docs/skill.md`](https://qbase.zgq.me/docs/skill.md) · [`/skills/qbase-vault/SKILL.md`](https://qbase.zgq.me/skills/qbase-vault/SKILL.md) · [`/spec/protocol-v0.md`](https://qbase.zgq.me/spec/protocol-v0.md) | 完整 CLI 命令、标准 Skill 正文与 `qbase/v0` 协议总览（含运行态、桌面端、分发、UI 与跨版本兼容子规范路由） |
+| 排查本地故障 | [本地诊断与可观测性](https://qbase.zgq.me/spec/diagnostics.md) | 日志读取、隐私边界与恢复入口 |
 | 查设计方法论与版本更新 | [`/docs/methodology.md`](https://qbase.zgq.me/docs/methodology.md) · [`/manifest.json`](https://qbase.zgq.me/manifest.json) · [`/changelog.md`](https://qbase.zgq.me/changelog.md) | 核心方法论、SHA-256 更新清单与演进日志 |
 
 ---
@@ -35,7 +38,7 @@
   - Markdown 原文：[https://qbase.zgq.me/docs/quickstart.md](https://qbase.zgq.me/docs/quickstart.md) · 网页版：[https://qbase.zgq.me/quickstart.html](https://qbase.zgq.me/quickstart.html)
 - **核心方法论**：五区信息流向、行动粒度分级、LLM-Wiki（`index.md` / `log.md`）闭环，以及外部工作区边界。
   - Markdown 原文：[https://qbase.zgq.me/docs/methodology.md](https://qbase.zgq.me/docs/methodology.md) · 网页版：[https://qbase.zgq.me/methodology.html](https://qbase.zgq.me/methodology.html)
-- **CLI & Skill 参考**：完整命令参考与标准 `qbase-vault` Skill，涵盖六种交互模式、两档快照节奏与 `qbase update` 自更新闭环。
+- **CLI & Skill 参考**：完整命令参考与标准 `qbase-vault` Skill，涵盖七种交互模式、两档快照节奏与 `qbase update` 自更新闭环。
   - Markdown 原文：[https://qbase.zgq.me/docs/skill.md](https://qbase.zgq.me/docs/skill.md) · 网页版：[https://qbase.zgq.me/skill.html](https://qbase.zgq.me/skill.html)
 
 ## 目录结构一览
@@ -60,7 +63,7 @@ my-qbase/
 ## 底层保障与扩展可能
 
 - **纯文本 Git + 独立素材库 + 自动备份**：`qbase snapshot save` 内置 Binary Guard 拦截落单二进制进入 Git，配合 `--auto-ingest` 自动收编到只读 `assets/blobs/`；每次快照自动增量同步本地双通道备份（`repo.git` + 素材库），并支持追加外接硬盘与 `qbase eject` 无损导出。
-- **个人应用的本地上下文底座（预留）**：底层已预留轻账本槽、外部应用备份契约与统一素材地址（后续配合本机 Daemon API），让各类个人小应用直接共享同一份本地数据与备份，应用随时可重写替换。
+- **个人应用的本地上下文底座（预留）**：底层已预留轻账本槽、外部应用备份契约与统一素材地址（后续配合本地服务 API），让各类个人小应用直接共享同一份本地数据与备份，应用随时可重写替换。
 
 ## Agent 接入端点
 
@@ -72,7 +75,7 @@ Quickstart:  https://qbase.zgq.me/docs/quickstart.md
 CLI & Skill: https://qbase.zgq.me/docs/skill.md
 Skill:       https://qbase.zgq.me/skills/qbase-vault/SKILL.md
 Protocol:    https://qbase.zgq.me/spec/protocol-v0.md
-Spec Index:  https://qbase.zgq.me/spec/capability-and-compatibility.md | https://qbase.zgq.me/spec/desktop-shell.md | https://qbase.zgq.me/spec/distribution-and-update.md | https://qbase.zgq.me/spec/runtime-and-ipc.md | https://qbase.zgq.me/spec/ui-principles.md
+Spec Index:  https://qbase.zgq.me/spec/capability-and-compatibility.md | https://qbase.zgq.me/spec/desktop-shell.md | https://qbase.zgq.me/spec/diagnostics.md | https://qbase.zgq.me/spec/distribution-and-update.md | https://qbase.zgq.me/spec/runtime-and-ipc.md | https://qbase.zgq.me/spec/ui-principles.md
 Manifest:    https://qbase.zgq.me/manifest.json
 ```
 

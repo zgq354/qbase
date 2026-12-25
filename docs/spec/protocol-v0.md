@@ -116,6 +116,7 @@ my-qbase/
 | [desktop-shell.md](desktop-shell.md) | 薄 Tauri v2 托盘壳边界、窄 OS 宿主胶水 ACL、单实例托盘与命名业务窗、纯内存会话、安全退出、跨平台开机自启、后台礼让保活、跨通道/跨版本偏斜兼容与桌面端首装引导 | `packages/shell-tauri/**`、`packages/ui/**`（宿主注入边界） |
 | [distribution-and-update.md](distribution-and-update.md) | 安装身份与收据、静态 UI 托管校验、双清单发布与回滚、更新检查与两阶段迁移、内部受管入口与跨安装器锁、原子换壳、四态探测与 7 步原子事务、5 态崩溃恢复、目录所有权与有界 GC、首装守卫与卸载 | `scripts/release/**`、`site/install.{sh,ps1}`、`packages/runtime-node/src/distribution/{distribution,gui}.ts` |
 | [capability-and-compatibility.md](capability-and-compatibility.md) | 能力协商、通道兼容边界与跨版本验证 | 桌面壳、本地服务与 CLI、Web UI、Agent Skill |
+| [diagnostics.md](diagnostics.md) | 本地诊断日志、隐私与排障入口 | 桌面端、本地服务、CLI 与 Web UI |
 | [ui-principles.md](ui-principles.md) | 滚动容器与布局边界、单入口与无环分包预算、本地优先离线可用、页面保活、非破坏性降级与表达克制 | `packages/ui/**`、`packages/shell-tauri/**`（窗口表面边界） |
 
 - **对外分发的 Agent Skill**：核心协作方法论与 CLI / 本地服务联动纪律封装在 `skills/qbase-vault/SKILL.md`，用户仓库根只需保留极简单屏 `AGENTS.md`。
@@ -136,7 +137,7 @@ my-qbase/
 
 | 工程原语 | 日常白话表达 | 表达约束 |
 |---|---|---|
-| `vault` / `~/my-qbase` | 知识库文件夹 | 首次介绍避免直接裸抛 `~/` 路径符号，说清位置（如「个人目录下的 `my-qbase` 文件夹」） |
+| `vault` / `~/qbase/my-qbase` | 知识库文件夹 | 首次介绍避免直接裸抛 `~/` 路径符号，说清位置（如「个人目录下的 `qbase/my-qbase` 文件夹」） |
 | `snapshot save` / commit hash | 存档并自动备份 | 日常回复说清「记到了哪里、已自动存档备份」，不裸抛 7 位 commit hash |
 | `assets/blobs/` / `asset ingest` | 附件库 / 整理图片与文件 | 不要求用户理解内容寻址或 `sha256` |
 | `Binary Guard` | 大文件自动分流保护 | 触发时用白话说明原因与一键整理选项，不直接甩原始拦截术语 |

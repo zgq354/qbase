@@ -15,8 +15,9 @@
 - [qbase-vault Agent Skill](https://qbase.zgq.me/skills/qbase-vault/SKILL.md): 可直接装入 Codex、Claude Code、Antigravity (agy)、Pi、DSH、WorkBuddy 的标准 Skill 正文。
 - [Protocol v0 协议主入口](https://qbase.zgq.me/spec/protocol-v0.md): qbase/v0 目录协议、数据面边界、Binary Guard、备份、外部应用契约与子规范路由。
 - [本地运行态、IPC 与 HTTP/SSE 规范](https://qbase.zgq.me/spec/runtime-and-ipc.md): CLI 与单实例多仓本地服务、私有 IPC、按需 Loopback HTTP/SSE、浏览器会话安全、知识库引导与外部应用 Connector。
-- [薄桌面托盘壳规范](https://qbase.zgq.me/spec/desktop-shell.md): Tauri v2 薄托盘壳边界、窄 OS 宿主 ACL、命名窗口与纯内存会话、开机自启、礼让保活与跨通道偏斜兼容。
-- [多通道分发与原子自更新规范](https://qbase.zgq.me/spec/distribution-and-update.md): 双清单发布、安装身份与收据、内部受管入口、原子自更新事务与崩溃恢复、目录所有权与卸载守卫。
+- [桌面端规范](https://qbase.zgq.me/spec/desktop-shell.md): Tauri v2 托盘应用边界、窄 OS 宿主 ACL、命名窗口与纯内存会话、开机自启、礼让保活与跨通道偏斜兼容。
+- [多通道分发与原子自更新规范](https://qbase.zgq.me/spec/distribution-and-update.md): 双清单发布、安装身份与收据、命令行入口、原子自更新事务与崩溃恢复、目录所有权与卸载守卫。
+- [本地诊断与可观测性](https://qbase.zgq.me/spec/diagnostics.md): 日志轮转、隐私与排障入口。
 - [能力协商与跨版本兼容](https://qbase.zgq.me/spec/capability-and-compatibility.md): 四层能力交换、通道兼容边界与契约测试。
 - [Web UI 架构与体验原则](https://qbase.zgq.me/spec/ui-principles.md): 滚动容器与布局边界、单入口无环分包预算、本地优先离线可用、页面保活与非破坏性降级。
 

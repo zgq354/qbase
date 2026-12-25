@@ -4,9 +4,9 @@
   "protocol": "qbase/v0",
   "channel": "dev",
   "version": "0.1.0-dev",
-  "revision": "61d0be6",
-  "build_id": "0.1.0-dev.61d0be6",
-  "updated_at": "2026-12-25T18:03:48.957Z",
+  "revision": "f382c6b",
+  "build_id": "0.1.0-dev.f382c6b",
+  "updated_at": "2026-12-25T18:46:50.625Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -20,12 +20,12 @@
   "spec": {
     "version": "v0",
     "url": "https://qbase.zgq.me/spec/protocol-v0.md",
-    "sha256": "dcd0cf7feafd34d88b179af8903c49d714a4ff531f524dd6b8469c40686fe5ea",
+    "sha256": "27c2495ac2ce16e26055814cac2606ba563c862055bc5635bbab578d6a7504e9",
     "modules": [
       {
         "id": "protocol-v0",
         "url": "https://qbase.zgq.me/spec/protocol-v0.md",
-        "sha256": "dcd0cf7feafd34d88b179af8903c49d714a4ff531f524dd6b8469c40686fe5ea"
+        "sha256": "27c2495ac2ce16e26055814cac2606ba563c862055bc5635bbab578d6a7504e9"
       },
       {
         "id": "capability-and-compatibility",
@@ -35,17 +35,22 @@
       {
         "id": "desktop-shell",
         "url": "https://qbase.zgq.me/spec/desktop-shell.md",
-        "sha256": "073c211ac7180fb9525c206476c163af1694b5fd116b15a8577163d3b72cc0c9"
+        "sha256": "a8d12210b8b0207789c8f8419f2020ac41faa671d1b87181e743270047ed048e"
+      },
+      {
+        "id": "diagnostics",
+        "url": "https://qbase.zgq.me/spec/diagnostics.md",
+        "sha256": "3e9a013c078e7017bd9fda3890a3769c558dc0be5f4e6d6ec97ca8f7c10d38b7"
       },
       {
         "id": "distribution-and-update",
         "url": "https://qbase.zgq.me/spec/distribution-and-update.md",
-        "sha256": "3d7264011347a2b30ce29c0340e5e30a4583ba342d860ddec093cb4029336c8b"
+        "sha256": "7fad96f65ff47e8d3abf2cbe619c2b63fc438fa64eef3a41fba999273a33e8aa"
       },
       {
         "id": "runtime-and-ipc",
         "url": "https://qbase.zgq.me/spec/runtime-and-ipc.md",
-        "sha256": "405ddf024a9d93a3e8e27b9931b646f1a72e4c5bc1c053254a0ba08a802faa96"
+        "sha256": "3b8abd53dc58fd5ce6ac38ace94a8b3575ef9951d98b7f7722088698a69a2f01"
       },
       {
         "id": "ui-principles",
@@ -58,9 +63,9 @@
     "name": "qbase-vault",
     "channel": "dev",
     "version": "0.1.0-dev",
-    "build_id": "0.1.0-dev.61d0be6",
+    "build_id": "0.1.0-dev.f382c6b",
     "url": "https://qbase.zgq.me/skills/qbase-vault/SKILL.md",
-    "sha256": "1bb09a787fcb0f862a697173edd0fe5d274e05fd57fe7dffc3d7acc4163221df"
+    "sha256": "ab633871a3b6f37433ce58300dd2cbfd178be70e4b6801bd45f596f9a873371e"
   },
   "cli": {
     "version": "0.1.0",
