@@ -168,7 +168,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
           <p className="muted-copy">{note}</p>
         </div>
         {available ? <div className="action-row">
-          {notes && <button type="button" className="mini-btn" onClick={event => {
+          {notes && <button type="button" className={lifecycle ? undefined : "mini-btn"} onClick={event => {
             trigger.current = event.currentTarget;
             setNotesFor(key);
           }}>更新说明</button>}

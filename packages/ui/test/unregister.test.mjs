@@ -297,7 +297,8 @@ test("settings derives notes from the target channel and restores focus when the
     { scenario: "channel-skew", channelSkewMode: "available" });
   const setReport = patch => queryClient.setQueryData(qbaseKeys.updateCheck, old => ({ ...old, ...patch }));
   const dialog = () => document.querySelector('[role="dialog"]');
-  const trigger = title => document.querySelector(`.service-update[aria-label="${title}"] .mini-btn`);
+  const trigger = title => [...document.querySelectorAll(`.service-update[aria-label="${title}"] button`)]
+    .find(button => button.textContent === "更新说明");
   const check = await until(() => button("检查更新"));
   check.click();
   await until(() => trigger("本地服务"));

@@ -1218,6 +1218,8 @@ if (process.env.QBASE_PREVIEW_URL) {
         if (available) {
           for (const [row, title, versions] of [[gui, "桌面端", "0.2.0 → 0.2.1"], [core, "本地服务", "0.2.0-preview.3 → 0.2.0-preview.5"]]) {
             const trigger = row.getByRole("button", { name: "更新说明" });
+            const update = row.getByRole("button", { name: "立即更新" });
+            assert.equal((await trigger.boundingBox()).height, (await update.boundingBox()).height);
             await trigger.click();
             const dialog = frame.getByRole("dialog", { name: title + "更新说明" });
             await dialog.getByText(versions + " · 内测版").waitFor();
@@ -1225,7 +1227,7 @@ if (process.env.QBASE_PREVIEW_URL) {
             assert.equal(await dialog.locator("a").getAttribute("href"), "https://qbase.zgq.me/changelog.md");
             await page.keyboard.press("Escape");
             await dialog.waitFor({ state: "hidden" });
-            await row.locator("button.mini-btn:focus").waitFor();
+            await trigger.and(row.locator(":focus")).waitFor();
           }
         }
       }
