@@ -173,7 +173,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
   function actionButton(action: ServiceAction, label: string, progress: string) {
     return <button ref={action === "uninstall" ? uninstallButton : undefined}
       type="button" disabled={!active || !!busy} onClick={() => void run(action)}
-      className={action === "uninstall" ? "remove-service" : action.startsWith("update") ? "primary" : ""}>
+      className={action === "uninstall" ? "mini-btn remove-service" : action.startsWith("update") ? "mini-btn primary" : "mini-btn"}>
       {executing === action ? <><span className="btn-spinner" aria-hidden="true" />{progress}…</> : label}
     </button>;
   }
@@ -195,7 +195,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
           <p className="muted-copy">{note}</p>
         </div>
         {available ? <div className="action-row">
-          {notes && <button type="button" className={lifecycle ? undefined : "mini-btn"} onClick={event => {
+          {notes && <button type="button" className="mini-btn" onClick={event => {
             trigger.current = event.currentTarget;
             setNotesFor(key);
           }}>更新说明</button>}
@@ -526,7 +526,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
             <h2>关于</h2>
             {channel && <span className="pill">{formatChannelLabel(channel)}</span>}
           </div>
-          <button ref={checkButtonRef} type="button" disabled={!active || !!busy || updateCheck.isFetching} onClick={handleCheckUpdates}>
+          <button ref={checkButtonRef} type="button" className="mini-btn" disabled={!active || !!busy || updateCheck.isFetching} onClick={handleCheckUpdates}>
             {updateCheck.isFetching ? "检查中…" : "检查更新"}
           </button>
         </div>

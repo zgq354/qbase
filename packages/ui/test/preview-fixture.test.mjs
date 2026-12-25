@@ -1201,12 +1201,16 @@ if (process.env.QBASE_PREVIEW_URL) {
       assert.deepEqual(await row.boundingBox(), before);
       await summary.click();
       assert.deepEqual(await row.boundingBox(), before);
-      await frame.getByRole("button", { name: "重启本地服务" }).click();
+      const restart = frame.getByRole("button", { name: "重启本地服务" });
+      const idleHeight = await restart.evaluate(el => el.getBoundingClientRect().height);
+      await restart.click();
       assert.deepEqual(await frame.locator(".btn-spinner").evaluate(el => {
-        const { width, height } = el.getBoundingClientRect();
+        const ring = el.getBoundingClientRect();
+        const button = el.parentElement.getBoundingClientRect();
         const { gap, alignItems } = getComputedStyle(el.parentElement);
-        return [width, height, gap, alignItems];
-      }), [12, 12, "6px", "center"]);
+        const offset = (ring.top + ring.bottom - button.top - button.bottom) / 2;
+        return [ring.width, ring.height, gap, alignItems, button.height, Math.abs(offset) < 0.1];
+      }), [12, 12, "6px", "center", idleHeight, true]);
     });
 
     test(`${engine} reveals both update results together after a manual check`, async t => {
@@ -1242,10 +1246,19 @@ if (process.env.QBASE_PREVIEW_URL) {
         const available = guiStatus === "立即更新";
         assert.ok(await gui.getByText(available ? "0.2.0 → 0.2.1" : "版本 " + guiVersion, { exact: true }).isVisible());
         if (available) {
+          // Firefox DOMRect heights can differ by a few millionths of a pixel across rows.
+          const height = button => button.evaluate(el => [getComputedStyle(el).height, el.offsetHeight]);
+          const button = name => frame.getByRole("button", { name, exact: true });
+          const miniHeight = await height(button("打开日志目录"));
+          assert.ok(miniHeight[1] > 0 && miniHeight[1] < 30);
+          for (const name of ["重启本地服务", "修复本地服务", "卸载本地服务…", "检查更新"]) {
+            assert.deepEqual(await height(button(name)), miniHeight, name);
+          }
           for (const [row, title, versions] of [[gui, "桌面端", "0.2.0 → 0.2.1"], [core, "本地服务", "0.2.0-preview.3 → 0.2.0-preview.5"]]) {
             const trigger = row.getByRole("button", { name: "更新说明" });
             const update = row.getByRole("button", { name: "立即更新" });
-            assert.equal((await trigger.boundingBox()).height, (await update.boundingBox()).height);
+            assert.deepEqual(await height(trigger), miniHeight, title + "更新说明");
+            assert.deepEqual(await height(update), miniHeight, title + "立即更新");
             await trigger.click();
             const dialog = frame.getByRole("dialog", { name: title + "更新说明" });
             await dialog.getByText(versions + " · 内测版").waitFor();

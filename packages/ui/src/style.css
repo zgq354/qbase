@@ -806,7 +806,7 @@ h2 {
   padding: 0 10px;
 }
 
-.action-row .primary,
+.action-row .primary:where(:not(.mini-btn)),
 .update-action-row > .action-row > button:not(.mini-btn) {
   height: 30px;
   padding: 0 12px;
@@ -2844,7 +2844,8 @@ body.ds-dialog-open {
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
-.service-actions .remove-service {
+.service-actions .remove-service,
+.service-actions .remove-service:hover:enabled {
   color: var(--err-text);
 }
 details {
