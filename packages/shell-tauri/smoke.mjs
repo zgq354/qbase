@@ -118,7 +118,7 @@ try {
     if (init.status !== 0) throw Error("Fixture init failed");
     writeFileSync(join(vault, "change.md"), "smoke");
   }
-  const result = spawnSync(binary, ["--exact", "daemon::tests::managed_cli", "--ignored", "--nocapture"], {
+  const result = spawnSync(binary, ["--exact", "daemon::client::tests::managed_cli", "--ignored", "--nocapture"], {
     env,
     stdio: "inherit",
     timeout: 180000,

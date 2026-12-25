@@ -2,7 +2,8 @@
 type Client = std::os::unix::net::UnixStream;
 #[cfg(windows)]
 type Client = std::fs::File;
-use crate::{bootstrap, daemon, paths};
+use super::client as daemon;
+use crate::platform::{nonce, paths};
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 use std::{
@@ -281,7 +282,7 @@ pub fn start(
     };
     #[cfg(windows)]
     let security = secure(&dir)?;
-    let record = json!({"ipc_protocol_version":1,"token":bootstrap::nonce()?,"shell_instance_id":bootstrap::nonce()?,
+    let record = json!({"ipc_protocol_version":1,"token":nonce()?,"shell_instance_id":nonce()?,
  "pid":std::process::id(),"install_id":paths::install()?.unwrap_or_default(),"ipc_path":path,
  "canonical_path":canonical()?,"gui_version":env!("CARGO_PKG_VERSION"),"daemon_instance_id":daemon_id()});
     publish(&record)?;
@@ -411,7 +412,7 @@ fn snapshot() -> Value {
 }
 fn publish(record: &Value) -> Result<()> {
     let dir = paths::runtime()?;
-    let temp = dir.join(bootstrap::nonce()?);
+    let temp = dir.join(nonce()?);
     let mut options = fs::OpenOptions::new();
     #[cfg(unix)]
     {
@@ -488,7 +489,7 @@ fn pair() -> Result<(Client, Client)> {
 
 #[cfg(all(test, windows))]
 fn pair() -> Result<(Client, Client)> {
-    let path = PathBuf::from(format!(r"\\.\pipe\qbase-test-{}", bootstrap::nonce()?));
+    let path = PathBuf::from(format!(r"\\.\pipe\qbase-test-{}", nonce()?));
     let server_path = path.clone();
     let server = std::thread::spawn(move || pipe(&server_path, "OW"));
     let deadline = Instant::now() + IO_TIMEOUT;
@@ -506,7 +507,7 @@ fn pair() -> Result<(Client, Client)> {
 fn idle_pipe_accepts_first_connection_after_io_timeout() -> Result<()> {
     use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 
-    let name = format!(r"\\.\pipe\qbase-idle-{}", bootstrap::nonce()?);
+    let name = format!(r"\\.\pipe\qbase-idle-{}", nonce()?);
     let wide: Vec<_> = name.encode_utf16().chain(Some(0)).collect();
     let path = PathBuf::from(&name);
     let server = std::thread::spawn(move || pipe(&path, "OW"));

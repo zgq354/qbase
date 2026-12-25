@@ -1,6 +1,7 @@
 // Keep this list in sync with scripts/release/build.mjs. A directory name
 // alone never authorizes recursive removal, including inside a release.
-use super::{is_valid_sha256, paths, regular_if_present, repair};
+use super::repair;
+use crate::platform::{legacy_preview, paths, regular_if_present};
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -126,7 +127,7 @@ impl Plan {
         #[cfg(target_os = "linux")]
         allowed.extend(LINUX_PARTS.iter().map(|name| (name.to_string(), None)));
         let install = dir.join("install.json");
-        let receipt_name = super::legacy_preview::receipt_name(dir)?;
+        let receipt_name = legacy_preview::receipt_name(dir)?;
         allowed.insert(receipt_name.into(), None);
         let managed = regular_if_present(&install)?;
         if managed {
@@ -141,9 +142,9 @@ impl Plan {
                 );
             }
         }
-        let platform = super::platform(std::env::consts::OS, std::env::consts::ARCH)?;
+        let platform = platform(std::env::consts::OS, std::env::consts::ARCH)?;
         let installed = json(&dir.join(receipt_name))?;
-        super::legacy_preview::check_duplicate(dir, &installed, &mut allowed)?;
+        legacy_preview::check_duplicate(dir, &installed, &mut allowed)?;
         ensure!(
             installed["schema_version"] == 1
                 && installed["version"]
@@ -271,7 +272,7 @@ impl Plan {
                     plan.directory(&path)?;
                     for file in fs::read_dir(&path)? {
                         let file = file?.path();
-                        ensure!(file == super::maintenance::internal(root));
+                        ensure!(file == internal(root));
                         plan.file(&file)?;
                         repair::direct_release(
                             &dunce::canonicalize(root)?,
@@ -366,4 +367,26 @@ impl Plan {
         }
         Ok(())
     }
+}
+
+pub fn internal(root: &Path) -> PathBuf {
+    root.join(if cfg!(windows) {
+        "bin/qbase.cmd"
+    } else {
+        "bin/qbase"
+    })
+}
+
+pub(crate) fn platform(os: &str, arch: &str) -> Result<&'static str> {
+    match (os, arch) {
+        ("windows", "x86_64") => Ok("win32-x64"),
+        ("macos", "aarch64") => Ok("darwin-arm64"),
+        ("linux", "x86_64") => Ok("linux-x64"),
+        _ => anyhow::bail!("暂不支持在 {os} ({arch}) 上安装本地服务"),
+    }
+}
+pub(super) fn is_valid_sha256(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }

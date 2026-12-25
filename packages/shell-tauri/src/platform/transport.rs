@@ -58,7 +58,7 @@ fn powershell(key: &str, value: &str, input: &[u8]) -> Result<Vec<u8>> {
 }
 
 pub fn record(path: &Path) -> Result<Vec<u8>> {
-    crate::paths::private(path, false)?;
+    crate::platform::paths::private(path, false)?;
     #[cfg(windows)]
     return powershell("QBASE_RECORD", path.to_str().unwrap(), &[]);
     #[cfg(unix)]
@@ -74,7 +74,7 @@ pub fn exchange(path: &str, input: &[u8]) -> Result<Vec<u8>> {
             io::{BufRead, BufReader, Read},
             os::unix::net::UnixStream,
         };
-        crate::paths::private(Path::new(path).parent().unwrap(), true)?;
+        crate::platform::paths::private(Path::new(path).parent().unwrap(), true)?;
         let mut stream = UnixStream::connect(path)?;
         stream.set_write_timeout(Some(Duration::from_secs(2)))?;
         stream.set_read_timeout(Some(Duration::from_secs(7)))?;

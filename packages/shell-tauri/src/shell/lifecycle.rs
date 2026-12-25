@@ -168,8 +168,8 @@ pub fn script(
             "gui_version": env!("CARGO_PKG_VERSION"),
             "host_capabilities": host_capabilities(
                 surface,
-                crate::picker::is_supported(),
-                crate::autostart::is_supported()
+                crate::platform::picker::is_supported(),
+                crate::platform::autostart::is_supported()
             )
         })
     } else {
@@ -238,11 +238,11 @@ mod tests {
                 assert_eq!(js.contains(r#""host_capabilities""#), modern);
                 assert_eq!(
                     js.contains(r#""directory_picker":true"#),
-                    modern && surface == "main" && crate::picker::is_supported()
+                    modern && surface == "main" && crate::platform::picker::is_supported()
                 );
                 assert_eq!(
                     js.contains(r#""autostart":true"#),
-                    modern && surface == "settings" && crate::autostart::is_supported()
+                    modern && surface == "settings" && crate::platform::autostart::is_supported()
                 );
             }
         }

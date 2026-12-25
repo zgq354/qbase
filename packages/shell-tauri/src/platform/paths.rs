@@ -1,3 +1,4 @@
+pub(crate) use super::{plain, shell_path, template};
 use anyhow::{ensure, Result};
 use sha2::{Digest, Sha256};
 use std::{
@@ -117,16 +118,6 @@ fn socket(dir: &Path, tmp: &Path, scope: &str) -> PathBuf {
         Path::new("/tmp").join(short)
     }
 }
-pub(crate) fn plain(path: &Path, dir: bool) -> Result<fs::Metadata> {
-    let m = fs::symlink_metadata(path)?;
-    ensure!(if dir { m.is_dir() } else { m.is_file() });
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        ensure!(m.file_attributes() & 0x400 == 0);
-    }
-    Ok(m)
-}
 pub fn private(path: &Path, dir: bool) -> Result<()> {
     let _m = plain(path, dir)?;
     #[cfg(unix)]
@@ -138,12 +129,6 @@ pub fn private(path: &Path, dir: bool) -> Result<()> {
         );
     }
     Ok(())
-}
-pub fn template(name: &str, path: &str, windows: bool) -> String {
-    if windows {
-        return format!("@\"%~dp0..\\{name}\\node.exe\" \"%~dp0..\\{name}\\cli.mjs\" %*\r\n");
-    }
-    format!("#!/bin/sh\n# qbase-managed\ndir=\"{path}\"\nexec \"$dir/bin/node\" \"$dir/cli.mjs\" \"$@\"\n")
 }
 pub(crate) fn release(name: &str) -> bool {
     name.strip_prefix("release.").is_some_and(|s| {
@@ -192,14 +177,6 @@ fn channel(
         }
     }
 }
-pub(crate) fn shell_path(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('$', "\\$")
-        .replace('`', "\\`")
-}
-
 pub(crate) fn read_launcher(path: &Path) -> Result<String> {
     let metadata = plain(path, false)?;
     ensure!(metadata.len() < 16384);
@@ -217,7 +194,7 @@ pub(crate) fn matches_launcher(root: &Path, name: &str, text: &str) -> bool {
     }
     let escaped = shell_path(&root.join(name));
     text == template(name, &escaped, cfg!(windows))
-        || crate::bootstrap::legacy_preview::matches_unix(root, name, text)
+        || crate::platform::legacy_preview::matches_unix(root, name, text)
 }
 
 pub fn launcher() -> Result<Launcher> {
@@ -257,7 +234,7 @@ pub(crate) fn launcher_at(root: &Path) -> Result<Launcher> {
             plain(&entry.path(), true)?;
             let dir = dunce::canonicalize(entry.path())?;
             ensure!(dir.parent() == Some(root.as_path()));
-            let receipt = metadata(&dir, crate::bootstrap::legacy_preview::receipt_name(&dir)?)?;
+            let receipt = metadata(&dir, crate::platform::legacy_preview::receipt_name(&dir)?)?;
             let install = metadata(&dir, "install.json")?;
             if let Some(v) = &receipt {
                 ensure!(v["version"].is_string());

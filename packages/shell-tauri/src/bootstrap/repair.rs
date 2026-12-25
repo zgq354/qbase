@@ -1,6 +1,6 @@
 // The installer holds both locks. Unlike the keepalive hint, this check
 // authorizes removal of a transaction and must validate its full contents.
-use super::{paths, regular_if_present};
+use crate::platform::{paths, regular_if_present};
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use std::{
@@ -51,7 +51,7 @@ pub(super) fn inspect(root: &Path, target: &Path, cli: Option<(&Path, bool)>) ->
     // over a foreign entry or use it as evidence of an active release.
     #[cfg(unix)]
     let (external, write_forwarder) = if let Some((path, enable)) = cli {
-        match super::maintenance::entry(&root, path) {
+        match entry(&root, path) {
             Err(_) => (None, false),
             Ok(None) => (None, enable),
             Ok(Some(text)) => {
@@ -220,4 +220,20 @@ fn validate_terminal(tx: &Value, root: &Path, active: Option<&str>) -> Result<()
         ensure!(same_path(&dunce::canonicalize(&dir)?, &dir));
     }
     Ok(())
+}
+
+#[cfg(unix)]
+pub(crate) fn entry(root: &Path, path: &Path) -> Result<Option<String>> {
+    let bin = path.parent().context("bin")?;
+    if bin.try_exists()? || bin.is_symlink() {
+        paths::plain(bin, true)?;
+    }
+    if !regular_if_present(path)? {
+        return Ok(None);
+    }
+    let text = paths::read_launcher(path)?;
+    if !crate::platform::legacy_preview::is_forwarder(root, &text, FORWARDER) {
+        direct_release(root, &text)?;
+    }
+    Ok(Some(text))
 }

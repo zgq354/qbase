@@ -1,4 +1,21 @@
-use super::*;
+#[cfg(test)]
+use super::lifecycle::{script, should_commit_handoff};
+use crate::platform::diagnostics::log;
+use crate::{
+    daemon::client::{self as daemon, Session, State},
+    daemon::keepalive::is_update_in_progress,
+    platform::paths,
+    shell::lifecycle::label_matches,
+};
+#[cfg(test)]
+use std::time::Duration;
+use std::{
+    sync::mpsc,
+    thread,
+};
+use tauri::{Manager, WebviewWindow};
+
+use super::{session::*, windows::*};
 use crate::bootstrap::maintenance;
 use anyhow::{ensure, Result};
 use serde::Deserialize;
@@ -17,32 +34,10 @@ struct Envelope {
 struct Request {
     action: Action,
 }
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum Action {
-    Restart,
-    Repair,
-    Uninstall,
-    UpdateCore,
-    UpdateGui,
-}
-
-enum Operation {
-    Cli { ensure: bool },
-    Service(Action),
-}
-pub(super) struct Job {
-    issuer: String,
-    label: String,
-    url: String,
-    operation: Operation,
-    reply: Sender<Result<Value, String>>,
-}
-
 fn issuer(trust: &SettingsTrust, label: &str, url: &str) -> Option<String> {
     let active = trust.0.lock().unwrap();
     let (active_label, origin, instance) = active.as_ref()?;
-    crate::autostart::trusted_settings_window(Some((active_label, origin)), label, url)
+    crate::platform::autostart::trusted_settings_window(Some((active_label, origin)), label, url)
         .then(|| instance.clone())
 }
 
@@ -127,13 +122,6 @@ fn verified_launcher() -> Result<paths::Launcher> {
     Ok(file)
 }
 
-pub(super) struct Completion {
-    action: Action,
-    success: bool,
-    issuer: String,
-    reply: Sender<Result<Value, String>>,
-}
-
 fn wait_for_update(
     control: Control,
     mut done: Completion,
@@ -171,49 +159,6 @@ fn record_update_notice(
 ) {
     if !success || open {
         *pending = update_notice(success, current).or(*pending);
-    }
-}
-
-// Closing one surface must not cancel another surface's maintenance
-// reconnect. A close queued behind a restore still wins for its own label.
-#[derive(Default)]
-pub(super) struct RecoverySlots {
-    restoring: Option<Surface>,
-    // Multiple replacement windows can be waiting for the UI thread at once.
-    showing: std::collections::HashSet<String>,
-    closing: std::collections::HashSet<String>,
-}
-
-impl RecoverySlots {
-    pub(super) fn close(&mut self, surface: Surface, label: &str) -> bool {
-        self.closing.insert(label.to_owned());
-        self.showing.is_empty() && self.restoring.is_none_or(|active| active == surface)
-    }
-
-    pub(super) fn handoff(&mut self, surface: Surface, label: &str) {
-        if self.restoring == Some(surface) {
-            self.showing.insert(label.to_owned());
-        }
-    }
-
-    pub(super) fn finish_show(&mut self, label: &str) {
-        self.showing.remove(label);
-    }
-
-    pub(super) fn closing(&self, label: &str) -> bool {
-        self.closing.contains(label)
-    }
-
-    pub(super) fn closed(&mut self, label: &str) {
-        self.closing.remove(label);
-    }
-
-    fn begin(&mut self, surface: Surface, label: &str, visible: Option<&str>) -> bool {
-        if !label_matches(visible, label) || self.closing.contains(label) {
-            return false;
-        }
-        self.restoring = Some(surface);
-        true
     }
 }
 
@@ -303,7 +248,7 @@ impl Shell {
                     "service",
                     &format!(
                         "failed action={action:?} code={}",
-                        crate::diagnostics::reason(err)
+                        crate::platform::diagnostics::reason(err)
                     ),
                 ),
             }

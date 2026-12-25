@@ -2,9 +2,9 @@ use std::{fs::OpenOptions, io::Read, path::Path};
 
 pub(crate) fn dark(home: &Path) -> Option<bool> {
     const LIMIT: u64 = 64 * 1024;
-    crate::paths::plain(home, true).ok()?;
+    crate::platform::paths::plain(home, true).ok()?;
     let path = home.join("preferences.json");
-    let before = crate::paths::plain(&path, false).ok()?;
+    let before = crate::platform::paths::plain(&path, false).ok()?;
     if before.len() > LIMIT {
         return None;
     }
@@ -58,7 +58,7 @@ pub(crate) fn dark(home: &Path) -> Option<bool> {
 #[test]
 fn reads_only_explicit_current_themes() {
     use std::fs;
-    let home = std::env::temp_dir().join(crate::bootstrap::nonce().unwrap());
+    let home = std::env::temp_dir().join(crate::platform::nonce().unwrap());
     fs::create_dir(&home).unwrap();
     let path = home.join("preferences.json");
     assert_eq!(dark(&home), None);

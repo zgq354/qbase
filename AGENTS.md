@@ -33,6 +33,19 @@
 - 层内模块也不得成环，不建 `index.ts` 聚合导出。跨层回调由上层注入，例如 `runtime/updates.ts` 向分发层提供本地服务操作，HTTP 通过构造参数接收仓库事件。
 - 单元测试与所属模块同目录。跨层、兼容契约与仓库检查放在 `tests/`。`tests/architecture-boundaries.test.ts` 随 `pnpm verify` 检查布局和生产依赖图，覆盖类型导入、再导出与动态导入。
 
+### `packages/shell-tauri/src/` 源码组织约定
+
+根目录只保留入口 `main.rs`、生成文件 `capabilities.rs` 与以下四层目录。各层使用 `mod.rs`，入口调用 `shell::run`。生成文件是叶子模块。
+
+| 目录 | 职责 | 允许直接依赖的其他层与生成模块 |
+| --- | --- | --- |
+| `shell/` | Tauri 装配、命令、窗口、会话与托盘 | `bootstrap`、`daemon`、`platform`、`capabilities` |
+| `bootstrap/` | 首装、修复、安全卸载与入口维护 | `daemon`、`platform`、`capabilities` |
+| `daemon/` | 本地服务 IPC、桌面控制面与保活 | `platform`、`capabilities` |
+| `platform/` | 宿主路径、诊断、偏好、传输、目录选择与自启动 | 无 |
+
+生产模块在层内也不得成环。历史安装路径仅允许出现在 `platform/legacy_preview.rs`。随 `pnpm verify` 运行的 `packages/runtime-node/src/tests/architecture-boundaries.test.ts` 检查布局与依赖方向。
+
 ### `packages/ui` 源码组织约定
 
 - 功能模块以 `modules/<module>/<module>.tsx` 为同名入口，使用 kebab-case，不建 `index.ts(x)` 聚合导出。共享的非 React 逻辑按语义放在同级文件，如 `integrations/integration-clients.ts`，避免 `helpers.ts`、`common.ts`。
