@@ -358,8 +358,19 @@ function stop(plans) {
   check(!stat(runtime) || stat(runtime).isDirectory(), runtime);
   check(!stat(info) || stat(info).isFile(), info);
   if (!stat(info)) return;
-  for (const { root, active } of plans) {
-    if (!active || !stat(info)) continue;
+  const record = json(info);
+  const { pid, install_id, release_id } = record;
+  check(Number.isInteger(pid) && pid > 0 && pid <= 2147483647, info);
+  const pathId = path => createHash("sha256").update(fs.realpathSync(path)).digest("hex");
+  const installation = plans.find(({ root }) => pathId(root).slice(0, 12) === install_id);
+  const owningRelease = plans.find(({ root, entries }) => entries.some(([path, type]) =>
+    type === "dir" && dirname(path) === root && release.test(basename(path)) && pathId(path) === release_id));
+  // A different installation may share this data home. Leave its runtime intact.
+  if (!installation && !owningRelease && typeof install_id === "string" && /^[a-f0-9]{12}$/.test(install_id)
+      && typeof release_id === "string" && sha.test(release_id)) return;
+  if (installation?.active && installation === owningRelease) {
+    check(isDeepStrictEqual(record, json(info)), info);
+    const { root, active } = installation;
     const dir = join(root, active);
     const node = join(dir, windows ? "node.exe" : "bin/node");
     const cli = join(dir, "cli.mjs");
@@ -367,8 +378,7 @@ function stop(plans) {
       spawnSync(node, [cli, "daemon", "stop"], { timeout: 8000, killSignal: "SIGKILL", stdio: "ignore" });
   }
   if (stat(info)) {
-    const pid = json(info).pid;
-    check(Number.isInteger(pid) && pid > 0 && pid <= 2147483647, info);
+    check(isDeepStrictEqual(record, json(info)), info);
     try { process.kill(pid, 0); throw Error(); }
     catch (error) {
       if (error.code !== "ESRCH") throw Error("Verify daemon PID before retrying: kill -TERM " + pid);

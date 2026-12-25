@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { createServer } from "node:net";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import { legacyStore } from "./fixtures/release-store.mjs";
@@ -386,6 +388,7 @@ test("uninstall compares the journal launcher through a symlinked share director
   writeFileSync(join(active, "release.json"), JSON.stringify(manifest));
   const launcher = join(root, "bin/qbase");
   writeFileSync(launcher, '#!/bin/sh\n# qbase-managed\ndir="$HOME/.local/share/qbase/managed/release.active"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n', { mode: 0o755 });
+  chmodSync(launcher, 0o755);
   const tx = {
     schema_version: 1, transaction_id: "tx", state: "committed", daemon_was_running: false,
     from_release: join(root, "release.previous"), to_release: active, launcher_path: launcher,
@@ -402,4 +405,38 @@ test("uninstall compares the journal launcher through a symlinked share director
   const result = remove();
   assert.equal(result.status, 0, result.stderr);
   assert.ok(!existsSync(root) && existsSync(join(home, ".local/share")));
+});
+
+test("uninstall preserves a live foreign daemon sharing the data home", { skip: process.platform === "win32" }, async t => {
+  const home = realpathSync(mkdtempSync("/tmp/qb-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, ".local/share/qbase/managed");
+  const active = join(root, "release.active");
+  mkdirSync(join(active, "bin"), { recursive: true });
+  mkdirSync(join(root, "bin"));
+  writeFileSync(join(active, "release.json"), JSON.stringify(manifest));
+  const launcher = join(root, "bin/qbase");
+  writeFileSync(launcher, '#!/bin/sh\n# qbase-managed\ndir="$HOME/.local/share/qbase/managed/release.active"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n');
+  chmodSync(launcher, 0o755);
+  const node = join(active, "bin/node");
+  writeFileSync(node, '#!/bin/sh\ntouch "$HOME/stop-called"\n');
+  chmodSync(node, 0o755);
+  writeFileSync(join(active, "cli.mjs"), "");
+  const data = join(home, "data");
+  const runtime = join(data, "runtime");
+  mkdirSync(runtime, { recursive: true });
+  const info = join(runtime, "daemon.json");
+  const record = JSON.stringify({ pid: process.pid, install_id: "a".repeat(12), release_id: "b".repeat(64) });
+  writeFileSync(info, record);
+  const socket = join(runtime, "daemon.sock");
+  const server = createServer().listen(socket);
+  await once(server, "listening");
+  t.after(() => server.close());
+  const result = spawnSync("sh", ["site/install.sh", "--uninstall"], {
+    env: { ...process.env, HOME: home, QBASE_DATA_HOME: data }, timeout: 15000, encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!existsSync(root) && !existsSync(join(home, "stop-called")));
+  assert.equal(readFileSync(info, "utf8"), record);
+  assert.ok(existsSync(socket));
 });
