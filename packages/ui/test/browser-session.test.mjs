@@ -963,3 +963,20 @@ test("SSE wake and watchdog interrupt stalled response headers before ready", { 
   assert.equal(env.listeners.get("focus").size, 0);
   assert.equal(env.listeners.get("visibilitychange").size, 0);
 });
+
+test("open logs posts only an empty object to the authenticated endpoint", async t => {
+  setupBrowserEnv(t, { desktopSession: { token: VALID_TOKEN, scope: "read_write", surface: "settings" } });
+  let opened = false;
+  globalThis.fetch = async (url, init) => {
+    if (url === "/v1/health") return Response.json({ ok: true, exitCode: 0, data: { instance_id: "desk" } });
+    assert.equal(url, "/v1/diagnostics/open-logs");
+    assert.equal(init.method, "POST");
+    assert.equal(init.body, "{}");
+    assert.equal(new Headers(init.headers).get("Authorization"), "Bearer " + VALID_TOKEN);
+    opened = true;
+    return Response.json({ ok: true, exitCode: 0, data: null });
+  };
+  const { connect } = await import("../src/client.ts?logs");
+  await (await connect(() => {})).openLogs();
+  assert.ok(opened);
+});

@@ -1082,6 +1082,25 @@ async function assertDisclosurePanels(container) {
 // Playwright module entry when using an external browser installation.
 if (process.env.QBASE_PREVIEW_URL) {
   for (const engine of ["chromium", "firefox"]) {
+    test(`${engine} exposes local log recovery only on failure and retry pages`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 520, height: 520 } });
+      for (const name of ["install", "retry"]) {
+        await page.goto(new URL(`shell-pages/${name}.html?shellInstallOutcome=error`, process.env.QBASE_PREVIEW_URL).href);
+        const link = page.locator('a[href="open-logs"]');
+        if (name === "install") {
+          assert.equal(await link.isVisible(), false);
+          await page.locator("button").click();
+          await page.locator("output.error").waitFor();
+        }
+        await link.click();
+        assert.match(await link.innerText(), /预览模式.*日志目录/);
+        assert.equal(await page.evaluate(() => document.body.scrollWidth), 520);
+      }
+    });
+
     test(`${engine} tracks installation stages, window geometry and keyboard retry`, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();
@@ -1719,4 +1738,19 @@ test("integration status and vault paths decode across preview and legacy respon
     delete vault.path;
     assert.equal(decodeVaults([vault])[0].path, undefined);
   }
+});
+
+test("preview logs action reports a simulated directory and enforces scope", async () => {
+  const events = [];
+  for (const host of ["desktop", "browser-rw", "browser-ro"]) {
+    const client = createMockClient({
+      config: { ...DEFAULT_PREVIEW_CONFIG, host },
+      onNativeAction: event => events.push(event),
+    });
+    assert.ok(client.initialHealth.capabilities.includes("diagnostics.open_logs"));
+    if (host === "browser-ro") await assert.rejects(client.openLogs());
+    else await client.openLogs();
+  }
+  assert.deepEqual(events.map(e => e.kind), ["open-logs", "open-logs"]);
+  assert.match(events[0].message, /模拟动作.*日志目录/);
 });

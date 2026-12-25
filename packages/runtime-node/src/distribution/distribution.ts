@@ -1,3 +1,4 @@
+import { diagnostic, failureCode } from "../vault/diagnostics-log.js";
 import { prepareRollbackReceipt, readReleaseReceiptPath, writeReleaseReceipt, forwarderForRoot } from "./legacy-preview-compat.js";
 import type { DaemonInfo, UpdateHost } from "./update-host.js";
 import { cliDirectory } from "./cli-directory.js";
@@ -319,6 +320,7 @@ function updateTransaction(host: UpdateHost, root: string, launcher: string, opt
   }
 
   async function halt(tx: UpdateTransactionState, error: unknown): Promise<never> {
+    diagnostic("daemon.update", "recovery_required", "ERROR", { code: failureCode(error) });
     const detail = String(error);
     const pid = (error as { childPid?: number })?.childPid;
     await writeUpdateState(root, { ...tx, state: "recovery_required", error: detail, ...(pid && { child_pid: pid }) });
@@ -369,6 +371,7 @@ function updateTransaction(host: UpdateHost, root: string, launcher: string, opt
       }
       if (!status.running) await start(tx.from_release, tx.from_version);
     }
+    diagnostic("daemon.update", commit ? "recovered" : "rolled_back");
     await writeUpdateState(root, { ...tx, state: commit ? "committed" : "rolled_back",
       old_daemon_restored: !commit && tx.daemon_was_running, finished_at: new Date().toISOString() });
   }
@@ -513,7 +516,10 @@ async function pruneManagedRoot(
 }
 
 export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOptions): Promise<SelfUpdateResult> {
-  const step = options?.onStep ?? (() => {});
+  const step = (message: string) => {
+    diagnostic("daemon.update", "stage", "INFO", { stage: message.slice(0, 3) });
+    options?.onStep?.(message);
+  };
   const platform = supportedManagedPlatform();
   const windows = windowsHost;
   const ext = windows ? "zip" : "tar.gz";
@@ -707,6 +713,7 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
       if (status.running) {
         step("4/7 排空并停止当前 Daemon...");
         const result = await (options?.stopDaemon ?? host.stopDaemon)(drainTimeoutMs, status.info.instance_id);
+        diagnostic("daemon.update", "stop", result.stopped ? "INFO" : "WARN", { stopped: result.stopped, drained: result.drained });
         if (!result.stopped || (await transaction.discover()).running) {
           throw new DaemonDrainFailedError("Daemon drain incomplete. Check daemon status and retry update.");
         }
@@ -721,6 +728,7 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
           await transaction.start(stageDir, toVersion);
         }
       } catch (error) {
+        diagnostic("daemon.update", "rollback", "ERROR", { code: failureCode(error) });
         await transaction.failed(tx, error);
         throw error;
       }

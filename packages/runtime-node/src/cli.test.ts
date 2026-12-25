@@ -569,3 +569,21 @@ test("snapshot save Binary Guard blocks unmanaged binaries, supports --auto-inge
     await rm(workDir, { recursive: true, force: true });
   }
 });
+
+test("logs reads local tails without starting a service", async t => {
+  const home = await mkdtemp(join(tmpdir(), "qbase-log-cli-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const logs = async (...args: string[]) => (await execFileAsync(process.execPath,
+    [join(import.meta.dirname, "cli.js"), "logs", ...args], { env: { ...process.env, QBASE_DATA_HOME: home } })).stdout.trim();
+  const dir = join(home, "runtime", "logs");
+  assert.equal(await logs("--path"), dir);
+  assert.deepEqual(JSON.parse(await logs("--json")), []);
+  assert.deepEqual(await readdir(home), []);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(join(dir, "cli.log"), "first\nsecond\n");
+  await writeFile(join(dir, "shell.log"), "shell\n");
+  assert.deepEqual(JSON.parse(await logs("--json", "--source", "cli", "--lines", "1")), ["second"]);
+  assert.equal(await logs("--source", "shell"), "shell");
+  await assert.rejects(logs("--source", "../other"));
+  await assert.rejects(logs("--lines", "-1"));
+});

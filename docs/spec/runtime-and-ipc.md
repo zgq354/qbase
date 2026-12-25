@@ -19,6 +19,8 @@
   - Linux：`$XDG_DATA_HOME/qbase/runtime/`
 - 实例作用域按「当前 OS 用户 + 规范化数据根」隔离，该目录包含本地服务运行元数据与控制面文件（`daemon.json`、`daemon.sock`、`daemon.lock.sqlite`、启动门锁）、桌面壳控制面文件（`shell.json`、`shell.sock`）以及并发安全的多仓发现登记簿 `registry.yaml`（短期 `registry.lock.sqlite` + 原子写，支持显式 `unregister` 退订以及重复 `vault_id` / 共享备份目标检测）。
 - `daemon.json` 采用 `0600` 权限，记录 `pid`、`instance_id`、`install_id`、`release_id`、`channel`、`daemon_version`、`ipc_protocol_version`、`capabilities`、`ipc_path`、`token`，以及按需启动 HTTP 后的可选 `http_origin`；Windows 下 IPC 端点为命名管道 `\\.\pipe\qbase-daemon-<scope-hash>`。
+- 本地诊断日志位于 `<DATA_HOME>/runtime/logs/`。本地服务将启停、排空、监听降级、备份与连接器故障记入 `daemon.log`，更新事务在此记录阶段与回滚结果。命令行只将关键失败记入 `cli.log`。每条含 UTC 时间、级别、组件、事件和有限的结构化字段，清除控制字符并脱敏，含换行最多 2 KiB。禁止写入认证信息、原始异常、私人路径、笔记内容或标题、剪贴板与环境变量。
+- `qbase logs [--source shell|daemon|cli|all] [--lines <n>] [--path] [--json]` 直接读取本地日志。默认合并三路，按时间取最近 100 行，最多 1000 行，可跨上一份。无记录时显示提示，JSON 模式返回空数组。`--path` 只返回目录路径。浏览器与桌面设置页仅在认证健康响应声明 `diagnostics.open_logs` 且会话可写时显示「打开日志目录」。
 - 本机目录所有权分层与清理边界统一由 [distribution-and-update.md](distribution-and-update.md) §8.1 持有（`registry.yaml` 属用户资产永不自动清理；`daemon.{json,sock,lock.sqlite}`、启动门锁与 `shell.{json,sock}` 属运行态与锁）。
 - 业务真源、配置与 OS 释放型单仓写锁（`<vault>/.qbase/local/write.lock.sqlite`，配套只读诊断 `<vault>/.qbase/local/write.lock.info.json`）始终按单仓自治保留。
 
@@ -113,6 +115,7 @@
 |---|---|---|---|---|---|---|
 | `GET /`、`/assets/<file>` | — | 匿名 | 否 | 否 | 否 | 仅允许清单白名单资源；根页面与错误响应 `no-store` |
 | `GET /v1/bootstrap[?vaultKey=<vk>]` | `http.bootstrap.v1` | `read` / `read_write` | 否 | 否 | 否 | 首屏预注，要求 Bearer 会话并执行最低修订检查 |
+| `POST /v1/diagnostics/open-logs` | `diagnostics.open_logs` | `read_write` | 否 | 是 | 否 | 仅接收 `{}`，只读返回 403，多余字段返回 400。校验或创建固定日志目录后用系统文件管理器打开，成功返回 `data: null` |
 | `GET /v1/preferences` | `http.preferences.v1` | `read` / `read_write` | 否 | 否 | 否 | Bearer 会话与最低修订检查，返回主题和首选助手 |
 | `POST /v1/preferences` | `http.preferences.v1` | `read_write` | 否 | 是 | 否 | 同上，仅接收非空局部修改，返回完整偏好 |
 | `GET /v1/health` | — | 匿名最小 / Bearer 完整 | 否 | 否 | 否 | 匿名数据仅含 `instance_id`，认证数据另含 `api_rev` 与 `min_ui_rev` |

@@ -6,6 +6,7 @@ mod control;
 mod daemon;
 #[cfg(feature = "desktop")]
 mod desktop;
+mod diagnostics;
 mod keepalive;
 mod lifecycle;
 mod paths;

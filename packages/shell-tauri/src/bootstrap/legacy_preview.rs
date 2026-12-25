@@ -99,6 +99,7 @@ pub(super) fn retire_before_fresh_install(
         return Ok(());
     };
     retire(&old, &maintenance::external(&old)?, &paths::data()?, stop)
+        .inspect(|_| crate::diagnostics::log("INFO", "install", "legacy_retired"))
 }
 
 fn retirement_target(managed: &Path) -> Result<Option<std::path::PathBuf>> {

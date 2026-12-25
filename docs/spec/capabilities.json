@@ -7,6 +7,7 @@
     { "id": "vaults.unregister", "scope": "daemon", "consumers": ["ui"] },
     { "id": "http.bootstrap.v1", "scope": "daemon", "consumers": ["ui"] },
     { "id": "obsidian.register", "scope": "http", "consumers": ["ui"] },
+    { "id": "diagnostics.open_logs", "scope": "http", "consumers": ["ui"] },
     { "id": "http.preferences.v1", "scope": "http", "consumers": ["ui"] },
     { "id": "host.autostart", "scope": "host", "consumers": ["ui"], "surface": "settings" },
     { "id": "host.cli_launcher", "scope": "host", "consumers": ["ui"], "surface": "settings" },

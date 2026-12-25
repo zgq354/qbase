@@ -1,3 +1,4 @@
+import { diagnostic, failureCode } from "../../vault/diagnostics-log.js";
 import type { ExternalAppConnectorStatus } from "@qbase/core/daemon-protocol";
 import { codexConnector } from "./codex.js";
 import { folderConnector } from "./folder.js";
@@ -20,7 +21,10 @@ async function raceWithTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<
     return await Promise.race([
       work,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`Probe timed out after ${timeoutMs}ms`)), timeoutMs);
+        timer = setTimeout(() => {
+          diagnostic("daemon.connector", "probe_timeout", "WARN", { timeoutMs });
+          reject(new Error(`Probe timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
         timer.unref?.();
       }),
     ]);
@@ -84,7 +88,12 @@ export class ConnectorRegistry {
     if (!connector || !connector.openVault) {
       throw new Error(`Unsupported open target: ${id}`);
     }
-    await connector.openVault(vaultCtx, ctx, openOptions);
+    try {
+      await connector.openVault(vaultCtx, ctx, openOptions);
+    } catch (error) {
+      diagnostic("daemon.connector", "launch_failed", "ERROR", { code: failureCode(error) });
+      throw error;
+    }
   }
 
   async installSkill(id: string, ctx: ConnectorProbeContext): Promise<void> {

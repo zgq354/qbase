@@ -1,3 +1,5 @@
+import { diagnostic, diagnosticDirectory } from "../vault/diagnostics-log.js";
+import { launchSystemDirectory } from "../integrations/connectors/primitives.js";
 import { decodePreferencesPatch } from "@qbase/core/daemon-protocol";
 import { readPreferences, writePreferences } from "../vault/preferences.js";
 import { homedir } from "node:os";
@@ -172,6 +174,7 @@ export interface DaemonRequestContext {
   outcome(key: string): unknown;
   trackWrite?: <T>(fn: () => Promise<T>) => Promise<T>;
   onVaultAccessed?: (vaultKey: string) => void;
+  openLogs?: (path: string) => Promise<void>;
   registerObsidian?: typeof registerObsidianVault;
   onIntegrationsChanged?: () => void;
   onRegistryChanged?: () => void;
@@ -320,6 +323,26 @@ export async function application(
     );
   }
 
+  if (path === "/v1/diagnostics/open-logs") {
+    if (!post) return fail("METHOD");
+    if (session.scope !== "read_write") return fail("FORBIDDEN");
+    const input = await body(request);
+    if (input instanceof Response) return input;
+    if (Object.keys(input).length) return fail("BAD_REQUEST");
+    if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
+    if (request.signal.aborted || context.health().draining) return fail("DRAINING");
+    const run = async () => {
+      const dir = diagnosticDirectory();
+      if (context.openLogs) await context.openLogs(dir);
+      else await launchSystemDirectory(dir, undefined, undefined, undefined, "open");
+    };
+    try {
+      await (context.trackWrite ? context.trackWrite(run) : run());
+      return success(null);
+    } catch {
+      return fail(context.health().draining ? "DRAINING" : "EXEC_FAILED");
+    }
+  }
   if (path === "/v1/preferences") {
     if (post && session.scope !== "read_write") return fail("FORBIDDEN");
     if (!post) {
@@ -683,8 +706,10 @@ export class Loopback {
     return this.credentials.revoke(token);
   }
   checkUi() {
+    const wasValid = !this.ui.invalidated;
     const valid = this.ui.check();
     if (!valid && this.ui.invalidated) {
+      if (wasValid) diagnostic("daemon.http", "ui_integrity_failed", "ERROR");
       for (const [token, s] of this.credentials.sessions) if (s.scope === "read_write") this.revoke(token);
       for (const [key, t] of this.credentials.tickets) if (t.scope === "read_write") this.credentials.tickets.delete(key);
     }
@@ -733,8 +758,10 @@ export class Loopback {
         this.checkUi();
         this.credentials.sweep();
       }, this.options?.cleanupIntervalMs ?? 5000);
+      diagnostic("daemon.http", "listening");
       return this.origin;
     } catch (err) {
+      diagnostic("daemon.http", "listen_failed", "ERROR");
       server.close();
       server.closeAllConnections();
       if (this.state === "starting") this.state = "off";
@@ -806,6 +833,7 @@ export class Loopback {
       res.setHeader("X-Content-Type-Options", "nosniff");
       if (response.status !== 200 || !raw.startsWith("/assets/") || !response.headers.has("cache-control"))
         res.setHeader("Cache-Control", "no-store");
+      if (response.status >= 500) diagnostic("daemon.http", "request_failed", "ERROR", { status: response.status });
       res.statusCode = response.status;
       if (response.body)
         await pipeline(Readable.fromWeb(response.body as unknown as Parameters<typeof Readable.fromWeb>[0]), res, {
@@ -835,6 +863,7 @@ export class Loopback {
     await this.starting?.catch(() => {});
     const timer = setTimeout(() => this.transport.resolve(), 300);
     await Promise.all([this.events.drain(), this.transport.promise]);
+    if (this.origin) diagnostic("daemon.http", "stopped");
     clearTimeout(timer);
     this.server?.closeAllConnections();
     this.state = "closed";

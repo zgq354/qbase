@@ -456,3 +456,21 @@ test("legacy service accepts same-origin theme storage events without preference
   await until(() => document.documentElement.dataset.theme === "dark");
   assert.equal(calls, 0);
 });
+
+for (const host of ["browser-ro", "browser-rw", "desktop", "legacy"]) {
+  test("settings log action " + host, async t => {
+    let calls = 0;
+    const { router } = await mount(t, host === "legacy" ? "browser-rw" : host,
+      host === "desktop" ? "settings" : "main", false, client => {
+        if (host === "legacy") client.initialHealth.capabilities = [];
+        client.openLogs = async () => { calls++; };
+      });
+    if (host !== "desktop") await router.navigate({ to: "/settings" });
+    await until(() => document.body.textContent.includes("运行中"));
+    if (host === "browser-ro" || host === "legacy") assert.equal(button("打开日志目录"), undefined);
+    else {
+      await click("打开日志目录");
+      assert.equal(calls, 1);
+    }
+  });
+}

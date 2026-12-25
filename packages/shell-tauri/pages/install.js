@@ -54,6 +54,7 @@ form.addEventListener("submit", async event => {
   details.hidden = true;
   panel.hidden = false;
   button.textContent = "正在安装…";
+  document.querySelector('[href="open-logs"]').hidden = true;
   statusText.className = "";
   statusText.textContent = "";
   let latest = { stage: "manifest" };
@@ -87,6 +88,7 @@ form.addEventListener("submit", async event => {
     render({ ...failure, failed: true });
     details.hidden = false;
     statusText.className = "error";
+    document.querySelector('[href="open-logs"]').hidden = false;
     const hint = ["manifest", "download"].includes(failure.stage)
       ? "请检查网络后重试。" : "请检查磁盘空间，确认其他更新已结束后重试。";
     if (failure.stage === "verify") {

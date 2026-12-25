@@ -4,7 +4,7 @@ import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
 import type { CliLauncherStatus, ServiceAction } from "../../platform/runtime";
 import { SkeletonRows } from "../../components/ModuleSkeleton";
 import { useEffect, useRef, useState } from "react";
-import type { GuiUpdate } from "@qbase/core/daemon-protocol";
+import { CAPABILITIES, hasDaemonCapability, type GuiUpdate } from "@qbase/core/daemon-protocol";
 import { ReleaseNotesDialog } from "./ReleaseNotesDialog";
 import { useHostBridge, type AutostartStatus, type Client } from "../../platform/runtime";
 import { StableCopyLabel } from "../../components/StableCopyLabel";
@@ -272,6 +272,18 @@ export default function SettingsModule({ client, active, showHeader = true, them
   }
 
   const info = health.data;
+  const canOpenLogs = client.scope === "read_write" && hasDaemonCapability(info, CAPABILITIES.DIAGNOSTICS_OPEN_LOGS);
+  const [openingLogs, setOpeningLogs] = useState(false);
+  async function openLogs() {
+    setOpeningLogs(true);
+    try {
+      await client.openLogs();
+    } catch {
+      if (client.isActive()) toast.error("无法打开日志目录，请检查目录权限。");
+    } finally {
+      setOpeningLogs(false);
+    }
+  }
   const releaseId = info?.release_id ?? "";
   const isLongRelease = releaseId.length > 18;
   const updateReport = updateCheck.data;
@@ -497,10 +509,14 @@ export default function SettingsModule({ client, active, showHeader = true, them
             </dd>
           </dl>
         )}
-        {lifecycle && <div className="action-row service-actions">
-          {actionButton("restart", "重启本地服务", "正在重启")}
-          {actionButton("repair", "修复本地服务", "正在打开修复页")}
-          {actionButton("uninstall", "卸载本地服务…", "正在卸载")}
+        {(lifecycle || canOpenLogs) && <div className="action-row service-actions">
+          {canOpenLogs && <button type="button" className="mini-btn" disabled={!active || openingLogs || !!busy}
+            onClick={() => void openLogs()}>打开日志目录</button>}
+          {lifecycle && <>
+            {actionButton("restart", "重启本地服务", "正在重启")}
+            {actionButton("repair", "修复本地服务", "正在打开修复页")}
+            {actionButton("uninstall", "卸载本地服务…", "正在卸载")}
+          </>}
         </div>}
       </section>
 

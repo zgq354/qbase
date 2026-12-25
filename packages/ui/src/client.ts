@@ -676,6 +676,10 @@ export async function connect(
       if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
       return decodeVaultCreate(reply.data);
     },
+    async openLogs() {
+      const reply = await readSessionReply(await request("diagnostics/open-logs", AbortSignal.timeout(10000), {}));
+      if (!reply.ok) throw Error(reply.code);
+    },
     async unregisterVault(key: string) {
       const res = await request("vaults/" + key + "/unregister", AbortSignal.timeout(30000), {});
       const reply = decodeReply(await res.text());

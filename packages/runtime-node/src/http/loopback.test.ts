@@ -1417,6 +1417,7 @@ test("authenticated preferences are global, scoped and broadcast after commit", 
   const path = "/v1/preferences";
   assert.equal((await client(origin)(path)).status, 401);
   assert.ok((await (await read("/v1/health")).json()).data.capabilities.includes("http.preferences.v1"));
+  assert.ok((await (await read("/v1/health")).json()).data.capabilities.includes("diagnostics.open_logs"));
   assert.equal((await read(path, { theme: "dark" })).status, 403);
   for (const invalid of [{}, { autostart: true }, { theme: "bad" }, { preferredAiLauncher: "A!" }])
     assert.equal((await write(path, invalid)).status, 400);
@@ -1442,4 +1443,34 @@ test("authenticated preferences are global, scoped and broadcast after commit", 
   } finally {
     await rm(file);
   }
+});
+
+test("open logs requires a writable session, empty object and tracked fixed path", async t => {
+  const calls: string[] = [];
+  let tracked = false;
+  const http = new Loopback(new VaultEvents(), {
+    health: () => ({}),
+    outcome: () => null,
+    async execute() { throw Error("unexpected exec"); },
+    async trackWrite(fn) {
+      tracked = true;
+      try { return await fn(); } finally { tracked = false; }
+    },
+    async openLogs(path) {
+      assert.ok(tracked);
+      calls.push(path);
+    },
+  }, () => {}, new StaticUi(resolveInstallIdentity(await stageUi(home))));
+  t.after(async () => { http.drain(); await http.finish(); });
+  const session = async (scope: "read" | "read_write") => {
+    const grant = await http.issue("http.issue_session", scope, true);
+    assert.ok("session_token" in grant && typeof grant.session_token === "string");
+    return client(grant.origin, grant.session_token);
+  };
+  const path = "/v1/diagnostics/open-logs";
+  assert.equal((await (await session("read"))(path, {})).status, 403);
+  const write = await session("read_write");
+  assert.equal((await write(path, { path: "other" })).status, 400);
+  assert.equal((await write(path, {})).status, 200);
+  assert.deepEqual(calls, [join(home, "runtime", "logs")]);
 });

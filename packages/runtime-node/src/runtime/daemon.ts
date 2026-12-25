@@ -1,3 +1,4 @@
+import { diagnostic } from "../vault/diagnostics-log.js";
 import type { DaemonInfo, Discovery, StartDaemonBackgroundOptions } from "../distribution/update-host.js";
 export type { DaemonInfo, Discovery, StartDaemonBackgroundOptions } from "../distribution/update-host.js";
 import { VaultEvents } from "./vault-events.js";
@@ -678,6 +679,7 @@ export async function startDaemonServer(options?: {
     );
 
     const beginDrain = (): Promise<void> => {
+      if (!draining) diagnostic("daemon.service", "draining", "INFO", { inFlight });
       draining = true;
       http.drain();
       if (inFlight === 0) drained.resolve();
@@ -687,6 +689,7 @@ export async function startDaemonServer(options?: {
     let closing: Promise<void> | undefined;
     const shutdownServer = (): Promise<void> => {
       closing ??= beginDrain().then(async () => {
+        diagnostic("daemon.service", "drained");
         await http.finish();
         // Let concurrent shutdown handlers enqueue their replies before ending sockets.
         await new Promise<void>((resolve) => setImmediate(resolve));
@@ -704,6 +707,7 @@ export async function startDaemonServer(options?: {
           if (current?.instance_id === info.instance_id) await rm(paths.daemonJsonPath, { force: true });
         } finally {
           instanceLockDb.close();
+          diagnostic("daemon.service", "stopped");
         }
       });
       return closing;
@@ -896,6 +900,7 @@ export async function startDaemonServer(options?: {
               const timer = setTimeout(() => timeout.resolve(false), drainTimeoutMs);
               const complete = await Promise.race([beginDrain().then(() => true), timeout.promise]);
               clearTimeout(timer);
+              if (!complete) diagnostic("daemon.service", "drain_timeout", "WARN", { inFlight });
               writeResponse(socket, { id: req.id, ok: true, data: { drained: complete } });
               void shutdownServer().catch((err) => console.error("Daemon shutdown failed", err));
               return;
@@ -976,6 +981,7 @@ export async function startDaemonServer(options?: {
     await windowsAcl("file",tmpPath);
     await rename(tmpPath, paths.daemonJsonPath);
 
+    diagnostic("daemon.service", "started", "INFO", { version: CLI_VERSION, channel: identity.channel });
     return { info, close: shutdownServer };
   } catch (err) {
     if (server?.listening) {

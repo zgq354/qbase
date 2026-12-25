@@ -91,6 +91,10 @@
     if (!link) return;
     event.preventDefault();
     const target = link.getAttribute("href");
+    if (target === "open-logs") {
+      link.textContent = "预览模式 · 将打开本地日志目录";
+      return;
+    }
     if (target === "website.html") {
       link.textContent = "预览模式 · 将在浏览器打开 qbase.zgq.me";
       return;

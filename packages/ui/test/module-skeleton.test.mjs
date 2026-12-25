@@ -1,3 +1,4 @@
+import * as protocol from "@qbase/core/daemon-protocol";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -548,6 +549,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   let guiVersion = "2.0";
   let hint = {};
   const { default: Settings } = loadTsx("modules/settings/settings.tsx", id => ({
+    "@qbase/core/daemon-protocol": protocol,
     react: React,
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
     "../../platform/runtime": { useHostBridge: () => ({ guiVersion, serviceLifecycle: { supported: true } }) },
@@ -646,6 +648,7 @@ test("settings serializes same-render mutations and restart never queries /v1/up
     cliLauncher: { async ensure() { calls.push("cli"); return { supported: false }; } },
   };
   const { default: Settings } = loadTsx("modules/settings/settings.tsx", id => ({
+    "@qbase/core/daemon-protocol": protocol,
     react: {
       useRef: current => ({ current }), useEffect() {},
       useState: v => [v === null ? { supported: true, enabled: false } : v?.supported === false ?

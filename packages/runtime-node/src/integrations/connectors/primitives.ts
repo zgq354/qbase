@@ -221,6 +221,7 @@ export async function launchSystemDirectory(
   platform: ConnectorPlatform = normalizePlatform(),
   env: NodeJS.ProcessEnv = process.env,
   spawnFn: SpawnDetachedFn = spawnDetachedFixed,
+  action: "reveal" | "open" = "reveal",
 ): Promise<void> {
   const systemRoot = platform === "win32" ? resolveValidatedSystemRoot(env) : undefined;
   const cmd =
@@ -229,7 +230,7 @@ export async function launchSystemDirectory(
       : platform === "win32"
         ? resolveSystemExecutable("explorer", env)
         : resolveSystemExecutable("xdg-open", env);
-  const args = platform === "darwin"
+  const args = action === "open" ? [dirPath] : platform === "darwin"
     ? ["-R", dirPath]
     : platform === "win32" && !/^[a-z]:[\\/]*$/i.test(dirPath) && !dirPath.includes(",")
       ? [`/select,${dirPath}`]

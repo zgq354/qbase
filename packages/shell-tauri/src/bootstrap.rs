@@ -390,7 +390,8 @@ fn stream_archive(
             }
         }
     }
-    ensure!(remaining == 0 && format!("{:x}", sha.finalize()) == hash);
+    ensure!(remaining == 0, "incomplete archive");
+    ensure!(format!("{:x}", sha.finalize()) == hash, "checksum mismatch");
     Ok(())
 }
 fn unpack(part: &str, file: File, dir: &Path) -> Result<()> {
@@ -499,11 +500,16 @@ pub fn install(
     channel: &str,
     mut send: impl FnMut(InstallProgress),
 ) -> Result<(), InstallProgress> {
+    crate::diagnostics::log("INFO", "install", &format!("started channel={channel}"));
     let mut progress = Progress::new(&mut send);
     install_release(channel, &mut progress)
         .and_then(|_| crate::control::connected(Value::Null))
         // Return the same bounded snapshot even when the Channel is absent or delayed.
-        .map_err(|_| progress.fail())
+        .inspect(|_| progress.done())
+        .map_err(|err| {
+            progress.failed(&err);
+            progress.fail()
+        })
 }
 
 fn probe_target(dir: &Path, flag: &str) -> Result<Value> {
@@ -520,6 +526,8 @@ fn probe_target(dir: &Path, flag: &str) -> Result<Value> {
 fn verify_then_retire(root: &Path, verify: impl FnOnce() -> Result<()>) -> Result<()> {
     verify()?;
     legacy_preview::retire_before_fresh_install(root, crate::daemon::stop_at)
+        .inspect(|_| crate::diagnostics::log("INFO", "install", "legacy_retirement_checked"))
+        .inspect_err(|_| crate::diagnostics::log("ERROR", "install", "legacy_retirement_failed"))
 }
 
 fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
@@ -791,8 +799,10 @@ fn commit_release(
             }
         }
         if !failures.is_empty() {
+            crate::diagnostics::log("ERROR", "install", "rollback_failed");
             return Err(error.context(RollbackFailed(failures)));
         }
+        crate::diagnostics::log("WARN", "install", "rolled_back");
         return Err(error);
     }
     Ok(())
