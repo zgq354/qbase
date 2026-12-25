@@ -746,6 +746,16 @@ export async function connect(
       while (token && !retrySignal.aborted) {
         const attemptAbort = new AbortController();
         const attempt = AbortSignal.any([retrySignal, attemptAbort.signal]);
+        let lastActivityAt = Date.now();
+        const stop = onWake(() => {
+          if (Date.now() - lastActivityAt > 35_000) attemptAbort.abort();
+        });
+        let watchdog = setTimeout(checkHeartbeat, 45_001);
+        function checkHeartbeat() {
+          const idle = Date.now() - lastActivityAt;
+          if (idle > 45_000) attemptAbort.abort();
+          else watchdog = setTimeout(checkHeartbeat, 45_001 - Math.max(0, idle));
+        }
         try {
           const watchKey = conflicts > conflictDelays.length ? "" : key;
           const res = await request("events" + (watchKey ? "?vaultKey=" + watchKey : ""), attempt);
@@ -769,18 +779,9 @@ export async function connect(
           const reader = res.body.getReader();
           const decoder = new TextDecoder();
           let buffer = "";
-          let lastActivityAt = Date.now();
-          const stop = onWake(() => {
-            if (Date.now() - lastActivityAt > 35_000) attemptAbort.abort();
-          });
+          lastActivityAt = Date.now();
           const cancel = () => { void reader.cancel().catch(() => {}); };
           attempt.addEventListener("abort", cancel, { once: true });
-          let watchdog = setTimeout(checkHeartbeat, 45_001);
-          function checkHeartbeat() {
-            const idle = Date.now() - lastActivityAt;
-            if (idle > 45_000) attemptAbort.abort();
-            else watchdog = setTimeout(checkHeartbeat, 45_001 - Math.max(0, idle));
-          }
           try {
             while (token && !attempt.aborted) {
               const { done, value } = await reader.read();
@@ -803,12 +804,15 @@ export async function connect(
               }
             }
           } finally {
-            clearTimeout(watchdog);
-            stop();
             attempt.removeEventListener("abort", cancel);
             if (!attempt.aborted) cancel();
           }
-        } catch {}
+        } catch {
+          // 网络错误走重试等待，超时中止则立即重连。
+        } finally {
+          clearTimeout(watchdog);
+          stop();
+        }
         if (!retrySignal.aborted && token) {
           reconnect();
           if (!attemptAbort.signal.aborted) await waitForRetry(1500, retrySignal);

@@ -1,4 +1,4 @@
-use std::{fs::File, io::Read, path::Path};
+use std::{fs::OpenOptions, io::Read, path::Path};
 
 pub(crate) fn dark(home: &Path) -> Option<bool> {
     const LIMIT: u64 = 64 * 1024;
@@ -8,7 +8,19 @@ pub(crate) fn dark(home: &Path) -> Option<bool> {
     if before.len() > LIMIT {
         return None;
     }
-    let file = File::open(path).ok()?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let file = options.open(path).ok()?;
     let opened = file.metadata().ok()?;
     if !opened.is_file() || opened.len() > LIMIT {
         return None;

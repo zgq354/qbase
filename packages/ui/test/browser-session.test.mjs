@@ -922,3 +922,44 @@ for (const wake of ["focus", "visible", "watchdog", "retry"]) {
     assert.equal(streams.length, 2);
   });
 }
+
+test("SSE wake and watchdog interrupt stalled response headers before ready", { timeout: 3000 }, async t => {
+  const env = setupBrowserEnv(t);
+  globalThis.document = { ...window, visibilityState: "visible" };
+  t.after(() => { delete globalThis.document; });
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  env.storage.store.set(STORAGE_KEY, JSON.stringify({
+    instanceId: "headers", token: VALID_TOKEN, scope: "read", expiresAt: Date.now() + 600_000,
+  }));
+  const attempts = [];
+  const ready = { v: 1, type: "ready", ts: 1, payload: { instance_id: "headers", watch: "ok" } };
+  globalThis.fetch = async (url, { signal }) => {
+    if (url === "/v1/health") return Response.json({ ok: true, exitCode: 0, data: { instance_id: "headers" } });
+    assert.equal(url, "/v1/events");
+    attempts.push(signal);
+    if (attempts.length === 4) return new Response("data: " + JSON.stringify(ready) + "\n\n");
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  };
+  const { connect } = await import("../src/client.ts?sse-headers");
+  const client = await connect(() => {});
+  const abort = new AbortController();
+  t.after(() => abort.abort());
+  const received = [];
+  const running = client.events("", abort.signal, event => {
+    received.push(event);
+    abort.abort();
+  }, () => {});
+  await new Promise(resolve => setImmediate(resolve));
+  for (const wake of ["focus", "visibilitychange", "watchdog"]) {
+    const count = attempts.length;
+    t.mock.timers.tick(wake === "watchdog" ? 45_001 : 35_001);
+    for (const listener of [...(env.listeners.get(wake) ?? [])]) listener();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(attempts[count - 1].aborted, true, wake);
+    assert.equal(attempts.length, count + 1, wake);
+  }
+  await running;
+  assert.deepEqual(received, [ready]);
+  assert.equal(env.listeners.get("focus").size, 0);
+  assert.equal(env.listeners.get("visibilitychange").size, 0);
+});
