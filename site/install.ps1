@@ -98,11 +98,20 @@ function Assert-PlainPath($candidate) {
         $dir = $dir.Parent
     }
 }
+function Test-NodeSqlite($candidate) {
+    # Windows PowerShell 5.1 treats native stderr as error records.
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $candidate -e "require('node:sqlite')" *> $null
+        return $LASTEXITCODE -eq 0
+    } catch { return $false }
+}
 function Remove-Installations {
     $data = if ($env:QBASE_DATA_HOME) { $env:QBASE_DATA_HOME.Trim() } else { Join-Path $env:LOCALAPPDATA 'qbase' }
     Assert-PlainPath $data
     foreach ($directory in $managed,$legacy) { Assert-PlainPath $directory }
     $node = (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    if ($node -and !(Test-NodeSqlite $node)) { $node = $null }
     $copy = $null
     try {
         if (!$node) {
@@ -113,7 +122,8 @@ function Remove-Installations {
                     Assert-PlainPath $candidate
                     if ((Test-Path -LiteralPath $candidate -PathType Leaf) -and
                         ((Test-Path -LiteralPath (Join-Path $version.FullName 'release.json')) -or
-                         (Test-Path -LiteralPath (Join-Path $version.FullName $legacyReceipt)))) {
+                         (Test-Path -LiteralPath (Join-Path $version.FullName $legacyReceipt))) -and
+                        (Test-NodeSqlite $candidate)) {
                         $node = $candidate
                         break
                     }
@@ -124,7 +134,7 @@ function Remove-Installations {
                 $empty = foreach ($directory in $managed,$legacy) {
                     if (!(Test-Path -LiteralPath $directory)) { continue }
                     if (![IO.Directory]::Exists($directory) -or [IO.Directory]::GetFileSystemEntries($directory).Length) {
-                        throw '无法校验安装，请使用 Node 24 重试卸载。'
+                        throw '未找到支持 node:sqlite 的 Node.js，无法校验安装，请使用 Node 24 重试卸载。'
                     }
                     if ([IO.Path]::GetFullPath($data).TrimEnd('\') -ieq $directory) { throw 'Data home inside installation' }
                     $directory

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { once } from "node:events";
@@ -342,6 +342,29 @@ test("dual-root removal validates all content, transactions and SQLite writers b
   const result = remove();
   assert.equal(result.status, 0, result.stderr);
   for (const root of roots) assert.ok(!existsSync(root));
+});
+
+test("Windows uninstall falls back to bundled Node when PATH Node rejects the SQLite probe", { skip: process.platform !== "win32" }, t => {
+  const home = mkdtempSync(join(tmpdir(), "qbase-node-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, "qbase/managed");
+  const release = join(root, "release.active");
+  mkdirSync(release, { recursive: true });
+  writeFileSync(join(release, "release.json"), JSON.stringify(manifest));
+  // whoami.exe rejects -e and exits nonzero, like Node without node:sqlite.
+  copyFileSync(join(process.env.SystemRoot, "System32/whoami.exe"), join(home, "node.exe"));
+  const env = { ...process.env, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
+  const pathKey = Object.keys(env).find(key => key.toLowerCase() === "path");
+  env[pathKey] = home + ";" + env[pathKey];
+  const remove = () => spawnSync("powershell.exe", ["-NoProfile", "-File", "site/install.ps1", "-Uninstall"],
+    { env, timeout: 15000, encoding: "utf8" });
+  const blocked = remove();
+  assert.match(blocked.stderr, /node:sqlite/);
+  assert.ok(existsSync(root));
+  copyFileSync(process.execPath, join(release, "node.exe"));
+  const result = remove();
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!existsSync(root));
 });
 
 test("an interrupted bootstrap with only an idle SQLite lock can retire alongside an old root", async t => {
