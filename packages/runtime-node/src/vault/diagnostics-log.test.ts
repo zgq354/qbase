@@ -14,17 +14,23 @@ test.afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 test("diagnostics are single-line, credential-free and byte bounded", () => {
   const file = join(logsPath(), "daemon.log");
-  for (const secret of ["token=private", "session_token=private", "ticket=private", "Authorization: private",
-    "Bearer private", "Bearer\tprivate", "Be\x1b[31marer\x1b[0m private", "a".repeat(64)]) {
+  const secrets = ["token=private", "session_token=private", "ticket=private", "Authorization: private",
+    "Bearer private", "Bearer\tprivate", "Be\x1b[31marer\x1b[0m private",
+    "Be\x9b31marer\x9b0m private", "Be\x1b]0;title\x07arer private", "Bearer \x1b]0;title\x07private",
+    "Be\x1b]0;title\x1b\\arer private", "Be\x9d0;title\x9carer private",
+    "Be\x9d0;title\x07arer private", "Be\x9d0;title\x1b\\arer private", "a".repeat(64)];
+  for (const secret of secrets) {
     diagnostic("daemon.http", "failed", "ERROR", { code: "bad\r\n\x1b" + " " + secret });
   }
   const records = readFileSync(file, "utf8").trimEnd().split("\n");
-  assert.equal(records.length, 8);
+  assert.equal(records.length, secrets.length);
   for (const line of records) {
     assert.match(line, /^\d{4}-.*Z ERROR \[daemon.http\] failed code=bad /);
-    assert.doesNotMatch(line, /private|31m|a{64}|[\x00-\x1f]/);
+    assert.doesNotMatch(line, /private|title|31m|a{64}|[\x00-\x1f]/);
     assert.match(line, /redacted/);
   }
+  diagnostic("daemon.http", "incomplete", "WARN", { code: "ok\x1b]unterminated next=kept" });
+  assert.match(readFileSync(file, "utf8"), /ok \]unterminated next=kept/);
   diagnostic("cli.main", "failed", "WARN", { code: "字".repeat(3000) });
   const row = readFileSync(join(logsPath(), "cli.log"), "utf8");
   assert.ok(row.endsWith("...\n") && !row.includes("�") && Buffer.byteLength(row) <= 2048);

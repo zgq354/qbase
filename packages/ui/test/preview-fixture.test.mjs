@@ -1206,11 +1206,58 @@ if (process.env.QBASE_PREVIEW_URL) {
       await restart.click();
       assert.deepEqual(await frame.locator(".btn-spinner").evaluate(el => {
         const ring = el.getBoundingClientRect();
-        const button = el.parentElement.getBoundingClientRect();
+        const button = el.closest("button").getBoundingClientRect();
         const { gap, alignItems } = getComputedStyle(el.parentElement);
         const offset = (ring.top + ring.bottom - button.top - button.bottom) / 2;
         return [ring.width, ring.height, gap, alignItems, button.height, Math.abs(offset) < 0.1];
       }), [12, 12, "6px", "center", idleHeight, true]);
+    });
+
+    test(`${engine} keeps settings actions fixed during loading`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const url = new URL("app.html", process.env.QBASE_PREVIEW_URL);
+      url.search = "surface=settings&host=desktop&scenario=channel-skew&channelSkewMode=available&slow=1";
+      for (const width of [494, 500, 680, 380]) {
+        const page = await browser.newPage({ viewport: { width, height: 1600 } });
+        page.setDefaultTimeout(5000);
+        await page.goto(url.href);
+        const service = page.locator(".service-actions");
+        const about = page.locator(".about-card .card-head");
+        const core = page.getByRole("group", { name: "本地服务", exact: true }).locator(".update-action-row");
+        await service.getByRole("button", { name: "打开日志目录" }).waitFor();
+        const geometry = row => row.evaluate(el => [el, ...el.querySelectorAll("button")].map(node => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return [x, y, width, height];
+        }));
+        for (const [row, label, pending, confirm] of [
+          [about, "检查更新", "检查中…"],
+          [service, "重启本地服务", "重启中…"],
+          [service, "修复本地服务", "修复中…", "修复本地服务"],
+          [service, "卸载本地服务…", "卸载中…", "卸载本地服务"],
+          [core, "立即更新", "更新中…"],
+        ]) {
+          const idle = row.getByRole("button", { name: label, exact: true });
+          await idle.waitFor();
+          assert.equal(await row.locator(".btn-spinner").count(), 0);
+          const before = await geometry(row);
+          await idle.click();
+          if (confirm) await page.getByRole("dialog").getByRole("button", { name: confirm, exact: true }).click();
+          const loading = row.getByRole("button", { name: pending, exact: true });
+          const spinner = loading.locator(".btn-spinner");
+          await spinner.waitFor();
+          assert.deepEqual(await geometry(row), before, `${width}px ${label}`);
+          assert.deepEqual(await spinner.evaluate(el => {
+            const ring = el.getBoundingClientRect();
+            const button = el.closest("button").getBoundingClientRect();
+            const offset = (ring.top + ring.bottom - button.top - button.bottom) / 2;
+            return [ring.width, ring.height, Math.abs(offset) < 0.1];
+          }), [12, 12, true]);
+          await idle.waitFor();
+        }
+        await page.close();
+      }
     });
 
     test(`${engine} reveals both update results together after a manual check`, async t => {
@@ -1361,7 +1408,7 @@ if (process.env.QBASE_PREVIEW_URL) {
           assert.ok(await check() > initial);
           await page.locator('select:has(option[value="success"])').selectOption("success");
           await frame.locator("button").click();
-          await frame.locator("a").waitFor();
+          await frame.getByRole("link", { name: "打开 qbase", exact: true }).waitFor();
           assert.ok(await check() < initial);
         }
       }

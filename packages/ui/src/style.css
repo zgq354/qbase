@@ -1258,6 +1258,24 @@ button:has(.btn-spinner) {
   gap: 6px;
 }
 
+.settings-action-label {
+  display: inline-grid;
+  place-items: center;
+  white-space: nowrap;
+}
+
+.settings-action-label > span {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-action-label > [aria-hidden="true"] {
+  visibility: hidden;
+}
+
+.settings-action-label .spinner-placeholder,
 .btn-spinner {
   display: inline-block;
   vertical-align: middle;

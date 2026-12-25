@@ -130,10 +130,27 @@ fn append(home: &Path, line: &str) -> Result<()> {
 fn normalize(input: &str) -> String {
     let mut chars = input.chars().peekable();
     let mut output = String::with_capacity(input.len());
-    while let Some(c) = chars.next() {
-        if c == '\x1b' && chars.next_if_eq(&'[').is_some() {
-            while chars.next_if(|c| (' '..='?').contains(c)).is_some() {}
-            if chars.next_if(|c| ('@'..='~').contains(c)).is_some() {
+    let mut unterminated_osc = false;
+    'scan: while let Some(c) = chars.next() {
+        // Commit the lookahead only for complete sequences. An unfinished
+        // OSC must not swallow the remaining fields or trigger repeated scans.
+        let mut rest = chars.clone();
+        if !unterminated_osc && (c == '\u{9d}' || (c == '\x1b' && rest.next_if_eq(&']').is_some()))
+        {
+            while let Some(ch) = rest.next() {
+                if matches!(ch, '\x07' | '\u{9c}')
+                    || (ch == '\x1b' && rest.next_if_eq(&'\\').is_some())
+                {
+                    chars = rest;
+                    continue 'scan;
+                }
+            }
+            unterminated_osc = true;
+        } else if c == '\u{9b}' || (c == '\x1b' && rest.next_if_eq(&'[').is_some()) {
+            while rest.next_if(|c| ('0'..='?').contains(c)).is_some() {}
+            while rest.next_if(|c| (' '..='/').contains(c)).is_some() {}
+            if rest.next_if(|c| ('@'..='~').contains(c)).is_some() {
+                chars = rest;
                 continue;
             }
         }
@@ -239,13 +256,27 @@ mod tests {
             "Bearer private",
             "Bearer\tprivate",
             "Be\x1b[31marer\x1b[0m private",
+            "Be\u{9b}31marer\u{9b}0m private",
+            "Be\x1b]0;title\x07arer private",
+            "Bearer \x1b]0;title\x07private",
+            "Be\x1b]0;title\x1b\\arer private",
+            "Be\u{9d}0;title\u{9c}arer private",
+            "Be\u{9d}0;title\x07arer private",
+            "Be\u{9d}0;title\x1b\\arer private",
             &"a".repeat(64),
         ] {
+            if secret.contains("title") {
+                assert_eq!(normalize(secret), "Bearer private");
+            }
             let line = record("ERROR", "ipc", &format!("failed\r\n\x1b {secret}"));
             assert!(line.ends_with("[redacted]\n"));
             assert!(!line.contains("private") && !line.contains("31m"));
             assert_eq!(line.chars().filter(|c| c.is_control()).count(), 1);
         }
+        assert_eq!(
+            normalize("ok\x1b]unterminated next=kept"),
+            "ok ]unterminated next=kept"
+        );
         let line = record("INFO", "ipc", &"雪".repeat(3000));
         assert!(line.len() <= 2048 && line.ends_with("...\n"));
     }

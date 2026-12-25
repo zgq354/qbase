@@ -1131,7 +1131,8 @@ export function createMockClient({
       requireActive();
       return initialHealth;
     },
-    async checkUpdates(_signal: AbortSignal): Promise<UpdateCheckReport> {
+    async checkUpdates(signal: AbortSignal): Promise<UpdateCheckReport> {
+      if (config.slow) await delayRead(signal);
       requireActive();
       const outdatedSkills = integrations.clients.filter((c) => c.skillInstalled && c.outdated).map((c) => c.target);
       if (config.scenario === "channel-skew") {

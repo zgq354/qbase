@@ -600,7 +600,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   assert.match(render("unavailable"), /暂无法检查/);
   report.needsUpdate = true;
   const updates = render("available");
-  assert.equal(updates.match(/立即更新/g).length, 2);
+  assert.equal(updates.match(/>立即更新</g).length, 2);
   assert.equal(updates.match(/或使用命令行更新/g).length, 2);
   assert.doesNotMatch(render("up_to_date", false), /立即更新|重启本地服务|<details/);
   assert.match(updates, /1.0 → 1.1/);

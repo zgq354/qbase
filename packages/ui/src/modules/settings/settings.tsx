@@ -46,6 +46,16 @@ function truncateId(value: string): string {
   return `${value.slice(0, 10)}…${value.slice(-6)}`;
 }
 
+function ActionLabel({ idle, pending, loading }: { idle: string; pending: string; loading: boolean }) {
+  return <span className="settings-action-label">
+    <span aria-hidden={loading || undefined}>{idle}</span>
+    <span aria-hidden={!loading || undefined}>
+      <span className={loading ? "btn-spinner" : "spinner-placeholder"} aria-hidden="true" />
+      {pending}
+    </span>
+  </span>;
+}
+
 export default function SettingsModule({ client, active, showHeader = true, theme, onThemeChange, guiUpdate, desktop }: SettingsProps) {
   const host = useHostBridge();
   const vaults = useVaultsQuery(client, active);
@@ -171,10 +181,11 @@ export default function SettingsModule({ client, active, showHeader = true, them
   }
 
   function actionButton(action: ServiceAction, label: string, progress: string) {
-    return <button ref={action === "uninstall" ? uninstallButton : undefined}
+    const loading = executing === action;
+    return <button aria-label={loading ? progress : label} ref={action === "uninstall" ? uninstallButton : undefined}
       type="button" disabled={!active || !!busy} onClick={() => void run(action)}
       className={action === "uninstall" ? "mini-btn remove-service" : action.startsWith("update") ? "mini-btn primary" : "mini-btn"}>
-      {executing === action ? <><span className="btn-spinner" aria-hidden="true" />{progress}…</> : label}
+      <ActionLabel idle={label} pending={progress} loading={loading} />
     </button>;
   }
 
@@ -199,7 +210,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
             trigger.current = event.currentTarget;
             setNotesFor(key);
           }}>更新说明</button>}
-          {lifecycle ? actionButton(key === "gui" ? "update_gui" : "update_core", "立即更新", "正在更新") : copy}
+          {lifecycle ? actionButton(key === "gui" ? "update_gui" : "update_core", "立即更新", "更新中…") : copy}
         </div> : status && <span className="muted-copy">{status}</span>}
       </div>
       {available && lifecycle && <details><summary>或使用命令行更新</summary>{copy}</details>}
@@ -511,9 +522,9 @@ export default function SettingsModule({ client, active, showHeader = true, them
         )}
         {(lifecycle || canOpenLogs) && <div className="action-row service-actions">
           {lifecycle && <>
-            {actionButton("restart", "重启本地服务", "正在重启")}
-            {actionButton("repair", "修复本地服务", "正在打开修复页")}
-            {actionButton("uninstall", "卸载本地服务…", "正在卸载")}
+            {actionButton("restart", "重启本地服务", "重启中…")}
+            {actionButton("repair", "修复本地服务", "修复中…")}
+            {actionButton("uninstall", "卸载本地服务…", "卸载中…")}
           </>}
           {canOpenLogs && <button type="button" className="mini-btn" disabled={!active || openingLogs || !!busy}
             onClick={() => void openLogs()}>打开日志目录</button>}
@@ -527,7 +538,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
             {channel && <span className="pill">{formatChannelLabel(channel)}</span>}
           </div>
           <button ref={checkButtonRef} type="button" className="mini-btn" disabled={!active || !!busy || updateCheck.isFetching} onClick={handleCheckUpdates}>
-            {updateCheck.isFetching ? "检查中…" : "检查更新"}
+            <ActionLabel idle="检查更新" pending="检查中…" loading={updateCheck.isFetching} />
           </button>
         </div>
 

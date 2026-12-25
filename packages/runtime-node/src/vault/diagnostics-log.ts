@@ -25,7 +25,10 @@ export function failureCode(error: unknown) {
 }
 
 function clean(value: string) {
-  return value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+  // Match the remaining suffix once for an unterminated OSC, but keep its text.
+  return value.replace(/(?:\x1b\]|\x9d)[\s\S]*?(?:(\x07|\x1b\\|\x9c)|$)/g,
+    (sequence, terminator) => terminator ? "" : sequence)
+    .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, "")
     .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ")
     .replace(/[a-f\d]{64,}|\bbearer\s+\S+|(?:authorization|(?:session_)?token|ticket)["']?\s*[:=].*$/gi, "[redacted]")
     .replace(/\s+/g, " ").trim();
