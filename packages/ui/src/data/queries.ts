@@ -33,6 +33,7 @@ export type CheckData = ReturnType<typeof decodeCheck>;
 export type HistoryEntry = ReturnType<typeof decodeHistory>[number];
 
 export const qbaseKeys = {
+  preferences: ["preferences"] as const,
   vaults: ["vaults"] as const,
   vaultRoot: (vaultKey: string) => ["vault", vaultKey] as const,
   status: (vaultKey: string) => ["vault", vaultKey, "status"] as const,
@@ -92,11 +93,16 @@ export function invalidateAllOperational(queryClient: QueryClient, activeVaultKe
   if (activeVaultKey) invalidateVaultOperational(queryClient, activeVaultKey);
 }
 
+export function refreshPreferences(queryClient: QueryClient) {
+  invalidateOperationalQuery(queryClient, qbaseKeys.preferences);
+}
+
 export function invalidateForDaemonEvent(
   queryClient: QueryClient,
   event: DaemonEvent,
   activeVaultKey: string,
 ): void {
+  if (event.type === "preferences.changed") return refreshPreferences(queryClient);
   if (!event.vaultKey) {
     invalidateAllOperational(queryClient, activeVaultKey);
     return;

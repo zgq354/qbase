@@ -37,10 +37,8 @@ export {
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
   PREFERRED_AI_LAUNCHER_STORAGE_KEY,
-  readPreferredAiLauncher,
   resolveOverviewAiLaunchers,
   statusPillInfo,
-  writePreferredAiLauncher,
   type AiAssistantViewItem,
   type OverviewAiLauncher,
 } from "./integration-clients";

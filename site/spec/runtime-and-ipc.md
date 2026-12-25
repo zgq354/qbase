@@ -112,6 +112,8 @@
 |---|---|---|---|---|---|---|
 | `GET /`、`/assets/<file>` | — | 匿名 | 否 | 否 | 否 | 仅允许清单白名单资源；根页面与错误响应 `no-store` |
 | `GET /v1/bootstrap[?vaultKey=<vk>]` | `http.bootstrap.v1` | `read` / `read_write` | 否 | 否 | 否 | 首屏预注，要求 Bearer 会话并执行最低修订检查 |
+| `GET /v1/preferences` | `http.preferences.v1` | `read` / `read_write` | 否 | 否 | 否 | Bearer 会话与最低修订检查，返回主题和首选助手 |
+| `POST /v1/preferences` | `http.preferences.v1` | `read_write` | 否 | 是 | 否 | 同上，仅接收非空局部修改，返回完整偏好 |
 | `GET /v1/health` | — | 匿名最小 / Bearer 完整 | 否 | 否 | 否 | 匿名数据仅含 `instance_id`，认证数据另含 `api_rev` 与 `min_ui_rev` |
 | `POST /v1/auth/exchange` | — | 一次性 `ticket` + 必填同源 `Origin` | 否 | 否 | 否 | 原子核销票据，返回 `{ session_token, scope, expires_at }` |
 | `POST /v1/auth/logout` | — | 任意有效 Bearer | 否 | 否 | 否 | 注销当前会话并立即关闭其全部 SSE 流 |
@@ -158,6 +160,7 @@
 ## 6. 响应契约、薄失效 SSE 与监听预算
 
 - **协议层与错误收敛**：`@qbase/core/daemon-protocol` 定义 v1 响应、错误码与事件（保持零宿主依赖）。成功响应保留 `exitCode: 0 | 1`；业务异常仅返回白名单错误码，底层安装失败诊断信息应持续收敛，避免向前端透传本机绝对路径或原始堆栈。
+- **界面偏好**：认证健康检查声明 `http.preferences.v1` 时，首屏并行读取可选 `preferences`，失败独立省略。缺项回退 GET。POST 仅接受 `theme`（system、light、dark）与 `preferredAiLauncher`（匹配 `^[a-z0-9][a-z0-9_-]{0,31}$` 或 null 清除），非法输入返回 400，权限不足返回 403。串行合并并落盘后广播全局 `preferences.changed`，无 vaultKey，payload 为空对象。各窗口重新读取并更新同源缓存，写入失败回滚。旧服务使用本地缓存。
 - **首屏预注**：仅在认证健康检查声明 `http.bootstrap.v1` 后请求。仅接受一个可选的 `vaultKey`（`^vk_[a-f0-9]{16}$`），非法、重复或未知参数返回 `400 BAD_REQUEST`。返回 `bootstrap_version: 1` 及按会话权限生成的 `vaults`。并行读取 `integrations`，空列表另读 `onboardingContext`。非空时选请求命中的仓库或列表首项，仅就绪时返回 `activeVaultKey` 与 `activeVault`，其 `summary`、`status`、`snapshots`（最近 10 条）、`backups` 沿用逐项接口的身份校验和固定根目录执行。可选项失败时独立省略。客户端只填充已验证的缓存项，缺项、旧服务或未知版本回退逐项读取，升级拒绝仍立即终止。首页和静态资源始终与用户数据无关，匿名健康响应只返回实例标识。
 - **薄失效事件流**：`GET /v1/events[?vaultKey=<vk>]` 以 `ready` 事件起始并靠心跳保活，仅发送失效与生命周期通知，不提供历史重放。客户端重连前须匿名核对 `instance_id`，首次连接可复用同次启动的首屏预注，未预注时及重连、窗口聚焦、关键写操作前须重新查询权威状态；实例变化后须重新认证。
 - **语义变更过滤**：`vaults.changed` 仅在真实成员、身份、名称、路径或监听状态变更时广播，排除单独的 `lastSeenAt` 更新。

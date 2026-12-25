@@ -455,6 +455,7 @@ fn settings_uninstall_only_removes_managed_files() -> Result<()> {
             "vault/note.md",
             "vault/.git/HEAD",
             "backups/archive",
+            "preferences.json",
             "runtime/registry.yaml",
             "skills/qbase/SKILL.md",
         ];
@@ -487,6 +488,7 @@ fn uninstall_rejects_unknown_content_before_touching_the_installation() -> Resul
     for name in [
         "notes/.qbase/config.yaml",
         "backups/archive",
+        "preferences.json",
         ".git/HEAD",
         "skills/qbase/SKILL.md",
         "personal.txt",

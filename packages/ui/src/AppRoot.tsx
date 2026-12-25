@@ -1,5 +1,8 @@
 import { UpgradeScreen } from "./components/UpgradeScreen";
-import { useEffect, useMemo, type ReactNode } from "react";
+import { writePreferredAiLauncher } from "./data/launcher-cache";
+import { connectPreferences, supportsPreferences } from "./data/preferences";
+import { toast } from "./components/Toaster";
+import { useRef, useLayoutEffect, useEffect, useMemo, type ReactNode } from "react";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { CopyCommandButton } from "./components/CopyCommandButton";
@@ -51,9 +54,17 @@ export function AppRoot({
   onThemeChange: controlledOnThemeChange,
   children,
 }: AppRootProps) {
-  const [internalTheme, setInternalTheme] = useTheme();
+  const client = runtime?.client;
+  const [internalTheme, setInternalTheme] = useTheme(!client);
   const theme = controlledTheme ?? internalTheme;
-  const onThemeChange = controlledOnThemeChange ?? setInternalTheme;
+  const sync = useRef<ReturnType<typeof connectPreferences>>(undefined);
+  const setTheme = controlledOnThemeChange ?? setInternalTheme;
+  const current = useRef({ theme, setTheme });
+  current.current = { theme, setTheme };
+  function onThemeChange(next: ThemeMode) {
+    setTheme(next, !supportsPreferences(client));
+    void sync.current?.save({ theme: next });
+  }
   const resolvedTheme = useResolvedTheme(theme);
   const upgrade = useAppStore((s) => s.upgradeRequired);
   const sessionExpired = useAppStore((s) => s.sessionExpired);
@@ -62,6 +73,31 @@ export function AppRoot({
     () => externalQueryClient ?? createDaemonQueryClient(),
     [externalQueryClient],
   );
+  useLayoutEffect(() => {
+    if (!client || sessionExpired || upgrade) return;
+    let applying = false;
+    const connection = connectPreferences(client, queryClient, {
+      theme: current.current.theme, preferredAiLauncher: useAppStore.getState().preferredAiLauncher,
+    }, data => {
+      applying = true;
+      current.current.setTheme(data.theme);
+      writePreferredAiLauncher(data.preferredAiLauncher);
+      useAppStore.getState().setPreferredAiLauncher(data.preferredAiLauncher);
+      applying = false;
+    }, () => toast.error("界面偏好保存失败，已恢复之前的设置。"));
+    sync.current = connection;
+    const unsubscribe = useAppStore.subscribe((state, previous) => {
+      if (applying || state.preferredAiLauncher === previous.preferredAiLauncher) return;
+      if (connection) void connection.save({ preferredAiLauncher: state.preferredAiLauncher });
+      else writePreferredAiLauncher(state.preferredAiLauncher);
+    });
+    return () => {
+      unsubscribe();
+      connection?.close();
+      sync.current = undefined;
+    };
+  }, [client, queryClient, sessionExpired, upgrade]);
+
   const router = useMemo(() => externalRouter ?? createAppRouter(), [externalRouter]);
 
   useEffect(() => {

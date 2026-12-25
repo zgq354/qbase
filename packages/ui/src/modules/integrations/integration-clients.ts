@@ -6,7 +6,7 @@ import type {
   VaultSummaryPlatform,
 } from "@qbase/core/daemon-protocol";
 
-export const PREFERRED_AI_LAUNCHER_STORAGE_KEY = "qbase:preferred-ai-launcher:v1";
+export { PREFERRED_AI_LAUNCHER_STORAGE_KEY, readPreferredAiLauncher, writePreferredAiLauncher } from "../../data/launcher-cache.ts";
 
 export const AI_STARTER_PROMPT =
   "请先阅读当前知识库的 AGENTS.md 了解目录结构与协作约定，然后帮我看看有哪些待整理的内容或记录今天的笔记。";
@@ -90,29 +90,6 @@ export function hasCopyLaunchCommandCapability(status: IntegrationsStatus | unde
     status.codexApp.installed ||
     status.clients.some((c) => c.target === "codex" && (c.detected || c.skillInstalled))
   );
-}
-
-export function readPreferredAiLauncher(): string | null {
-  try {
-    if (typeof localStorage === "undefined") return null;
-    const raw = localStorage.getItem(PREFERRED_AI_LAUNCHER_STORAGE_KEY);
-    return typeof raw === "string" && raw.trim() ? raw.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-export function writePreferredAiLauncher(id: string | null): void {
-  try {
-    if (typeof localStorage === "undefined") return;
-    if (id && id.trim()) {
-      localStorage.setItem(PREFERRED_AI_LAUNCHER_STORAGE_KEY, id.trim());
-    } else {
-      localStorage.removeItem(PREFERRED_AI_LAUNCHER_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage quota or private-mode errors
-  }
 }
 
 export function partitionAiAssistantItems<T extends AiAssistantViewItem>(

@@ -141,3 +141,7 @@
 - **入口归属校验**：Unix 以完整的直接入口或转发脚本模板及 `0755` 权限、Windows 以受管单行 `qbase.cmd` 模板确认入口归属，遇软链或用户自定义入口拒绝删除。
 - **停服与残余运行态清理**：存在受管入口时限时尝试 `qbase daemon stop`。Unix 核对当前数据根下的 `runtime/daemon.json`，PID 存活时拒删并提示 PID 与手工停服命令（无法确认时保留现场）；确认陈旧后只清理该元数据和经 `lstat` 确认为 socket 的 `runtime/daemon.sock`。Windows 遇文件占用时提示停服后重试。
 - **资产保留红线**：卸载只移除受管入口与 `preview/` 程序目录，完整保留所有知识库、`<DATA_HOME>/backups/`、`runtime/registry.yaml`、配置与 Skill。
+
+### 界面偏好的保留范围
+
+`<DATA_HOME>/preferences.json` 属于用户资产，切换端口、升级、修复、卸载和重装本地服务均保留。版本字段为 `schema_version: 1`，仅存主题和首选助手，默认分别为 `system` 和 `null`。拒绝软链、非常规文件和超过 64 KiB 的文件。严格解码 UTF-8，缺失、损坏或未来版本按默认值读取，未来版本拒写。使用同目录独占创建的 0600 临时文件，刷盘后原子替换。

@@ -5,6 +5,7 @@ import {
   MIN_DAEMON_API_REV,
   decodeDaemonHealth,
   decodeBootstrap,
+  decodePreferences, type UserPreferencesPatch,
   type ShellHint,
   type BootstrapPayload,
   decodeReply,
@@ -563,6 +564,12 @@ export async function connect(
   }
   return {
     initialHealth,
+    async preferences(signal: AbortSignal, patch?: UserPreferencesPatch) {
+      const reply = await readSessionReply(await request("preferences", signal, patch));
+      if (!reply.ok) throw Error(reply.code);
+      requireSession();
+      return decodePreferences(reply.data);
+    },
     shellHint,
     readBootstrap,
     scope: grant.scope,

@@ -23,6 +23,8 @@ export async function hydrateBootstrap(
   if (signal.aborted || data.bootstrap_version !== BOOTSTRAP_VERSION) return;
   const { activeVaultKey: key, activeVault, integrations, onboardingContext } = data;
   cache.setQueryData(qbaseKeys.vaults, data.vaults);
+  if (data.preferences && hasDaemonCapability(health, CAPABILITIES.HTTP_PREFERENCES_V1))
+    cache.setQueryData(qbaseKeys.preferences, data.preferences);
   if (integrations) cache.setQueryData(qbaseKeys.integrationsStatus, integrations);
   if (onboardingContext) cache.setQueryData(qbaseKeys.onboardingContext, onboardingContext);
   if (!key || !activeVault) return;

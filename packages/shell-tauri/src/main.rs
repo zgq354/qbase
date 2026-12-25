@@ -9,6 +9,7 @@ mod desktop;
 mod keepalive;
 mod lifecycle;
 mod paths;
+mod preferences;
 mod picker;
 mod transport;
 mod tray_menu;

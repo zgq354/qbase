@@ -1,3 +1,4 @@
+import { offerDisableAutostart, disableBeforeUninstall } from "./uninstall";
 import { CopyTextButton } from "../../components/CopyTextButton";
 import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
 import type { CliLauncherStatus, ServiceAction } from "../../platform/runtime";
@@ -114,15 +115,31 @@ export default function SettingsModule({ client, active, showHeader = true, them
     try {
       const prompts = {
         repair: ["修复本地服务", "将关闭当前窗口，重新下载并校验运行环境与界面。知识库、笔记、备份与 Skill 都会完整保留。"],
-        uninstall: ["卸载本地服务", "将停止并移除本地服务及其命令行入口。你的知识库、笔记、Git 历史、备份、登记簿与 Skill 都会完整保留。卸载后可在首次安装页重新初始化，或退出并移除桌面应用。"],
+        uninstall: ["卸载本地服务", "将停止并移除本地服务及其命令行入口。你的知识库、笔记、历史版本、备份、已跟踪的知识库列表、界面偏好与 AI 助手 Skill 都会完整保留，重装本地服务后会自动恢复。"],
         update_gui: ["更新桌面端", "应用将短暂退出并自动重启，本地文件不受影响。"],
       } as const;
       if (action !== "restart" && action !== "update_core") {
         const [label, description] = prompts[action];
+        let disable = false;
+        const offer = action === "uninstall" && offerDisableAutostart(autostart);
         if (!await confirm({
+          size: "sm",
+          content: offer ? <>
+            <label><input type="checkbox" defaultChecked={false}
+              onChange={event => { disable = event.currentTarget.checked; }} /> 同时关闭桌面端开机自动启动</label>
+            <p className="muted-copy">卸载本地服务不会删除桌面应用；若计划彻底移除 qbase，可顺手关闭开机自启。</p>
+          </> : null,
           title: label + "？", description, confirmLabel: label,
           destructive: action === "uninstall",
         }).result.catch(() => false)) return;
+        if (disable && client.isActive()) {
+          try {
+            setAutostart(await disableBeforeUninstall(host.autostart));
+          } catch {
+            toast.error("未能关闭开机自动启动，已取消卸载。");
+            return;
+          }
+        }
       }
       if (!client.isActive()) return;
       setExecuting(action);

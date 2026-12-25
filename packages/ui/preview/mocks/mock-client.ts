@@ -4,6 +4,7 @@ import type { UpgradeRequired } from "../../src/store/app-store";
 import { CAPABILITIES } from "@qbase/core/capabilities";
 import {
   decodeBootstrap,
+  decodePreferences, type UserPreferences,
   decodeIntegrationsStatus,
   decodeUpdateCheck,
   decodeVaultAttach,
@@ -983,6 +984,10 @@ export function createMockClient({
   }
 
   const isChannelSkew = config.scenario === "channel-skew";
+  let preferences: UserPreferences = { theme: config.theme, preferredAiLauncher: null };
+  function notifyPreferences() {
+    for (const emit of listeners) emit({ v: 1, type: "preferences.changed", ts: Date.now(), payload: {} });
+  }
   const initialHealth: DaemonHealth = {
     pid: config.platform === "windows" ? 14820 : 42819,
     instance_id: `preview-${config.platform}-${config.scenario}`,
@@ -993,7 +998,7 @@ export function createMockClient({
     ipc_protocol_version: 1,
     capabilities: [
       "vaults", "snapshots", "backups", "onboarding", "integrations",
-      CAPABILITIES.HTTP_BOOTSTRAP_V1, CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
+      CAPABILITIES.HTTP_PREFERENCES_V1, CAPABILITIES.HTTP_BOOTSTRAP_V1, CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
       CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.VAULTS_UNREGISTER, CAPABILITIES.OBSIDIAN_REGISTER,
     ],
     ui_mode: config.host === "desktop" ? "desktop" : "browser",
@@ -1083,13 +1088,26 @@ export function createMockClient({
     },
     initialHealth,
     shellHint: config.host === "desktop" && config.surface === "main" ? (vaultsMap.size ? "workspace" : "welcome") : undefined,
+    async preferences(signal, patch) {
+      signal.throwIfAborted();
+      requireActive();
+      if (patch) {
+        if (scope !== "read_write") throw Error("FORBIDDEN");
+        preferences = decodePreferences({ ...preferences, ...patch });
+        notifyPreferences();
+        const channel = new BroadcastChannel("qbase-preview-preferences");
+        channel.postMessage(patch);
+        channel.close();
+      }
+      return preferences;
+    },
     async readBootstrap(vaultKey, signal = new AbortController().signal) {
       if (config.slow) await delayRead(signal);
       requireActive();
       const target = vaultsMap.get(vaultKey ?? "") ?? vaultsMap.values().next().value;
       const key = target?.vault.vaultKey;
       return decodeBootstrap({
-        bootstrap_version: 1,
+        bootstrap_version: 1, preferences,
         vaults: resourceData("vaults"),
         integrations: resourceData("integrations/status"),
         ...(!target && { onboardingContext: resourceData("onboarding/context") }),
@@ -1438,6 +1456,12 @@ export function createMockClient({
           resolve();
           return;
         }
+        const channel = new BroadcastChannel("qbase-preview-preferences");
+        channel.onmessage = ({ data }) => {
+          preferences = decodePreferences({ ...preferences, ...data });
+          notifyPreferences();
+        };
+        signal.addEventListener("abort", () => channel.close(), { once: true });
         listeners.add(onEvent);
         signal.addEventListener("abort", () => {
           listeners.delete(onEvent);

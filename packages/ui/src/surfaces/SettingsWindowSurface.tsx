@@ -1,6 +1,6 @@
 import { ModuleSkeleton } from "../components/ModuleSkeleton";
 import { useQueryClient } from "@tanstack/react-query";
-import { prefetchSectionQueries, qbaseKeys } from "../data/queries";
+import { prefetchSectionQueries, qbaseKeys, refreshPreferences } from "../data/queries";
 import { loadLazyModule, startLazyModule } from "../platform/module-loader";
 import { Suspense, lazy, useEffect } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
@@ -48,6 +48,8 @@ export function SettingsWindowSurface({
     };
     window.addEventListener("focus", refresh);
     void client.events("", signal, event => {
+      if (event.type === "ready" || event.type === "preferences.changed")
+        refreshPreferences(queryClient);
       if (event.type === "ready" || event.type === "vaults.changed") refresh();
     }, () => {});
     return () => {

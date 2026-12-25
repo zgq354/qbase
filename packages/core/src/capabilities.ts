@@ -6,6 +6,7 @@ export const CAPABILITIES = {
   VAULTS_UNREGISTER: "vaults.unregister",
   HTTP_BOOTSTRAP_V1: "http.bootstrap.v1",
   OBSIDIAN_REGISTER: "obsidian.register",
+  HTTP_PREFERENCES_V1: "http.preferences.v1",
   HOST_AUTOSTART: "host.autostart",
   HOST_CLI_LAUNCHER: "host.cli_launcher",
   HOST_SERVICE_LIFECYCLE: "host.service_lifecycle",
@@ -27,6 +28,7 @@ export type DaemonFeatureCapability = (typeof DAEMON_FEATURE_CAPABILITIES)[numbe
 
 export const HTTP_CAPABILITIES = [
   CAPABILITIES.OBSIDIAN_REGISTER,
+  CAPABILITIES.HTTP_PREFERENCES_V1,
 ] as const;
 export type HttpCapability = (typeof HTTP_CAPABILITIES)[number];
 
@@ -55,6 +57,7 @@ export const CAPABILITY_CATALOG = [
   {"id":"vaults.unregister","scope":"daemon","consumers":["ui"]},
   {"id":"http.bootstrap.v1","scope":"daemon","consumers":["ui"]},
   {"id":"obsidian.register","scope":"http","consumers":["ui"]},
+  {"id":"http.preferences.v1","scope":"http","consumers":["ui"]},
   {"id":"host.autostart","scope":"host","consumers":["ui"],"surface":"settings"},
   {"id":"host.cli_launcher","scope":"host","consumers":["ui"],"surface":"settings"},
   {"id":"host.service_lifecycle","scope":"host","consumers":["ui"],"surface":"settings"},

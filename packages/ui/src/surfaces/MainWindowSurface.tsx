@@ -17,6 +17,7 @@ import {
   invalidateVaultOperational,
   prefetchSectionQueries,
   qbaseKeys,
+  refreshPreferences,
   useDaemonHealthQuery,
   useVaultWriteMutation,
   useVaultsQuery,
@@ -310,11 +311,16 @@ export function MainWindowSurface({
       (e) => {
         if (!isKnownDaemonEventType(e.type)) return;
         useAppStore.getState().recordDaemonEvent(e, key);
+        if (e.type === "preferences.changed") {
+          invalidateForDaemonEvent(queryClient, e, key);
+          return;
+        }
         if (e.type === "vaults.changed") {
           void queryClient.invalidateQueries({ queryKey: qbaseKeys.vaults });
           return;
         }
         if (e.type === "ready") {
+          refreshPreferences(queryClient);
           // SSE has no replay. Even the first watch can miss changes after bootstrap.
           queue();
           return;

@@ -81,6 +81,7 @@
 | `vaults.unregister` | daemon | ui | — |
 | `http.bootstrap.v1` | daemon | ui | — |
 | `obsidian.register` | http | ui | — |
+| `http.preferences.v1` | http | ui | — |
 | `host.autostart` | host | ui | settings |
 | `host.cli_launcher` | host | ui | settings |
 | `host.service_lifecycle` | host | ui | settings |

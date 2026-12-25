@@ -1034,13 +1034,14 @@ impl Shell {
             .app
             .state::<crate::window_sizing::WindowSizing>()
             .begin(label);
+        let dark = crate::preferences::dark(&crate::paths::data_path());
         let builder =
             WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App(page.into()))
                 .title("qbase")
                 .inner_size(width, height)
                 .prevent_overflow()
                 .center()
-                .background_color(tauri::webview::Color(245, 247, 250, 255))
+                .background_color(window_background(dark.unwrap_or(false)))
                 .visible(false)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_navigation(move |url| {
@@ -1062,8 +1063,8 @@ impl Shell {
             self.dispose_aux(old_aux);
             return None;
         }
-        if matches!(w.theme(), Ok(tauri::Theme::Dark)) {
-            let _ = w.set_background_color(Some(tauri::webview::Color(16, 20, 25, 255)));
+        if dark.is_none() && matches!(w.theme(), Ok(tauri::Theme::Dark)) {
+            let _ = w.set_background_color(Some(window_background(true)));
         }
         crate::window_sizing::watch(&w, sizing);
         let waiting = page == "wait.html";
@@ -1132,9 +1133,10 @@ impl Shell {
         let used = AtomicBool::new(false);
         let nav_control = self.control.clone();
 
+        let dark = crate::preferences::dark(&crate::paths::data_path());
         let mut builder = WebviewWindowBuilder::new(&self.app, label.clone(), url)
             .title(surface.title())
-            .background_color(tauri::webview::Color(245, 247, 250, 255))
+            .background_color(window_background(dark.unwrap_or(false)))
             .visible(false)
             .initialization_script(script(
                 &s.origin,
@@ -1177,8 +1179,8 @@ impl Shell {
             self.retire_aux(old_aux);
             return;
         }
-        if matches!(w.theme(), Ok(tauri::Theme::Dark)) {
-            let _ = w.set_background_color(Some(tauri::webview::Color(16, 20, 25, 255)));
+        if dark.is_none() && matches!(w.theme(), Ok(tauri::Theme::Dark)) {
+            let _ = w.set_background_color(Some(window_background(true)));
         }
         let control = self.control.clone();
         let event_label = label.clone();
@@ -2451,4 +2453,19 @@ mod recovery_tests {
         assert!(control.quit_for_update(reply, &mut [], || closed = true));
         assert!(closed && replies.try_recv().unwrap().revoked);
     }
+}
+
+fn window_background(dark: bool) -> tauri::webview::Color {
+    if dark {
+        tauri::webview::Color(16, 20, 25, 255)
+    } else {
+        tauri::webview::Color(245, 247, 250, 255)
+    }
+}
+
+#[test]
+fn initial_window_colors_match_ui() {
+    use tauri::webview::Color;
+    assert!(matches!(window_background(true), Color(16, 20, 25, 255)));
+    assert!(matches!(window_background(false), Color(245, 247, 250, 255)));
 }

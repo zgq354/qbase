@@ -24,8 +24,8 @@ fn local() -> PathBuf {
 pub fn preview() -> PathBuf {
     local().join("qbase").join("preview")
 }
-pub(crate) fn data() -> Result<PathBuf> {
-    let path = setting("QBASE_DATA_HOME").unwrap_or_else(|| {
+pub(crate) fn data_path() -> PathBuf {
+    setting("QBASE_DATA_HOME").unwrap_or_else(|| {
         let base = if cfg!(target_os = "macos") {
             env::home_dir().unwrap().join("Library/Application Support")
         } else if cfg!(windows) {
@@ -34,7 +34,11 @@ pub(crate) fn data() -> Result<PathBuf> {
             setting("XDG_DATA_HOME").unwrap_or_else(local)
         };
         base.join("qbase")
-    });
+    })
+}
+
+pub(crate) fn data() -> Result<PathBuf> {
+    let path = data_path();
     fs::create_dir_all(&path)?;
     Ok(dunce::canonicalize(path)?)
 }
