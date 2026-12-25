@@ -285,6 +285,7 @@ export async function application(
       return success({
         version: report.version,
         available: report.available,
+        ...(report.releaseNotes && { releaseNotes: report.releaseNotes }),
         channel: report.channel,
         needsUpdate: report.needsUpdate,
         outdatedSkills: report.outdatedSkills,

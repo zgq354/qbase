@@ -92,20 +92,7 @@ test("buildNextManifest updates only darwin-arm64-git and validates inputs", () 
 
 import {dryRunStore, publisher} from "./release.mjs";
 import {reference, sha256} from "./ui.mjs";
-import fixture from "./fixtures/e608a4c.json" with {type:"json"};
-
-function legacyStore() {
-  const objects = new Map();
-  const v1 = {...fixture};
-  for (const key of Object.keys(v1).filter(key=>key.includes("-"))) {
-    const bytes = Buffer.from(key);
-    v1[key] = sha256(bytes);
-    objects.set("objects/"+v1[key]+(key.startsWith("win")?".zip":".tar.gz"),bytes);
-  }
-  const one = "channels/preview.json";
-  objects.set(one,Buffer.from(JSON.stringify(v1)));
-  return { objects, v1, one };
-}
+import { legacyStore } from "./fixtures/release-store.mjs";
 
 test("dry-run validates old objects and v2, including bootstrap and recovery without remote writes", async () => {
   const { objects, v1, one } = legacyStore();
@@ -203,7 +190,7 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
   async function publishGui(gui_version) {
     const writer = await open();
     const bytes = Buffer.from("tray " + gui_version);
-    const ref = { ...reference("gui", bytes, "zip"), gui_version, bundle_id: "me.zgq.qbase.tray" };
+    const ref = { ...reference("gui", bytes, "zip"), gui_version, release_notes: { summary: gui_version }, bundle_id: "me.zgq.qbase.tray" };
     // Authorize against the same HEAD as the fixture SHA, independent of the PR checkout.
     const cwd = process.cwd();
     process.chdir(work);
@@ -213,8 +200,11 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
       process.chdir(cwd);
     }
   }
-  const initial = await (await open()).commit(v1);
+  const releaseNotes = { summary: "服务更新" };
+  const initial = await (await open()).commit(v1, new Map(), { releaseNotes });
   const first = await publishGui("1.0.0");
+  assert.deepEqual(first.v2.release_notes, releaseNotes);
+  assert.deepEqual(gui(first).release_notes, { summary: "1.0.0" });
   assert.deepEqual(first.v1, { ...initial.v1, release_plan_id: first.release_plan_id });
   assert.deepEqual(first.v2.components.ui, initial.v2.components.ui);
   assert.equal(gui(first).gui_version, "1.0.0");
@@ -222,7 +212,7 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
   const bytes = Buffer.from("new CLI");
   const digest = sha256(bytes);
   const refresh = await (await open()).commit({ ...first.v1, "darwin-arm64-cli": digest },
-    new Map([["objects/" + digest + ".tar.gz", bytes]]));
+    new Map([["objects/" + digest + ".tar.gz", bytes]]), { releaseNotes: { summary: "再次更新" } });
   assert.equal(refresh.v2.components.platforms["darwin-arm64"].cli.sha256, digest);
   assert.deepEqual(gui(refresh), gui(first));
 
@@ -238,6 +228,8 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
   assert.equal(recovered.previous_plan_id, refresh.release_plan_id);
   assert.deepEqual(JSON.parse(objects.get(one)), recovered.v1);
   const rollback = await (await open()).commit(null, new Map(), { rollback: refresh.release_plan_id });
+  assert.deepEqual(rollback.v2.release_notes, { summary: "再次更新" });
+  assert.deepEqual(gui(rollback).release_notes, { summary: "1.0.0" });
   assert.equal(rollback.previous_plan_id, recovered.release_plan_id);
   assert.equal(rollback.rollback_of, refresh.release_plan_id);
   assert.deepEqual((await open()).active.v2.components, refresh.v2.components);

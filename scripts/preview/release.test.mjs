@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import test from "node:test";
-import { authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest } from "./release.mjs";
+import { legacyStore } from "./fixtures/release-store.mjs";
+import { publisher, readReleaseNotesFile, validateReleaseNotes, authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest } from "./release.mjs";
 import manifest from "./fixtures/e608a4c.json" with { type: "json" };
 
 test("channel flags and bootstrap never default a missing track to preview", async t => {
@@ -204,4 +206,75 @@ test("preview requires a valid Apple Team ID before publishing except for rollba
     });
     assert.equal(result.status, status, JSON.stringify({ team, rollback }));
   }
+});
+
+test("release notes reject malformed fields and only link to official HTTPS destinations", () => {
+  const notes = { summary: "文".repeat(280), items: Array(20).fill("😀".repeat(240)), url: "https://github.com:443/zgq354/qbase/releases" };
+  assert.deepEqual(validateReleaseNotes(notes), { ...notes, url: "https://github.com/zgq354/qbase/releases" });
+  assert.deepEqual(validateReleaseNotes({ summary: " 更新 " }), { summary: "更新" });
+  for (const input of [null, [], {}, { extra: true, ...notes }, { summary: 1 }, { summary: "a\n" },
+    { summary: "文".repeat(281) }, { items: [] }, { items: [" "] }, { items: [1] },
+    { items: ["x".repeat(241)] }, { items: Array(21).fill("x") }]) {
+    assert.throws(() => validateReleaseNotes(input), /Invalid release notes/);
+  }
+  for (const url of ["javascript:alert(1)", "http://qbase.zgq.me", "https://github.com/zgq354/qbase/../other",
+    "https://user@qbase.zgq.me", "https://qbase.zgq.me:444", "https://qbase.zgq.me.evil.org",
+    "https://qbase.zgq.me/" + "文".repeat(171), "https://qbase.zgq.me/\x7f"]) {
+    assert.throws(() => validateReleaseNotes({ ...notes, url }), /Invalid release notes/);
+  }
+});
+
+test("both publishers accept one optional notes file", () => {
+  for (const parse of [parseShellArgs, args => parsePublishArgs(["--publish", ...args])]) {
+    assert.equal(parse(["--notes-file", "notes.json", "--channel", "preview"]).notesFile, "notes.json");
+    assert.throws(() => parse(["--notes-file"]));
+    assert.throws(() => parse(["--notes-file", "a", "--notes-file", "b"]));
+  }
+});
+
+test("git-only preserves notes, normal publication clears them and rollback restores validated history", async () => {
+  const { objects, v1 } = legacyStore();
+  const open = () => publisher({
+    read: key => objects.get(key) ?? null,
+    write: (key, bytes) => objects.set(key, bytes),
+  }, "preview");
+  const releaseNotes = { summary: "本地服务更新" };
+  const writer = await open();
+  await assert.rejects(writer.commit(v1, new Map(), { releaseNotes: null }), /Invalid release notes/);
+  await assert.rejects(writer.commit(v1, new Map(), { gui: { ref: { release_notes: {} } } }), /Invalid release notes/);
+  const first = await writer.commit(v1, new Map(), { releaseNotes });
+  const second = await (await open()).commit(v1, new Map(), { gitOnly: true });
+  assert.deepEqual(second.v2.release_notes, releaseNotes);
+  const third = await (await open()).commit(v1);
+  assert.ok(!("release_notes" in third.v2));
+  const rollback = first.release_plan_id;
+  assert.deepEqual((await (await open()).commit(null, new Map(), { rollback })).v2.release_notes, releaseNotes);
+  first.v2.release_notes = { url: "https://example.org" };
+  objects.set("channels/history/preview/" + rollback + ".json", Buffer.from(JSON.stringify(first)));
+  await assert.rejects((await open()).commit(null, new Map(), { rollback }), /Invalid release notes/);
+});
+
+test("published notes contain only Unicode scalar values and round-trippable URLs", () => {
+  for (const value of ["\ud800", "\udfff"]) {
+    for (const input of [{ summary: value }, { items: [value] }, { url: "https://qbase.zgq.me/" + value }]) {
+      assert.throws(() => validateReleaseNotes(input), /Invalid release notes/);
+    }
+  }
+  const notes = { summary: "😀".repeat(280), items: ["😀".repeat(240)] };
+  assert.deepEqual(validateReleaseNotes(notes), notes);
+  assert.throws(() => validateReleaseNotes({ ...notes, items: ["😀".repeat(241)] }));
+  const base = "https://qbase.zgq.me/";
+  assert.equal(validateReleaseNotes({ url: base + "文" }).url, base + "%E6%96%87");
+  for (const count of [55, 100]) assert.throws(() => validateReleaseNotes({ url: base + "文".repeat(count) }));
+});
+
+test("notes files require UTF-8 and cannot override rollback history", t => {
+  assert.throws(() => parsePublishArgs(["--publish", "--rollback", "id", "--notes-file", "notes.json"]), /--rollback/);
+  const dir = mkdtempSync(join(tmpdir(), "qbase-notes-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "notes.json");
+  writeFileSync(file, Buffer.concat([Buffer.from('{"summary":"'), Buffer.from([0xff]), Buffer.from('"}')]));
+  assert.throws(() => readReleaseNotesFile(file), { code: "ERR_ENCODING_INVALID_ENCODED_DATA" });
+  writeFileSync(file, '{"summary":" 更新 "}');
+  assert.deepEqual(readReleaseNotesFile(file), { summary: "更新" });
 });

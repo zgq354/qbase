@@ -806,7 +806,8 @@ h2 {
   padding: 0 10px;
 }
 
-.action-row .primary {
+.action-row .primary,
+.update-action-row > .action-row > button:not(.mini-btn) {
   height: 30px;
   padding: 0 12px;
   display: inline-flex;
@@ -2922,4 +2923,24 @@ details > .action-row button {
 .about-card > .status-banner,
 .about-card > p:not(.about-footnote) {
   margin-bottom: 12px;
+}
+
+.release-notes,
+.release-notes ul {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.release-notes :is(p, ul) {
+  margin: 0;
+}
+.release-notes ul {
+  padding-inline-start: 1.4em;
+  list-style: disc;
+}
+.release-notes-link {
+  margin-inline-end: auto;
+  color: var(--ink);
+  cursor: pointer;
 }

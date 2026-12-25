@@ -270,6 +270,20 @@ enum Surface {
     Settings,
 }
 
+fn allow_external_release_notes(surface: Surface, url: &str) -> bool {
+    surface == Surface::Settings && crate::bootstrap::is_allowed_release_notes_url(url)
+}
+
+#[test]
+fn only_settings_can_open_official_release_notes() {
+    let official = "https://qbase.zgq.me/changelog.md";
+    assert!(allow_external_release_notes(Surface::Settings, official));
+    assert!(!allow_external_release_notes(Surface::Main, official));
+    for surface in [Surface::Main, Surface::Settings] {
+        assert!(!allow_external_release_notes(surface, "https://example.org/"));
+    }
+}
+
 impl Surface {
     fn as_str(self) -> &'static str {
         match self {
@@ -1134,6 +1148,8 @@ impl Shell {
             .on_new_window(move |req_url, _| {
                 if surface == Surface::Main && req_url.as_str() == settings_trigger.as_str() {
                     nav_control.send(Event::Open(Surface::Settings));
+                } else if allow_external_release_notes(surface, req_url.as_str()) {
+                    let _ = open::that_detached(req_url.as_str());
                 }
                 NewWindowResponse::Deny
             })

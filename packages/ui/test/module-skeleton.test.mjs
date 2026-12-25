@@ -546,6 +546,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   const report = { version: "1.0", available: "1.1", channel: "preview", needsUpdate: false, outdatedSkills: ["codex", "agy"] };
   const check = { data: undefined, isError: false };
   let guiVersion = "2.0";
+  let hint = {};
   const { default: Settings } = loadTsx("modules/settings/settings.tsx", id => ({
     react: React,
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
@@ -563,7 +564,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   })[id] ?? {});
   function render(state, desktop = true, scope = "read_write") {
     const html = renderToStaticMarkup(React.createElement(Settings, {
-      desktop, client: { scope }, guiUpdate: { state, channel: "preview" }, active: true, theme: "light",
+      desktop, client: { scope }, guiUpdate: { state, channel: "preview", ...hint }, active: true, theme: "light",
     }));
     assert.doesNotMatch(html, /就绪|可读写会话|桌面壳|原子替换|偏好设置|自动同步|codex|agy/);
     return html;
@@ -602,6 +603,14 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   assert.doesNotMatch(render("up_to_date", false), /立即更新|重启本地服务|<details/);
   assert.match(updates, /1.0 → 1.1/);
   assert.match(updates, /版本 2.0/);
+  assert.doesNotMatch(updates, /更新说明/);
+  report.releaseNotes = { summary: "说明" };
+  hint = { available: "2.1", releaseNotes: report.releaseNotes };
+  assert.match(render("available"), /2.0 → 2.1/);
+  assert.equal(render("available").match(/更新说明/g).length, 2);
+  assert.match(render("up_to_date", false, "read"), /更新说明/);
+  delete report.releaseNotes;
+  hint = {};
   assert.doesNotMatch(current, /Skill|应用接入/);
   assert.doesNotMatch(updates, /Skill|应用接入/);
   assert.doesNotMatch(current + updates, /一键更新/);
@@ -678,4 +687,22 @@ test("settings serializes same-render mutations and restart never queries /v1/up
   click("立即更新");
   await new Promise(setImmediate);
   assert.deepEqual(calls.slice(3), ["update_core", "health", "/v1/update/check"]);
+});
+
+test("release notes render as text and only official links reach the dialog footer", () => {
+  const require = createRequire(import.meta.url);
+  const { ReleaseNotesDialog } = loadTsx("modules/settings/ReleaseNotesDialog.tsx", id =>
+    id === "../../components/Dialog" ? {
+      Dialog: ({ children }) => children, DialogHeader: "header", DialogBody: "main", DialogFooter: "footer",
+    } : require(id));
+  const render = notes => renderToStaticMarkup(React.createElement(ReleaseNotesDialog, {
+    title: "本地服务更新说明", description: "新版 2.0 · 内测版", notes,
+  }));
+  const html = render({ summary: "<script>bad</script>", items: ["<img>"], url: "https://github.com/other/repo" });
+  assert.match(html, /&lt;script&gt;bad/);
+  assert.match(html, /<li>&lt;img&gt;<\/li>/);
+  assert.doesNotMatch(html, /<a |<script|<img/);
+  const onlyLink = render({ url: "https://qbase.zgq.me/changelog.md" });
+  assert.match(onlyLink, /可前往完整更新日志/);
+  assert.match(onlyLink, /target="_blank" rel="noopener noreferrer"/);
 });

@@ -1,0 +1,21 @@
+{
+  "urls": [
+    ["https://github.com/zgq354/qbase/docs/../releases", "https://github.com/zgq354/qbase/releases"],
+    ["https://github.com/zgq354/qbase/%2e%2e/other", null],
+    ["https://github.com/zgq354/qbase\\releases", "https://github.com/zgq354/qbase/releases"],
+    ["https://github.com/zgq354/qbase%2Freleases", null],
+    ["https://github.com/zgq354/qbase%5Creleases", null],
+    ["https://:@qbase.zgq.me:443", "https://qbase.zgq.me/"],
+    ["https://[::1]/", null],
+    ["https://qbase.zgq.me/文", "https://qbase.zgq.me/%E6%96%87"],
+    ["https://qbase.zgq.me/\t", null]
+  ],
+  "lengths": [
+    ["文", 54, true],
+    ["文", 55, false],
+    ["文", 100, false],
+    ["a", 491, true],
+    ["a", 492, false]
+  ],
+  "invalidStrings": ["\"\\ud800\"", "\"\\udfff\""]
+}

@@ -2,6 +2,18 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, renameSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname,join } from "node:path";
 
+import { isValidReleaseNotes, parseReleaseNotes } from "../../packages/core/src/release-notes.ts";
+
+export function validateReleaseNotes(notes) {
+  if (!isValidReleaseNotes(notes)) throw Error("Invalid release notes");
+  return parseReleaseNotes(notes);
+}
+
+export function readReleaseNotesFile(path) {
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path));
+  return validateReleaseNotes(JSON.parse(text));
+}
+
 const channels = ["preview", "stable", "canary"];
 export function parsePublishArgs(args) {
   const values = new Map();
@@ -9,21 +21,29 @@ export function parsePublishArgs(args) {
     const key = args[i];
     if (values.has(key)) throw new Error(`Duplicate argument: ${key}`);
     if (["--dry-run", "--publish"].includes(key)) values.set(key, true);
-    else if (["--channel", "--init-from","--rollback"].includes(key) && args[i+1]?.trim() && !args[i+1].startsWith("-")) {
+    else if (["--channel", "--init-from","--rollback", "--notes-file"].includes(key) && args[i+1]?.trim() && !args[i+1].startsWith("-")) {
       values.set(key, args[++i]);
     } else throw new Error(`Invalid argument: ${key}`);
+  }
+  if (values.has("--rollback") && values.has("--notes-file")) {
+    throw Error("--rollback cannot be combined with --notes-file");
   }
   const channel = values.get("--channel") ?? "preview";
   if (!channels.includes(channel) || values.has("--publish") === values.has("--dry-run")) {
     throw new Error("Expected one mode and a valid channel");
   }
-  return { channel, rollback: values.get("--rollback"), publish: values.has("--publish"), initFrom: values.get("--init-from") };
+  return {
+    channel, rollback: values.get("--rollback"), publish: values.has("--publish"), initFrom: values.get("--init-from"),
+    ...(values.has("--notes-file") && { notesFile: values.get("--notes-file") }),
+  };
 }
 
 export function parseShellArgs(args) {
-  let channel;
+  let channel, notesFile;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--channel" && channel === undefined && args[i + 1]?.trim() && !args[i + 1].startsWith("-")) {
+    if (args[i] === "--notes-file" && notesFile === undefined && args[i+1]?.trim() && !args[i+1].startsWith("-")) {
+      notesFile = args[++i];
+    } else if (args[i] === "--channel" && channel === undefined && args[i + 1]?.trim() && !args[i + 1].startsWith("-")) {
       channel = args[++i];
     } else {
       throw new Error(`Invalid argument: ${args[i]}`);
@@ -33,7 +53,7 @@ export function parseShellArgs(args) {
   if (resolved !== "preview" && resolved !== "canary") {
     throw new Error(`Invalid shell publish channel: ${resolved}`);
   }
-  return { channel: resolved };
+  return { channel: resolved, ...(notesFile && { notesFile }) };
 }
 
 // Preview workflows share dl-qbase-preview-channel; canary CLI and macOS shell share dl-qbase-canary-channel.
@@ -261,6 +281,7 @@ export async function publisher(store,channel,initFrom) {
       if (gui) {
         check(platform === "darwin-arm64" && !!gui.gui_version,"unsigned GUI");
         await verifyRef("gui",gui,"zip");
+        if (gui.release_notes !== undefined) validateReleaseNotes(gui.release_notes);
         refs.gui = gui;
       }
     }
@@ -271,6 +292,7 @@ export async function publisher(store,channel,initFrom) {
     const plan = JSON.parse(await store.read(key));
     check(plan && plan.release_plan_id === id && plan.v1.release_plan_id === id && plan.v2.release_plan_id === id &&
       plan.v2.channel === channel && plan.v2.schema_version === 2 && plan.v1.version === plan.v2.version,key);
+    if (plan.v2.release_notes !== undefined) validateReleaseNotes(plan.v2.release_notes);
     await components(plan.v1,plan.v2);
     const ui = plan.v2.components.ui;
     check(/^[a-f0-9]{64}$/.test(ui.ui_manifest_sha256) && !!ui.ui_version,key);
@@ -309,7 +331,11 @@ export async function publisher(store,channel,initFrom) {
     base = await resolveBase(channel,initFrom,async()=>new Response(null,{status:404}));
     predecessor = {init_from:initFrom};
   }
-  return {base,active,async commit(next,files=new Map(),{gitOnly=false,rollback,gui,stagedUi}={}) {
+  return {base,active,async commit(next,files=new Map(),{gitOnly=false,rollback,gui,stagedUi,releaseNotes}={}) {
+    if (releaseNotes !== undefined) releaseNotes = validateReleaseNotes(releaseNotes);
+    if (gui?.ref?.release_notes !== undefined) {
+      gui = {...gui, ref: {...gui.ref, release_notes: validateReleaseNotes(gui.ref.release_notes)}};
+    }
     const source = rollback ? await load(rollback) : active;
     const release_plan_id = randomUUID();
     const v1 = {...(rollback ? source.v1 : next),release_plan_id};
@@ -326,8 +352,9 @@ export async function publisher(store,channel,initFrom) {
       ui = packed.ref;
       await put(ui.path,packed.bytes);
     }
+    const notes = rollback || (gitOnly && !releaseNotes) ? source?.v2.release_notes : releaseNotes;
     const v2 = {schema_version:2,release_plan_id,channel,version:v1.version,published_at:new Date().toISOString(),
-      components:{ui,platforms:targets}};
+      ...(notes && { release_notes: notes }), components:{ui,platforms:targets}};
     const plan = {release_plan_id,...predecessor,...(rollback && {rollback_of:rollback}),v1,v2};
     await put(history(release_plan_id),encode(plan));
     await load(release_plan_id);

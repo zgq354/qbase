@@ -1,3 +1,4 @@
+import { resolveGuiUpdateForConfig } from "../config.ts";
 import { seedVaults } from "../tray-vaults.ts";
 import type { UpgradeRequired } from "../../src/store/app-store";
 import { CAPABILITIES } from "@qbase/core/capabilities";
@@ -263,16 +264,7 @@ export function createPreviewHost({
     onAutostartChanged,
   );
 
-  const guiUpdate: HostBridge["guiUpdate"] = !isDesktop
-    ? { state: "unavailable" }
-    : config.scenario === "channel-skew"
-      ? config.channelSkewMode === "unavailable"
-        ? { state: "unavailable", channel: "preview" }
-        : config.channelSkewMode === "available"
-          ? { state: "available", channel: "preview" }
-          : { state: "not_published_on_channel", channel: "preview" }
-      : { state: "up_to_date", channel: "preview" };
-
+  const guiUpdate = resolveGuiUpdateForConfig(config);
   const supported = isDesktop && config.surface === "settings" && config.cli !== "legacy";
   let state = config.cli;
   const cliStatus = (): Awaited<ReturnType<HostBridge["cliLauncher"]["getStatus"]>> =>
@@ -287,7 +279,7 @@ export function createPreviewHost({
     platform: config.platform,
     initialSurface: config.surface === "settings" ? "settings" : "main",
     guiUpdate,
-    ...(isDesktop && config.cli !== "legacy" && { guiVersion: "0.2.0-preview.3" }),
+    ...(isDesktop && config.cli !== "legacy" && { guiVersion: config.scenario === "channel-skew" ? "0.2.0" : "0.2.0-preview.3" }),
     expiredMessage: isDesktop ? "会话失效，等待桌面端重新连接" : "会话失效，请重新运行 qbase ui",
     openSurface(surface: Surface) {
       if (isDesktop) {
@@ -1135,6 +1127,11 @@ export function createMockClient({
           version: "0.2.0-preview.3",
           available: "0.2.0-preview.5",
           channel: "preview",
+          releaseNotes: {
+            summary: "本地服务现在能更快地检查知识库状态。",
+            items: ["减少了大型知识库的重复扫描。", "备份失败时会提示如何重试。"],
+            url: "https://qbase.zgq.me/changelog.md",
+          },
           needsUpdate: true,
           outdatedSkills,
         });

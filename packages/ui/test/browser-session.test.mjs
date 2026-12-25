@@ -846,3 +846,12 @@ test("settings sends only the parameterless launcher repair and service action",
     ["run_service_action", { request: { action: "restart" } }],
   ]);
 });
+
+for (const key of ["release_notes", "releaseNotes"]) {
+  test("desktop update preserves version and safe text from " + key, async t => {
+    const gui_update = { state: "available", available: " 2.1 ", [key]: { summary: "更新", url: "javascript:bad" } };
+    setupBrowserEnv(t, { desktopSession: { gui_update } });
+    const { guiUpdate } = await import("../src/client.ts?notes=" + key);
+    assert.deepEqual(guiUpdate, { state: "available", available: "2.1", releaseNotes: { summary: "更新" } });
+  });
+}

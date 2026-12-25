@@ -25,7 +25,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { decodeBootstrap, decodeEvent, decodeReply } from "@qbase/core/daemon-protocol";
+import { decodeUpdateCheck, decodeBootstrap, decodeEvent, decodeReply } from "@qbase/core/daemon-protocol";
 import { tryForwardToDaemon, sendIpcRequest, getDaemonStatus, stopDaemon, requestHttp, startDaemonServer } from "../runtime/daemon.js";
 import { application, Loopback } from "./loopback-http.js";
 
@@ -1372,4 +1372,38 @@ test("Obsidian registration requires a writable session and strict vault, tracks
     assert.match(raw, /"status":"already_registered"/);
   }
   assert.deepEqual(calls, [true, false, true, true, true]);
+});
+
+test("read-only update check tolerates missing and untrusted release notes", async t => {
+  const daemon = await startDaemonServer({ uiReleaseDir: await stageUi(home) });
+  t.after(() => daemon.close());
+  const { origin, session_token } = await requestHttp("http.issue_session", "read", 1);
+  const read = client(origin, session_token);
+  const platform = process.platform + "-" + process.arch;
+  const sha256 = "a".repeat(64);
+  function ref(name: string) {
+    const format = name !== "ui" && process.platform === "win32" ? "zip" : "tar.gz";
+    return { path: `blobs/${name}/aa/${sha256}.${format}`, sha256, format, size: 1 };
+  }
+  const fetchLocal = globalThis.fetch;
+  let release_notes: unknown;
+  t.mock.method(globalThis, "fetch", (url: string, init?: RequestInit) => {
+    if (url.startsWith(origin)) return fetchLocal(url, init);
+    return Response.json({
+      schema_version: 2, channel: "preview", version: "2.0", published_at: "2026-12-25", release_plan_id: "test",
+      release_notes, components: {
+        ui: { ...ref("ui"), ui_version: "2.0", ui_manifest_sha256: sha256 },
+        platforms: { [platform]: { node: ref("node"), cli: ref("cli"), git: ref("git") } },
+      },
+    });
+  });
+  const notes = { summary: "本地服务更新" };
+  for (const [raw, expected] of [[undefined, undefined], [notes, notes], [{ ...notes, url: "javascript:bad" }, notes], [42, undefined]]) {
+    release_notes = raw;
+    const response = await read("/v1/update/check");
+    assert.equal(response.status, 200);
+    const report = decodeUpdateCheck((await response.json()).data);
+    assert.equal(report.available, "2.0");
+    assert.deepEqual(report.releaseNotes, expected);
+  }
 });

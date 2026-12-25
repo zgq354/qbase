@@ -178,6 +178,70 @@ fn compare_versions(remote: &str, current: &str) -> &'static str {
     }
 }
 
+fn canonical_release_notes_url(raw: &str) -> Option<tauri::Url> {
+    fn fits_limit(value: &str) -> bool {
+        value.len() <= 512 && !value.bytes().any(|b| b.is_ascii_control())
+    }
+    if !fits_limit(raw) {
+        return None;
+    }
+    let url = tauri::Url::parse(raw).ok()?;
+    let allowed = fits_limit(url.as_str())
+        && url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && match url.host_str() {
+            Some("qbase.zgq.me") => url.path().starts_with('/'),
+            Some("github.com") => url.path().starts_with("/zgq354/qbase/"),
+            _ => false,
+        };
+    allowed.then_some(url)
+}
+
+pub fn is_allowed_release_notes_url(raw: &str) -> bool {
+    canonical_release_notes_url(raw).is_some()
+}
+
+fn parse_release_notes(raw: &Value) -> Option<Value> {
+    fn text(value: &Value, limit: usize) -> Option<&str> {
+        let raw = value.as_str()?;
+        // Match ECMAScript trim, including BOM and excluding NEXT LINE.
+        let trimmed =
+            raw.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'));
+        (!raw.bytes().any(|b| b.is_ascii_control())
+            && !trimmed.is_empty()
+            && trimmed.chars().count() <= limit)
+            .then_some(trimmed)
+    }
+
+    let mut notes = serde_json::Map::new();
+    if let Some(summary) = raw.get("summary").and_then(|v| text(v, 280)) {
+        notes.insert("summary".into(), json!(summary));
+    }
+    if let Some(items) = raw
+        .get("items")
+        .and_then(Value::as_array)
+        .filter(|v| (1..=20).contains(&v.len()))
+    {
+        if let Some(list) = items
+            .iter()
+            .map(|v| text(v, 240))
+            .collect::<Option<Vec<_>>>()
+        {
+            notes.insert("items".into(), json!(list));
+        }
+    }
+    if let Some(url) = raw
+        .get("url")
+        .and_then(Value::as_str)
+        .and_then(canonical_release_notes_url)
+    {
+        notes.insert("url".into(), json!(url.as_str()));
+    }
+    (!notes.is_empty()).then_some(Value::Object(notes))
+}
+
 pub fn evaluate_gui_hint(
     manifest: &Value,
     channel: &str,
@@ -203,7 +267,13 @@ pub fn evaluate_gui_hint(
                 return json!({"state": "unavailable"});
             };
             let state = compare_versions(remote, current_version);
-            if state == "unavailable" {
+            if state == "available" {
+                let mut hint = json!({"state": state, "channel": channel, "available": remote});
+                if let Some(notes) = gui.get("release_notes").and_then(parse_release_notes) {
+                    hint["release_notes"] = notes;
+                }
+                hint
+            } else if state == "unavailable" {
                 json!({"state": "unavailable"})
             } else {
                 json!({"state": state, "channel": channel})
@@ -722,6 +792,57 @@ fn commit_release(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_notes_shared_vectors() {
+        let cases: Value = serde_json::from_str(include_str!("../../core/test/release-notes.json")).unwrap();
+        for case in cases["urls"].as_array().unwrap() {
+            let raw = case[0].as_str().unwrap();
+            let expected = case[1].as_str();
+            assert_eq!(is_allowed_release_notes_url(raw), expected.is_some(), "{raw}");
+            let notes = parse_release_notes(&json!({"url":raw}));
+            assert_eq!(notes.as_ref().and_then(|n| n["url"].as_str()), expected, "{raw}");
+        }
+        for case in cases["lengths"].as_array().unwrap() {
+            let suffix = case[0].as_str().unwrap().repeat(case[1].as_u64().unwrap() as usize);
+            let raw = format!("https://qbase.zgq.me/{suffix}");
+            assert_eq!(is_allowed_release_notes_url(&raw), case[2].as_bool().unwrap(), "{raw}");
+        }
+        // 孤立代理项在进入可选字段清洗前就会被 JSON 解码器拒绝。
+        for encoded in cases["invalidStrings"].as_array().unwrap() {
+            assert!(serde_json::from_str::<Value>(encoded.as_str().unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn release_notes_boundaries() {
+        let base = "https://qbase.zgq.me/";
+        let limit = format!("{base}{}", "x".repeat(512 - base.len()));
+        assert!(is_allowed_release_notes_url(&limit));
+        assert!(is_allowed_release_notes_url(
+            "https://github.com:443/zgq354/qbase/releases"
+        ));
+        for url in [
+            &format!("{limit}x")[..],
+            "http://qbase.zgq.me/",
+            "https://qbase.zgq.me:444/",
+            "https://user@qbase.zgq.me/",
+            "https://github.com/zgq354/qbase/../other",
+            "https://qbase.zgq.me.evil.org/",
+            "https://qbase.zgq.me/\n",
+        ] {
+            assert!(!is_allowed_release_notes_url(url));
+        }
+        assert_eq!(
+            parse_release_notes(&json!({"summary":"文".repeat(281),"items":["", "a"]})),
+            None
+        );
+        assert_eq!(
+            parse_release_notes(&json!({"summary":"a\n","items":[" 修改 "],"url":false})),
+            Some(json!({"items":["修改"]}))
+        );
+    }
+
     #[test]
     fn rejection_exposes_only_the_final_snapshot() {
         let mut events = Vec::new();
@@ -976,10 +1097,11 @@ mod tests {
 
         let mut gui_ok = comp("gui", "zip");
         gui_ok["gui_version"] = json!("0.2.0");
+        gui_ok["release_notes"] = json!({"summary":" 修复启动问题 ", "url":"javascript:alert(1)"});
         let available = make_manifest("canary", Some(gui_ok));
         assert_eq!(
             evaluate_gui_hint(&available, "canary", "darwin-arm64", "0.1.0"),
-            json!({"state": "available", "channel": "canary"})
+            json!({"state": "available", "channel": "canary", "available":"0.2.0", "release_notes":{"summary":"修复启动问题"}})
         );
         assert_eq!(
             evaluate_gui_hint(&available, "canary", "darwin-arm64", "0.2.0"),
@@ -996,7 +1118,7 @@ mod tests {
                 "darwin-arm64",
                 "1.0.0-beta.2"
             ),
-            json!({"state": "available", "channel": "canary"})
+            json!({"state": "available", "channel": "canary", "available":"1.0.0-beta.10"})
         );
 
         // Missing gui key or explicit null on valid v2 manifest -> not_published_on_channel

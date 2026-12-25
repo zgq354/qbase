@@ -96,7 +96,12 @@ export function encode(message: DaemonEvent | Reply): string {
 }
 
 export const fingerprintPattern = /^vfp1_[a-f0-9]{64}$/;
+export { isAllowedReleaseNotesUrl, isValidReleaseNotes, parseReleaseNotes, type ReleaseNotes } from "./release-notes.js";
+import { isValidReleaseNotes, type ReleaseNotes } from "./release-notes.js";
+
 export type GuiUpdate = {
+  available?: string;
+  releaseNotes?: ReleaseNotes;
   state: "unavailable" | "up_to_date" | "available" | "not_published_on_channel";
   channel?: string;
 };
@@ -278,6 +283,7 @@ export type BackupTarget = {
   stats?: BackupTargetStats;
 };
 export type UpdateCheckReport = {
+  releaseNotes?: ReleaseNotes;
   version: string;
   available: string;
   channel: string;
@@ -447,6 +453,7 @@ export function decodeUpdateCheck(x: any) {
     x,
     string(x?.version) &&
       string(x?.available) &&
+      (x.releaseNotes === undefined || isValidReleaseNotes(x.releaseNotes)) &&
       string(x?.channel) &&
       bool(x?.needsUpdate) &&
       list(x?.outdatedSkills, string),
