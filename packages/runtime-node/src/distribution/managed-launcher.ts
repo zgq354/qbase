@@ -1,3 +1,4 @@
+import { isLegacyManagedLauncher, isLegacyForwarder, targetLauncher } from "./legacy-preview-compat.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { lstatSync } from "node:fs";
@@ -48,19 +49,23 @@ export async function acquireUpdateLock(installRoot: string): Promise<{ release:
 }
 
 export const windowsHost = process.platform === "win32";
-export function launcherFor(dir: string) {
+export function launcherFor(dir: string, managedLayout = true) {
   const name = basename(dir);
   if (windowsHost) return `@"%~dp0..\\${name}\\node.exe" "%~dp0..\\${name}\\cli.mjs" %*\r\n`;
   const quoted = dir.startsWith("$HOME/") ? dir : dir.replace(/["$`\\]/g, "\\$&");
-  return `#!/bin/sh\n# qbase-preview\ndir="${quoted}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`;
+  return targetLauncher(`#!/bin/sh\n# qbase-managed\ndir="${quoted}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`, managedLayout);
 }
 
 export function assertLauncher(text: string, dir: string) {
   const expected = launcherFor(dir);
-  const homeDir = join(homedir(), ".local/share/qbase/preview", basename(dir));
-  if (text === expected || (!windowsHost && canonicalPath(homeDir) === dir &&
-      text === launcherFor(`$HOME/.local/share/qbase/preview/${basename(dir)}`))) return;
+  const homeDir = join(homedir(), ".local/share/qbase/managed", basename(dir));
+  if (text === expected || isLegacyManagedLauncher(dir, text, expected) || (!windowsHost && canonicalPath(homeDir) === canonicalPath(dir) &&
+      text === launcherFor(`$HOME/.local/share/qbase/managed/${basename(dir)}`))) return;
   throw new Error("Unmanaged or superseded launcher. Run update from the active qbase launcher.");
+}
+
+export function matchesLauncher(text: string, dir: string) {
+  return text === launcherFor(dir) || text === launcherFor(dir, false);
 }
 
 export function launcherPathFor(root: string) {
@@ -116,7 +121,7 @@ export async function guardManagedStart(id: InstallIdentity) {
   }
 }
 
-export const forwarder = '#!/bin/sh\n# qbase-preview-forwarder\nexec "$HOME/.local/share/qbase/preview/bin/qbase" "$@"\n';
+export const forwarder = '#!/bin/sh\n# qbase-managed-forwarder\nexec "$HOME/.local/share/qbase/managed/bin/qbase" "$@"\n';
 
 // Read the user's persisted PATH, not the copy inherited by a long-running daemon.
 async function windowsPathIncludes(bin: string) {
@@ -149,9 +154,9 @@ export async function probeCliLauncher(identity?: InstallIdentity, home = homedi
       assertLauncher(text, id.installDir);
       if (!await windowsPathIncludes(bin)) return { cliLauncherState: "disabled" } as const;
     } else {
-      const absolute = forwarder.replace("$HOME/.local/share/qbase/preview",
+      const absolute = forwarder.replace("$HOME/.local/share/qbase/managed",
         () => id.installRoot.replace(/["$`\\]/g, "\\$&"));
-      if (text !== forwarder && text !== absolute) {
+      if (text !== forwarder && text !== absolute && !isLegacyForwarder(id.installRoot, text, forwarder)) {
         const release = /release\.[\w-]+(?="\nexec )/.exec(text)?.[0];
         if (!release) throw Error("Unknown launcher");
         assertLauncher(text, join(id.installRoot, release));

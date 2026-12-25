@@ -147,7 +147,7 @@ async function main(): Promise<void> {
   if (cmd === "skill" && argv[1] === "uninstall") return console.log(await uninstallSkill(argv.slice(2)));
   if (cmd === "skill" && argv[1] === "install") return console.log(await installSkill(argv.slice(2)));
   if (cmd === "--distribution-capabilities") return console.log(JSON.stringify({
-    schema_version: 1, manifest_versions: [1,2], ui_bundle: true, internal_launcher: true, gui_swap: true,
+    schema_version: 1, manifest_versions: [1,2], ui_bundle: true, internal_launcher: true, managed_layout: true, gui_swap: true,
   }));
   if (cmd === "--verify-ui") {
     const { StaticUi } = await import("./http/static-ui.js");

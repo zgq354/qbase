@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { createServer } from "node:net";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import { legacyStore } from "./fixtures/release-store.mjs";
@@ -71,7 +73,7 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
   assert.match(macosShell, /dl-qbase-canary-channel/);
   assert.match(macosShell, /format\('dl-qbase-\{0\}-channel', inputs\.channel\)/);
   assert.match(macosShell, /publish-shell\.mjs --channel "\$TARGET_CHANNEL"/);
-  const publishShell = readFileSync("scripts/preview/publish-shell.mjs", "utf8");
+  const publishShell = readFileSync("scripts/release/publish-shell.mjs", "utf8");
   assert.match(publishShell, /'=anchor apple generic and certificate leaf\[subject\.OU\] = "/);
   assert.match(publishShell, /execFileSync\("lipo", \[join\(app, "Contents\/MacOS\/qbase-tray"\), "-verify_arch", "arm64"\]\)/);
 
@@ -82,7 +84,7 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
     ["stage", ["--publish-reviewed-preview"]],
     ["sign-macos-git", ["--publish"]],
   ]) {
-    const child = spawnSync(process.execPath, ["scripts/preview/" + file + ".mjs", ...args], {
+    const child = spawnSync(process.execPath, ["scripts/release/" + file + ".mjs", ...args], {
       encoding: "utf8", env: { ...process.env, GITHUB_REF: "refs/heads/desktop-v0" },
     });
     assert.notEqual(child.status, 0);
@@ -146,8 +148,8 @@ test("portable ZIP includes install.json and rejects kind, channel and self-refe
   const valid = JSON.parse(readFileSync(install));
   for (const change of [{ install_kind: "managed" }, { channel: "stable" }, {}]) {
     writeFileSync(install, JSON.stringify({ ...valid, ...change }));
-    if (!Object.keys(change).length) writeFileSync(join(dir, "preview.json"), JSON.stringify(manifest));
-    execFileSync("python3", ["-m", "zipfile", "-c", zip, ...files, "install.json", "preview.json", "qbase.cmd"], { cwd: dir });
+    if (!Object.keys(change).length) writeFileSync(join(dir, "release.json"), JSON.stringify(manifest));
+    execFileSync("python3", ["-m", "zipfile", "-c", zip, ...files, "install.json", "release.json", "qbase.cmd"], { cwd: dir });
     assert.throws(check, /Invalid portable metadata/);
   }
 });
@@ -277,4 +279,187 @@ test("notes files require UTF-8 and cannot override rollback history", t => {
   assert.throws(() => readReleaseNotesFile(file), { code: "ERR_ENCODING_INVALID_ENCODED_DATA" });
   writeFileSync(file, '{"summary":" 更新 "}');
   assert.deepEqual(readReleaseNotesFile(file), { summary: "更新" });
+});
+
+test("standalone uninstallers embed the shell payload lists and raw Windows PATH editor", () => {
+  const rust = readFileSync("packages/shell-tauri/src/bootstrap/uninstall.rs", "utf8");
+  const scripts = ["sh", "ps1"].map(ext => readFileSync("site/install." + ext, "utf8").replaceAll("\r\n", "\n"));
+  const shared = readFileSync("scripts/release/uninstall.cjs", "utf8").trim();
+  for (const script of scripts) assert.ok(script.includes(shared));
+  for (const [index, target] of ["unix", "windows"].entries()) {
+    const parts = rust.split("#[cfg(" + target + ")]\nconst PLATFORM_PARTS")[1].split("];")[0];
+    for (const [, name] of parts.matchAll(/"([^"]+)"/g)) assert.ok(scripts[index].includes(JSON.stringify(name)), name);
+  }
+  assert.ok(scripts[1].includes(readFileSync("packages/shell-tauri/src/bootstrap/user-path.ps1", "utf8").trim()));
+});
+
+test("dual-root removal validates all content, transactions and SQLite writers before deleting either tree", async t => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const win = process.platform === "win32";
+  const home = mkdtempSync(join(tmpdir(), "qbase-uninstall-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const parent = join(home, win ? "qbase" : ".local/share/qbase");
+  const current = join(parent, "managed"), old = join(parent, "preview");
+  const roots = [current, old];
+  const env = { ...process.env, HOME: home, LOCALAPPDATA: home, USERPROFILE: home, QBASE_DATA_HOME: join(home, "data") };
+  const remove = () => spawnSync(win ? "powershell.exe" : "sh", win
+    ? ["-NoProfile", "-File", "site/install.ps1", "-Uninstall"]
+    : ["site/install.sh", "--uninstall"], { env, timeout: 15000, encoding: "utf8" });
+  const receipts = roots.map((root, index) => {
+    const dir = join(root, "release.active");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, index ? "preview.json" : "release.json");
+    writeFileSync(file, JSON.stringify(manifest));
+    return file;
+  });
+  const refuse = () => {
+    const result = remove();
+    assert.ok(result.status > 0, result.stderr);
+    for (const file of receipts) assert.deepEqual(JSON.parse(readFileSync(file)), manifest);
+  };
+  for (const [name, contents] of [
+    ["cache", "private"], ["bin", "private"], ["release.active/ui", "private"],
+    ["release.active/previous.cmd", "custom"], ["release.active/release-v2.json", "{}"],
+    ["v2-migrated.json", "{}"], ["update-state.json", '{"schema_version":1,"state":"swapping"}'],
+    ["gui-update-state.json", '{"schema_version":1,"state":"verifying"}'],
+  ]) {
+    const path = join(old, name);
+    writeFileSync(path, contents);
+    refuse();
+    assert.equal(readFileSync(path, "utf8"), contents);
+    rmSync(path);
+  }
+  mkdirSync(join(old, "cache"));
+  const archive = join(old, "cache", "a".repeat(64) + ".tar.gz");
+  writeFileSync(archive, "not an archive");
+  refuse();
+  rmSync(archive);
+  const db = new DatabaseSync(join(old, "update.lock.sqlite"));
+  try {
+    db.exec("CREATE TABLE probe(id); DROP TABLE probe; BEGIN IMMEDIATE");
+    refuse();
+  } finally { db.close(); }
+  const result = remove();
+  assert.equal(result.status, 0, result.stderr);
+  for (const root of roots) assert.ok(!existsSync(root));
+});
+
+test("Windows uninstall falls back to bundled Node when PATH Node rejects the SQLite probe", { skip: process.platform !== "win32" }, t => {
+  const home = mkdtempSync(join(tmpdir(), "qbase-node-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, "qbase/managed");
+  const release = join(root, "release.active");
+  mkdirSync(release, { recursive: true });
+  writeFileSync(join(release, "release.json"), JSON.stringify(manifest));
+  // whoami.exe rejects -e and exits nonzero, like Node without node:sqlite.
+  copyFileSync(join(process.env.SystemRoot, "System32/whoami.exe"), join(home, "node.exe"));
+  const env = { ...process.env, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
+  const pathKey = Object.keys(env).find(key => key.toLowerCase() === "path");
+  env[pathKey] = home + ";" + env[pathKey];
+  const remove = () => spawnSync("powershell.exe", ["-NoProfile", "-File", "site/install.ps1", "-Uninstall"],
+    { env, timeout: 15000, encoding: "utf8" });
+  const blocked = remove();
+  assert.match(blocked.stderr, /node:sqlite/);
+  assert.ok(existsSync(root));
+  copyFileSync(process.execPath, join(release, "node.exe"));
+  const result = remove();
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!existsSync(root));
+});
+
+test("an interrupted bootstrap with only an idle SQLite lock can retire alongside an old root", async t => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const home = mkdtempSync(join(tmpdir(), "qbase-residue-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const win = process.platform === "win32";
+  const parent = join(home, win ? "qbase" : ".local/share/qbase");
+  const current = join(parent, "managed");
+  const old = join(parent, "preview");
+  mkdirSync(current, { recursive: true });
+  mkdirSync(join(old, "release.old"), { recursive: true });
+  const receipt = join(old, "release.old/preview.json");
+  writeFileSync(receipt, JSON.stringify(manifest));
+  const dbFile = join(current, "update.lock.sqlite");
+  const remove = () => spawnSync(win ? "powershell.exe" : "sh", win
+    ? ["-NoProfile", "-File", "site/install.ps1", "-Uninstall"]
+    : ["site/install.sh", "--uninstall"], {
+    env: { ...process.env, HOME: home, LOCALAPPDATA: home, USERPROFILE: home, QBASE_DATA_HOME: join(home, "data") },
+    timeout: 15000, encoding: "utf8",
+  });
+  const db = new DatabaseSync(dbFile);
+  try {
+    db.exec("CREATE TABLE personal(id)");
+    assert.ok(remove().status > 0);
+    db.exec("DROP TABLE personal; BEGIN IMMEDIATE");
+    assert.ok(remove().status > 0);
+    assert.ok(existsSync(dbFile) && existsSync(receipt));
+  } finally { db.close(); }
+  const result = remove();
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!existsSync(current) && !existsSync(old));
+});
+
+test("uninstall compares the journal launcher through a symlinked share directory", { skip: process.platform === "win32" }, t => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "qbase-share-")));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, "storage/qbase/managed");
+  const active = join(root, "release.active");
+  mkdirSync(active, { recursive: true });
+  mkdirSync(join(root, "bin"));
+  mkdirSync(join(home, ".local"));
+  symlinkSync(join(home, "storage"), join(home, ".local/share"));
+  writeFileSync(join(active, "release.json"), JSON.stringify(manifest));
+  const launcher = join(root, "bin/qbase");
+  writeFileSync(launcher, '#!/bin/sh\n# qbase-managed\ndir="$HOME/.local/share/qbase/managed/release.active"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n', { mode: 0o755 });
+  chmodSync(launcher, 0o755);
+  const tx = {
+    schema_version: 1, transaction_id: "tx", state: "committed", daemon_was_running: false,
+    from_release: join(root, "release.previous"), to_release: active, launcher_path: launcher,
+    from_version: "old", to_version: manifest.version, started_at: new Date().toISOString(), finished_at: new Date().toISOString(),
+  };
+  const journal = join(root, "update-state.json");
+  const remove = () => spawnSync("sh", ["site/install.sh", "--uninstall"], {
+    env: { ...process.env, HOME: home, QBASE_DATA_HOME: join(home, "data") }, timeout: 15000, encoding: "utf8",
+  });
+  writeFileSync(journal, JSON.stringify({ ...tx, launcher_path: join(home, "unrelated") }));
+  assert.ok(remove().status > 0);
+  assert.ok(existsSync(launcher));
+  writeFileSync(journal, JSON.stringify(tx));
+  const result = remove();
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!existsSync(root) && existsSync(join(home, ".local/share")));
+});
+
+test("uninstall preserves a live foreign daemon sharing the data home", { skip: process.platform === "win32" }, async t => {
+  const home = realpathSync(mkdtempSync("/tmp/qb-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, ".local/share/qbase/managed");
+  const active = join(root, "release.active");
+  mkdirSync(join(active, "bin"), { recursive: true });
+  mkdirSync(join(root, "bin"));
+  writeFileSync(join(active, "release.json"), JSON.stringify(manifest));
+  const launcher = join(root, "bin/qbase");
+  writeFileSync(launcher, '#!/bin/sh\n# qbase-managed\ndir="$HOME/.local/share/qbase/managed/release.active"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n');
+  chmodSync(launcher, 0o755);
+  const node = join(active, "bin/node");
+  writeFileSync(node, '#!/bin/sh\ntouch "$HOME/stop-called"\n');
+  chmodSync(node, 0o755);
+  writeFileSync(join(active, "cli.mjs"), "");
+  const data = join(home, "data");
+  const runtime = join(data, "runtime");
+  mkdirSync(runtime, { recursive: true });
+  const info = join(runtime, "daemon.json");
+  const record = JSON.stringify({ pid: process.pid, install_id: "a".repeat(12), release_id: "b".repeat(64) });
+  writeFileSync(info, record);
+  const socket = join(runtime, "daemon.sock");
+  const server = createServer().listen(socket);
+  await once(server, "listening");
+  t.after(() => server.close());
+  const result = spawnSync("sh", ["site/install.sh", "--uninstall"], {
+    env: { ...process.env, HOME: home, QBASE_DATA_HOME: data }, timeout: 15000, encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!existsSync(root) && !existsSync(join(home, "stop-called")));
+  assert.equal(readFileSync(info, "utf8"), record);
+  assert.ok(existsSync(socket));
 });

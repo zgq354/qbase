@@ -2,14 +2,15 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
-import { lockInstaller } from "../runtime-node/dist/install-lock.js";
+import { lockInstaller } from "../runtime-node/dist/distribution/install-lock.js";
 // Run the Rust client against a disposable managed installation of the built CLI and static UI.
 import { readFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync, spawn } from "node:child_process";
 import { buildSync } from "esbuild";
-import { launcherFor } from "../runtime-node/dist/managed-launcher.js";
+import { launcherFor } from "../runtime-node/dist/distribution/managed-launcher.js";
 
+process.chdir(import.meta.dirname);
 const build = spawnSync("cargo", ["test", "--locked", "--no-run", "--message-format=json", ...process.argv.slice(2)], {
   encoding: "utf8",
   maxBuffer: 32 * 1024 * 1024,
@@ -31,7 +32,7 @@ const env = {
   QBASE_DATA_HOME: join(home, "data"),
   QBASE_SMOKE: home,
 };
-const root = join(home, win ? "" : ".local/share", "qbase/preview");
+const root = join(home, win ? "" : ".local/share", "qbase/managed");
 const dir = join(root, "release.smoke");
 const launcher = win ? join(root, "bin/qbase.cmd") : join(root, "bin/qbase");
 const cli = join(dir, "cli.mjs");
@@ -65,7 +66,7 @@ try {
       "--input-type=module",
       "-e",
       `
-    import {lockInstaller} from "../runtime-node/dist/install-lock.js";
+    import {lockInstaller} from "../runtime-node/dist/distribution/install-lock.js";
     await lockInstaller(process.argv[1]);
     process.stdout.write("ready");
   `,
@@ -84,6 +85,7 @@ try {
   for (let n = 0; n < 50 && probe().status !== 0; n++) await delay(50);
   assert.equal(probe().status, 0);
   buildSync({
+    absWorkingDir: import.meta.dirname,
     entryPoints: ["../runtime-node/dist/cli.js"],
     platform: "node",
     format: "esm",
@@ -93,21 +95,21 @@ try {
   });
   writeFileSync(join(dir, "install.json"), JSON.stringify({ schema_version: 1, install_kind: "managed" }));
   const manifest = readFileSync(join(dir, "ui/ui-manifest.json"));
-  const preview = { schema_version: 1, version: "1.0.0", channel: "preview" };
+  const v1Receipt = { schema_version: 1, version: "1.0.0", channel: "preview" };
   const receipt = {
-    ...preview, schema_version: 2, release_plan_id: "smoke",
+    ...v1Receipt, schema_version: 2, release_plan_id: "smoke",
     ui_version: JSON.parse(manifest).ui_version,
     ui_manifest_sha256: createHash("sha256").update(manifest).digest("hex"),
     ui_archive_sha256: "a".repeat(64),
   };
   for (const part of ["node", "git", "cli"]) {
-    preview[`${process.platform}-${process.arch}-${part}`] = receipt[part] = "b".repeat(64);
+    v1Receipt[`${process.platform}-${process.arch}-${part}`] = receipt[part] = "b".repeat(64);
   }
-  writeFileSync(join(dir, "preview.json"), JSON.stringify(preview));
+  writeFileSync(join(dir, "release.json"), JSON.stringify(v1Receipt));
   writeFileSync(join(dir, "release-v2.json"), JSON.stringify(receipt));
   if (win) cpSync(process.execPath, join(dir, "node.exe"));
   else copyFileSync(process.execPath, join(dir, "bin/node"));
-  writeFileSync(launcher, launcherFor(win ? dir : "$HOME/.local/share/qbase/preview/release.smoke"), {
+  writeFileSync(launcher, launcherFor(win ? dir : "$HOME/.local/share/qbase/managed/release.smoke"), {
     mode: 0o755,
   });
   for (const name of ["notes", "work"]) {

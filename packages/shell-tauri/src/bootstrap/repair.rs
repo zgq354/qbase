@@ -9,7 +9,7 @@ use std::{
 };
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
-pub(super) const FORWARDER: &str = "#!/bin/sh\n# qbase-preview-forwarder\nexec \"$HOME/.local/share/qbase/preview/bin/qbase\" \"$@\"\n";
+pub(super) const FORWARDER: &str = "#!/bin/sh\n# qbase-managed-forwarder\nexec \"$HOME/.local/share/qbase/managed/bin/qbase\" \"$@\"\n";
 
 pub(super) struct Plan {
     pub internal: Option<String>,

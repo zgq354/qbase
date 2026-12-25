@@ -828,7 +828,7 @@ impl Shell {
             return;
         }
         // Mandatory Yield #1: centralized update guard before any IPC call.
-        if is_update_in_progress(&paths::preview()) {
+        if is_update_in_progress(&paths::managed()) {
             return;
         }
         self.last_tray_menu_refresh = Instant::now();
@@ -843,7 +843,7 @@ impl Shell {
     }
     fn refresh_tray_menu_if_running(&mut self) {
         // Mandatory Yield #1: never probe while update is active.
-        if is_update_in_progress(&paths::preview()) {
+        if is_update_in_progress(&paths::managed()) {
             return;
         }
         // Mandatory Yield #2: never resurrect or probe aggressively after explicit stop.
@@ -864,7 +864,7 @@ impl Shell {
         }
     }
     fn handle_tray_action(&mut self, action_id: &str) {
-        if is_update_in_progress(&paths::preview()) {
+        if is_update_in_progress(&paths::managed()) {
             self.status("服务正在更新，请稍后重试");
             return;
         }
@@ -1304,7 +1304,7 @@ impl Shell {
         }
 
         if paths::launcher().is_err() && !reconnect {
-            if !is_update_in_progress(&paths::preview()) && self.probe(!boot).is_none() {
+            if !is_update_in_progress(&paths::managed()) && self.probe(!boot).is_none() {
                 return;
             }
             self.status("请安装本地服务");
@@ -1313,7 +1313,7 @@ impl Shell {
             }
             return;
         }
-        if (boot || reconnect) && is_update_in_progress(&paths::preview()) {
+        if (boot || reconnect) && is_update_in_progress(&paths::managed()) {
             if boot {
                 self.keepalive.request_background_boot();
                 self.status("等待更新完成");
@@ -1329,7 +1329,7 @@ impl Shell {
         let mut started = false;
         let mut wait_shown = false;
         while self.active(id) && Instant::now() < deadline {
-            if (boot || reconnect) && is_update_in_progress(&paths::preview()) {
+            if (boot || reconnect) && is_update_in_progress(&paths::managed()) {
                 if boot {
                     self.keepalive.request_background_boot();
                     self.status("等待更新完成");
@@ -1357,7 +1357,7 @@ impl Shell {
                 return;
             }
             if !started && self.starting.is_none() && state.startable() && !reconnect {
-                if is_update_in_progress(&paths::preview()) {
+                if is_update_in_progress(&paths::managed()) {
                     if boot {
                         self.keepalive.request_background_boot();
                         self.status("等待更新完成");
@@ -1563,7 +1563,7 @@ impl Shell {
                             if (self.starting.is_some()
                                 || self.main.session.is_some()
                                 || self.settings.session.is_some())
-                                && !is_update_in_progress(&paths::preview())
+                                && !is_update_in_progress(&paths::managed())
                                 && daemon::probe().incompatible()
                             {
                                 for surface in [Surface::Main, Surface::Settings] {
@@ -1616,7 +1616,7 @@ impl Shell {
                     }
                     // Mandatory Yield #1: check update activity BEFORE any daemon::probe()
                     // so we never contend on daemon.lock.sqlite during qbase update.
-                    if is_update_in_progress(&paths::preview()) {
+                    if is_update_in_progress(&paths::managed()) {
                         self.main_trust.0.lock().unwrap().revoke();
                         *self.settings_trust.0.lock().unwrap() = None;
                         self.keepalive_starting = None;
@@ -1699,7 +1699,7 @@ impl Shell {
                         continue;
                     }
                     self.poll_keepalive(due_for_retry);
-                    if !is_update_in_progress(&paths::preview())
+                    if !is_update_in_progress(&paths::managed())
                         && !self.keepalive.is_user_stopped()
                         && self.last_tray_menu_refresh.elapsed() >= TRAY_MENU_REFRESH_INTERVAL
                     {
@@ -1715,7 +1715,7 @@ impl Shell {
         let now = Instant::now();
         self.reap_starting();
         // Mandatory Yield #1: never call daemon::probe() or count failures while update is active.
-        if is_update_in_progress(&paths::preview()) {
+        if is_update_in_progress(&paths::managed()) {
             self.keepalive_starting = None;
             return;
         }
@@ -1732,7 +1732,7 @@ impl Shell {
                 return;
             }
             if matches!(state, State::Unknown(daemon::Unknown::Draining))
-                || is_update_in_progress(&paths::preview())
+                || is_update_in_progress(&paths::managed())
             {
                 self.keepalive_starting = None;
                 self.apply_tray_menu(None);
@@ -1741,7 +1741,7 @@ impl Shell {
             let exited = self.starting.is_none();
             if exited || started_at.elapsed() >= Duration::from_secs(15) {
                 self.keepalive_starting = None;
-                if !is_update_in_progress(&paths::preview())
+                if !is_update_in_progress(&paths::managed())
                     && self.keepalive.record_start_failure(now)
                 {
                     self.status("本地服务异常，请从托盘选择「打开 qbase」重试");
@@ -1812,7 +1812,7 @@ impl Shell {
             }
             KeepaliveAction::StartDaemon => {
                 // Recheck update activity immediately before spawning.
-                if is_update_in_progress(&paths::preview()) {
+                if is_update_in_progress(&paths::managed()) {
                     return;
                 }
                 if let Ok(file) = paths::launcher() {
@@ -1824,7 +1824,7 @@ impl Shell {
                             self.status("正在恢复本地服务");
                         }
                         Err(_) => {
-                            if !is_update_in_progress(&paths::preview())
+                            if !is_update_in_progress(&paths::managed())
                                 && self.keepalive.record_start_failure(now)
                             {
                                 self.status("本地服务异常，请从托盘选择「打开 qbase」重试");

@@ -151,7 +151,10 @@ impl State {
 }
 pub struct Daemon(Value);
 fn active(info: &Value) -> Result<()> {
-    let release = paths::launcher()?;
+    active_at(info, &paths::managed())
+}
+fn active_at(info: &Value, root: &std::path::Path) -> Result<()> {
+    let release = paths::launcher_at(root)?;
     ensure!(
         info["install_id"] == release.install_id
             && info["release_id"] == release.release_id
@@ -198,7 +201,7 @@ fn missing(path: &std::path::Path) -> Result<bool> {
     }
 }
 pub fn probe() -> State {
-    classify_discovery(discover())
+    classify_discovery(discover(&paths::managed()))
 }
 
 fn classify_discovery(result: Result<State>) -> State {
@@ -209,7 +212,15 @@ fn classify_discovery(result: Result<State>) -> State {
         _ => State::Unknown(Unknown::Unverified),
     })
 }
-fn discover() -> Result<State> {
+pub(crate) fn stop_at(root: &std::path::Path) -> Result<()> {
+    match discover(root)? {
+        State::Running(service) => service.shutdown(),
+        State::Absent | State::ConfirmedDead => Ok(()),
+        State::Unknown(_) => anyhow::bail!("无法确认本地服务归属，请先停服"),
+    }
+}
+
+fn discover(root: &std::path::Path) -> Result<State> {
     let dir = paths::runtime()?;
     let file = dir.join("daemon.json");
     let lock = || -> Result<rusqlite::Connection> {
@@ -231,7 +242,7 @@ fn discover() -> Result<State> {
     let info: Value = serde_json::from_slice(&bytes)?;
     let endpoint = paths::endpoint(&dir)?;
     ensure!(info["ipc_path"] == endpoint.to_string_lossy().as_ref());
-    let owner = paths::install()?;
+    let owner = paths::install_at(root)?;
     let id = info["install_id"].as_str().unwrap_or("");
     ensure!(id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()));
     if owner.as_deref() != Some(id) {
@@ -253,7 +264,7 @@ fn discover() -> Result<State> {
             ensure!(bytes == transport::record(&file)? && transport::dead(pid as u32));
             return Ok(State::ConfirmedDead);
         }
-        active(&info)?;
+        active_at(&info, root)?;
         let mut daemon = Daemon(info);
         let health = daemon.call("health", json!({}))?;
         if let Err(reason) = negotiate_ipc_protocol(health["ipc_protocol_version"].as_u64()) {
@@ -756,13 +767,13 @@ mod tests {
             fs::set_permissions(&record, fs::Permissions::from_mode(0o600))?;
         }
         ensure!(matches!(probe(), State::ConfirmedDead));
-        let preview = if cfg!(windows) {
+        let managed = if cfg!(windows) {
             launcher.parent().unwrap().parent().unwrap().to_path_buf()
         } else {
             std::path::PathBuf::from(std::env::var("QBASE_SMOKE")?)
-                .join(".local/share/qbase/preview")
+                .join(".local/share/qbase/managed")
         };
-        fs::rename(&preview, preview.with_extension("removed"))?;
+        fs::rename(&managed, managed.with_extension("removed"))?;
         ensure!(matches!(probe(), State::Unknown(Unknown::Foreign)));
         ensure!(quit());
         #[cfg(unix)]
@@ -771,13 +782,13 @@ mod tests {
             let home = dunce::canonicalize(std::env::var("QBASE_SMOKE")?)?;
             ensure!(home == dunce::canonicalize(std::env::home_dir().unwrap())?);
             ensure!(home.file_name().unwrap().to_string_lossy().starts_with("smoke-"));
-            fs::rename(preview.with_extension("removed"), &preview)?;
+            fs::rename(managed.with_extension("removed"), &managed)?;
             ensure!(maintenance::status(true, || Ok(()))?["state"] == "enabled");
             ensure!(maintenance::status(false, || Ok(()))?["state"] == "enabled");
             ensure!(paths::start(paths::launcher()?)?.wait()?.success());
             let current = maintenance_target()?.unwrap();
             let settings = current.issue(false, |_| panic!("missing session"))?;
-            maintenance::guarded(&preview, || {
+            maintenance::guarded(&managed, || {
                 ensure!(maintenance_target()?.unwrap().current(&settings));
                 current.shutdown()
             })?;
@@ -790,7 +801,7 @@ mod tests {
             let before = fs::read(&registry)?;
             // Move an actual initialized vault into the installation. Refusal
             // must precede revocation, shutdown and launcher deletion.
-            let nested = preview.join("notes");
+            let nested = managed.join("notes");
             fs::rename(home.join("notes"), &nested)?;
             ensure!(maintenance::uninstall(|| panic!("unexpected shutdown")).is_err());
             ensure!(fs::read_to_string(nested.join("change.md"))? == "smoke");
@@ -798,7 +809,7 @@ mod tests {
             ensure!(maintenance_target()?.unwrap().instance_id() == restarted.instance_id());
             fs::rename(nested, home.join("notes"))?;
             maintenance::uninstall(|| restarted.shutdown())?;
-            ensure!(!preview.exists() && !home.join(".local/bin/qbase").exists());
+            ensure!(!managed.exists() && !home.join(".local/bin/qbase").exists());
             ensure!(fs::read(&registry)? == before);
             ensure!(fs::read_to_string(home.join("notes/change.md"))? == "smoke");
             ensure!(home.join("work/.git/HEAD").is_file());

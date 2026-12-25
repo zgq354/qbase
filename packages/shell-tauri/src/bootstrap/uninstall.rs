@@ -1,4 +1,4 @@
-// Keep this list in sync with scripts/preview/build.mjs. A directory name
+// Keep this list in sync with scripts/release/build.mjs. A directory name
 // alone never authorizes recursive removal, including inside a release.
 use super::{is_valid_sha256, paths, regular_if_present, repair};
 use anyhow::{ensure, Context, Result};
@@ -13,7 +13,7 @@ use std::{
 const DB: &str = "update.lock.sqlite";
 const PARTS: &[&str] = &[
     "install.json",
-    "preview.json",
+    "release.json",
     "release-v2.json",
     "cli.mjs",
     "LICENSE",
@@ -126,7 +126,8 @@ impl Plan {
         #[cfg(target_os = "linux")]
         allowed.extend(LINUX_PARTS.iter().map(|name| (name.to_string(), None)));
         let install = dir.join("install.json");
-        let preview = dir.join("preview.json");
+        let receipt_name = super::legacy_preview::receipt_name(dir)?;
+        allowed.insert(receipt_name.into(), None);
         let managed = regular_if_present(&install)?;
         if managed {
             let v = json(&install)?;
@@ -141,7 +142,8 @@ impl Plan {
             }
         }
         let platform = super::platform(std::env::consts::OS, std::env::consts::ARCH)?;
-        let installed = json(&preview)?;
+        let installed = json(&dir.join(receipt_name))?;
+        super::legacy_preview::check_duplicate(dir, &installed, &mut allowed)?;
         ensure!(
             installed["schema_version"] == 1
                 && installed["version"]

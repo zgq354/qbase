@@ -43,7 +43,7 @@ export function parseArgs(argv) {
       throw new Error(`Unknown argument: ${arg}`);
     }
   }
-  if (!mode) throw new Error("Usage: node scripts/preview/sign-macos-git.mjs <--dry-run|--publish> [--out-dir <dir>]");
+  if (!mode) throw new Error("Usage: node scripts/release/sign-macos-git.mjs <--dry-run|--publish> [--out-dir <dir>]");
   return { publish: mode === "--publish", outDir };
 }
 
@@ -121,7 +121,7 @@ export function verifyDarwinGitArchive(archivePath) {
 
 export function buildNextManifest(currentManifest, newDarwinGitSha) {
   if (currentManifest.schema_version !== 1 || currentManifest.channel !== "preview") {
-    throw new Error("Invalid remote preview.json");
+    throw new Error("Invalid remote preview manifest");
   }
   if (!/^[a-f0-9]{64}$/.test(newDarwinGitSha)) {
     throw new Error(`Invalid darwin-arm64-git digest: ${newDarwinGitSha}`);
@@ -253,7 +253,7 @@ async function main() {
   const { publish, outDir } = parseArgs(process.argv.slice(2));
   if (publish) authorizePublish("macos", "preview");
   if (process.platform !== "darwin") {
-    throw new Error("scripts/preview/sign-macos-git.mjs must run on macOS");
+    throw new Error("scripts/release/sign-macos-git.mjs must run on macOS");
   }
   const identity = process.env.MACOS_SIGN_IDENTITY ?? "";
   const keyPath = process.env.APPLE_NOTARY_KEY_PATH ?? "";

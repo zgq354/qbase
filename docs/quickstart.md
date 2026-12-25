@@ -49,8 +49,8 @@ $digest = (Invoke-RestMethod "$base/channels/preview.json").'win32-x64-portable'
 if ($digest -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid digest' }
 Invoke-WebRequest -UseBasicParsing "$base/objects/$digest.zip" -OutFile qbase.zip -ErrorAction Stop
 if ((Get-FileHash qbase.zip -Algorithm SHA256).Hash -ne $digest) { throw 'Checksum mismatch' }
-Expand-Archive qbase.zip -DestinationPath qbase-preview -ErrorAction Stop
-./qbase-preview/qbase.cmd --version
+Expand-Archive qbase.zip -DestinationPath qbase-portable -ErrorAction Stop
+./qbase-portable/qbase.cmd --version
 ```
 :::tab 源码开发
 另需 Node.js 24、pnpm 和 Git：
@@ -74,7 +74,7 @@ qbase --help
 
 ### 卸载与重装排障
 
-若首装提示残留受管安装，先等更新和写入结束，再使用第 1 步下载的最新版脚本。卸载无需联网，会尝试停止 Daemon。若提示 PID，请核对进程归属，确认是 qbase 后按提示停服并重试。Windows 若提示文件占用，先停止 Daemon。
+若首装提示旧安装或残留文件，先等更新和写入结束，再使用第 1 步下载的最新版脚本。卸载无需联网，会尝试停止本地服务。若提示 PID，请核对进程归属，确认是 qbase 后按提示停服并重试。Windows 若提示文件占用，先停止本地服务。
 
 :::tabs
 :::tab macOS / Linux
@@ -82,26 +82,26 @@ qbase --help
 sh qbase-install.sh --uninstall
 ```
 
-断网且脚本不可用，或系统缺少 Perl 的 JSON::PP 模块时，确认 Daemon 已退出、入口是带有 `# qbase-preview-forwarder` 或 `# qbase-preview` 标记的受管入口脚本后，才可手工执行：
+断网且脚本不可用，或无法使用随附或系统 Node 24 校验安装时，确认本地服务已退出、入口是带有 `# qbase-managed-forwarder` 或 `# qbase-managed` 标记的受管入口脚本后，才可手工执行：
 
 ```bash
 rm -f "$HOME/.local/bin/qbase"
-rm -rf "$HOME/.local/share/qbase/preview"
+rm -rf "$HOME/.local/share/qbase/managed"
 ```
 :::tab Windows
 ```powershell
 ./qbase-install.ps1 -Uninstall
 ```
 
-脚本不可用时，确认 Daemon 已退出、入口只调用同一 preview 下的受管 Node 和 CLI 后，才可手工执行：
+脚本不可用时，确认本地服务已退出、入口只调用同一 `managed/` 目录下的受管 Node 和 CLI 后，才可手工执行：
 
 ```powershell
-$preview = Join-Path $env:LOCALAPPDATA 'qbase\preview'
-Remove-Item -LiteralPath $preview -Recurse -Force
+$managed = Join-Path $env:LOCALAPPDATA 'qbase\managed'
+Remove-Item -LiteralPath $managed -Recurse -Force
 ```
 :::endtabs
 
-手工删除前请核对路径，遇到链接、自定义入口或归属不明的目录就停下。入口已丢失时只清理受管 preview 目录。**绝不删除 `backups/` 或整个 qbase 数据目录。** 知识库、配置、Skill 和多仓清单 `runtime/registry.yaml` 均保留。重装直接运行第 1 步的安装命令。若曾异常中断，重装后进入各知识库运行 `qbase check` 核查一致性。
+手工删除前请核对路径，遇到链接、自定义入口或归属不明的目录就停下。入口已丢失时只清理已确认归属的 `managed/` 目录。**绝不删除 `backups/` 或整个 qbase 数据目录。** 知识库、配置、Skill 和多仓清单 `runtime/registry.yaml` 均保留。重装直接运行第 1 步的安装命令。若曾异常中断，重装后进入各知识库运行 `qbase check` 核查一致性。
 
 ## 2. 装入 `qbase-vault` Agent Skill
 

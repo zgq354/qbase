@@ -379,7 +379,7 @@ fn pipe(path: &std::path::Path, sid: &str) -> Result<fs::File> {
 
 // A Finder or Explorer launch cannot race the updater between placement and verification.
 pub fn launch_allowed() -> Result<bool> {
-    let root = paths::preview();
+    let root = paths::managed();
     let state = root.join("gui-update-state.json");
     if !state.try_exists()? {
         return Ok(true);

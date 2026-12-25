@@ -1,8 +1,9 @@
+import { readReleaseReceiptPath } from "./legacy-preview-compat.js";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { checksum, fullUi, project, validateReceipt } from "./manifest-v2.js";
 import { parseChannel, type Channel, resolveInstallIdentity, version } from "./install-identity.js";
-import { digest, download, MissingManifest, previewBase, readOptional } from "./distribution-io.js";
+import { digest, download, MissingManifest, distributionBase, readOptional } from "./distribution-io.js";
 import { detected, readSkillFile, skillDigest } from "./skill-files.js";
 
 export const parts = ["node", "git", "cli"] as const;
@@ -15,8 +16,8 @@ export function route(currentChannel: Channel, cli?: string) {
 }
 
 export async function planUpdate(installDir: string, routing: ReturnType<typeof route>) {
-  const platform = supportedPreviewPlatform();
-  const receipt = await readOptional(join(installDir, "preview.json"));
+  const platform = supportedManagedPlatform();
+  const receipt = await readOptional(readReleaseReceiptPath(installDir));
   const installed = receipt && JSON.parse(receipt.toString().replace(/^\uFEFF/, ""));
   const marker=await readOptional(join(dirname(installDir),"v2-migrated.json"));
   const local = await readOptional(join(installDir,"release-v2.json"));
@@ -26,12 +27,12 @@ export async function planUpdate(installDir: string, routing: ReturnType<typeof 
   let v2: ReturnType<typeof project> | undefined;
   let manifestBytes: Buffer;
   try {
-    const bytes = await download(`${previewBase}/channels/v2/${routing.targetChannel}.json`);
+    const bytes = await download(`${distributionBase}/channels/v2/${routing.targetChannel}.json`);
     v2 = project(JSON.parse(bytes.toString()),routing.targetChannel,platform);
-    manifestBytes = Buffer.from(JSON.stringify(v2.preview,null,2)+"\n");
+    manifestBytes = Buffer.from(JSON.stringify(v2.v1Receipt,null,2)+"\n");
   } catch (error) {
     if (!(error instanceof MissingManifest) || local || marker) throw error;
-    manifestBytes = await download(`${previewBase}/channels/${routing.targetChannel}.json`);
+    manifestBytes = await download(`${distributionBase}/channels/${routing.targetChannel}.json`);
   }
   const manifest = JSON.parse(manifestBytes.toString());
   if (manifest.schema_version !== 1 || manifest.channel !== routing.targetChannel || typeof manifest.version !== "string" || !manifest.version) {
@@ -78,8 +79,8 @@ export async function checkUpdates(options?: { installDir?: string; channel?: st
   return (await planUpdate(identity.installDir, route(identity.channel, options?.channel))).report;
 }
 
-export function supportedPreviewPlatform(): string {
+export function supportedManagedPlatform(): string {
   const key = `${process.platform}-${process.arch}`;
   if (key === "linux-x64" || key === "darwin-arm64" || key === "win32-x64") return key;
-  throw new Error(`Unsupported qbase preview platform: ${key}`);
+  throw new Error(`Unsupported qbase managed platform: ${key}`);
 }

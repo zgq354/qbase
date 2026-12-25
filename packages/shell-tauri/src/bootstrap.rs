@@ -1,3 +1,4 @@
+pub(crate) mod legacy_preview;
 mod uninstall;
 #[cfg(windows)]
 mod user_path;
@@ -44,7 +45,7 @@ pub fn lock(root: &Path) -> Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    let f = options.open(dir.join("preview.install.lock"))?;
+    let f = options.open(dir.join(legacy_preview::lock_name(root)))?;
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
@@ -505,9 +506,25 @@ pub fn install(
         .map_err(|_| progress.fail())
 }
 
+fn probe_target(dir: &Path, flag: &str) -> Result<Value> {
+    let output = Command::new(dir.join(if cfg!(windows) { "node.exe" } else { "bin/node" }))
+        .arg(dir.join("cli.mjs"))
+        .arg(flag)
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
+        .output()?;
+    ensure!(output.status.success(), "target CLI probe failed");
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+fn verify_then_retire(root: &Path, verify: impl FnOnce() -> Result<()>) -> Result<()> {
+    verify()?;
+    legacy_preview::retire_before_fresh_install(root, crate::daemon::stop_at)
+}
+
 fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
     let platform = platform(std::env::consts::OS, std::env::consts::ARCH)?;
-    let root = paths::preview();
+    let root = paths::managed();
     let m = manifest(channel)?;
     ensure!(validate_v2_manifest_structure(&m, channel, platform));
     let id = nonce()?;
@@ -515,14 +532,15 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
     fs::create_dir_all(root.parent().unwrap())?;
     fs::create_dir(&temp)?;
     let result = (|| -> Result<()> {
-        let mut preview = json!({"schema_version":1,"version":m["version"],"channel":channel});
+        let mut v1_receipt = json!({"schema_version":1,"version":m["version"],"channel":channel});
         let ui = &m["components"]["ui"];
         let mut receipt = json!({"schema_version":2,"version":m["version"],"channel":channel,"release_plan_id":m["release_plan_id"],
  "ui_version":ui["ui_version"],"ui_archive_sha256":ui["sha256"],"ui_manifest_sha256":ui["ui_manifest_sha256"]});
         for key in ["version", "release_plan_id", "ui_version"] {
             ensure!(receipt[key].as_str().is_some_and(|s| !s.is_empty()))
         }
-        let stage = temp.join("stage");
+        let name = format!("release.{id}");
+        let stage = temp.join(&name);
         fs::create_dir(&stage)?;
         let platform_parts = &m["components"]["platforms"][platform];
         let parts = [
@@ -537,7 +555,7 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
         for (part, r) in parts {
             archives.push((part, download(part, r, &temp, progress)?));
             if part != "ui" {
-                preview[format!("{platform}-{part}")] = r["sha256"].clone();
+                v1_receipt[format!("{platform}-{part}")] = r["sha256"].clone();
                 receipt[part] = r["sha256"].clone();
             }
         }
@@ -574,34 +592,25 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
         let cli = Some((external.as_path(), true));
         #[cfg(windows)]
         let cli = None;
-        let name = format!("release.{id}");
-
-        fs::write(stage.join("preview.json"), preview.to_string())?;
-        fs::write(stage.join("release-v2.json"), receipt.to_string())?;
-        fs::write(stage.join("install.json"),json!({"schema_version":1,"install_kind":"managed","channel":channel,"install_root":root}).to_string())?;
+        verify_then_retire(&root, || {
+            let capabilities = probe_target(&stage, "--distribution-capabilities")?;
+            ensure!(capabilities["schema_version"] == 1
+                && capabilities["internal_launcher"] == true
+                && capabilities["manifest_versions"].as_array().is_some_and(|v| v.contains(&json!(2))));
+            legacy_preview::write_receipt(&stage, &v1_receipt, capabilities["managed_layout"] == true)?;
+            fs::write(stage.join("release-v2.json"), receipt.to_string())?;
+            fs::write(stage.join("install.json"),json!({"schema_version":1,"install_kind":"managed","channel":channel,"install_root":root}).to_string())?;
+            let check = probe_target(&stage, "--verify-ui")?;
+            ensure!(check["ui_mode"] == "full" && check["ui_version"] == ui["ui_version"]);
+            Ok(())
+        })?;
         commit_release(
             &root,
             &stage,
             &name,
             &m["release_plan_id"],
             cli,
-            |dir| {
-                let probe = Command::new(dir.join(if cfg!(windows) {
-                    "node.exe"
-                } else {
-                    "bin/node"
-                }))
-                .arg(dir.join("cli.mjs"))
-                .arg("--verify-ui")
-                .env_remove("NODE_OPTIONS")
-                .env_remove("NODE_PATH")
-                .output()?;
-                let check: Value = serde_json::from_slice(&probe.stdout)?;
-                ensure!(
-                    probe.status.success()
-                        && check["ui_mode"] == "full"
-                        && check["ui_version"] == ui["ui_version"]
-                );
+            |_| {
                 progress.stage(Stage::Publish);
                 Ok(())
             },
@@ -675,6 +684,17 @@ impl std::fmt::Display for RollbackFailed {
     }
 }
 
+fn validate_migration_marker(path: &Path) -> Result<()> {
+    let metadata = paths::plain(path, false)?;
+    ensure!(metadata.len() < 16384 && !metadata.permissions().readonly());
+    let file = OpenOptions::new().read(true).write(true).open(path)?;
+    let v: Value = serde_json::from_reader(file)?;
+    ensure!(v["schema_version"] == 1
+        && v["release_plan_id"].as_str().is_some_and(|id| !id.trim().is_empty())
+        && v["release"].as_str().is_some_and(paths::release));
+    Ok(())
+}
+
 // Caller holds the installation and update locks until rollback completes.
 fn commit_release(
     root: &Path,
@@ -720,23 +740,12 @@ fn commit_release(
             &marker,
             &json!({"schema_version":1,"release_plan_id":plan,"release":name}).to_string(),
             &old_marker,
-            |path| {
-                ensure!(fs::metadata(path)?.len() < 16384);
-                let v: Value = serde_json::from_slice(&fs::read(path)?)?;
-                ensure!(v["schema_version"] == 1
-                    && v["release_plan_id"].is_string()
-                    && v["release"].as_str().is_some_and(paths::release));
-                Ok(())
-            },
+            validate_migration_marker,
         )?;
         created_marker = true;
         replace_launcher(
             &target,
-            &paths::template(
-                name,
-                &format!("$HOME/.local/share/qbase/preview/{name}"),
-                cfg!(windows),
-            ),
+            &legacy_preview::target_launcher(&dir, name)?,
             &old_launcher,
             prior.internal.as_deref(),
         )?;
@@ -932,7 +941,7 @@ mod tests {
     fn failed_publication_preserves_unowned_files_and_allows_retry() -> Result<()> {
         for failure in ["rename", "verification", "launcher"] {
             let temp = std::env::temp_dir().join(nonce()?);
-            let root = temp.join("preview");
+            let root = temp.join("managed");
             let stage = temp.join("stage");
             fs::create_dir_all(&root)?;
             fs::create_dir(&stage)?;
@@ -983,7 +992,7 @@ mod tests {
     #[test]
     fn repair_preserves_old_release_and_refuses_foreign_entry() -> Result<()> {
         let temp = std::env::temp_dir().join(nonce()?);
-        let root = temp.join("preview");
+        let root = temp.join("managed");
         fs::create_dir_all(&root)?;
         let target = root.join(if cfg!(windows) {
             "bin/qbase.cmd"
@@ -1194,5 +1203,5 @@ mod tests {
 #[test]
 #[ignore = "cross-installer test with temporary home"]
 fn installer_probe() {
-    let _lock = lock(&paths::preview()).unwrap();
+    let _lock = lock(&paths::managed()).unwrap();
 }

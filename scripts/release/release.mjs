@@ -102,11 +102,11 @@ export function packPortable(dir, manifest, file) {
   const receipt = { ...manifest };
   delete receipt["win32-x64-portable"];
   const metadata = { schema_version: 1, install_kind: "portable", channel: receipt.channel };
-  for (const [name, value] of [["preview", receipt], ["install", metadata]]) {
+  for (const [name, value] of [["release", receipt], ["install", metadata]]) {
     writeFileSync(join(dir, name + ".json"), JSON.stringify(value, null, 2) + "\n");
   }
   writeFileSync(join(dir, "qbase.cmd"), '@"%~dp0node.exe" "%~dp0cli.mjs" %*\r\n');
-  const entries = ["node.exe", "node.LICENSE", "git", "cli.mjs", "LICENSE", "yaml.LICENSE", "preview.json", "install.json", "qbase.cmd"];
+  const entries = ["node.exe", "node.LICENSE", "git", "cli.mjs", "LICENSE", "yaml.LICENSE", "release.json", "install.json", "qbase.cmd"];
   execFileSync("find", [...entries, "-exec", "touch", "-d", "@946684800", "{}", "+"], { cwd: dir });
   execFileSync("python3", ["-m", "zipfile", "-c", file, ...entries], { cwd: dir, env: { ...process.env, TZ: "UTC" } });
 }
@@ -122,11 +122,11 @@ export function checkGitPackage(platform, file, portable, manifest) {
   ] : ["git/COPYING", "git/bin/git", "git/bin/git-receive-pack", "git/bin/git-upload-pack"];
   if (platform === "linux-x64") required.push("git/lib/libpcre2-8.so.0", "git/lib/libz.so.1",
     "git/git.copyright", "git/libpcre2-8-0.copyright", "git/zlib1g.copyright");
-  if (portable) required.push("node.exe", "node.LICENSE", "cli.mjs", "LICENSE", "yaml.LICENSE", "preview.json", "install.json", "qbase.cmd");
+  if (portable) required.push("node.exe", "node.LICENSE", "cli.mjs", "LICENSE", "yaml.LICENSE", "release.json", "install.json", "qbase.cmd");
   if (portable) {
     const json = name => JSON.parse(execFileSync("unzip", ["-p", file, name]));
     const meta = json("install.json");
-    const receipt = json("preview.json");
+    const receipt = json("release.json");
     if (meta.schema_version !== 1 || meta.install_kind !== "portable" || meta.channel !== manifest.channel ||
         receipt.schema_version !== 1 || receipt.channel !== manifest.channel || receipt.version !== manifest.version ||
         "win32-x64-portable" in receipt || ["node", "git", "cli"].some(part =>

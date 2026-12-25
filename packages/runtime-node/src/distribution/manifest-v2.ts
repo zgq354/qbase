@@ -37,7 +37,7 @@ export function project(manifest: any, channel: string, platform: string) {
   const archive = component("ui", ui, "tar.gz");
   const target = platforms[platform];
   const refs = {} as Record<(typeof modules)[number], ReturnType<typeof component>>;
-  const preview: Record<string, string | number> = { schema_version: 1, channel, version };
+  const v1Receipt: Record<string, string | number> = { schema_version: 1, channel, version };
   const receipt: Record<string, string | number> = {
     schema_version: 2,
     channel,
@@ -49,7 +49,7 @@ export function project(manifest: any, channel: string, platform: string) {
   };
   for (const part of modules) {
     refs[part] = component(part, target[part], platform.startsWith("win32") ? "zip" : "tar.gz");
-    preview[platform + "-" + part] = receipt[part] = refs[part].sha256;
+    v1Receipt[platform + "-" + part] = receipt[part] = refs[part].sha256;
   }
   let hasGui = false;
   if (target.gui !== undefined && target.gui !== null) {
@@ -61,7 +61,7 @@ export function project(manifest: any, channel: string, platform: string) {
     hasGui = true;
   }
   const releaseNotes = parseReleaseNotes(manifest.release_notes);
-  return { preview, receipt, refs, archive, hasGui, ...(releaseNotes && { releaseNotes }) };
+  return { v1Receipt, receipt, refs, archive, hasGui, ...(releaseNotes && { releaseNotes }) };
 }
 export function validateReceipt(receipt: any, installed: any, platform: string) {
   if (

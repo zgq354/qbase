@@ -1,6 +1,9 @@
+import { canonicalPath } from "./canonical-path.js";
+export { canonicalPath } from "./canonical-path.js";
+import { readReleaseReceiptPath } from "./legacy-preview-compat.js";
 import { cliDirectory } from "./cli-directory.js";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import metadata from "../../package.json" with { type: "json" };
 
@@ -32,19 +35,10 @@ export interface InstallIdentity {
   installRoot: string;
   installId: string;
   legacyInstallId: string;
-  source: "install.json" | "legacy-preview" | "none";
+  source: "install.json" | "legacy-receipt" | "none";
 }
 
 const RELEASE_DIR_PATTERN = /^release\.[A-Za-z0-9_-]+$/;
-
-export function canonicalPath(targetPath: string): string {
-  const resolved = resolve(targetPath);
-  try {
-    return realpathSync(resolved);
-  } catch {
-    return resolved;
-  }
-}
 
 export function hashInstallRoot(rootPath: string): string {
   return createHash("sha256").update(canonicalPath(rootPath)).digest("hex").slice(0, 12);
@@ -64,11 +58,11 @@ export function resolveInstallIdentity(installDir?: string): InstallIdentity {
   const legacyInstallId = hashInstallRoot(resolvedDir);
   const metaPath = join(resolvedDir, "install.json");
 
-  const previewPath = join(resolvedDir, "preview.json");
+  const receiptPath = readReleaseReceiptPath(resolvedDir);
   const releaseId = createHash("sha256").update(resolvedDir).digest("hex");
   let receiptChannel: Channel | undefined;
-  if (existsSync(previewPath)) {
-    const receipt = JSON.parse(readFileSync(previewPath, "utf8").replace(/^\uFEFF/, ""));
+  if (existsSync(receiptPath)) {
+    const receipt = JSON.parse(readFileSync(receiptPath, "utf8").replace(/^\uFEFF/, ""));
     if (receipt?.schema_version !== 1 || typeof receipt.version !== "string") throw new Error("Invalid release receipt");
     if (receipt.channel !== undefined) receiptChannel = parseChannel(receipt.channel);
   }
@@ -123,7 +117,7 @@ export function resolveInstallIdentity(installDir?: string): InstallIdentity {
     throw new Error(`Unsupported install_kind in ${metaPath}: ${String(record.install_kind)}`);
   }
 
-  if (!existsSync(previewPath)) {
+  if (!existsSync(receiptPath)) {
     return {
       ...release,
       kind: "source",
@@ -135,8 +129,8 @@ export function resolveInstallIdentity(installDir?: string): InstallIdentity {
     };
   }
 
-  // Backward-compatibility heuristic for pre-D1c releases that carry preview.json without install.json:
-  // Windows portable archives co-locate qbase.cmd with preview.json or live outside a `release.<id>` dir.
+  // Backward-compatibility heuristic for pre-D1c releases that carry release.json without install.json:
+  // Windows portable archives co-locate qbase.cmd with release.json or live outside a `release.<id>` dir.
   const hasColocatedWindowsLauncher = existsSync(join(resolvedDir, "qbase.cmd"));
   const isReleaseDir = RELEASE_DIR_PATTERN.test(basename(resolvedDir));
   if (hasColocatedWindowsLauncher || !isReleaseDir) {
@@ -147,7 +141,7 @@ export function resolveInstallIdentity(installDir?: string): InstallIdentity {
       installRoot: resolvedDir,
       installId: hashInstallRoot(resolvedDir),
       legacyInstallId,
-      source: "legacy-preview",
+      source: "legacy-receipt",
     };
   }
 
@@ -159,7 +153,7 @@ export function resolveInstallIdentity(installDir?: string): InstallIdentity {
     installRoot,
     installId: hashInstallRoot(installRoot),
     legacyInstallId,
-    source: "legacy-preview",
+    source: "legacy-receipt",
   };
 }
 

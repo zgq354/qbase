@@ -1,10 +1,10 @@
+import { installLockPathForRoot } from "./legacy-preview-compat.js";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { dirname, join } from "node:path";
 
 // Pipe EOF also releases the lock after SIGKILL of the Node parent.
 export async function lockInstaller(root: string) {
-  const file = join(dirname(root), "preview.install.lock");
+  const file = installLockPathForRoot(root);
   const child =
     process.platform === "win32"
       ? spawn(

@@ -58,7 +58,7 @@ const local = {
   }
 };
 try {
-  const initFrom=!remote&&!local.read(channel)?"scripts/preview/fixtures/e608a4c.json":undefined;
+  const initFrom=!remote&&!local.read(channel)?"scripts/release/fixtures/e608a4c.json":undefined;
   const writer=await publisher(remote?remoteStore(work):local,"preview",initFrom);
   const files={get:key=>objects.has(key)?readFileSync(join(root,key)):undefined};
   await writer.commit(manifest,files,{stagedUi:staged.active.v2.components.ui});

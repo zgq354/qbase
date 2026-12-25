@@ -40,10 +40,12 @@ function Set-QbasePath($key, [string]$bin, [string]$mode) {
 }
 
 function Send-QbaseEnvironmentChange {
-    Add-Type -Namespace Qbase -Name Native -MemberDefinition '
+    if (!('Qbase.Native' -as [type])) {
+        Add-Type -Namespace Qbase -Name Native -MemberDefinition '
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
         public static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, UIntPtr w, string value,
             uint flags, uint timeout, out UIntPtr result);'
+    }
     $result = [UIntPtr]::Zero
     [void][Qbase.Native]::SendMessageTimeout([IntPtr]65535, 26, [UIntPtr]::Zero, 'Environment', 2, 1000, [ref]$result)
 }

@@ -101,8 +101,8 @@ $digest = (Invoke-RestMethod &quot;$base/channels/preview.json&quot;).'win32-x64
 if ($digest -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid digest' }
 Invoke-WebRequest -UseBasicParsing &quot;$base/objects/$digest.zip&quot; -OutFile qbase.zip -ErrorAction Stop
 if ((Get-FileHash qbase.zip -Algorithm SHA256).Hash -ne $digest) { throw 'Checksum mismatch' }
-Expand-Archive qbase.zip -DestinationPath qbase-preview -ErrorAction Stop
-./qbase-preview/qbase.cmd --version</code></pre>
+Expand-Archive qbase.zip -DestinationPath qbase-portable -ErrorAction Stop
+./qbase-portable/qbase.cmd --version</code></pre>
 </div>
 <div class="os-tabpanel" role="tabpanel" data-tab-panel="2" hidden>
 <p>另需 Node.js 24、pnpm 和 Git：</p>
@@ -127,29 +127,29 @@ qbase --help</code></pre>
 
 <h3>卸载与重装排障</h3>
 
-<p>若首装提示残留受管安装，先等更新和写入结束，再使用第 1 步下载的最新版脚本。卸载无需联网，会尝试停止 Daemon。若提示 PID，请核对进程归属，确认是 qbase 后按提示停服并重试。Windows 若提示文件占用，先停止 Daemon。</p>
+<p>若首装提示旧安装或残留文件，先等更新和写入结束，再使用第 1 步下载的最新版脚本。卸载无需联网，会尝试停止本地服务。若提示 PID，请核对进程归属，确认是 qbase 后按提示停服并重试。Windows 若提示文件占用，先停止本地服务。</p>
 
 <div class="os-tabs" data-tabs>
 <div class="os-tablist" role="tablist"><button type="button" class="os-tab" role="tab" data-tab-index="0" data-os-hint="unix" aria-selected="true">macOS / Linux</button><button type="button" class="os-tab" role="tab" data-tab-index="1" data-os-hint="windows" aria-selected="false">Windows</button></div>
 <div class="os-tabpanel" role="tabpanel" data-tab-panel="0">
 <pre><code>sh qbase-install.sh --uninstall</code></pre>
 
-<p>断网且脚本不可用，或系统缺少 Perl 的 JSON::PP 模块时，确认 Daemon 已退出、入口是带有 <code># qbase-preview-forwarder</code> 或 <code># qbase-preview</code> 标记的受管入口脚本后，才可手工执行：</p>
+<p>断网且脚本不可用，或无法使用随附或系统 Node 24 校验安装时，确认本地服务已退出、入口是带有 <code># qbase-managed-forwarder</code> 或 <code># qbase-managed</code> 标记的受管入口脚本后，才可手工执行：</p>
 
 <pre><code>rm -f &quot;$HOME/.local/bin/qbase&quot;
-rm -rf &quot;$HOME/.local/share/qbase/preview&quot;</code></pre>
+rm -rf &quot;$HOME/.local/share/qbase/managed&quot;</code></pre>
 </div>
 <div class="os-tabpanel" role="tabpanel" data-tab-panel="1" hidden>
 <pre><code>./qbase-install.ps1 -Uninstall</code></pre>
 
-<p>脚本不可用时，确认 Daemon 已退出、入口只调用同一 preview 下的受管 Node 和 CLI 后，才可手工执行：</p>
+<p>脚本不可用时，确认本地服务已退出、入口只调用同一 <code>managed/</code> 目录下的受管 Node 和 CLI 后，才可手工执行：</p>
 
-<pre><code>$preview = Join-Path $env:LOCALAPPDATA 'qbase\preview'
-Remove-Item -LiteralPath $preview -Recurse -Force</code></pre>
+<pre><code>$managed = Join-Path $env:LOCALAPPDATA 'qbase\managed'
+Remove-Item -LiteralPath $managed -Recurse -Force</code></pre>
 </div>
 </div>
 
-<p>手工删除前请核对路径，遇到链接、自定义入口或归属不明的目录就停下。入口已丢失时只清理受管 preview 目录。<strong>绝不删除 <code>backups/</code> 或整个 qbase 数据目录。</strong> 知识库、配置、Skill 和多仓清单 <code>runtime/registry.yaml</code> 均保留。重装直接运行第 1 步的安装命令。若曾异常中断，重装后进入各知识库运行 <code>qbase check</code> 核查一致性。</p>
+<p>手工删除前请核对路径，遇到链接、自定义入口或归属不明的目录就停下。入口已丢失时只清理已确认归属的 <code>managed/</code> 目录。<strong>绝不删除 <code>backups/</code> 或整个 qbase 数据目录。</strong> 知识库、配置、Skill 和多仓清单 <code>runtime/registry.yaml</code> 均保留。重装直接运行第 1 步的安装命令。若曾异常中断，重装后进入各知识库运行 <code>qbase check</code> 核查一致性。</p>
 
 <h2>2. 装入 <code>qbase-vault</code> Agent Skill</h2>
 

@@ -1,9 +1,11 @@
+import { syncInstallers } from "./release/sync-installers.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
+syncInstallers(root);
 const siteDir = resolve(root, "site");
 const baseUrl = "https://qbase.zgq.me";
 

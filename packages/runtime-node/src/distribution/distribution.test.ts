@@ -188,19 +188,19 @@ test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and sw
   });
 
   const platform = `${process.platform}-${process.arch}`;
-  const previewRoot = join(root, "preview");
-  const oldRelease = join(previewRoot, "release.old123456789");
-  const cacheDir = join(previewRoot, "cache");
+  const managedRoot = join(root, "managed");
+  const oldRelease = join(managedRoot, "release.old123456789");
+  const cacheDir = join(managedRoot, "cache");
   const binDir = join(root, "bin");
   const launcherPath = join(binDir, "qbase");
   await mkdir(oldRelease, { recursive: true });
   await mkdir(cacheDir, { recursive: true });
   await mkdir(binDir, { recursive: true });
 
-  // Rejects non-managed install (no preview.json)
+  // Rejects non-managed install (no release.json)
   await assert.rejects(
     runSelfUpdate({ installDir: join(root, "source-checkout"), launcherPath }),
-    /managed preview installs/,
+    /managed installs/,
   );
 
   // Build synthetic tar.gz archives for node, git, and cli v2
@@ -244,8 +244,8 @@ test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and sw
     [`${platform}-git`]: gitArc.sha,
     [`${platform}-cli`]: cliArc.sha,
   };
-  await writeFile(join(oldRelease, "preview.json"), JSON.stringify(oldManifest));
-  await writeFile(launcherPath, `#!/bin/sh\n# qbase-preview\ndir="${oldRelease}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`, { mode: 0o755 });
+  await writeFile(join(oldRelease, "release.json"), JSON.stringify(oldManifest));
+  await writeFile(launcherPath, `#!/bin/sh\n# qbase-managed\ndir="${oldRelease}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`, { mode: 0o755 });
 
   let corruptCli = true;
   let serveOld = false;
@@ -289,13 +289,13 @@ test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and sw
   const external = join(root, ".local/bin/qbase");
   await mkdir(join(root, ".local/bin"), { recursive: true });
   for (const conflict of ["script", "symlink", "permissions", "legacy"]) {
-    const managed = join(root, conflict, "preview");
+    const managed = join(root, conflict, "managed");
     await mkdir(join(managed, "cache"), { recursive: true });
     for (const archive of [nodeArc, gitArc]) await writeFile(join(managed, "cache", archive.sha + ".tar.gz"), archive.bytes);
     const dir = join(managed, "release.old");
     await mkdir(dir, { recursive: true });
     await mkdir(join(managed, "bin"));
-    await writeFile(join(dir, "preview.json"), JSON.stringify(oldManifest));
+    await writeFile(join(dir, "release.json"), JSON.stringify(oldManifest));
     const internal = join(managed, "bin/qbase");
     await writeFile(internal, launcherFor(dir), { mode: 0o755 });
     const content = conflict === "permissions" || conflict === "legacy" ? launcherFor(dir) : "#!/bin/sh\necho personal\n";
@@ -322,7 +322,7 @@ test("D1c install identity distinguishes managed, portable (explicit & legacy), 
     await rm(root, { recursive: true, force: true });
   });
 
-  // 1. Source checkout (no preview.json, no install.json)
+  // 1. Source checkout (no release.json, no install.json)
   const sourceDir = join(root, "source");
   await mkdir(sourceDir, { recursive: true });
   assert.equal(resolveInstallIdentity(sourceDir).kind, "source");
@@ -330,7 +330,7 @@ test("D1c install identity distinguishes managed, portable (explicit & legacy), 
   // 2. Explicit portable install.json
   const portableExplicit = join(root, "portable-explicit");
   await mkdir(portableExplicit, { recursive: true });
-  await writeFile(join(portableExplicit, "preview.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
+  await writeFile(join(portableExplicit, "release.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
   await writeFile(join(portableExplicit, "install.json"), formatInstallMetadata("portable"));
   assert.equal(resolveInstallIdentity(portableExplicit).kind, "portable");
   await assert.rejects(
@@ -342,10 +342,10 @@ test("D1c install identity distinguishes managed, portable (explicit & legacy), 
   assert.ok(!parentEntries.includes("cache"), "portable rejection must not create cache/ in parent");
   assert.ok(!parentEntries.some((entry) => entry.startsWith("release.")), "portable rejection must not create release.* in parent");
 
-  // 3. Legacy Windows portable ZIP (preview.json + qbase.cmd in same dir, no install.json)
+  // 3. Legacy Windows portable ZIP (release.json + qbase.cmd in same dir, no install.json)
   const portableLegacy = join(root, "release.misnamed-portable");
   await mkdir(portableLegacy, { recursive: true });
-  await writeFile(join(portableLegacy, "preview.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
+  await writeFile(join(portableLegacy, "release.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
   await writeFile(join(portableLegacy, "qbase.cmd"), '@"%~dp0node.exe" "%~dp0cli.mjs" %*\r\n');
   assert.equal(resolveInstallIdentity(portableLegacy).kind, "portable");
   await assert.rejects(
@@ -356,18 +356,18 @@ test("D1c install identity distinguishes managed, portable (explicit & legacy), 
   // 4. Legacy portable directory without release.* naming
   const portableDirName = join(root, "qbase-win-portable");
   await mkdir(portableDirName, { recursive: true });
-  await writeFile(join(portableDirName, "preview.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
+  await writeFile(join(portableDirName, "release.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
   assert.equal(resolveInstallIdentity(portableDirName).kind, "portable");
 
   // 5. Managed installs (legacy & explicit with UTF-8 BOM) share one installId across consecutive releases
-  const previewRoot = join(root, "managed-preview");
-  const relA = join(previewRoot, "release.aaa111222333");
-  const relB = join(previewRoot, "release.bbb444555666");
+  const managedRoot = join(root, "managed-preview");
+  const relA = join(managedRoot, "release.aaa111222333");
+  const relB = join(managedRoot, "release.bbb444555666");
   await mkdir(relA, { recursive: true });
   await mkdir(relB, { recursive: true });
-  await writeFile(join(relA, "preview.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
-  await writeFile(join(relB, "preview.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.1" }));
-  await writeFile(join(relB, "install.json"), `\uFEFF${formatInstallMetadata("managed", previewRoot)}`);
+  await writeFile(join(relA, "release.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
+  await writeFile(join(relB, "release.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.1" }));
+  await writeFile(join(relB, "install.json"), `\uFEFF${formatInstallMetadata("managed", managedRoot)}`);
 
   const idA = resolveInstallIdentity(relA);
   const idB = resolveInstallIdentity(relB);
@@ -458,9 +458,9 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   });
 
   const platform = `${process.platform}-${process.arch}`;
-  const previewRoot = join(root, "preview");
-  const oldRelease = join(previewRoot, "release.old111222333");
-  const cacheDir = join(previewRoot, "cache");
+  const managedRoot = join(root, "managed");
+  const oldRelease = join(managedRoot, "release.old111222333");
+  const cacheDir = join(managedRoot, "cache");
   const binDir = join(root, "bin");
   const launcherPath = join(binDir, "qbase");
   await mkdir(oldRelease, { recursive: true });
@@ -506,15 +506,15 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
     [`${platform}-git`]: gitArc.sha,
     [`${platform}-cli`]: cliArc.sha,
   };
-  await writeFile(join(oldRelease, "preview.json"), JSON.stringify(oldManifest));
-  await writeFile(join(oldRelease, "install.json"), formatInstallMetadata("managed", previewRoot));
-  const oldLauncherText = `#!/bin/sh\n# qbase-preview\ndir="${oldRelease}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`;
+  await writeFile(join(oldRelease, "release.json"), JSON.stringify(oldManifest));
+  await writeFile(join(oldRelease, "install.json"), formatInstallMetadata("managed", managedRoot));
+  const oldLauncherText = `#!/bin/sh\n# qbase-managed\ndir="${oldRelease}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`;
   await writeFile(launcherPath, oldLauncherText, { mode: 0o755 });
 
   await mkdir(join(oldRelease, "bin"));
   await writeFile(join(oldRelease, "bin/node"), fakeNodeScript.replace(newManifest.version, oldManifest.version), { mode: 0o755 });
   const identity = resolveInstallIdentity(oldRelease);
-  const statePath = join(previewRoot, "update-state.json");
+  const statePath = join(managedRoot, "update-state.json");
   const readState = async () => JSON.parse(await readFile(statePath, "utf8")) as UpdateTransactionState;
   const reset = async () => {
     await writeFile(launcherPath, oldLauncherText);
@@ -546,7 +546,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   });
 
   // Scenario A: Concurrent update blocked by install-level update lock
-  const heldLock = await acquireUpdateLock(previewRoot);
+  const heldLock = await acquireUpdateLock(managedRoot);
   await assert.rejects(
     runSelfUpdate({ installDir: oldRelease, launcherPath }),
     (err: unknown) => err instanceof UpdateLockBusyError && err.code === "UPDATE_LOCK_BUSY",
@@ -599,7 +599,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
           }),
           stopDaemon: async (timeout, expected) => {
             assert.equal(expected, live.info.instance_id);
-            assert.equal((await readState()).previous_launcher, oldLauncherText);
+            assert.equal((await readState()).previous_launcher, launcherFor(oldRelease, false));
             assert.equal((await readState()).state, "swapping");
             stopCalls++;
             const status = await stopDaemon(timeout, expected);
@@ -626,7 +626,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   assert.equal(stopCalls, 1);
   assert.equal(startCalls.length, 0);
   assert.equal(await readFile(launcherPath, "utf8"), oldLauncherText);
-  const dirsAfterDrainFail = (await readdir(previewRoot)).filter((d) => d.startsWith("release."));
+  const dirsAfterDrainFail = (await readdir(managedRoot)).filter((d) => d.startsWith("release."));
   assert.equal(dirsAfterDrainFail.length, 2);
 
   // Scenario C: Post-swap new daemon health check failure -> rolls back launcher & restarts old daemon
@@ -662,11 +662,11 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   assert.ok(!startCalls[0]!.cliEntryPath?.includes("release.old111222333"));
   assert.ok(startCalls[1]!.cliEntryPath?.includes("release.old111222333"));
   assert.equal(await readFile(launcherPath, "utf8"), oldLauncherText, "launcher must be restored verbatim");
-  const rolledBackState = JSON.parse(await readFile(join(previewRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
+  const rolledBackState = JSON.parse(await readFile(join(managedRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
   assert.equal(rolledBackState.state, "rolled_back");
   assert.match(rolledBackState.error ?? "", /new daemon crashed on startup/);
-  for (const dir of (await readdir(previewRoot)).filter(d => d.startsWith("release.") && d !== "release.old111222333")) {
-    await rm(join(previewRoot, dir), { recursive: true });
+  for (const dir of (await readdir(managedRoot)).filter(d => d.startsWith("release.") && d !== "release.old111222333")) {
+    await rm(join(managedRoot, dir), { recursive: true });
   }
 
   // Scenario C2: Rollback when partially started new daemon refuses to stop -> preserves stageDir & requires manual recovery
@@ -701,12 +701,12 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   assert.equal((await readState()).state, "recovery_required");
   assert.ok((await readFile(launcherPath, "utf8")).includes((await readState()).to_release));
   await reset();
-  const dirsAfterStuckNewDaemon = (await readdir(previewRoot)).filter((d) => d.startsWith("release."));
+  const dirsAfterStuckNewDaemon = (await readdir(managedRoot)).filter((d) => d.startsWith("release."));
   assert.equal(dirsAfterStuckNewDaemon.length, 2, "stageDir must be preserved while its daemon is still alive");
   // Clean up the preserved failed stageDir before continuing to Scenario C3
   for (const dir of dirsAfterStuckNewDaemon) {
     if (dir !== "release.old111222333") {
-      await rm(join(previewRoot, dir), { recursive: true, force: true });
+      await rm(join(managedRoot, dir), { recursive: true, force: true });
     }
   }
 
@@ -737,11 +737,11 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   assert.equal((await readState()).state, "recovery_required");
   assert.ok((await readFile(launcherPath, "utf8")).includes((await readState()).to_release));
   await reset();
-  const dirsAfterUnconfirmedExit = (await readdir(previewRoot)).filter((d) => d.startsWith("release."));
+  const dirsAfterUnconfirmedExit = (await readdir(managedRoot)).filter((d) => d.startsWith("release."));
   assert.equal(dirsAfterUnconfirmedExit.length, 2, "stageDir must be preserved when spawned child exit is unconfirmed");
   for (const dir of dirsAfterUnconfirmedExit) {
     if (dir !== "release.old111222333") {
-      await rm(join(previewRoot, dir), { recursive: true, force: true });
+      await rm(join(managedRoot, dir), { recursive: true, force: true });
     }
   }
 
@@ -793,7 +793,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   assert.equal(okRes.daemonRestarted, true);
   assert.equal(stopCalls, 1);
   assert.equal(startCalls.length, 1);
-  const committedState = JSON.parse(await readFile(join(previewRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
+  const committedState = JSON.parse(await readFile(join(managedRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
   assert.equal(committedState.state, "committed");
   assert.ok(existsSync(join(committedState.to_release, "install.json")));
   assert.equal(resolveInstallIdentity(committedState.to_release).kind, "managed");
@@ -827,7 +827,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
       const active = scenario.swapped ? next : oldRelease;
       const before = scenario.swapped ? nextLauncher : oldLauncherText;
       await writeFile(launcherPath, before);
-      await writeFile(join(oldRelease, "preview.json"), JSON.stringify(scenario.corrupt ? {} : oldManifest));
+      await writeFile(join(oldRelease, "release.json"), JSON.stringify(scenario.corrupt ? {} : oldManifest));
       if (scenario.incapable) {
         await writeFile(join(oldRelease, "bin/node"), fakeNodeScript.replace(newManifest.version, oldManifest.version).replace("canary", "legacy"));
       }
@@ -842,7 +842,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
       t.mock.method(globalThis, "fetch", async () => {
         network++;
         assert.equal((await readState()).state, scenario.terminal);
-        await assert.rejects(acquireUpdateLock(previewRoot), UpdateLockBusyError);
+        await assert.rejects(acquireUpdateLock(managedRoot), UpdateLockBusyError);
         throw new Error("network after recovery");
       });
       const rollback = scenario.swapped && scenario.restart;
@@ -862,7 +862,9 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
       assert.equal(network, blocked || rollback ? 0 : 1);
       assert.equal(starts, scenario.restart ? 1 : 0);
       assert.equal((await readState()).state, scenario.terminal);
-      assert.equal(await readFile(launcherPath, "utf8"), rollback ? oldLauncherText : before);
+      // Without a snapshot, reconstruct the template the old target actually understands.
+      const rollbackText = scenario.legacy ? launcherFor(oldRelease, false) : oldLauncherText;
+      assert.equal(await readFile(launcherPath, "utf8"), rollback ? rollbackText : before);
     });
   }
 
@@ -879,7 +881,7 @@ test("channel precedence, digest changes, corrupt metadata and independent Skill
   const platform = process.platform + "-" + process.arch;
   const hashes = Object.fromEntries(["git", "node", "cli"].map(part => [platform + "-" + part, "1".repeat(64)]));
   const original = { schema_version: 1, version: "sha", ...hashes };
-  const receipt = join(dir, "preview.json");
+  const receipt = join(dir, "release.json");
   await writeFile(receipt, JSON.stringify(original));
   const meta = join(dir, "install.json");
   await writeFile(meta, formatInstallMetadata("managed"));
@@ -929,12 +931,12 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
     await rm(root, { recursive: true, force: true });
   });
 
-  const previewRoot = join(root, "preview");
-  const cacheDir = join(previewRoot, "cache");
-  const activeRelease = join(previewRoot, "release.active111111");
-  const prevRelease = join(previewRoot, "release.prev22222222");
-  const staleRelease = join(previewRoot, "release.stale3333333");
-  const runningRelease = join(previewRoot, "release.live44444444");
+  const managedRoot = join(root, "managed");
+  const cacheDir = join(managedRoot, "cache");
+  const activeRelease = join(managedRoot, "release.active111111");
+  const prevRelease = join(managedRoot, "release.prev22222222");
+  const staleRelease = join(managedRoot, "release.stale3333333");
+  const runningRelease = join(managedRoot, "release.live44444444");
   const launcherPath = join(root, process.platform === "win32" ? "qbase.cmd" : "qbase");
 
   await mkdir(cacheDir, { recursive: true });
@@ -959,9 +961,9 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
   });
 
   const activeManifest = makeManifest("0.1.0-preview.active", activeHash);
-  await writeFile(join(activeRelease, "preview.json"), JSON.stringify(activeManifest));
-  await writeFile(join(activeRelease, "install.json"), formatInstallMetadata("managed", previewRoot, "preview"));
-  await writeFile(join(prevRelease, "preview.json"), JSON.stringify(makeManifest("0.1.0-preview.prev", prevHash)));
+  await writeFile(join(activeRelease, "release.json"), JSON.stringify(activeManifest));
+  await writeFile(join(activeRelease, "install.json"), formatInstallMetadata("managed", managedRoot, "preview"));
+  await writeFile(join(prevRelease, "release.json"), JSON.stringify(makeManifest("0.1.0-preview.prev", prevHash)));
   await writeFile(join(prevRelease, "release-v2.json"), JSON.stringify({
     schema_version: 2,
     channel: "preview",
@@ -974,15 +976,15 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
     git: prevHash,
     cli: prevHash,
   }));
-  await writeFile(join(staleRelease, "preview.json"), JSON.stringify(makeManifest("0.1.0-preview.stale", staleHash)));
-  await writeFile(join(runningRelease, "preview.json"), JSON.stringify(makeManifest("0.1.0-preview.live", staleHash)));
+  await writeFile(join(staleRelease, "release.json"), JSON.stringify(makeManifest("0.1.0-preview.stale", staleHash)));
+  await writeFile(join(runningRelease, "release.json"), JSON.stringify(makeManifest("0.1.0-preview.live", staleHash)));
 
   const launcherBody = process.platform === "win32"
     ? `@"${join(activeRelease, "node.exe")}" "${join(activeRelease, "cli.mjs")}" %*\r\n`
-    : `#!/bin/sh\n# qbase-preview\ndir="${activeRelease}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`;
+    : `#!/bin/sh\n# qbase-managed\ndir="${activeRelease}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`;
   await writeFile(launcherPath, launcherBody, { mode: 0o755 });
 
-  await writeFile(join(previewRoot, "update-state.json"), JSON.stringify({
+  await writeFile(join(managedRoot, "update-state.json"), JSON.stringify({
     schema_version: 1,
     transaction_id: "tx-1",
     state: "committed",
@@ -1013,11 +1015,11 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
     installDir: activeRelease, launcherPath,
     getDaemonStatus: async () => ({ state: "absent", running: false }),
   });
-  const statePath = join(previewRoot, "update-state.json");
+  const statePath = join(managedRoot, "update-state.json");
   const saved = await readFile(statePath, "utf8");
   if (process.platform !== "win32") {
-    const internal = join(previewRoot, "bin/qbase");
-    await mkdir(join(previewRoot, "bin"), { recursive: true });
+    const internal = join(managedRoot, "bin/qbase");
+    await mkdir(join(managedRoot, "bin"), { recursive: true });
     await writeFile(internal, launcherBody, { mode: 0o755 });
     const retry = () => runSelfUpdate({
       installDir: activeRelease, launcherPath: internal,
@@ -1115,7 +1117,7 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
   assert.ok(!existsSync(join(cacheDir, `${staleHash}.${ext}`)), "unreferenced cache archive must be pruned");
 
   // 4. Corrupt JSON or unreadable receipt (EISDIR) on a surviving release must not fail update and must skip cache pruning
-  await writeFile(join(prevRelease, "preview.json"), "{corrupt-json");
+  await writeFile(join(prevRelease, "release.json"), "{corrupt-json");
   await writeFile(join(cacheDir, `${staleHash}.${ext}`), "stale-corrupt");
   const resCorrupt = await runSelfUpdate({
     installDir: activeRelease,
@@ -1125,8 +1127,8 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
   assert.equal(resCorrupt.updated, false);
   assert.ok(existsSync(join(cacheDir, `${staleHash}.${ext}`)), "corrupt receipt JSON must conservatively skip cache pruning");
 
-  await rm(join(prevRelease, "preview.json"), { force: true });
-  await mkdir(join(prevRelease, "preview.json"), { recursive: true });
+  await rm(join(prevRelease, "release.json"), { force: true });
+  await mkdir(join(prevRelease, "release.json"), { recursive: true });
   const resUnreadable = await runSelfUpdate({
     installDir: activeRelease,
     launcherPath,
@@ -1253,9 +1255,9 @@ test("v2 qbase update reports UI download progress and reuses cached UI archive 
   });
 
   const platform = `${process.platform}-${process.arch}`;
-  const previewRoot = join(root, "preview");
-  const oldRelease = join(previewRoot, "release.old123456789");
-  const cacheDir = join(previewRoot, "cache");
+  const managedRoot = join(root, "managed");
+  const oldRelease = join(managedRoot, "release.old123456789");
+  const cacheDir = join(managedRoot, "cache");
   const binDir = join(root, "bin");
   const launcherPath = join(binDir, "qbase");
   await mkdir(oldRelease, { recursive: true });
@@ -1344,10 +1346,10 @@ exit 1
     [`${platform}-git`]: gitArc.sha,
     [`${platform}-cli`]: "0".repeat(64),
   };
-  await writeFile(join(oldRelease, "preview.json"), JSON.stringify(oldManifest));
+  await writeFile(join(oldRelease, "release.json"), JSON.stringify(oldManifest));
   await writeFile(
     launcherPath,
-    `#!/bin/sh\n# qbase-preview\ndir="${oldRelease}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`,
+    `#!/bin/sh\n# qbase-managed\ndir="${oldRelease}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`,
     { mode: 0o755 },
   );
 

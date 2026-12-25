@@ -84,3 +84,28 @@ test("runtime-node source layout and production module and layer DAGs", () => {
   assertAcyclic(modules);
   assertAcyclic(layers);
 });
+
+test("historical installation names stay in removable adapters", () => {
+  const forbidden = /(?<!channels\/)(?<!channels\/v2\/)preview\.json|preview\.install\.lock|qbase-preview|qbase[\\/]+preview|\b(?:join|with_file_name)\s*\((?:[^;]*?,\s*)?["'`]preview["'`]\s*[,)]/;
+  for (const example of ['join(home, "qbase", "preview")', 'root.with_file_name("preview")', "join(x, 'preview', 'bin')"]) {
+    assert.match(example, forbidden);
+  }
+  for (const script of ["install.sh", "install.ps1"]) {
+    const code = readFileSync(resolve(source, "../../../site", script), "utf8");
+    const block = /^# --- legacy preview\/ compat \(removable\) ---\r?\n[\s\S]*?^# --- end compat ---$/m;
+    assert.match(code, block);
+    assert.doesNotMatch(code.replace(block, ""), forbidden, script);
+  }
+  for (const [root, adapter] of [
+    [source, "distribution/legacy-preview-compat.ts"],
+    [resolve(source, "../../shell-tauri/src"), "bootstrap/legacy_preview.rs"],
+  ] as const) {
+    for (const path of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+      const file = path.split(sep).join("/");
+      if (file === adapter || file.startsWith("tests/") || /(?:\.test\.ts|_tests\.rs)$/.test(file)) continue;
+      if (!/\.(?:ts|rs)$/.test(file)) continue;
+      const code = readFileSync(join(root, path), "utf8");
+      assert.doesNotMatch(code, forbidden, file);
+    }
+  }
+});
