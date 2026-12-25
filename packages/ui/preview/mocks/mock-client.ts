@@ -1130,7 +1130,7 @@ export function createMockClient({
           releaseNotes: {
             summary: "本地服务现在能更快地检查知识库状态。",
             items: ["减少了大型知识库的重复扫描。", "备份失败时会提示如何重试。"],
-            url: "https://qbase.zgq.me/changelog.html",
+            url: "https://qbase.zgq.me/changelog.md",
           },
           needsUpdate: true,
           outdatedSkills,

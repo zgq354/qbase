@@ -4,7 +4,7 @@ import type { CliLauncherStatus, ServiceAction } from "../../platform/runtime";
 import { SkeletonRows } from "../../components/ModuleSkeleton";
 import { useEffect, useRef, useState } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
-import { ReleaseNotesDialog, type ReleaseNotesContent } from "./ReleaseNotesDialog";
+import { ReleaseNotesDialog } from "./ReleaseNotesDialog";
 import { useHostBridge, type AutostartStatus, type Client } from "../../platform/runtime";
 import { StableCopyLabel } from "../../components/StableCopyLabel";
 import { toast } from "../../components/Toaster";
@@ -60,7 +60,8 @@ export default function SettingsModule({ client, active, showHeader = true, them
   const [busy, setBusy] = useState<Mutation | null>(null);
   const pending = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const [dialog, setDialog] = useState<ReleaseNotesContent>();
+  const checkButtonRef = useRef<HTMLButtonElement>(null);
+  const [notesFor, setNotesFor] = useState<"core" | "gui" | null>(null);
   const [executing, setExecuting] = useState<ServiceAction>();
   function begin(action: Mutation) {
     if (!active || pending.current) return false;
@@ -169,11 +170,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
         {available ? <div className="action-row">
           {notes && <button type="button" className="mini-btn" onClick={event => {
             trigger.current = event.currentTarget;
-            const current = key === "gui" ? host.guiVersion : version;
-            const target = report.available;
-            const versions = current && target ? note : target ? `新版 ${target}` : "新版";
-            setDialog({ title: title + "更新说明", notes,
-              description: channel ? `${versions} · ${formatChannelLabel(channel)}` : versions });
+            setNotesFor(key);
           }}>更新说明</button>}
           {lifecycle ? actionButton(key === "gui" ? "update_gui" : "update_core", "立即更新", "正在更新") : copy}
         </div> : status && <span className="muted-copy">{status}</span>}
@@ -272,6 +269,22 @@ export default function SettingsModule({ client, active, showHeader = true, them
   })[executing];
   const channel = info?.channel ?? updateReport?.channel ?? effectiveGuiUpdate.channel;
   const version = info?.daemon_version ?? updateReport?.version ?? "—";
+  const report = notesFor === "core" && hasCoreUpdate ? updateReport
+    : notesFor === "gui" && desktop && hasGuiUpdate ? effectiveGuiUpdate : undefined;
+  const notes = report?.releaseNotes;
+  useEffect(() => {
+    if (notesFor && !notes) setNotesFor(null);
+  }, [notesFor, notes]);
+
+  const current = notesFor === "gui" ? host.guiVersion : info?.daemon_version ?? updateReport?.version;
+  const target = report?.available;
+  const versions = current && target ? `${current} → ${target}` : target ? `新版 ${target}` : "新版";
+  // 弹窗卸载后才恢复焦点，此时更新行可能已被移除。
+  const returnFocusTo = {
+    get current() {
+      return trigger.current?.isConnected ? trigger.current : checkButtonRef.current;
+    },
+  };
   const showAutostartRow = desktop && Boolean(autostart?.supported);
 
   return (
@@ -470,7 +483,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
             <h2>关于</h2>
             {channel && <span className="pill">{formatChannelLabel(channel)}</span>}
           </div>
-          <button type="button" disabled={!active || !!busy || updateCheck.isFetching} onClick={handleCheckUpdates}>
+          <button ref={checkButtonRef} type="button" disabled={!active || !!busy || updateCheck.isFetching} onClick={handleCheckUpdates}>
             {updateCheck.isFetching ? "检查中…" : "检查更新"}
           </button>
         </div>
@@ -496,7 +509,13 @@ export default function SettingsModule({ client, active, showHeader = true, them
           即使关闭或卸载桌面端，所有笔记与版本历史仍完整留在本地文件夹中，随时可用其他工具打开。
         </p>
       </section>
-      {dialog && <ReleaseNotesDialog {...dialog} trigger={trigger} onClose={() => setDialog(undefined)} />}
+      {notes && <ReleaseNotesDialog
+        title={notesFor === "gui" ? "桌面端更新说明" : "本地服务更新说明"}
+        description={report.channel ? `${versions} · ${formatChannelLabel(report.channel)}` : versions}
+        notes={notes}
+        trigger={returnFocusTo}
+        onClose={() => setNotesFor(null)}
+      />}
     </div>
   );
 }

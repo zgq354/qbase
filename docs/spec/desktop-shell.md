@@ -139,7 +139,7 @@
 ## 7. 壳侧偏斜兼容与 `gui_update` 缓存失效
 
 - **协议区间与 UI 能力字段组合核验**：桌面壳在发现记录或 `health` 返回的 `ipc_protocol_version` 超出支持区间时 Fail-Closed 并给出明确升级指引，不依据通道名或 `semver` 猜测功能；壳侧对 `ui_mode`、`ui_version`、`api_compat`、`max_scope` 等 UI 能力字段执行组合核验，全部缺失时平滑回退兼容旧版只读注入。
-- **桌面端更新说明** 仅在 `gui_update.state` 为 `available` 时附带远端版本 `available`，并从当前平台的 `gui.release_notes` 按 [本地服务相同规则](runtime-and-ipc.md#43-关键只读聚合契约) 清洗可选的 `release_notes`。旧版缺少目标版本时保留原有展示。设置页检查更新后按组件显示说明入口，只读会话也可查看；正文只渲染纯文本，链接再次校验。沿用现有注入与窗口回调，无新增命令或权限。
+- **桌面端更新说明** 仅在 `gui_update.state` 为 `available` 时附带远端版本 `available`，并从当前平台的 `gui.release_notes` 按 [本地服务相同规则](runtime-and-ipc.md#43-关键只读聚合契约) 清洗可选的 `release_notes`。旧版缺少目标版本时保留原有展示。设置页检查更新后按组件显示说明入口，只读会话也可查看；正文只渲染纯文本，链接再次校验。原始 URL 和规范序列化结果均不得含 ASCII 控制字符或超过 512 个 UTF-8 字节。提示、弹窗与系统浏览器使用同一规范序列化地址。弹窗跟随对应组件的目标通道和当前检查结果；说明失效时关闭，原入口消失时焦点返回「检查更新」。沿用现有注入与窗口回调，无新增命令或权限。
 - **`gui_update` 缓存绑定与失效**：壳侧后台刷新缓存的 `gui_update` 提示必须匹配当前本地服务的 `(channel, release_id)`；发生 `(channel, release_id)` 失配、冷启动尚未刷新、缺少受管启动器，或网络、超时、清单与版本解析失败时统一归为 `unavailable`。
 - **通道未发布与切轨兼容**：目标通道 v2 清单未发布本平台桌面壳时的 `not_published_on_channel` 判定与切轨保留桌面壳策略由 [distribution-and-update.md](distribution-and-update.md) §6 持有；设置界面据此以中性信息横幅展示兼容模式说明。
 - **桌面端安装与修复**：无受管本地服务时拉起本地 `install` 窗口。首装与修复共用 §1 的 `install-bootstrap` ACL，默认选择 preview，自动配置命令行，跳过外部占用路径。按分发规范先取 `preview.install.lock` 再取 SQLite 更新锁，避让未结束的更新。新版本独立落盘并通过 UI 校验后才发布。缺失的内部入口可补建，已有入口须完整匹配受管模板，迁移标记须符合既有格式。内部入口拒绝链接及不明文件。逐文件原子替换，失败在锁内回滚，保留旧版本，不清理知识库、备份、注册表或 Skill。安装不强停旧进程。

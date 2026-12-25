@@ -85,9 +85,10 @@ export function Dialog({
             }
           }}
           onCloseAutoFocus={(e) => {
-            if (returnFocusTo?.current) {
+            const target = returnFocusTo?.current;
+            if (target?.isConnected) {
               e.preventDefault();
-              returnFocusTo.current.focus();
+              target.focus();
             }
           }}
         >

@@ -45,9 +45,9 @@ async function until(check) {
 const button = label => [...document.querySelectorAll("button")].find(b => b.textContent.trim() === label);
 const click = async label => (await until(() => button(label))).click();
 
-async function mount(t, host = "browser-rw", surface = "main", missing = false, configureClient) {
+async function mount(t, host = "browser-rw", surface = "main", missing = false, configureClient, overrides = {}) {
   mod.exports.useAppStore.getState().resetForTest();
-  const config = { ...DEFAULT_PREVIEW_CONFIG, host, surface };
+  const config = { ...DEFAULT_PREVIEW_CONFIG, host, surface, ...overrides };
   const client = createMockClient({ config });
   configureClient?.(client);
   const read = client.read.bind(client);
@@ -290,4 +290,41 @@ test("older authenticated services hide all unregister controls but keep onboard
   await router.navigate({ to: "/settings" });
   await until(() => document.querySelector(".setting-row .pill"));
   assert.ok(!button("取消跟踪"));
+});
+
+test("settings derives notes from the target channel and restores focus when the update disappears", async t => {
+  const { queryClient } = await mount(t, "desktop", "settings", false, undefined,
+    { scenario: "channel-skew", channelSkewMode: "available" });
+  const setReport = patch => queryClient.setQueryData(qbaseKeys.updateCheck, old => ({ ...old, ...patch }));
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const trigger = title => document.querySelector(`.service-update[aria-label="${title}"] .mini-btn`);
+  const check = await until(() => button("检查更新"));
+  check.click();
+  await until(() => trigger("本地服务"));
+  assert.equal(queryClient.getQueryData(qbaseKeys.health).channel, "preview");
+  setReport({ channel: "canary" });
+  trigger("本地服务").click();
+  await until(() => dialog()?.textContent.includes("开发版"));
+  setReport({ releaseNotes: { summary: "刷新后的说明" }, available: "2.1" });
+  await until(() => dialog()?.textContent.includes("刷新后的说明"));
+  assert.match(dialog().textContent, /→ 2.1 · 开发版/);
+  const detached = trigger("本地服务");
+  detached.focus = () => assert.fail("focused detached trigger");
+  setReport({ needsUpdate: false });
+  await until(() => !dialog() && document.activeElement === check);
+  assert.equal(detached.isConnected, false);
+
+  queryClient.setQueryData(qbaseKeys.health, old => ({ ...old, channel: undefined }));
+  setReport({ needsUpdate: true });
+  await until(() => trigger("本地服务"));
+  assert.equal(dialog(), null);
+  trigger("桌面端").click();
+  await until(() => dialog()?.textContent.includes("内测版"));
+  assert.doesNotMatch(dialog().textContent, /开发版/);
+  queryClient.setQueryData(qbaseKeys.health, old => ({ ...old, channel: "stable" }));
+  await until(() => !dialog() && document.activeElement === check);
+  trigger("本地服务").click();
+  await until(() => dialog()?.textContent.includes("开发版"));
+  setReport({ releaseNotes: undefined });
+  await until(() => !dialog() && document.activeElement === check);
 });

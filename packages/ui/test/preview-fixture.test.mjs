@@ -35,6 +35,13 @@ import { detectHostPlatform } from "../src/platform/runtime.ts";
 
 const FIXED_NOW = () => new Date("2026-12-22T08:00:00.000Z");
 
+test("preview release notes point to the published changelog", () => {
+  const config = parsePreviewConfig("?host=desktop&scenario=channel-skew&channelSkewMode=available");
+  const url = resolveGuiUpdateForConfig(config).releaseNotes.url;
+  assert.equal(url, "https://qbase.zgq.me/changelog.md");
+  assert.ok(readFileSync(new URL("../../../site/changelog.md", import.meta.url)).length);
+});
+
 test("preview config parsing normalizes platform-specific autostart and resolves channel-skew guiUpdate", () => {
   const parsedWin = parsePreviewConfig("?platform=windows&host=desktop&surface=settings&autostart=pending_approval");
   assert.equal(parsedWin.platform, "windows");
@@ -1215,7 +1222,7 @@ if (process.env.QBASE_PREVIEW_URL) {
             const dialog = frame.getByRole("dialog", { name: title + "更新说明" });
             await dialog.getByText(versions + " · 内测版").waitFor();
             assert.equal(await dialog.locator("li").count(), 2);
-            assert.equal(await dialog.locator("a").getAttribute("href"), "https://qbase.zgq.me/changelog.html");
+            assert.equal(await dialog.locator("a").getAttribute("href"), "https://qbase.zgq.me/changelog.md");
             await page.keyboard.press("Escape");
             await dialog.waitFor({ state: "hidden" });
             await row.locator("button.mini-btn:focus").waitFor();

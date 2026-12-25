@@ -9,6 +9,11 @@ export function validateReleaseNotes(notes) {
   return parseReleaseNotes(notes);
 }
 
+export function readReleaseNotesFile(path) {
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path));
+  return validateReleaseNotes(JSON.parse(text));
+}
+
 const channels = ["preview", "stable", "canary"];
 export function parsePublishArgs(args) {
   const values = new Map();
@@ -19,6 +24,9 @@ export function parsePublishArgs(args) {
     else if (["--channel", "--init-from","--rollback", "--notes-file"].includes(key) && args[i+1]?.trim() && !args[i+1].startsWith("-")) {
       values.set(key, args[++i]);
     } else throw new Error(`Invalid argument: ${key}`);
+  }
+  if (values.has("--rollback") && values.has("--notes-file")) {
+    throw Error("--rollback cannot be combined with --notes-file");
   }
   const channel = values.get("--channel") ?? "preview";
   if (!channels.includes(channel) || values.has("--publish") === values.has("--dry-run")) {

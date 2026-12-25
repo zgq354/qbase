@@ -702,7 +702,7 @@ test("release notes render as text and only official links reach the dialog foot
   assert.match(html, /&lt;script&gt;bad/);
   assert.match(html, /<li>&lt;img&gt;<\/li>/);
   assert.doesNotMatch(html, /<a |<script|<img/);
-  const onlyLink = render({ url: "https://qbase.zgq.me/changelog.html" });
+  const onlyLink = render({ url: "https://qbase.zgq.me/changelog.md" });
   assert.match(onlyLink, /可前往完整更新日志/);
   assert.match(onlyLink, /target="_blank" rel="noopener noreferrer"/);
 });

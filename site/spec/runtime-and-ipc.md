@@ -135,9 +135,9 @@
 
 ### 4.3 关键只读聚合契约
 
-- **`GET /v1/update/check`** 将 v2 顶层 `release_notes` 映射到可选的 `releaseNotes`。旧清单、字段缺失或全部无效时省略。各字段独立清洗，异常说明不改变安装、更新判定或升级结果。
-  - `summary` 去除首尾空白后为 1–280 个 Unicode 码点。`items` 含 1–20 条，每条去除首尾空白后为 1–240 个码点，任一条非法即忽略整个列表。原文和链接均禁用 ASCII 控制字符。
-  - `url` 最长 512 个 UTF-8 字节，仅接受无凭据、无非默认端口的 HTTPS 地址。主机须为 `qbase.zgq.me` 或 `github.com`，后者的规范化路径须以 `/zgq354/qbase/` 开头。
+- **`GET /v1/update/check`** 将 v2 顶层 `release_notes` 映射到可选的 `releaseNotes`。旧清单、字段缺失或全部无效时省略。消费端容错针对合法 JSON 文档中的可选字段异常。各字段独立清洗，异常说明不改变安装、更新判定或升级结果。
+  - `summary` 去除首尾空白后为 1–280 个 Unicode 码点。`items` 含 1–20 条，每条去除首尾空白后为 1–240 个码点，任一条非法即忽略整个列表。原文和链接均禁用 ASCII 控制字符与未配对的 UTF-16 代理项。
+  - `url` 原始输入与规范序列化结果均不得超过 512 个 UTF-8 字节，发布和读取均输出规范序列化后的 ASCII 地址（包括路径的百分号编码），仅接受无凭据、无非默认端口的 HTTPS 地址。主机须为 `qbase.zgq.me` 或 `github.com`，后者的规范化路径须以 `/zgq354/qbase/` 开头。
   - 发布脚本可通过 `--notes-file` 读取 UTF-8 JSON，至少提供一个有效字段，拒绝未知或非法字段。单独发布桌面端时保留本地服务说明，回滚时恢复对应历史计划的两份说明。
 
 - **`GET /v1/vaults/:vk/backups`**：可附带可选 `displayPath` 与有界只读 `stats`。Git 树与素材树各自独立执行 **50,000** 条遍历上限，统计前校验祖先软链与 `blobsDir`；任一树触达上限时显式标记 `truncated: true` 并将被截断合计置为 `null`。`lastBackupAt` 优先采用安全读取的 `backup-manifest.json` 中的 `last_backup_at`，扫描截断时仍返回该时间。旧备份仅在扫描完整时从文件修改时间推算。`noteFileCount` 排除隐藏元数据与 `assets/blobs/`。

@@ -1,4 +1,4 @@
-import { validateReleaseNotes, publisher, remoteStore, dryRunStore, checkGitPackage, authorizePublish, parsePublishArgs, validateManifest, packPortable } from "./release.mjs";
+import { readReleaseNotesFile, publisher, remoteStore, dryRunStore, checkGitPackage, authorizePublish, parsePublishArgs, validateManifest, packPortable } from "./release.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -8,7 +8,7 @@ import { build } from "esbuild";
 import metadata from "../../packages/runtime-node/package.json" with { type: "json" };
 
 const { publish, channel, initFrom, rollback, notesFile } = parsePublishArgs(process.argv.slice(2));
-const releaseNotes = notesFile && validateReleaseNotes(JSON.parse(readFileSync(notesFile, "utf8")));
+const releaseNotes = notesFile && readReleaseNotesFile(notesFile);
 if (publish) authorizePublish("cli", channel);
 const baseUrl = "https://dl-qbase.zgq.me";
 const shaBytes = (buf) => createHash("sha256").update(buf).digest("hex");

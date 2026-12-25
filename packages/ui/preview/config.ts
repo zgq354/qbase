@@ -133,7 +133,7 @@ export function resolveGuiUpdateForConfig(config: PreviewConfig): GuiUpdate {
         releaseNotes: {
           summary: "桌面端启动更快，切换窗口也更顺畅。",
           items: ["从托盘打开设置时，窗口会自动置前。", "修复了退出后偶尔残留托盘图标的问题。"],
-          url: "https://qbase.zgq.me/changelog.html",
+          url: "https://qbase.zgq.me/changelog.md",
         },
       };
     }

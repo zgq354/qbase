@@ -14,7 +14,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc",
-    "test": "node -e \"import('node:fs').then(fs => { for (const f of fs.readdirSync('src')) { const s = fs.readFileSync('src/' + f, 'utf8'); if (/from ['\\\"]node:/.test(s)) { console.error('Forbidden node: import in core:', f); process.exit(1); } } console.log('core runtime-agnostic boundary OK'); })\""
+    "test": "node -e \"import('node:fs').then(fs => { for (const f of fs.readdirSync('src')) { const s = fs.readFileSync('src/' + f, 'utf8'); if (/from ['\\\"]node:/.test(s)) { console.error('Forbidden node: import in core:', f); process.exit(1); } } console.log('core runtime-agnostic boundary OK'); })\" && node --test test/*.test.mjs"
   },
   "dependencies": {
     "yaml": "^2.8.0"

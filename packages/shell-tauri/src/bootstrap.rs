@@ -178,14 +178,16 @@ fn compare_versions(remote: &str, current: &str) -> &'static str {
     }
 }
 
-pub fn is_allowed_release_notes_url(raw: &str) -> bool {
-    if raw.len() > 512 || raw.bytes().any(|b| b.is_ascii_control()) {
-        return false;
+fn canonical_release_notes_url(raw: &str) -> Option<tauri::Url> {
+    fn fits_limit(value: &str) -> bool {
+        value.len() <= 512 && !value.bytes().any(|b| b.is_ascii_control())
     }
-    let Ok(url) = tauri::Url::parse(raw) else {
-        return false;
-    };
-    url.scheme() == "https"
+    if !fits_limit(raw) {
+        return None;
+    }
+    let url = tauri::Url::parse(raw).ok()?;
+    let allowed = fits_limit(url.as_str())
+        && url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()
         && url.port().is_none()
@@ -193,7 +195,12 @@ pub fn is_allowed_release_notes_url(raw: &str) -> bool {
             Some("qbase.zgq.me") => url.path().starts_with('/'),
             Some("github.com") => url.path().starts_with("/zgq354/qbase/"),
             _ => false,
-        }
+        };
+    allowed.then_some(url)
+}
+
+pub fn is_allowed_release_notes_url(raw: &str) -> bool {
+    canonical_release_notes_url(raw).is_some()
 }
 
 fn parse_release_notes(raw: &Value) -> Option<Value> {
@@ -228,9 +235,9 @@ fn parse_release_notes(raw: &Value) -> Option<Value> {
     if let Some(url) = raw
         .get("url")
         .and_then(Value::as_str)
-        .filter(|s| is_allowed_release_notes_url(s))
+        .and_then(canonical_release_notes_url)
     {
-        notes.insert("url".into(), json!(url));
+        notes.insert("url".into(), json!(url.as_str()));
     }
     (!notes.is_empty()).then_some(Value::Object(notes))
 }
@@ -785,6 +792,27 @@ fn commit_release(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_notes_shared_vectors() {
+        let cases: Value = serde_json::from_str(include_str!("../../core/test/release-notes.json")).unwrap();
+        for case in cases["urls"].as_array().unwrap() {
+            let raw = case[0].as_str().unwrap();
+            let expected = case[1].as_str();
+            assert_eq!(is_allowed_release_notes_url(raw), expected.is_some(), "{raw}");
+            let notes = parse_release_notes(&json!({"url":raw}));
+            assert_eq!(notes.as_ref().and_then(|n| n["url"].as_str()), expected, "{raw}");
+        }
+        for case in cases["lengths"].as_array().unwrap() {
+            let suffix = case[0].as_str().unwrap().repeat(case[1].as_u64().unwrap() as usize);
+            let raw = format!("https://qbase.zgq.me/{suffix}");
+            assert_eq!(is_allowed_release_notes_url(&raw), case[2].as_bool().unwrap(), "{raw}");
+        }
+        // 孤立代理项在进入可选字段清洗前就会被 JSON 解码器拒绝。
+        for encoded in cases["invalidStrings"].as_array().unwrap() {
+            assert!(serde_json::from_str::<Value>(encoded.as_str().unwrap()).is_err());
+        }
+    }
 
     #[test]
     fn release_notes_boundaries() {

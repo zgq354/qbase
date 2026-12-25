@@ -2,11 +2,11 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { validateReleaseNotes, authorizePublish, parseShellArgs, publisher, remoteStore } from "./release.mjs";
+import { readReleaseNotesFile, authorizePublish, parseShellArgs, publisher, remoteStore } from "./release.mjs";
 import { reference, sha256 } from "./ui.mjs";
 
 const { channel, notesFile } = parseShellArgs(process.argv.slice(2));
-const releaseNotes = notesFile && validateReleaseNotes(JSON.parse(readFileSync(notesFile, "utf8")));
+const releaseNotes = notesFile && readReleaseNotesFile(notesFile);
 authorizePublish("shell", channel);
 const { QBASE_TEAM_ID: team, QBASE_GUI_REVISION: revision, QBASE_GUI_SHA256: digest, GITHUB_SHA } = process.env;
 if (

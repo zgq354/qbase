@@ -1382,7 +1382,7 @@ exit 1
 
   let currentV2 = makeV2Manifest("0.1.0-preview.v2a", "plan-v2a", nodeArc1, cliArc1);
   const { project } = await import("./manifest-v2.js");
-  const notes = { summary: "更新", items: ["修复"], url: "https://qbase.zgq.me/changelog.html" };
+  const notes = { summary: "更新", items: ["修复"], url: "https://qbase.zgq.me/changelog.md" };
   const readNotes = (release_notes: unknown) => project({ ...currentV2, release_notes }, "preview", platform).releaseNotes;
   assert.equal(project(currentV2, "preview", platform).releaseNotes, undefined);
   assert.deepEqual(readNotes(notes), notes);

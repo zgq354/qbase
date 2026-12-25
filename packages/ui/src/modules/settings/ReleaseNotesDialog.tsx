@@ -2,13 +2,10 @@ import type { RefObject } from "react";
 import { Dialog, DialogHeader, DialogBody, DialogFooter } from "../../components/Dialog";
 import { isAllowedReleaseNotesUrl, type ReleaseNotes } from "@qbase/core/daemon-protocol";
 
-export type ReleaseNotesContent = {
+type Props = {
   title: string;
   description: string;
   notes: ReleaseNotes;
-};
-
-type Props = ReleaseNotesContent & {
   trigger: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
 };
