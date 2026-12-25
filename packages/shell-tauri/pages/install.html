@@ -16,19 +16,32 @@
       <strong>qbase</strong>
   </header>
   <h1>安装本地服务</h1>
-  <p>首次使用需下载运行环境与本地界面。已有的知识库、笔记、备份和 Skill 都会完整保留。</p>
+  <p>首次使用需要下载并配置本地服务。你的知识库、笔记、备份和 Skill 都会完整保留。</p>
   <form>
     <details>
-      <summary>高级选项：更新频道 <strong id="current">preview</strong></summary>
-      <select name="channel" aria-label="更新频道">
-        <option value="preview">preview（推荐 · 内测版本）</option>
-        <option value="canary">canary（前沿自测）</option>
-        <option value="stable" disabled>stable（尚未开放）</option>
+      <summary>高级选项：安装版本 <strong id="current">内测版</strong></summary>
+      <select name="channel" aria-label="安装版本">
+        <option value="preview">内测版（推荐）</option>
+        <option value="canary">开发版（前沿自测）</option>
+        <option value="stable" disabled>稳定版（尚未开放）</option>
       </select>
     </details>
+    <section id="installation" hidden>
+      <div class="summary">
+        <strong role="status"></strong>
+        <span id="amount"></span>
+      </div>
+      <div class="progress" role="progressbar" aria-label="下载本地服务"></div>
+      <ol>
+        <li data-stage="manifest">获取版本信息</li>
+        <li data-stage="download">下载本地服务</li>
+        <li data-stage="unpack">解压安装文件</li>
+        <li data-stage="verify">校验安装完整性</li>
+        <li data-stage="publish">配置本地服务入口</li>
+      </ol>
+    </section>
     <button>下载并安装</button>
   </form>
-  <div class="progress" hidden></div>
   <output id="install-status" role="status"></output>
   <a class="primary" href="wait.html" hidden>打开 qbase</a>
 </main>

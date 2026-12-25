@@ -45,7 +45,7 @@ a, button {
   padding: 5px;
   text-decoration: none;
 }
-button, .primary, .secondary, select {
+button, .primary, .secondary {
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 9px 12px;
@@ -64,8 +64,17 @@ summary { min-height: 22px; color: var(--muted); font-size: 13px; line-height: 2
 summary:hover { color: var(--accent); }
 form details { padding: 0 0 10px; border: none; }
 summary strong { margin-left: 6px; }
-select, code { width: 100%; margin-top: 10px; }
-code { display: block; padding: 6px 10px; border-radius: 6px; background: var(--canvas); -webkit-user-select: all; user-select: all; }
+details > :not(summary) {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: inherit;
+}
+details > code { -webkit-user-select: all; user-select: all; }
 output:not(:empty) { display: block; margin-top: 12px; color: var(--muted); }
 output.error { color: light-dark(#ad342b, #ffaaa2); }
 .progress { height: 5px; margin-top: 18px; background: var(--line); border-radius: 5px; overflow: hidden; }
@@ -82,3 +91,27 @@ output.error { color: light-dark(#ad342b, #ffaaa2); }
 @media (prefers-reduced-motion: reduce) {
   .progress::before { animation: none; margin: auto; }
 }
+
+#installation { font-size: 13px; }
+.summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
+#amount { color: var(--muted); font-variant-numeric: tabular-nums; }
+#installation .progress { margin-top: 7px; }
+.progress[aria-valuenow]::before {
+  width: 100%;
+  margin: 0;
+  animation: none;
+  transform-origin: left;
+  transform: scaleX(var(--fraction));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .progress[aria-valuenow]::before { transition: transform 100ms linear; }
+}
+.progress.failed::before { animation: none; }
+.progress.failed:not([aria-valuenow])::before { width: 0; }
+#installation ol { list-style: none; padding: 0; margin: 12px 0 16px; color: var(--muted); }
+li[data-stage]::before { content: "○"; display: inline-block; width: 22px; text-align: center; }
+li[data-state="已完成"]::before { content: "✓"; color: var(--accent); }
+li[data-state="进行中"] { color: var(--accent); font-weight: 600; }
+li[data-state="进行中"]::before { content: "●"; }
+li[data-state="失败"] { color: light-dark(#ad342b, #ffaaa2); font-weight: 600; }
+li[data-state="失败"]::before { content: "✕"; }

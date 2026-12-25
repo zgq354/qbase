@@ -572,21 +572,26 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   for (const state of ["available", "not_published_on_channel", "unavailable", "up_to_date"]) {
     const initial = render(state);
     assert.match(initial, /版本 1.0[\s\S]*版本 2.0/);
-    assert.doesNotMatch(initial, /尚未检查|已是最新|当前通道暂未发布|暂无法检查|立即更新|qbase gui update/);
+    assert.doesNotMatch(initial, /尚未检查|已是最新|当前版本暂未提供|暂无法检查|立即更新|qbase gui update/);
   }
   guiVersion = undefined;
   assert.match(render("available"), /aria-label="桌面端"[\s\S]*桌面应用/);
   guiVersion = "2.0";
   check.data = report;
   const current = render("not_published_on_channel");
-  assert.deepEqual([...current.matchAll(/class="pill">([^<]+)/g)].map(m => m[1]), ["目录不可达", "配置冲突", "暂不可用", "preview 通道"]);
+  assert.deepEqual([...current.matchAll(/class="pill">([^<]+)/g)].map(m => m[1]), ["目录不可达", "配置冲突", "暂不可用", "内测版"]);
   assert.doesNotMatch(current, /宿主模式|打开方式|浏览器模式/);
   assert.match(current, /版本 1.0/);
-  assert.match(current, /class="pill">preview 通道/);
+  assert.match(current, /class="pill">内测版/);
   assert.match(current, /class="muted-copy about-footnote"/);
   assert.match(current, /已是最新/);
-  assert.match(current, /当前通道暂未发布/);
-  assert.equal(current.match(/preview 通道/g).length, 1);
+  assert.match(current, /当前版本暂未提供/);
+  assert.equal(current.match(/内测版/g).length, 1);
+  for (const [channel, label] of [["stable", "稳定版"], ["canary", "开发版"], ["future", "future"]]) {
+    health.channel = channel;
+    assert.ok(render("unavailable").includes(`class="pill">${label}</span>`));
+  }
+  health.channel = "preview";
   assert.ok(current.includes("/vaults/missing") && current.includes("/vaults/conflict"));
   assert.doesNotMatch(current, /status-banner|UI 版本|本地服务版本/);
   assert.match(render("unavailable"), /暂无法检查/);

@@ -1053,10 +1053,98 @@ test("frame=0 keeps fixed viewport dimensions and switches to fluid without relo
   assert.deepEqual([iframe.style.width, iframe.style.height], ["", ""]);
 });
 
+async function assertDisclosurePanels(container) {
+  const panels = await container.locator("details[open] > :not(summary)").evaluateAll(nodes =>
+    nodes.map(panel => {
+      const style = getComputedStyle(panel);
+      const button = panel.querySelector("button");
+      const inset = button && panel.getBoundingClientRect().right - button.getBoundingClientRect().right;
+      return {
+        margin: style.marginTop, padding: style.padding, radius: style.borderRadius,
+        border: style.borderTopWidth, fits: panel.scrollWidth <= panel.clientWidth, inset,
+      };
+    }));
+  assert.ok(panels.length);
+  for (const { inset, ...box } of panels) {
+    assert.deepEqual(box, { margin: "8px", padding: "10px 12px", radius: "8px", border: "1px", fits: true });
+    if (inset !== null) assert.equal(Math.round(inset), 13);
+  }
+}
+
 // Set QBASE_PREVIEW_URL to the running preview and QBASE_PLAYWRIGHT to the
 // Playwright module entry when using an external browser installation.
 if (process.env.QBASE_PREVIEW_URL) {
   for (const engine of ["chromium", "firefox"]) {
+    test(`${engine} tracks installation stages, window geometry and keyboard retry`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+      page.setDefaultTimeout(12000);
+      const url = new URL(process.env.QBASE_PREVIEW_URL);
+      url.search = "surface=shell-install&host=desktop&platform=macos&shellInstallOutcome=slow";
+      await page.goto(url.href);
+      const frame = page.frameLocator('[data-preview-surface="shell-install"]');
+      const card = frame.locator("main");
+      const margins = () => card.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return [innerWidth, innerHeight, r.left, r.top, innerWidth - r.right, innerHeight - r.bottom];
+      });
+      assert.deepEqual(await margins(), [520, 332, 20, 20, 20, 20]);
+      await frame.locator("summary").click();
+      await frame.locator("select").selectOption("canary");
+      assert.equal(await frame.locator("#current").innerText(), "开发版");
+      await frame.locator("summary").click();
+      await page.waitForTimeout(300);
+      await page.evaluate(() => {
+        const frame = document.querySelector('[data-preview-surface="shell-install"]');
+        window.samples = [];
+        function sample() {
+          const doc = frame.contentDocument;
+          const rect = frame.getBoundingClientRect();
+          window.samples.push({
+            y: rect.top, height: rect.height,
+            top: doc.querySelector("main").getBoundingClientRect().top,
+            stage: doc.querySelector('[data-state="进行中"]')?.dataset.stage,
+            amount: doc.querySelector("#amount").textContent,
+          });
+          if (!doc.querySelector("form").hidden || window.samples.at(-1).height >= 332)
+            requestAnimationFrame(sample);
+        }
+        sample();
+      });
+      await frame.locator("button").click();
+      await frame.getByText("打开 qbase").waitFor();
+      await page.waitForTimeout(350);
+      const samples = await page.evaluate(() => window.samples);
+      assert.deepEqual([...new Set(samples.map(s => s.stage).filter(Boolean))],
+        ["manifest", "download", "unpack", "verify", "publish"]);
+      assert.ok(samples.some(s => s.amount === "41% · 18.4 / 45.2 MB"));
+      assert.ok(samples.some(s => s.amount === "100% · 45.2 / 45.2 MB"));
+      assert.ok(new Set(samples.map(s => s.height)).size > 5);
+      assert.ok(samples.every(s => s.y === samples[0].y && s.top === 20));
+      const [width, height, ...padding] = await margins();
+      assert.equal(width, 520);
+      assert.ok(height < 332);
+      assert.deepEqual(padding, [20, 20, 20, 20]);
+
+      await page.setViewportSize({ width: 320, height: 420 });
+      await page.goto(new URL("shell-pages/install.html?shellInstallOutcome=error", url).href);
+      const retry = page.locator("button");
+      await retry.focus();
+      await page.keyboard.press("Enter");
+      await page.locator('li[data-stage="download"][data-state="失败"]').waitFor();
+      assert.match(await page.locator("output").innerText(), /下载本地服务.*网络/);
+      assert.equal(await retry.getAttribute("aria-describedby"), "install-status");
+      assert.ok(await retry.evaluate(el => el === document.activeElement &&
+        el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight));
+      await page.evaluate(() => window.postMessage({
+        type: "qbase-preview:set-shell-install-outcome", outcome: "success",
+      }, location.origin));
+      await page.keyboard.press("Enter");
+      await page.getByText("打开 qbase").waitFor();
+    });
+
     test(`${engine} keeps terminal help collapsed and the restart spinner round`, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();
@@ -1075,6 +1163,7 @@ if (process.env.QBASE_PREVIEW_URL) {
       const row = cli.locator(".setting-row");
       const before = await row.boundingBox();
       await summary.click();
+      await assertDisclosurePanels(cli);
       assert.equal(await cli.locator("code").innerText(), 'export PATH="$HOME/.local/bin:$PATH"');
       assert.deepEqual(await row.boundingBox(), before);
       await summary.click();
@@ -1098,7 +1187,7 @@ if (process.env.QBASE_PREVIEW_URL) {
       const url = new URL(process.env.QBASE_PREVIEW_URL);
       for (const [scenario, guiStatus] of [
         ["active-workspace", "已是最新"],
-        ["channel-skew", "当前通道暂未发布"],
+        ["channel-skew", "当前版本暂未提供"],
         ["channel-skew&channelSkewMode=unavailable", "暂无法检查"],
         ["channel-skew&channelSkewMode=available", "立即更新"],
       ]) {
@@ -1133,7 +1222,7 @@ if (process.env.QBASE_PREVIEW_URL) {
         await page.goto(url.href);
         const frame = page.frameLocator('[data-preview-surface="settings"]');
         await frame.getByRole("group", { name: "桌面端", exact: true }).waitFor();
-        assert.doesNotMatch(await frame.locator(".about-card").innerText(), /尚未检查|已是最新|当前通道暂未发布|暂无法检查|立即更新/);
+        assert.doesNotMatch(await frame.locator(".about-card").innerText(), /尚未检查|已是最新|当前版本暂未提供|暂无法检查|立即更新/);
         if (narrow) {
           await page.locator("iframe").evaluate(el => {
             el.style.flex = "none";
@@ -1157,6 +1246,7 @@ if (process.env.QBASE_PREVIEW_URL) {
           for (const open of [true, false]) {
             await summary.click();
             assert.equal(await group.locator("details").evaluate(el => el.open), open);
+            if (open) await assertDisclosurePanels(group);
             assert.deepEqual(await positions(), before);
             assert.ok(await group.evaluate(el => el.scrollWidth <= el.clientWidth));
           }
@@ -1197,6 +1287,7 @@ if (process.env.QBASE_PREVIEW_URL) {
           if (name === "wait") continue;
           await frame.locator("summary").click();
           assert.ok(await check() > initial);
+          await assertDisclosurePanels(main);
           await frame.locator("summary").click();
           assert.equal(await check(), initial);
           if (name !== "install") continue;

@@ -1,6 +1,7 @@
 mod service;
 use crate::tray_menu::MenuMode;
 use crate::{
+    bootstrap::InstallProgress,
     daemon::{self, Issuer, Session, State},
     keepalive::{
         decide_auto_reconnect, is_update_in_progress, AutoReconnectDecision, KeepaliveAction,
@@ -197,27 +198,70 @@ fn set_autostart_enabled(
     crate::autostart::set_enabled(enabled).map(|s| s.to_json())
 }
 
+fn installer_args(
+    body: &serde_json::Value,
+) -> Result<(&str, Option<tauri::ipc::JavaScriptChannelId>), InstallProgress> {
+    let invalid = InstallProgress::REJECTED;
+    let args = body.as_object().ok_or(invalid)?;
+    if args.keys().any(|k| k != "channel" && k != "progress") {
+        return Err(invalid);
+    }
+    let channel = body["channel"].as_str().ok_or(invalid)?;
+    let progress = args.get("progress")
+        .map(|id| id.as_str().ok_or(invalid)?.parse().map_err(|_| invalid))
+        .transpose()?;
+    Ok((channel, progress))
+}
+
+#[test]
+fn installer_only_accepts_channel_and_optional_callback() {
+    use serde_json::json;
+    assert!(matches!(
+        installer_args(&json!({"channel":"preview"})),
+        Ok(("preview", None))
+    ));
+    assert!(matches!(
+        installer_args(&json!({"channel":"canary","progress":"__CHANNEL__:7"})),
+        Ok(("canary", Some(_)))
+    ));
+    for invalid in [json!({}), json!({"channel": null}), json!({"channel": 7})] {
+        assert!(installer_args(&invalid).is_err());
+    }
+    for extra in [json!({"progress":null}), json!({"progress":"7"}), json!({"extra":1})] {
+        let mut body = extra;
+        body["channel"] = json!("preview");
+        assert!(installer_args(&body).is_err());
+    }
+}
+
 #[tauri::command(rename_all = "snake_case")]
 async fn bootstrap_managed_core(
     window: WebviewWindow,
     request: tauri::ipc::Request<'_>,
-    channel: String,
-) -> Result<(), String> {
-    if !matches!(request.body(), tauri::ipc::InvokeBody::Json(v) if v.as_object().is_some_and(|args|args.len()==1 && args.contains_key("channel")))
-    {
-        return Err("unexpected installer arguments".into());
-    }
-    let url = window.url().map_err(|_| "invalid window")?;
+) -> Result<(), tauri::ipc::InvokeError> {
+    let rejected = InstallProgress::REJECTED;
+    let url = window.url().map_err(|_| rejected)?;
     if !crate::bootstrap::trusted(window.label(), url.as_str()) {
-        return Err("untrusted window".into());
+        return Err(rejected.into());
     }
+    let tauri::ipc::InvokeBody::Json(body) = request.body() else {
+        return Err(rejected.into());
+    };
+    let (channel, progress) = installer_args(body)?;
+    let channel = channel.to_owned();
+    let progress = progress.map(|id| id.channel_on::<_, InstallProgress>(window.as_ref().clone()));
     tauri::async_runtime::spawn_blocking(move || {
-        crate::bootstrap::install(&channel)?;
-        crate::control::connected(serde_json::Value::Null)
+        crate::bootstrap::install(&channel, |event| {
+            if let Some(sink) = &progress {
+                // Closing the page must not interrupt publication or rollback.
+                let _ = sink.send(event);
+            }
+        })
     })
     .await
-    .map_err(|_| "安装进程中断")?
-    .map_err(|e| e.to_string())
+    // A lost worker has no authoritative stage. Let the page keep its last snapshot.
+    .map_err(|_| serde_json::json!({"code": "interrupted"}))?
+    .map_err(Into::into)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

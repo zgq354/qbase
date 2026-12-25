@@ -2,7 +2,8 @@
   const params = new URLSearchParams(location.search);
   let outcome = params.get("shellInstallOutcome");
 
-  let pending;
+  const callbacks = new Map();
+  let nextId = 0;
   const sizes = [];
   function setTheme(theme) {
     document.documentElement.style.colorScheme =
@@ -16,13 +17,19 @@
     if (data?.type === "qbase-preview:set-shell-install-outcome") {
       if (outcome === data.outcome) return;
       outcome = data.outcome;
-      if (pending) pending();
-      else if (document.querySelector("form")?.hidden) location.replace("install.html?" +
+      if (document.querySelector("form")?.hidden) location.replace("install.html?" +
         new URLSearchParams({ theme: document.documentElement.style.colorScheme, shellInstallOutcome: outcome }));
     }
   });
 
   window.__TAURI_INTERNALS__ = {
+    transformCallback(callback) {
+      callbacks.set(++nextId, callback);
+      return nextId;
+    },
+    unregisterCallback(id) {
+      callbacks.delete(id);
+    },
     async invoke(command, payload) {
       if (command === "set_window_content_size") {
         const request = payload?.request;
@@ -46,16 +53,36 @@
         };
       }
       if (command !== "bootstrap_managed_core") throw new Error("Unsupported command");
-      await new Promise(resolve => {
-        let timer;
-        pending = () => {
-          clearTimeout(timer);
-          timer = setTimeout(resolve, outcome === "slow" ? 6000 : 650);
+      const callback = callbacks.get(Number(payload.progress.split(":")[1]));
+      let index = 0;
+      const total = 45_200_000;
+      const pause = units => new Promise(resolve =>
+        setTimeout(resolve, units * (outcome === "slow" ? 160 : 40)));
+      function send(stage, bytes, failed = false) {
+        const message = {
+          stage, downloaded_bytes: bytes, total_bytes: stage === "manifest" ? 0 : total, failed,
         };
-        pending();
-      });
-      pending = null;
-      if (outcome === "error") throw new Error("模拟下载失败");
+        callback({ index: index++, message });
+        return message;
+      }
+      try {
+        send("manifest", 0);
+        await pause(3);
+        for (let step = 0; step <= 25; step++) {
+          const bytes = step === 10 ? 18_400_000 : total * step / 25;
+          if (step >= 10 && outcome === "error") {
+            throw send("download", bytes, true);
+          }
+          send("download", bytes);
+          await pause(1);
+        }
+        for (const stage of ["unpack", "verify", "publish"]) {
+          send(stage, total);
+          await pause(3);
+        }
+      } finally {
+        callback({ end: true, index });
+      }
     },
   };
 
