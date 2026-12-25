@@ -16,7 +16,7 @@
     const height = Math.ceil(main.getBoundingClientRect().height + padding);
     cancelAnimationFrame(animation);
     if (!main.getClientRects().length) return;
-    if (!document.querySelector("#installation") || lastHeight === undefined ||
+    if (!main.querySelector("details") || lastHeight === undefined ||
         matchMedia("(prefers-reduced-motion: reduce)").matches || Math.abs(height - innerHeight) < 4) {
       resize(height);
       return;

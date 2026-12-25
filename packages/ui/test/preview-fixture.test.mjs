@@ -1053,6 +1053,24 @@ test("frame=0 keeps fixed viewport dimensions and switches to fluid without relo
   assert.deepEqual([iframe.style.width, iframe.style.height], ["", ""]);
 });
 
+async function assertDisclosurePanels(container) {
+  const panels = await container.locator("details[open] > :not(summary)").evaluateAll(nodes =>
+    nodes.map(panel => {
+      const style = getComputedStyle(panel);
+      const button = panel.querySelector("button");
+      const inset = button && panel.getBoundingClientRect().right - button.getBoundingClientRect().right;
+      return {
+        margin: style.marginTop, padding: style.padding, radius: style.borderRadius,
+        border: style.borderTopWidth, fits: panel.scrollWidth <= panel.clientWidth, inset,
+      };
+    }));
+  assert.ok(panels.length);
+  for (const { inset, ...box } of panels) {
+    assert.deepEqual(box, { margin: "8px", padding: "10px 12px", radius: "8px", border: "1px", fits: true });
+    if (inset !== null) assert.equal(Math.round(inset), 13);
+  }
+}
+
 // Set QBASE_PREVIEW_URL to the running preview and QBASE_PLAYWRIGHT to the
 // Playwright module entry when using an external browser installation.
 if (process.env.QBASE_PREVIEW_URL) {
@@ -1145,6 +1163,7 @@ if (process.env.QBASE_PREVIEW_URL) {
       const row = cli.locator(".setting-row");
       const before = await row.boundingBox();
       await summary.click();
+      await assertDisclosurePanels(cli);
       assert.equal(await cli.locator("code").innerText(), 'export PATH="$HOME/.local/bin:$PATH"');
       assert.deepEqual(await row.boundingBox(), before);
       await summary.click();
@@ -1227,6 +1246,7 @@ if (process.env.QBASE_PREVIEW_URL) {
           for (const open of [true, false]) {
             await summary.click();
             assert.equal(await group.locator("details").evaluate(el => el.open), open);
+            if (open) await assertDisclosurePanels(group);
             assert.deepEqual(await positions(), before);
             assert.ok(await group.evaluate(el => el.scrollWidth <= el.clientWidth));
           }
@@ -1267,6 +1287,7 @@ if (process.env.QBASE_PREVIEW_URL) {
           if (name === "wait") continue;
           await frame.locator("summary").click();
           assert.ok(await check() > initial);
+          await assertDisclosurePanels(main);
           await frame.locator("summary").click();
           assert.equal(await check(), initial);
           if (name !== "install") continue;

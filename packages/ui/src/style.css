@@ -2846,12 +2846,29 @@ body.ds-dialog-open {
 .service-actions .remove-service {
   color: var(--err-text);
 }
-.cli-setting summary,
-.service-update summary {
+details {
+  overflow-anchor: none;
+}
+details > summary {
   margin: 8px 0;
   cursor: pointer;
   color: var(--muted);
   font-size: 12px;
+}
+details > :not(summary) {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+details > .action-row code {
+  min-width: 0;
+}
+details > .action-row button {
+  flex: none;
+  margin-inline-start: auto;
 }
 
 .vault-label {
@@ -2877,9 +2894,6 @@ body.ds-dialog-open {
   border-top: 1px solid var(--line);
   padding-block: 12px;
   overflow-wrap: anywhere;
-}
-.service-update details {
-  overflow-anchor: none;
 }
 @media (max-width: 480px) {
   .cli-setting .setting-row { flex-wrap: wrap; }

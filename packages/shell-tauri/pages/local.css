@@ -45,7 +45,7 @@ a, button {
   padding: 5px;
   text-decoration: none;
 }
-button, .primary, .secondary, select {
+button, .primary, .secondary {
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 9px 12px;
@@ -64,8 +64,17 @@ summary { min-height: 22px; color: var(--muted); font-size: 13px; line-height: 2
 summary:hover { color: var(--accent); }
 form details { padding: 0 0 10px; border: none; }
 summary strong { margin-left: 6px; }
-select, code { width: 100%; margin-top: 10px; }
-code { display: block; padding: 6px 10px; border-radius: 6px; background: var(--canvas); -webkit-user-select: all; user-select: all; }
+details > :not(summary) {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: inherit;
+}
+details > code { -webkit-user-select: all; user-select: all; }
 output:not(:empty) { display: block; margin-top: 12px; color: var(--muted); }
 output.error { color: light-dark(#ad342b, #ffaaa2); }
 .progress { height: 5px; margin-top: 18px; background: var(--line); border-radius: 5px; overflow: hidden; }
