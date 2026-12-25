@@ -241,14 +241,18 @@ export type PreviewHostController = {
 
 export type CreatePreviewHostOptions = {
   config: PreviewConfig;
+  onCliReady?: () => void;
   onOpenSettings?: () => void;
+  onInstall?: () => void;
   onAutostartChanged?: (nextMode: PreviewAutostartMode) => void;
   onPickDirectory?: () => Promise<string | null>;
 };
 
 export function createPreviewHost({
   config,
+  onCliReady,
   onOpenSettings,
+  onInstall,
   onAutostartChanged,
   onPickDirectory,
 }: CreatePreviewHostOptions): PreviewHostController {
@@ -269,11 +273,21 @@ export function createPreviewHost({
           : { state: "not_published_on_channel", channel: "preview" }
       : { state: "up_to_date", channel: "preview" };
 
+  const supported = isDesktop && config.surface === "settings" && config.cli !== "legacy";
+  let state = config.cli;
+  const cliStatus = (): Awaited<ReturnType<HostBridge["cliLauncher"]["getStatus"]>> =>
+    !supported || state === "legacy" ? { supported: false } : {
+      supported: true, state,
+      path: config.platform === "windows" ? "%LOCALAPPDATA%\\qbase\\preview\\bin\\qbase.cmd" : "~/.local/bin/qbase",
+      in_path: config.platform === "windows",
+    };
+
   const host: HostBridge = {
     desktop: isDesktop,
     platform: config.platform,
     initialSurface: config.surface === "settings" ? "settings" : "main",
     guiUpdate,
+    ...(isDesktop && config.cli !== "legacy" && { guiVersion: "0.2.0-preview.3" }),
     expiredMessage: isDesktop ? "会话失效，等待桌面端重新连接" : "会话失效，请重新运行 qbase ui",
     openSurface(surface: Surface) {
       if (isDesktop) {
@@ -284,6 +298,26 @@ export function createPreviewHost({
         location.hash = surface === "settings" ? "#/settings" : "";
       }
     },
+    cliLauncher: {
+      supported,
+      async getStatus() { return cliStatus(); },
+      async ensure() {
+        if (supported && state === "disabled") {
+          state = "enabled";
+          onCliReady?.();
+        }
+        return cliStatus();
+      },
+    },
+    serviceLifecycle: {
+      supported,
+      async run(action) {
+        if (!supported) return { supported };
+        await new Promise(resolve => setTimeout(resolve, 650));
+        if (action === "repair" || action === "uninstall") onInstall?.();
+        return { supported };
+      },
+    },
     autostart: {
       supported: isDesktop,
       async getStatus() {
@@ -292,6 +326,7 @@ export function createPreviewHost({
       },
       async setEnabled(enabled: boolean) {
         if (!isDesktop) return { supported: false, enabled: false };
+        await new Promise(resolve => setTimeout(resolve, 350));
         return autostartController.setEnabled(enabled);
       },
     },
@@ -936,6 +971,7 @@ export function createMockClient({
       state.summary.skills = nextSkills;
     }
     return decodeIntegrationsStatus({
+      ...(config.cli === "legacy" ? {} : { cliLauncherState: config.cli }),
       clients: integrations.clients.map((c) => ({ ...c })),
       codexApp: { ...integrations.codexApp },
       obsidian: { ...integrations.obsidian },
@@ -979,7 +1015,7 @@ export function createMockClient({
     const [pathname] = path.split("?");
 
     if (pathname === "vaults") {
-      return Array.from(vaultsMap.values(), (v) => ({ ...v.vault }));
+      return Array.from(vaultsMap.values(), (v) => ({ ...v.vault, path: v.summary.canonicalPath ?? v.summary.displayPath }));
     }
     if (pathname === "onboarding/context") {
       const ctx: OnboardingContext = {
@@ -992,6 +1028,7 @@ export function createMockClient({
     }
     if (pathname === "integrations/status") {
       return {
+        ...(config.cli === "legacy" ? {} : { cliLauncherState: config.cli }),
         clients: integrations.clients.map((c) => ({ ...c })),
         codexApp: { ...integrations.codexApp },
         obsidian: { ...integrations.obsidian },

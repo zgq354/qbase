@@ -52,8 +52,8 @@ export function createDesktopWindowStore() {
     return {
       width,
       height,
-      x: clamp(rect.x, 0, area.width - width),
-      y: clamp(rect.y, 0, area.height - height),
+      x: clamp(rect.x, Math.min(0, -width + 120), Math.max(0, area.width - 120)),
+      y: clamp(rect.y, 0, Math.max(0, area.height - 36)),
     };
   }
   function publish() {
@@ -76,8 +76,8 @@ export function createDesktopWindowStore() {
       const x =
         surface === "settings" && main
           ? clamp(main.x + main.width + 16, 0, Math.max(0, area.width - width - 24))
-          : (area.width - width) / 2;
-      const y = (area.height - height) / 2;
+          : Math.max(0, (area.width - width) / 2);
+      const y = Math.max(0, (area.height - height) / 2);
       entries.set(surface, {
         surface,
         preset: viewport,
@@ -120,7 +120,8 @@ export function createDesktopWindowStore() {
       const height = Math.min(
         clamp(contentHeight, 200, 760) + auxiliaryChrome,
         Math.floor(area.height * 0.85),
-        area.height - rect.y,
+        // Keep fully visible windows on screen, but preserve a deliberate overhang.
+        rect.y + rect.height <= area.height ? area.height - rect.y : area.height,
       );
       if (rect.height === height) return;
       entry.rect = { ...rect, height };

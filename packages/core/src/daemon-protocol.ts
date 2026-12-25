@@ -137,6 +137,7 @@ export type DaemonHealth = {
 };
 export type Warning = { code: string; message: string };
 export type Vault = {
+  path?: string;
   vaultKey: string;
   name: string;
   status: "ready" | "missing" | "conflict" | "unavailable";
@@ -235,6 +236,7 @@ export type IntegrationClientStatus = {
   installCommand: string;
 };
 export type IntegrationsStatus = {
+  cliLauncherState?: "enabled" | "disabled" | "conflict";
   clients: IntegrationClientStatus[];
   codexApp: { installed: boolean };
   obsidian: { installed: boolean; vaultCount: number };
@@ -350,7 +352,7 @@ export function decodeVaults(x: unknown) {
       (v) =>
         string(v?.vaultKey) &&
         vaultKeyPattern.test(v.vaultKey) &&
-        string(v.name) &&
+        string(v.name) && (v.path === undefined || string(v.path)) &&
         bool(v.writable) &&
         ["ready", "missing", "conflict", "unavailable"].includes(v.status) &&
         list(v.warnings, warning) &&
@@ -560,6 +562,7 @@ export function decodeIntegrationsStatus(x: any) {
     x !== null &&
       typeof x === "object" &&
       !Array.isArray(x) &&
+      (x.cliLauncherState === undefined || ["enabled", "disabled", "conflict"].includes(x.cliLauncherState)) &&
       list(
         x.clients,
         (c) =>

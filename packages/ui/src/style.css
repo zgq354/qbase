@@ -1055,7 +1055,7 @@ h2 {
   min-height: 20px;
 }
 
-.skeleton-health .skeleton-row:nth-child(4) { min-height: 26px; }
+.skeleton-health .skeleton-row:nth-child(3) { min-height: 26px; }
 .skeleton-versions { gap: 6px; }
 .skeleton-versions .skeleton-row {
   min-height: 42px;
@@ -1250,11 +1250,28 @@ h2 {
   border-radius: 5px;
 }
 
+button:has(.btn-spinner) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
 .btn-spinner {
-  box-sizing: border-box;
+  display: inline-block;
+  vertical-align: middle;
   flex: none;
   width: 12px;
   height: 12px;
+}
+
+/* Rotate the ring without rotating the button's layout box. */
+.btn-spinner::before {
+  content: "";
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
   border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
   border-top-color: currentColor;
   border-radius: 50%;
@@ -1266,7 +1283,7 @@ h2 {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .btn-spinner {
+  .btn-spinner::before {
     animation: none;
   }
 }
@@ -1564,21 +1581,6 @@ h2 {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-}
-
-.update-result-box {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 8px;
-  background: var(--warn-bg);
-  color: var(--warn-text);
-}
-
-.update-result-box .muted-copy {
-  color: inherit;
-  opacity: 0.85;
 }
 
 .update-action-row {
@@ -2824,4 +2826,86 @@ body.ds-dialog-open {
   font-size: 13px;
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+.cli-setting {
+  overflow-wrap: anywhere;
+}
+.cli-setting .setting-row {
+  flex-wrap: nowrap;
+}
+.cli-setting .setting-row > div {
+  min-width: 0;
+}
+.setting-row + .cli-setting,
+.service-actions {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.service-actions .remove-service {
+  color: var(--err-text);
+}
+.cli-setting summary,
+.service-update summary {
+  margin: 8px 0;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.vault-label {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vault-path {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font: 400 12px/1.6 ui-monospace, monospace;
+}
+.cli-status {
+  display: grid;
+  gap: 6px;
+  justify-items: end;
+  flex: none;
+}
+.service-update {
+  border-top: 1px solid var(--line);
+  padding-block: 12px;
+  overflow-wrap: anywhere;
+}
+.service-update details {
+  overflow-anchor: none;
+}
+@media (max-width: 480px) {
+  .cli-setting .setting-row { flex-wrap: wrap; }
+  .cli-status { display: flex; align-items: center; }
+  .kv-grid { grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+}
+
+.service-update .list-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.service-update .update-action-row p {
+  text-wrap: balance;
+}
+.service-update .update-action-row > div:first-child {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.about-footnote {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  font-size: 12px;
+}
+.about-card { gap: 0; }
+.about-card > .card-head,
+.about-card > .status-banner,
+.about-card > p:not(.about-footnote) {
+  margin-bottom: 12px;
 }

@@ -72,6 +72,7 @@ export async function vaults(write: boolean): Promise<Vault[]> {
       return {
         vaultKey: v.vaultKey,
         name: v.name,
+        path: v.path,
         status: v.conflict ? "conflict" : !v.exists ? "missing" : entry ? "ready" : "unavailable",
         writable: write && !!entry,
         vaultFingerprint: entry?.vaultFingerprint ?? null,

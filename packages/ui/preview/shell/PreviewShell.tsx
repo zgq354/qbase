@@ -154,6 +154,7 @@ export function PreviewShell() {
     scenario,
     upgradeTarget,
     disconnectMode,
+    config.cli,
     channelSkewMode,
     slow,
     nonce,
@@ -245,12 +246,20 @@ export function PreviewShell() {
       } else if (data.type === "qbase-preview:navigate-surface" &&
         (data.surface === "shell-wait" || data.surface === "shell-install")) {
         const from = frame.dataset.previewSurface;
+        if (from === "settings" && config.host === "desktop" && data.surface === "shell-install") {
+          store.close("main");
+          store.close("settings");
+          handleSurfaceChange("shell-install");
+          return;
+        }
         if (from !== "shell-upgrade" && from !== "shell-retry" &&
             !(from === "shell-install" && data.surface === "shell-wait")) return;
         store.close(from);
         handleSurfaceChange(data.surface);
       } else if (data.type === "qbase-preview:theme-changed" && VALID_THEMES.has(data.theme)) {
         setConfig((prev) => (prev.theme === data.theme ? prev : { ...prev, theme: data.theme }));
+      } else if (data.type === "qbase-preview:cli-ready" && frame.dataset.previewSurface === "settings") {
+        setConfig(prev => prev.cli === "disabled" ? { ...prev, cli: "enabled" } : prev);
       } else if (data.type === "qbase-preview:open-settings") {
         handleSurfaceChange("settings");
       } else if (data.type === "qbase-preview:autostart-changed" && VALID_AUTOSTART.has(data.autostart)) {
@@ -262,7 +271,7 @@ export function PreviewShell() {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [handleSurfaceChange, owner, store, showWindowFrame, config.viewport]);
+  }, [handleSurfaceChange, owner, store, showWindowFrame, config.viewport, config.host]);
 
   function postToIframe(message: Exclude<ParentToIframeMessage, DirectoryResult>) {
     document
@@ -486,6 +495,22 @@ export function PreviewShell() {
                       <option value="enabled">已开启</option>
                       <option value="disabled">已关闭</option>
                       {config.platform === "macos" && <option value="pending_approval">待系统批准</option>}
+                    </select>
+                  </label>
+                )}
+
+                {config.host === "desktop" && (
+                  <label className="preview-control-group">
+                    <span className="preview-label">命令行</span>
+                    <select className="preview-select" value={config.cli}
+                      onChange={e => {
+                        const cli = e.target.value as PreviewConfig["cli"];
+                        setConfig(prev => ({ ...prev, cli }));
+                      }}>
+                      <option value="enabled">已就绪</option>
+                      <option value="disabled">未配置</option>
+                      <option value="conflict">路径冲突</option>
+                      <option value="legacy">旧版桌面端</option>
                     </select>
                   </label>
                 )}

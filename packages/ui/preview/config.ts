@@ -51,6 +51,7 @@ export type PreviewConfig = {
   viewport: PreviewViewport;
   slow: boolean;
   frame: boolean;
+  cli: "enabled" | "disabled" | "conflict" | "legacy";
   autostart: PreviewAutostartMode;
   disconnectMode: PreviewDisconnectMode;
   channelSkewMode: PreviewChannelSkewMode;
@@ -69,6 +70,7 @@ export const DEFAULT_PREVIEW_CONFIG: PreviewConfig = {
   viewport: "desktop",
   slow: false,
   frame: true,
+  cli: "enabled",
   autostart: "enabled",
   disconnectMode: "expired",
   channelSkewMode: "not_published",
@@ -83,7 +85,7 @@ export const VIEWPORT_PRESETS: Record<
   standard: { label: "标准 1040×720", width: 1040, height: 720 },
   narrow: { label: "窄屏抽屉 430×780", width: 430, height: 780 },
   settings: { label: "设置窗 680×560", width: 680, height: 560 },
-  "aux-install": { label: "安装窗 520×425", width: 520, height: 425 },
+  "aux-install": { label: "安装窗 520×332", width: 520, height: 332 },
   "aux-retry": { label: "恢复窗 520×398", width: 520, height: 398 },
   "aux-upgrade": { label: "恢复窗 520×441", width: 520, height: 441 },
   "aux-notice": { label: "提示窗 520×252", width: 520, height: 252 },
@@ -172,6 +174,8 @@ export function parsePreviewConfig(search: string): PreviewConfig {
       : shellPage(surface)?.viewport ?? DEFAULT_PREVIEW_CONFIG.viewport,
     slow: params.get("slow") === "1",
     frame: rawFrame === "0" || rawFrame === "false" ? false : true,
+    cli: params.get("cli") === "legacy" ? "legacy" : params.get("cli") === "conflict" ? "conflict" :
+      params.get("cli") === "disabled" ? "disabled" : "enabled",
     autostart: normalizeAutostartMode(platform, autostartRaw),
     disconnectMode: VALID_DISCONNECT.has(rawDisconnect)
       ? (rawDisconnect as PreviewDisconnectMode)
@@ -199,6 +203,7 @@ export function serializePreviewConfig(config: PreviewConfig, includeNonce = fal
     params.set("frame", "0");
   }
   if (config.host === "desktop") {
+    params.set("cli", config.cli);
     params.set("autostart", normalizeAutostartMode(config.platform, config.autostart));
   }
   if (config.scenario === "disconnected") {
@@ -244,5 +249,6 @@ export type IframeToParentMessage =
   | DirectoryRequest
   | { type: "qbase-preview:navigate-surface"; surface: "shell-wait" | "shell-install" }
   | { type: "qbase-preview:theme-changed"; theme: ThemeMode }
+  | { type: "qbase-preview:cli-ready" }
   | { type: "qbase-preview:open-settings" }
   | { type: "qbase-preview:autostart-changed"; autostart: PreviewAutostartMode };

@@ -1,3 +1,4 @@
+import { probeCliLauncher } from "../distribution/managed-launcher.js";
 import { homedir } from "node:os";
 import type { IntegrationClientStatus, IntegrationsStatus } from "@qbase/core/daemon-protocol";
 import { normalizePlatform } from "./connectors/primitives.js";
@@ -74,7 +75,7 @@ export async function getIntegrationsStatus(options?: IntegrationsOptions): Prom
   const ctx = buildProbeContext(effective, reference);
 
   // Single-pass fault-isolated probe across all registered connectors.
-  const detailedResults = await registry.probeAllDetailed(ctx);
+  const [detailedResults, launcher] = await Promise.all([registry.probeAllDetailed(ctx), probeCliLauncher()]);
   const resultById = new Map(detailedResults.map((r) => [r.status.id, r]));
 
   const clients: IntegrationClientStatus[] = SKILL_CLIENT_TARGETS.map((target) => {
@@ -98,6 +99,7 @@ export async function getIntegrationsStatus(options?: IntegrationsOptions): Prom
   };
 
   return {
+    ...launcher,
     clients,
     codexApp: { installed: codexInstalled },
     obsidian: obsidianSummary,

@@ -7,7 +7,7 @@ import { extractTar } from "./archive.js";
 import { checksum, fullUi, validateReceipt } from "./manifest-v2.js";
 import { lockInstaller } from "./install-lock.js";
 import { rejectLinks } from "../vault/pinned-root.js";
-import { ownedFile } from "./managed-launcher.js";
+import { forwarder as forward, legacyDirectLauncher, ownedFile } from "./managed-launcher.js";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -183,11 +183,13 @@ async function atomicWriteAndSwapLauncher(
     maxAttempts?: number;
     retryDelayMs?: number;
   },
+  legacyInstallDir?: string,
 ): Promise<void> {
   const pendingLauncher = `${launcherPath}.${randomUUID().slice(0, 8)}.tmp`;
   try {
     await writeFile(pendingLauncher, content, { flush: true, flag: "wx", mode: windows ? 0o644 : 0o755 });
     if (!windows) await chmod(pendingLauncher, 0o755);
+    if (legacyInstallDir && !await legacyDirectLauncher(launcherPath, legacyInstallDir)) return;
     await renameWithRetry(pendingLauncher, launcherPath, renameOptions);
   } finally {
     await rm(pendingLauncher, { force: true }).catch(() => {});
@@ -550,20 +552,13 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
     if (!windows && !options?.launcherPath) {
       const external = join(homedir(), ".local/bin/qbase");
       const internal = join(previewRoot, "bin/qbase");
-      const forward = '#!/bin/sh\n# qbase-preview-forwarder\nexec "$HOME/.local/share/qbase/preview/bin/qbase" "$@"\n';
       if (!ownedFile(internal)) {
         await mkdir(dirname(internal), { recursive: true });
         await atomicWriteAndSwapLauncher(internal, existingLauncher, false, renameOptions);
       }
       assertLauncher(await readFile(internal, "utf8"), installDir);
-      if (ownedFile(external)) {
-        const text = await readFile(external, "utf8");
-        const absolute = forward.replace("$HOME", () => homedir().replace(/["$`\\]/g, "\\$&"));
-        if (text !== forward && text !== absolute) {
-          assertLauncher(text, installDir);
-          await atomicWriteAndSwapLauncher(external, forward, false, renameOptions);
-        }
-        if (![forward, absolute].includes(await readFile(external, "utf8"))) throw Error("Launcher conflict");
+      if (await legacyDirectLauncher(external, installDir)) {
+        await atomicWriteAndSwapLauncher(external, forward, false, renameOptions, installDir);
       }
       launcherPath = internal;
       transaction = updateTransaction(host, previewRoot, internal, options, renameOptions);

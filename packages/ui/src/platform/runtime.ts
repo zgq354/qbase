@@ -1,8 +1,20 @@
 import { createContext, useContext } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
-import type { AutostartStatus, Client, Surface } from "../client";
+import type { AutostartStatus, Client, Surface, CliLauncherStatus, ServiceAction } from "../client";
 
-export type { AutostartStatus, Client, Surface };
+export type { AutostartStatus, Client, Surface, CliLauncherStatus, ServiceAction };
+
+export type HostCliLauncherBridge = {
+  readonly supported: boolean;
+  readonly getStatus: () => Promise<CliLauncherStatus>;
+  readonly ensure: () => Promise<CliLauncherStatus>;
+};
+
+export type HostServiceLifecycleBridge = {
+  readonly result?: "restart" | "update_core" | "failed" | undefined;
+  readonly supported: boolean;
+  readonly run: (action: ServiceAction) => Promise<{ supported: boolean; started?: boolean }>;
+};
 
 export type HostPlatform = "macos" | "windows" | "linux" | "unknown";
 
@@ -39,8 +51,11 @@ export type HostBridge = {
   readonly platform: HostPlatform;
   readonly initialSurface: Surface;
   readonly guiUpdate: GuiUpdate;
+  readonly guiVersion?: string;
   readonly expiredMessage: string;
   readonly openSurface: (surface: Surface) => void;
+  readonly cliLauncher: HostCliLauncherBridge;
+  readonly serviceLifecycle: HostServiceLifecycleBridge;
   readonly autostart: HostAutostartBridge;
   readonly directoryPicker: HostDirectoryPickerBridge;
 };

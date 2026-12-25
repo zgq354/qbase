@@ -65,7 +65,7 @@
 
 ### 窗口宿主能力
 
-桌面壳仅在主窗声明可用的 `directory_picker`，仅在设置窗声明可用的 `autostart`，另一项明确为假。浏览器和辅助页无宿主扩展。Tauri ACL 与 Rust 窗口、来源校验继续独立执行。
+桌面壳仅在主窗声明可用的 `directory_picker`，仅在设置窗声明可用的 `autostart`、`cli_launcher` 和 `service_lifecycle`，其他窗口的对应能力为假。浏览器和辅助页无宿主扩展。Tauri ACL 与 Rust 窗口、来源校验继续独立执行。
 
 ### 跨层能力符号
 
@@ -82,6 +82,8 @@
 | `http.bootstrap.v1` | daemon | ui | — |
 | `obsidian.register` | http | ui | — |
 | `host.autostart` | host | ui | settings |
+| `host.cli_launcher` | host | ui | settings |
+| `host.service_lifecycle` | host | ui | settings |
 | `host.directory_picker` | host | ui | main |
 | `open_vault` | connector | ui | — |
 | `install_skill` | connector | ui | — |

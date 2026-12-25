@@ -73,6 +73,8 @@ export function PreviewApp({ config }: PreviewAppProps) {
     () =>
       createPreviewHost({
         config,
+        onInstall: () => postToParent({ type: "qbase-preview:navigate-surface", surface: "shell-install" }),
+        onCliReady: () => postToParent({ type: "qbase-preview:cli-ready" }),
         onOpenSettings: () => {
           postToParent({ type: "qbase-preview:open-settings" });
         },

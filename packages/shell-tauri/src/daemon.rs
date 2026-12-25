@@ -354,6 +354,11 @@ impl Session {
     }
 }
 impl Daemon {
+    #[cfg(test)]
+    pub fn for_test_instance(id: &str) -> Self {
+        Self(json!({"instance_id":id}))
+    }
+
     pub fn instance_id(&self) -> &str {
         self.0["instance_id"].as_str().unwrap()
     }
@@ -479,7 +484,7 @@ impl Daemon {
         }
         Ok(session)
     }
-    fn shutdown(&self) -> Result<()> {
+    pub(crate) fn shutdown(&self) -> Result<()> {
         let data = self.call(
             "shutdown",
             json!({"expectedInstanceId":self.0["instance_id"],"drainTimeoutMs":3000}),
@@ -494,6 +499,16 @@ impl Daemon {
         anyhow::bail!("still exiting")
     }
 }
+// A foreign or unverifiable process permits exiting the tray, but never
+// authorizes maintenance of the current installation.
+pub fn maintenance_target() -> Result<Option<Daemon>> {
+    match probe() {
+        State::Running(daemon) => Ok(Some(daemon)),
+        State::Absent | State::ConfirmedDead => Ok(None),
+        State::Unknown(_) => anyhow::bail!("cannot verify daemon ownership"),
+    }
+}
+
 pub fn quit() -> bool {
     quit_state(probe())
 }
@@ -710,19 +725,23 @@ mod tests {
         s.revoke();
         ensure!(matches!(auth(), Err(ureq::Error::Status(401, _))));
         ensure!(s.reachable() && !bound.current(&s));
-        fs::write(release.release_dir.join("ui/ui-manifest.json"), "{}")?;
+        let manifest = release.release_dir.join("ui/ui-manifest.json");
+        let saved_manifest = fs::read(&manifest)?;
+        fs::write(&manifest, "{}")?;
         let State::Running(fallback) = probe() else {
             anyhow::bail!("missing probe")
         };
         let read = fallback.issue(false, |_| panic!("unconfirmed session"))?;
         ensure!(read.scope == "read" && read.modern);
         read.revoke();
+        fs::write(&manifest, saved_manifest)?;
         let record = paths::runtime()?.join("daemon.json");
         let original = fs::read(&record)?;
         let mut modified: Value = serde_json::from_slice(&original)?;
         modified["install_id"] = json!("aaaaaaaaaaaa");
         fs::write(&record, serde_json::to_vec(&modified)?)?;
         ensure!(matches!(probe(), State::Unknown(Unknown::Foreign)));
+        ensure!(maintenance_target().is_err());
         ensure!(quit() && s.reachable());
         modified["install_id"] = d.0["install_id"].clone();
         modified["ipc_path"] = json!("untrusted");
@@ -746,6 +765,44 @@ mod tests {
         fs::rename(&preview, preview.with_extension("removed"))?;
         ensure!(matches!(probe(), State::Unknown(Unknown::Foreign)));
         ensure!(quit());
+        #[cfg(unix)]
+        {
+            use crate::bootstrap::maintenance;
+            let home = dunce::canonicalize(std::env::var("QBASE_SMOKE")?)?;
+            ensure!(home == dunce::canonicalize(std::env::home_dir().unwrap())?);
+            ensure!(home.file_name().unwrap().to_string_lossy().starts_with("smoke-"));
+            fs::rename(preview.with_extension("removed"), &preview)?;
+            ensure!(maintenance::status(true, || Ok(()))?["state"] == "enabled");
+            ensure!(maintenance::status(false, || Ok(()))?["state"] == "enabled");
+            ensure!(paths::start(paths::launcher()?)?.wait()?.success());
+            let current = maintenance_target()?.unwrap();
+            let settings = current.issue(false, |_| panic!("missing session"))?;
+            maintenance::guarded(&preview, || {
+                ensure!(maintenance_target()?.unwrap().current(&settings));
+                current.shutdown()
+            })?;
+            ensure!(paths::start(paths::launcher()?)?.wait()?.success());
+            let restarted = maintenance_target()?.unwrap();
+            ensure!(restarted.instance_id() != current.instance_id());
+            ensure!(!restarted.current(&settings));
+            maintenance::status(true, || Ok(()))?;
+            let registry = paths::runtime()?.join("registry.yaml");
+            let before = fs::read(&registry)?;
+            // Move an actual initialized vault into the installation. Refusal
+            // must precede revocation, shutdown and launcher deletion.
+            let nested = preview.join("notes");
+            fs::rename(home.join("notes"), &nested)?;
+            ensure!(maintenance::uninstall(|| panic!("unexpected shutdown")).is_err());
+            ensure!(fs::read_to_string(nested.join("change.md"))? == "smoke");
+            ensure!(nested.join(".git/HEAD").is_file());
+            ensure!(maintenance_target()?.unwrap().instance_id() == restarted.instance_id());
+            fs::rename(nested, home.join("notes"))?;
+            maintenance::uninstall(|| restarted.shutdown())?;
+            ensure!(!preview.exists() && !home.join(".local/bin/qbase").exists());
+            ensure!(fs::read(&registry)? == before);
+            ensure!(fs::read_to_string(home.join("notes/change.md"))? == "smoke");
+            ensure!(home.join("work/.git/HEAD").is_file());
+        }
         Ok(())
     }
     #[test]

@@ -4,6 +4,8 @@ use serde_json::Value;
 pub const TRAY_MENU: &str = "tray.menu";
 pub const TRAY_ACTION: &str = "tray.action";
 pub const HOST_AUTOSTART: &str = "host.autostart";
+pub const HOST_CLI_LAUNCHER: &str = "host.cli_launcher";
+pub const HOST_SERVICE_LIFECYCLE: &str = "host.service_lifecycle";
 pub const HOST_DIRECTORY_PICKER: &str = "host.directory_picker";
 
 pub fn is_valid_capability_id(s: &str) -> bool {

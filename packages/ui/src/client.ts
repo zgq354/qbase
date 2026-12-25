@@ -37,6 +37,8 @@ export type { DaemonHealth };
 export type Surface = "main" | "settings";
 
 export type HostCapabilities = {
+  cli_launcher?: boolean;
+  service_lifecycle?: boolean;
   autostart?: boolean;
   directory_picker?: boolean;
 };
@@ -54,7 +56,9 @@ type Grant = {
   expiresAt?: number;
   shell_hint?: ShellHint;
   gui_update?: GuiUpdate;
+  gui_version?: string;
   surface?: Surface;
+  service_result?: "restart" | "update_core" | "failed";
   host_capabilities?: HostCapabilities;
 };
 
@@ -175,8 +179,10 @@ function parseHostCapabilities(raw: unknown): HostCapabilities {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return {};
   }
-  const obj = raw as { autostart?: unknown; directory_picker?: unknown };
+  const obj = raw as Record<string, unknown>;
   return {
+    ...(obj.cli_launcher === true ? { cli_launcher: true } : {}),
+    ...(obj.service_lifecycle === true ? { service_lifecycle: true } : {}),
     ...(typeof obj.autostart === "boolean" ? { autostart: obj.autostart } : {}),
     ...(typeof obj.directory_picker === "boolean" ? { directory_picker: obj.directory_picker } : {}),
   };
@@ -206,10 +212,42 @@ delete window.qbaseSession;
 const hint = typeof injected === "object" && injected?.surface === "main" ? injected.shell_hint : undefined;
 export const shellHint: ShellHint | undefined = hint === "welcome" || hint === "workspace" ? hint : undefined;
 export const desktop = !!injected;
+export const guiVersion = typeof injected === "object" && typeof injected?.gui_version === "string"
+  ? injected.gui_version.trim() || undefined : undefined;
 export const guiUpdate: GuiUpdate =
   typeof injected === "object" ? parseGuiUpdate(injected?.gui_update) : { state: "unavailable" };
+export const serviceResult = typeof injected === "object" && injected?.surface === "settings"
+  ? injected.service_result : undefined;
 export const hostCapabilities: HostCapabilities =
   typeof injected === "object" ? parseHostCapabilities(injected?.host_capabilities) : {};
+
+export type CliLauncherStatus = { supported: false } | {
+  supported: true;
+  state: "enabled" | "disabled" | "conflict";
+  path: string;
+  in_path?: boolean;
+  reason?: string;
+};
+export type ServiceAction = "restart" | "repair" | "uninstall" | "update_core" | "update_gui";
+
+export async function cliLauncher(ensure?: true): Promise<CliLauncherStatus> {
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (initialSurface !== "settings" || !desktop || !hostCapabilities.cli_launcher || !invoke) return { supported: false };
+  const result = await (ensure !== true
+    ? invoke("get_cli_launcher_status", {})
+    : invoke("ensure_cli_launcher", {})) as Partial<CliLauncherStatus> | null;
+  if (result?.supported !== true || typeof result.path !== "string" ||
+      !["enabled", "disabled", "conflict"].includes(result.state ?? "")) return { supported: false };
+  return result as CliLauncherStatus;
+}
+
+export async function runServiceAction(action: ServiceAction) {
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (initialSurface !== "settings" || !desktop || !hostCapabilities.service_lifecycle || !invoke) return { supported: false };
+  const result = await invoke("run_service_action", { request: { action } }) as Record<string, unknown>;
+  if (result?.started !== true && result?.completed !== true) throw new Error("未收到操作结果");
+  return { supported: true, started: result.started === true };
+}
 
 export async function getAutostartStatus(): Promise<AutostartStatus> {
   if (!desktop || !hostCapabilities.autostart) {

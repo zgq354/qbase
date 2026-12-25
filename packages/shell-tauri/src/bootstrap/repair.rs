@@ -25,7 +25,7 @@ fn read_entry(path: &Path) -> Result<Option<String>> {
     paths::read_launcher(path).map(Some)
 }
 
-fn direct_release(root: &Path, text: &str) -> Result<String> {
+pub(super) fn direct_release(root: &Path, text: &str) -> Result<String> {
     // Missing payloads are repairable, but only a full template identifies an entry.
     let (_, suffix) = text.rsplit_once("release.").context("unknown launcher")?;
     let id = suffix.split(['"', '\\']).next().unwrap_or_default();
@@ -41,28 +41,31 @@ pub(super) fn inspect(root: &Path, target: &Path, cli: Option<(&Path, bool)>) ->
         paths::plain(&bin, true)?;
     }
     let internal = read_entry(target)?;
-    let mut active = internal
+    let active = internal
         .as_deref()
         .map(|s| direct_release(&root, s))
         .transpose()?;
-    let mut external = None;
-    let mut write_forwarder = false;
-    if let Some((path, enable)) = cli {
-        external = read_entry(path)?;
-        let absolute = FORWARDER.replace(
-            "$HOME/.local/share/qbase/preview",
-            &paths::shell_path(&root),
-        );
-        match external.as_deref() {
-            None => write_forwarder = enable,
-            Some(text) if text == FORWARDER || text == absolute => {}
-            Some(text) => {
-                let legacy = direct_release(&root, text)?;
-                active.get_or_insert(legacy);
-                write_forwarder = true;
+    #[cfg(unix)]
+    let mut active = active;
+    // Keep the fixed legacy path for journal validation, but never publish
+    // over a foreign entry or use it as evidence of an active release.
+    #[cfg(unix)]
+    let (external, write_forwarder) = if let Some((path, enable)) = cli {
+        match super::maintenance::entry(&root, path) {
+            Err(_) => (None, false),
+            Ok(None) => (None, enable),
+            Ok(Some(text)) => {
+                let legacy = direct_release(&root, &text).ok();
+                let migrate = legacy.is_some();
+                active = active.or(legacy);
+                (Some(text), migrate)
             }
         }
-    }
+    } else {
+        (None, false)
+    };
+    #[cfg(windows)]
+    let (external, write_forwarder) = (None, false);
     let state = root.join("update-state.json");
     let retire_state = regular_if_present(&state)?;
     if retire_state {

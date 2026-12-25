@@ -42,13 +42,22 @@ impl Installation {
         Ok(fixture)
     }
 
+    fn legacy() -> Result<Self> {
+        let fixture = Self::new()?;
+        fs::remove_file(fixture.root.join("v2-migrated.json"))?;
+        Ok(fixture)
+    }
+
     fn install(&self, name: &str, enable: bool, finish: impl FnOnce() -> Result<()>) -> Result<()> {
         let stage = self.home.join(nonce()?).join("stage");
         fs::create_dir_all(&stage)?;
-        fs::write(
-            stage.join("preview.json"),
-            r#"{"schema_version":1,"version":"1.0.0"}"#,
-        )?;
+        let mut preview = json!({"schema_version":1,"version":"1.0.0","channel":"preview"});
+        if let Ok(target) = platform(std::env::consts::OS, std::env::consts::ARCH) {
+            for part in ["node", "git", "cli"] {
+                preview[format!("{target}-{part}")] = json!("a".repeat(64));
+            }
+        }
+        fs::write(stage.join("preview.json"), preview.to_string())?;
         let _guard = lock(&self.root)?;
         let mut db = rusqlite::Connection::open(self.root.join("update.lock.sqlite"))?;
         let _tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -305,7 +314,7 @@ fn migrates_direct_entries_and_preserves_both_forwarder_formats() -> Result<()> 
 
 #[cfg(unix)]
 #[test]
-fn rejects_unsafe_internal_and_external_launchers() -> Result<()> {
+fn rejects_unsafe_internal_but_leaves_external_conflicts_untouched() -> Result<()> {
     use std::os::unix::fs::{symlink, PermissionsExt};
     for external in [true, false] {
         let f = Installation::new()?;
@@ -315,15 +324,27 @@ fn rejects_unsafe_internal_and_external_launchers() -> Result<()> {
         }
         let original = fs::read(path)?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o775))?;
-        assert!(f.install("release.new", false, || Ok(())).is_err());
+        assert_eq!(
+            f.install(&format!("release.{}", nonce()?), false, || Ok(()))
+                .is_ok(),
+            external
+        );
         assert_eq!(fs::read(path)?, original);
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
         fs::write(path, "foreign")?;
-        assert!(f.install("release.new", true, || Ok(())).is_err());
+        assert_eq!(
+            f.install(&format!("release.{}", nonce()?), true, || Ok(()))
+                .is_ok(),
+            external
+        );
         assert_eq!(fs::read_to_string(path)?, "foreign");
         fs::remove_file(path)?;
         symlink(&f.state, path)?;
-        assert!(f.install("release.new", true, || Ok(())).is_err());
+        assert_eq!(
+            f.install(&format!("release.{}", nonce()?), true, || Ok(()))
+                .is_ok(),
+            external
+        );
         assert!(path.is_symlink());
     }
     Ok(())
@@ -363,4 +384,271 @@ fn runtime_accepts_repaired_release() -> Result<()> {
         check("release.new", true)?;
     }
     Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_switch_preserves_conflicts_and_migrates_owned_launchers() -> Result<()> {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let f = Installation::new()?;
+    let status = |set| maintenance::status_at(&f.root, &f.external, set);
+    assert_eq!(status(None)?["state"], "disabled");
+    assert_eq!(status(Some(true))?["state"], "enabled");
+    assert_eq!(fs::read_to_string(&f.external)?, repair::FORWARDER);
+    assert_eq!(status(Some(false))?["state"], "disabled");
+    fs::copy(&f.internal, &f.external)?;
+    assert_eq!(status(Some(true))?["state"], "enabled");
+    assert_eq!(fs::read_to_string(&f.external)?, repair::FORWARDER);
+    fs::set_permissions(&f.external, fs::Permissions::from_mode(0o700))?;
+    assert_eq!(status(Some(false))?["state"], "conflict");
+    fs::remove_file(&f.external)?;
+    symlink(&f.internal, &f.external)?;
+    for set in [None, Some(true), Some(false)] {
+        assert_eq!(status(set)?["state"], "conflict");
+        assert!(f.external.is_symlink());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_uninstall_requires_both_locks_and_terminal_evidence() -> Result<()> {
+    let f = Installation::legacy()?;
+    let rejected = || {
+        assert!(
+            maintenance::remove(&f.root, &f.external, &f.home, || panic!("unexpected stop"))
+                .is_err()
+        );
+        assert!(f.internal.exists());
+    };
+    let install = lock(&f.root)?;
+    rejected();
+    drop(install);
+    let db = rusqlite::Connection::open(f.root.join("update.lock.sqlite"))?;
+    db.execute_batch("BEGIN IMMEDIATE")?;
+    rejected();
+    drop(db);
+    fs::write(&f.state, "{")?;
+    rejected();
+    let mut tx = f.transaction(false)?;
+    tx["old_daemon_restored"] = json!(false);
+    fs::write(&f.state, tx.to_string())?;
+    rejected();
+    tx["state"] = json!("switching");
+    fs::write(&f.state, tx.to_string())?;
+    rejected();
+    fs::write(&f.state, f.transaction(true)?.to_string())?;
+    assert!(maintenance::remove(&f.root, &f.external, &f.root, || panic!("data overlap")).is_err());
+    assert!(
+        maintenance::remove(&f.root, &f.external, &f.home, || anyhow::bail!("foreign")).is_err()
+    );
+    assert!(f.internal.exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_uninstall_only_removes_managed_files() -> Result<()> {
+    for owned in [true, false] {
+        let f = Installation::legacy()?;
+        let assets = [
+            "vault/note.md",
+            "vault/.git/HEAD",
+            "backups/archive",
+            "runtime/registry.yaml",
+            "skills/qbase/SKILL.md",
+        ];
+        for file in assets {
+            let path = f.home.join(file);
+            fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(path, "keep")?;
+        }
+        publish(
+            &f.external,
+            if owned { repair::FORWARDER } else { "external" },
+        )?;
+        fs::write(&f.state, f.transaction(true)?.to_string())?;
+        maintenance::remove(&f.root, &f.external, &f.home, || Ok(()))?;
+        assert!(!f.root.exists());
+        assert_eq!(f.external.exists(), !owned);
+        if !owned {
+            assert_eq!(fs::read_to_string(&f.external)?, "external");
+        }
+        for file in assets {
+            assert_eq!(fs::read_to_string(f.home.join(file))?, "keep");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn uninstall_rejects_unknown_content_before_touching_the_installation() -> Result<()> {
+    for name in [
+        "notes/.qbase/config.yaml",
+        "backups/archive",
+        ".git/HEAD",
+        "skills/qbase/SKILL.md",
+        "personal.txt",
+        "bin/other",
+        "cache/archive.zip",
+        "release.mine/cli.mjs",
+        "release.active/node.exe",
+        "release.active/.git/config",
+        "release.active/git/bin/passwords",
+        "release.active/notes.md",
+        "release.active/ui/assets/mine.js",
+        "update.lock.sqlite-wal",
+        "update.lock.sqlite-shm",
+    ] {
+        let f = Installation::legacy()?;
+        let file = f.root.join(name);
+        fs::create_dir_all(file.parent().unwrap())?;
+        fs::write(&file, b"user data")?;
+        publish(&f.external, repair::FORWARDER)?;
+        let launcher = fs::read(&f.internal)?;
+        assert!(
+            maintenance::remove(&f.root, &f.external, &f.home, || panic!(
+                "stopped for {name}"
+            ))
+            .is_err()
+        );
+        assert_eq!(fs::read(&file)?, b"user data");
+        assert_eq!(fs::read(&f.internal)?, launcher);
+        assert_eq!(fs::read_to_string(&f.external)?, repair::FORWARDER);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn uninstall_rechecks_links_and_content_after_shutdown() -> Result<()> {
+    let f = Installation::legacy()?;
+    let outside = f.home.join("outside");
+    fs::create_dir(&outside)?;
+    fs::write(outside.join("note.md"), "keep")?;
+    let link = f.root.join("cache");
+    std::os::unix::fs::symlink(&outside, &link)?;
+    assert!(maintenance::remove(&f.root, &f.external, &f.home, || panic!("linked cache")).is_err());
+    assert!(link.is_symlink());
+    fs::remove_file(link)?;
+    assert!(maintenance::remove(&f.root, &f.external, &f.home, || {
+        fs::write(f.root.join("late.md"), "keep")?;
+        Ok(())
+    })
+    .is_err());
+    assert!(f.internal.exists());
+    assert_eq!(fs::read_to_string(f.root.join("late.md"))?, "keep");
+    assert_eq!(fs::read_to_string(outside.join("note.md"))?, "keep");
+    Ok(())
+}
+
+#[test]
+fn uninstall_inventory_rejects_nested_vault_and_unlisted_cache_bytes() -> Result<()> {
+    let f = Installation::legacy()?;
+    let vault = f.root.join("release.active/vault");
+    let config = include_bytes!("../../../../examples/minimal-vault/.qbase/config.yaml");
+    let note = include_bytes!("../../../../examples/minimal-vault/daily/2026/12/2026-12-13.md");
+    fs::create_dir_all(vault.join(".qbase"))?;
+    fs::create_dir_all(vault.join("daily"))?;
+    fs::write(vault.join(".qbase/config.yaml"), config)?;
+    fs::write(vault.join("daily/note.md"), note)?;
+    assert!(uninstall::Plan::scan(&f.root).is_err());
+    assert_eq!(fs::read(vault.join(".qbase/config.yaml"))?, config);
+    assert_eq!(fs::read(vault.join("daily/note.md"))?, note);
+    fs::rename(vault, f.home.join("vault"))?;
+    let cache = f.root.join("cache");
+    fs::create_dir(&cache)?;
+    let hash = format!("{:x}", Sha256::digest(b"archive"));
+    let file = cache.join(format!("{hash}.tar.gz"));
+    fs::write(&file, b"archive")?;
+    uninstall::Plan::scan(&f.root)?;
+    fs::write(&file, b"my backup")?;
+    assert!(uninstall::Plan::scan(&f.root).is_err());
+    assert_eq!(fs::read(&file)?, b"my backup");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn forged_release_never_authorizes_shutdown_or_deletion() -> Result<()> {
+    let f = Installation::legacy()?;
+    let dir = f.root.join("release.personal");
+    fs::create_dir(&dir)?;
+    fs::write(
+        dir.join("preview.json"),
+        r#"{"schema_version":1,"version":"personal"}"#,
+    )?;
+    for name in ["LICENSE", "cli.mjs"] {
+        fs::write(dir.join(name), "personal")?;
+    }
+    assert!(
+        maintenance::remove(&f.root, &f.external, &f.home, || panic!(
+            "untrusted release"
+        ))
+        .is_err()
+    );
+    for name in ["LICENSE", "cli.mjs"] {
+        assert_eq!(fs::read_to_string(dir.join(name))?, "personal");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn migrated_release_cannot_fall_back_to_legacy_receipt_before_shutdown() -> Result<()> {
+    let f = Installation::new()?;
+    let marker = f.root.join("v2-migrated.json");
+    let before = fs::read(&marker)?;
+    let preview = f.root.join("release.active/preview.json");
+    let receipt = fs::read(&preview)?;
+    assert!(
+        maintenance::remove(&f.root, &f.external, &f.home, || panic!("unexpected stop")).is_err()
+    );
+    assert_eq!(fs::read(marker)?, before);
+    assert_eq!(fs::read(preview)?, receipt);
+    assert!(f.internal.exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn ui_requires_matching_receipt_and_complete_file_set() -> Result<()> {
+    let f = Installation::new()?;
+    let dir = f.root.join("release.active");
+    let ui = dir.join("ui");
+    fs::create_dir(&ui)?;
+    let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+    let manifest = json!({"schema_version":1,"entry":"index.html","ui_version":"1",
+        "files":[{"path":"index.html","sha256":hash(b"valid")}] })
+    .to_string();
+    fs::write(ui.join("ui-manifest.json"), &manifest)?;
+    let reject = || {
+        assert!(
+            maintenance::remove(&f.root, &f.external, &f.home, || panic!("invalid ui")).is_err()
+        )
+    };
+    reject();
+    let part = "a".repeat(64);
+    let receipt = json!({"schema_version":2,"release_plan_id":"release.active","version":"1.0.0","channel":"preview",
+        "node":part,"git":part,"cli":part,"ui_version":"1","ui_archive_sha256":part,"ui_manifest_sha256":hash(manifest.as_bytes())});
+    fs::write(dir.join("release-v2.json"), receipt.to_string())?;
+    reject();
+    fs::write(ui.join("index.html"), "personal")?;
+    reject();
+    assert_eq!(fs::read_to_string(ui.join("index.html"))?, "personal");
+    fs::write(ui.join("index.html"), "valid")?;
+    fs::write(ui.join("ui-manifest.json"), format!("{manifest} "))?;
+    reject();
+    fs::write(ui.join("ui-manifest.json"), manifest)?;
+    let marker = f.root.join("v2-migrated.json");
+    let original = fs::read(&marker)?;
+    fs::write(
+        &marker,
+        json!({"schema_version":1,"release":"release.active","release_plan_id":"different"})
+            .to_string(),
+    )?;
+    reject();
+    fs::write(marker, original)?;
+    maintenance::remove(&f.root, &f.external, &f.home, || Ok(()))
 }

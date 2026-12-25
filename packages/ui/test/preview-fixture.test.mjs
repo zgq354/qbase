@@ -598,7 +598,7 @@ test("auxiliary height fitting preserves position and respects work area and man
   const initial = rect();
   fit(477);
   assert.deepEqual(rect(), { ...initial, height: 512 });
-  fit(425);
+  fit(332);
   assert.deepEqual(rect(), initial);
   fit(900);
   assert.deepEqual(rect(), { ...initial, height: 900 - initial.y });
@@ -630,6 +630,12 @@ test("auxiliary height fitting preserves position and respects work area and man
     fit(477);
     assert.deepEqual(rect(), manual);
   }
+  store.reset(surface);
+  store.transform(surface, rect(), "move", 0, 5000);
+  fit(477);
+  assert.deepEqual(rect(), { ...initial, y: 864, height: 512 });
+  fit(332);
+  assert.deepEqual(rect(), { ...initial, y: 864 });
   store.reset("main");
   const main = rect();
   store.fitContentHeight("main", 200);
@@ -642,7 +648,7 @@ test("desktop clamps drag and all eight resize handles with anchored opposite ed
   for (const [surface, width, height, minW, minH] of [
     ["main", 1200, 780, 380, 480],
     ["settings", 680, 560, 520, 440],
-    ["shell-install", 520, 425 + 35, 320, 235],
+    ["shell-install", 520, 332 + 35, 320, 235],
     ["shell-wait", 520, 252 + 35, 320, 235],
     ["shell-retry", 520, 398 + 35, 320, 235],
     ["shell-upgrade", 520, 441 + 35, 320, 235],
@@ -652,7 +658,11 @@ test("desktop clamps drag and all eight resize handles with anchored opposite ed
     const start = rect();
     assert.deepEqual([start.width, start.height], [width, height]);
     store.transform(surface, start, "move", -5000, 5000);
-    assert.deepEqual(rect(), { x: 0, y: 1000 - height, width, height });
+    assert.deepEqual(rect(), { x: 120 - width, y: 964, width, height });
+    store.transform(surface, start, "move", 5000, -5000);
+    assert.deepEqual(rect(), { x: 1480, y: 0, width, height });
+    store.reset(surface);
+    assert.deepEqual(rect(), start);
     for (const dir of ["n", "ne", "e", "se", "s", "sw", "w", "nw"]) {
       const west = dir.includes("w"), east = dir.includes("e");
       const north = dir.includes("n"), south = dir.includes("s");
@@ -1047,6 +1057,113 @@ test("frame=0 keeps fixed viewport dimensions and switches to fluid without relo
 // Playwright module entry when using an external browser installation.
 if (process.env.QBASE_PREVIEW_URL) {
   for (const engine of ["chromium", "firefox"]) {
+    test(`${engine} keeps terminal help collapsed and the restart spinner round`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+      const url = new URL(process.env.QBASE_PREVIEW_URL);
+      url.search = "surface=settings&host=desktop&platform=macos";
+      await page.goto(url.href);
+      const frame = page.frameLocator('[data-preview-surface="settings"]');
+      const cli = frame.locator(".cli-setting");
+      const color = title => frame.getByText(title, { exact: true }).evaluate(el => getComputedStyle(el).color);
+      assert.equal(await color("qbase 命令行"), await color("开机自动启动"));
+      assert.doesNotMatch(await cli.innerText(), /export PATH/);
+      const summary = cli.locator("summary");
+      await summary.evaluate(el => el.scrollIntoView({ block: "center" }));
+      const row = cli.locator(".setting-row");
+      const before = await row.boundingBox();
+      await summary.click();
+      assert.equal(await cli.locator("code").innerText(), 'export PATH="$HOME/.local/bin:$PATH"');
+      assert.deepEqual(await row.boundingBox(), before);
+      await summary.click();
+      assert.deepEqual(await row.boundingBox(), before);
+      await frame.getByRole("button", { name: "重启本地服务" }).click();
+      assert.deepEqual(await frame.locator(".btn-spinner").evaluate(el => {
+        const { width, height } = el.getBoundingClientRect();
+        const { gap, alignItems } = getComputedStyle(el.parentElement);
+        return [width, height, gap, alignItems];
+      }), [12, 12, "6px", "center"]);
+    });
+
+    test(`${engine} reveals both update results together after a manual check`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+      const errors = [];
+      page.on("pageerror", error => errors.push(error.message));
+      page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+      const url = new URL(process.env.QBASE_PREVIEW_URL);
+      for (const [scenario, guiStatus] of [
+        ["active-workspace", "已是最新"],
+        ["channel-skew", "当前通道暂未发布"],
+        ["channel-skew&channelSkewMode=unavailable", "暂无法检查"],
+        ["channel-skew&channelSkewMode=available", "立即更新"],
+      ]) {
+        url.search = "surface=settings&host=desktop&scenario=" + scenario;
+        await page.goto(url.href);
+        const frame = page.frameLocator('[data-preview-surface="settings"]');
+        const core = frame.getByRole("group", { name: "本地服务", exact: true });
+        const gui = frame.getByRole("group", { name: "桌面端", exact: true });
+        const current = scenario === "active-workspace";
+        const version = current ? "0.2.0-preview.5" : "0.2.0-preview.3";
+        await core.getByText("版本 " + version, { exact: true }).waitFor();
+        assert.equal((await core.innerText()).replace(/\s+/g, " "), `本地服务 版本 ${version}`);
+        assert.equal((await gui.innerText()).replace(/\s+/g, " "), "桌面端 版本 0.2.0-preview.3");
+        assert.equal(await frame.locator(".service-update details").count(), 0);
+        await frame.getByRole("button", { name: "检查更新" }).click();
+        await core.getByText(current ? "已是最新" : "立即更新", { exact: true }).waitFor();
+        assert.ok(await gui.getByText(guiStatus, { exact: true }).isVisible());
+        assert.ok(await gui.getByText("版本 0.2.0-preview.3", { exact: true }).isVisible());
+      }
+      assert.deepEqual(errors, []);
+    });
+
+    test(`${engine} keeps component titles and actions fixed when toggling update commands`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+      const url = new URL(process.env.QBASE_PREVIEW_URL);
+      url.search = "surface=settings&host=desktop&scenario=channel-skew&channelSkewMode=available";
+      for (const narrow of [false, true]) {
+        if (narrow) url.search += "&frame=0&viewport=fluid";
+        await page.goto(url.href);
+        const frame = page.frameLocator('[data-preview-surface="settings"]');
+        await frame.getByRole("group", { name: "桌面端", exact: true }).waitFor();
+        assert.doesNotMatch(await frame.locator(".about-card").innerText(), /尚未检查|已是最新|当前通道暂未发布|暂无法检查|立即更新/);
+        if (narrow) {
+          await page.locator("iframe").evaluate(el => {
+            el.style.flex = "none";
+            el.style.width = "340px";
+          });
+          assert.equal(await frame.locator("body").evaluate(() => innerWidth), 340);
+        }
+        assert.doesNotMatch(await frame.locator("body").innerText(), /受管|含本地界面/);
+        await frame.getByRole("button", { name: "检查更新" }).click();
+        for (const title of ["本地服务", "桌面端"]) {
+          const group = frame.getByRole("group", { name: title, exact: true });
+          const summary = group.locator("summary");
+          await summary.evaluate(el => el.scrollIntoView({ block: "center" }));
+          const positions = () => group.evaluate(el =>
+            [...el.querySelectorAll(".list-title, .update-action-row p, button.primary")].map(node => {
+              const { x, y } = node.getBoundingClientRect();
+              return [x, y];
+            }));
+          const before = await positions();
+          assert.equal(before.length, 3);
+          for (const open of [true, false]) {
+            await summary.click();
+            assert.equal(await group.locator("details").evaluate(el => el.open), open);
+            assert.deepEqual(await positions(), before);
+            assert.ok(await group.evaluate(el => el.scrollWidth <= el.clientWidth));
+          }
+        }
+      }
+    });
+
     test(`${engine} fits auxiliary cards below a fixed title bar`, { timeout: 30000 }, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();
@@ -1436,5 +1553,55 @@ test("shared tool presets retain launcher, Skill actions and Obsidian registrati
       const [vault] = await client.read("vaults", decodeVaults, signal);
       assert.equal((await client.registerObsidianVault(vault.vaultKey)).status, "obsidian_running");
     }
+  }
+});
+
+test("settings maintenance respects launcher conflicts, legacy hosts and browser isolation", async () => {
+  let installs = 0;
+  const make = query => createPreviewHost({
+    config: parsePreviewConfig("?surface=settings&" + query),
+    onInstall: () => { installs++; },
+  }).host;
+  for (const query of ["host=browser-ro", "host=browser-rw", "host=desktop&cli=legacy"]) {
+    const host = make(query);
+    assert.equal(host.serviceLifecycle.supported, false);
+    assert.deepEqual(await host.cliLauncher.getStatus(), { supported: false });
+    assert.deepEqual(await host.serviceLifecycle.run("uninstall"), { supported: false });
+  }
+  assert.equal(installs, 0);
+  const conflict = make("host=desktop&cli=conflict");
+  assert.equal((await conflict.cliLauncher.ensure()).state, "conflict");
+  const host = make("host=desktop&cli=disabled");
+  assert.equal((await host.cliLauncher.ensure()).state, "enabled");
+  assert.equal(host.cliLauncher.setEnabled, undefined);
+  for (const action of ["repair", "uninstall"]) await host.serviceLifecycle.run(action);
+  assert.equal(installs, 2);
+});
+
+test("preview maintenance is exclusive to the desktop settings surface", async () => {
+  for (const surface of ["main", "shell-install", "shell-retry", "shell-upgrade", "shell-wait"]) {
+    const { host } = createPreviewHost({
+      config: parsePreviewConfig("?host=desktop&surface=" + surface),
+      onInstall: () => assert.fail("unexpected handoff"),
+    });
+    assert.equal(host.cliLauncher.supported, false);
+    assert.deepEqual(await host.cliLauncher.ensure(), { supported: false });
+    assert.equal(host.serviceLifecycle.supported, false);
+    assert.deepEqual(await host.serviceLifecycle.run("repair"), { supported: false });
+  }
+});
+
+test("integration status and vault paths decode across preview and legacy responses", async () => {
+  const signal = new AbortController().signal;
+  for (const cli of ["disabled", "conflict", "enabled", "legacy"]) {
+    const client = createMockClient({ config: { ...DEFAULT_PREVIEW_CONFIG, cli } });
+    const status = await client.read("integrations/status", decodeIntegrationsStatus, signal);
+    assert.equal(status.cliLauncherState, cli === "legacy" ? undefined : cli);
+    assert.throws(() => decodeIntegrationsStatus({ ...status, cliLauncherState: "unknown" }));
+    const [vault] = await client.read("vaults", decodeVaults, signal);
+    assert.ok(vault.path);
+    assert.throws(() => decodeVaults([{ ...vault, path: null }]));
+    delete vault.path;
+    assert.equal(decodeVaults([vault])[0].path, undefined);
   }
 });

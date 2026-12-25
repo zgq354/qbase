@@ -31,7 +31,7 @@ pub fn should_show_wait_window(
 
 pub fn aux_window_size(page: &str) -> (f64, f64) {
     match page {
-        "install.html" => (520.0, 425.0),
+        "install.html" => (520.0, 332.0),
         "upgrade.html" => (520.0, 441.0),
         "retry.html" => (520.0, 398.0),
         _ => (520.0, 252.0),
@@ -143,6 +143,8 @@ impl Gate {
 }
 fn host_capabilities(surface: &str, picker: bool, autostart: bool) -> serde_json::Value {
     serde_json::json!({
+        (crate::capabilities::HOST_CLI_LAUNCHER.trim_start_matches("host.")): surface == "settings",
+        (crate::capabilities::HOST_SERVICE_LIFECYCLE.trim_start_matches("host.")): surface == "settings",
         (crate::capabilities::HOST_AUTOSTART.trim_start_matches("host.")): surface == "settings" && autostart,
         (crate::capabilities::HOST_DIRECTORY_PICKER.trim_start_matches("host.")): surface == "main" && picker
     })
@@ -155,6 +157,7 @@ pub fn script(
     surface: &str,
     modern: bool,
     shell_hint: Option<&str>,
+    service_result: Option<&str>,
 ) -> String {
     let mut grant = if modern {
         serde_json::json!({
@@ -162,6 +165,7 @@ pub fn script(
             "scope": scope,
             "surface": surface,
             "gui_update": crate::bootstrap::hint(),
+            "gui_version": env!("CARGO_PKG_VERSION"),
             "host_capabilities": host_capabilities(
                 surface,
                 crate::picker::is_supported(),
@@ -171,6 +175,11 @@ pub fn script(
     } else {
         serde_json::json!(token)
     };
+    if modern && surface == "settings" {
+        if let Some(result @ ("restart" | "update_core" | "failed")) = service_result {
+            grant["service_result"] = serde_json::json!(result);
+        }
+    }
     if modern && surface == "main" {
         if let Some(hint @ ("welcome" | "workspace")) = shell_hint {
             grant["shell_hint"] = serde_json::json!(hint);
@@ -192,7 +201,7 @@ mod tests {
         ] {
             assert_eq!(
                 host_capabilities(surface, true, true),
-                serde_json::json!({"directory_picker": picker, "autostart": autostart})
+                serde_json::json!({"directory_picker": picker, "autostart": autostart, "cli_launcher": autostart, "service_lifecycle": autostart})
             );
         }
     }
@@ -208,10 +217,15 @@ mod tests {
                     surface,
                     modern,
                     Some("welcome"),
+                    Some("restart"),
                 );
+                assert_eq!(js.contains(&format!(r#""gui_version":"{}""#, env!("CARGO_PKG_VERSION"))), modern);
+                assert_eq!(js.contains("service_result"), modern && surface == "settings");
+                assert_eq!(js.contains(r#""cli_launcher":true"#), modern && surface == "settings");
+                assert_eq!(js.contains(r#""service_lifecycle":true"#), modern && surface == "settings");
                 assert_eq!(js.contains("shell_hint"), modern && surface == "main");
                 for hint in [None, Some("unknown")] {
-                    let grant = script("origin", "secret", "read", surface, modern, hint);
+                    let grant = script("origin", "secret", "read", surface, modern, hint, None);
                     assert!(!grant.contains("shell_hint"));
                 }
                 assert!(js.contains("window===window.top"));
@@ -350,7 +364,7 @@ mod tests {
 
     #[test]
     fn aux_window_uses_compact_explicit_sizes() {
-        assert_eq!(aux_window_size("install.html"), (520.0, 425.0));
+        assert_eq!(aux_window_size("install.html"), (520.0, 332.0));
         assert_eq!(aux_window_size("upgrade.html"), (520.0, 441.0));
         assert_eq!(aux_window_size("wait.html"), (520.0, 252.0));
         assert_eq!(aux_window_size("retry.html"), (520.0, 398.0));

@@ -106,6 +106,7 @@ export function DesktopWindow({ config, entry, store, active, shield, onGesture,
       className={browser ? "os-window browser-window" : "os-window"}
       data-surface={surface}
       data-active={active}
+      data-left-clipped={(rect.x < 0 && rect.x + rect.width < 170) || undefined}
       hidden={entry.minimized}
       style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, zIndex: entry.zIndex }}
       onPointerDownCapture={(event) => {
