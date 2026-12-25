@@ -19,11 +19,11 @@
    - 私有 IPC 新增 `op: "tray.menu"` 与 `op: "tray.action"`（请求载荷使用 `action_id` 字段，UTF-8 ≤ 64 字节、无控制字符），均强制校验 IPC `token`、完整四元组身份及 `!draining`；
    - `tray.action` 全程纳入 Daemon `inFlight` 排空追踪；查内存动作表后经 `resolveRegisteredVaultStrict` 复核 `vaultId` 一致性并在 `pinnedRoot.run` 上下文中调用 `runVaultOpen` 防止子仓消失时漂移至父仓；成功后更新 `lastActiveVaultKey` 并始终失效菜单缓存，未命中返 `NOT_FOUND` 且不泄漏绝对路径或堆栈；
    - Loopback HTTP 单仓路由（`/v1/vaults/:vk/...`）同步更新内存 `lastActiveVaultKey`，`skill/install` 与 `registry.changed` 同步令集成缓存失效。
-3. **Rust 薄托盘壳通用渲染、分代隔离与 Windows UTF-8 管道修复（`packages/shell-tauri/src/tray_menu.rs`、`daemon.rs`、`desktop.rs`、`pipe.ps1`、`transport.rs`）**：
-   - `tray_menu.rs` 严格解析 `{ version: 1, revision, items }`，执行纵深护栏（`MAX_MENU_DEPTH = 3`、`MAX_MENU_NODES = 256`、`MAX_LABEL_CHARS = 120`、ASCII 控制字符清洗、`enabled` 仅接受布尔或缺失、多余分隔线折叠、Windows/Linux `&` 转义为 `&&`），按单调渲染代次分配 `dyn:<gen>:<idx>` 并以 2 代 `ActionRegistry` 隔离防晚到旧点击误路由，底部固定附加中文底座项；
-   - `daemon.rs` 新增 `supports_tray_menu()`、`tray_menu()` 与 `tray_action(action_id)`；
-   - `desktop.rs` 杜绝持锁调用 Tauri API（`status()` 释放锁后经 `run_on_main_thread` 串行更新）、仅在 `set_menu` 成功且 `menu_apply_seq` 未过期时提交 `installed_revision`、集中更新礼让并把托盘刷新移出开窗关键路径；
-   - `pipe.ps1` 与 `transport.rs` 修复 Windows 命名管道 UTF-8 字节读写（避免 ANSI/OEM 代码页破坏中文菜单）并并发读取 stdout 防止 >4KB 响应管道死锁。
+3. **Rust 薄托盘壳通用渲染、分代隔离与 Windows UTF-8 管道修复（`packages/shell-tauri/src/shell/tray_menu.rs`、`daemon/client.rs`、`shell/mod.rs`、`platform/pipe.ps1`、`platform/transport.rs`）**：
+   - `shell/tray_menu.rs` 严格解析 `{ version: 1, revision, items }`，执行纵深护栏（`MAX_MENU_DEPTH = 3`、`MAX_MENU_NODES = 256`、`MAX_LABEL_CHARS = 120`、ASCII 控制字符清洗、`enabled` 仅接受布尔或缺失、多余分隔线折叠、Windows/Linux `&` 转义为 `&&`），按单调渲染代次分配 `dyn:<gen>:<idx>` 并以 2 代 `ActionRegistry` 隔离防晚到旧点击误路由，底部固定附加中文底座项；
+   - `daemon/client.rs` 新增 `supports_tray_menu()`、`tray_menu()` 与 `tray_action(action_id)`；
+   - `shell/mod.rs` 杜绝持锁调用 Tauri API（`status()` 释放锁后经 `run_on_main_thread` 串行更新）、仅在 `set_menu` 成功且 `menu_apply_seq` 未过期时提交 `installed_revision`、集中更新礼让并把托盘刷新移出开窗关键路径；
+   - `platform/pipe.ps1` 与 `platform/transport.rs` 修复 Windows 命名管道 UTF-8 字节读写（避免 ANSI/OEM 代码页破坏中文菜单）并并发读取 stdout 防止 >4KB 响应管道死锁。
 
 ## Non-Goals
 
@@ -35,7 +35,7 @@
 
 1. **Daemon 菜单构建、安全边界与并发排空（`packages/runtime-node/src/tray-menu.test.ts`）**：
    - 覆盖 0/1/2+ 仓自适应层级、20 仓截断与 256 节点整仓预算、三档 AI 优先级、活跃仓晋升、嵌套仓删除子仓 config 经 `pinnedRoot` 拒漂移、同路径换 `vaultId` 拒旧 `action_id`、乱序并发失效不污染动作表、`shutdown` 等待在途 `tray.action`、软链仓过滤、大小写不同目录 `dev`/`ino` 批量探测不误判、UTF-8 字节上限与 `draining`/四元组拒绝。
-2. **Rust 解析护栏与真实 Daemon IPC 联调（`packages/shell-tauri/src/tray_menu.rs`、`daemon.rs`、`smoke.mjs`）**：
+2. **Rust 解析护栏与真实 Daemon IPC 联调（`packages/shell-tauri/src/shell/tray_menu.rs`、`daemon/client.rs`、`smoke.mjs`）**：
    - 覆盖深度 > 3 截断、节点 > 256 上限、控制字符/超长/空标签/非法 `enabled` 清理、多余分隔线折叠、`dyn:<gen>:<idx>` 分代与 2 代 `ActionRegistry`、`&` 转义、旧版 Daemon 降级，以及 `smoke.mjs` 中 0 TCP 端口（无 `http_origin`）下真实 Node Daemon 的中文「其他知识库」与未知 `action_id` 联调。
 3. **Spec 洁净与站点同步（`spec-hygiene.test.ts`）**：
    - `node scripts/sync-site.mjs` 同步 `site/spec/` 与 `site/manifest.json`，通过单行 ≤ 600 字符、零内部代号与相对链接校验。

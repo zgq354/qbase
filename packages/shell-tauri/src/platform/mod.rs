@@ -1,0 +1,115 @@
+pub mod autostart;
+pub mod diagnostics;
+pub mod legacy_preview;
+pub mod paths;
+pub mod picker;
+pub mod preferences;
+pub mod transport;
+
+use anyhow::{ensure, Result};
+use sha2::{Digest, Sha256};
+use std::{fs, io, path::Path};
+
+pub fn nonce() -> Result<String> {
+    let mut buf = [0; 32];
+    getrandom::fill(&mut buf).map_err(|_| anyhow::anyhow!("random unavailable"))?;
+    Ok(format!("{:x}", Sha256::digest(buf)))
+}
+pub(crate) fn plain(path: &Path, dir: bool) -> Result<fs::Metadata> {
+    let m = fs::symlink_metadata(path)?;
+    ensure!(if dir { m.is_dir() } else { m.is_file() });
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        ensure!(m.file_attributes() & 0x400 == 0);
+    }
+    Ok(m)
+}
+pub fn template(name: &str, path: &str, windows: bool) -> String {
+    if windows {
+        return format!("@\"%~dp0..\\{name}\\node.exe\" \"%~dp0..\\{name}\\cli.mjs\" %*\r\n");
+    }
+    format!("#!/bin/sh\n# qbase-managed\ndir=\"{path}\"\nexec \"$dir/bin/node\" \"$dir/cli.mjs\" \"$@\"\n")
+}
+pub(crate) fn shell_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('$', "\\$")
+        .replace('`', "\\`")
+}
+
+pub(crate) fn regular_if_present(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        result => {
+            result?;
+            plain(path, false)?;
+            Ok(true)
+        }
+    }
+}
+
+use serde_json::{json, Value};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use std::path::PathBuf;
+pub const BACKGROUND_ARG: &str = "--background";
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AutostartStatus {
+    pub supported: bool,
+    pub enabled: bool,
+    pub pending_approval: bool,
+    pub reason: Option<String>,
+}
+
+impl AutostartStatus {
+    pub fn to_json(&self) -> Value {
+        let mut obj = json!({
+            "supported": self.supported,
+            "enabled": self.enabled,
+        });
+        if self.pending_approval {
+            obj["pending_approval"] = json!(true);
+        }
+        if let Some(reason) = &self.reason {
+            obj["reason"] = json!(reason);
+        }
+        obj
+    }
+}
+
+/// Validate that the current executable path is eligible for OS autostart registration.
+#[cfg(any(target_os = "macos", windows, test))]
+pub fn check_executable_eligibility(path: &std::path::Path) -> std::result::Result<(), String> {
+    let raw = path
+        .to_str()
+        .ok_or_else(|| "无法识别当前应用路径，暂不支持设置开机自动启动".to_string())?;
+    if raw.is_empty() || raw.chars().any(|c| c.is_control()) {
+        return Err("当前应用路径包含无效字符，暂不支持设置开机自动启动".to_string());
+    }
+    let normalized = raw.replace('\\', "/");
+    let lower = normalized.to_ascii_lowercase();
+
+    if lower.contains("/.trash/") || lower.contains("/trash/") || lower.contains("/$recycle.bin/") {
+        return Err("当前应用正从废纸篓运行，请先移至应用程序目录后再开启开机自动启动".to_string());
+    }
+    if normalized.contains("/AppTranslocation/") {
+        return Err(
+            "当前应用处于系统临时隔离路径（AppTranslocation），请先移至应用程序目录后再开启开机自动启动"
+                .to_string(),
+        );
+    }
+    if normalized.starts_with("/Volumes/") {
+        return Err(
+            "当前应用正从磁盘映像或外置卷（/Volumes）运行，请先复制到本机应用程序目录后再开启开机自动启动"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn current_canonical_exe() -> std::result::Result<PathBuf, String> {
+    let raw = std::env::current_exe().map_err(|_| "无法定位当前应用可执行文件".to_string())?;
+    dunce::canonicalize(raw).map_err(|_| "无法解析当前应用真实路径".to_string())
+}

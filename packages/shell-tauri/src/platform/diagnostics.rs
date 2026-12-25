@@ -1,4 +1,4 @@
-use crate::paths;
+use crate::platform::paths;
 use anyhow::{ensure, Result};
 use std::{
     fs::{self, OpenOptions},
@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn linked_home_is_rejected_before_creation_or_open() -> Result<()> {
         use std::os::unix::fs::symlink;
-        let root = std::env::temp_dir().join(crate::bootstrap::nonce()?);
+        let root = std::env::temp_dir().join(crate::platform::nonce()?);
         fs::create_dir(&root)?;
         let link = root.join("link");
         symlink(&root, &link)?;
@@ -317,7 +317,7 @@ mod tests {
 
     #[test]
     fn oversized_history_is_discarded() -> Result<()> {
-        let root = std::env::temp_dir().join(crate::bootstrap::nonce()?);
+        let root = std::env::temp_dir().join(crate::platform::nonce()?);
         append(&root, "start")?;
         let file = directory(&root)?.join("shell.log");
         let old = file.with_extension("log.1");
@@ -340,7 +340,7 @@ mod tests {
     #[test]
     fn rotation_and_links() -> Result<()> {
         use std::os::unix::fs::{symlink, DirBuilderExt};
-        let root = std::env::temp_dir().join(crate::bootstrap::nonce()?);
+        let root = std::env::temp_dir().join(crate::platform::nonce()?);
         fs::DirBuilder::new().mode(0o700).create(&root)?;
         let dir = directory(&root)?;
         let file = dir.join("shell.log");

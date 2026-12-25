@@ -127,7 +127,7 @@ impl KeepalivePolicy {
         // Mandatory Yield #1: update lock / non-terminal update state / draining daemon.
         // Never increment failure count, never trip breaker, and preserve pending_boot.
         if update_busy || probe == KeepaliveProbe::Draining {
-            crate::diagnostics::log("INFO", "keepalive", "yield_update_or_drain");
+            crate::platform::diagnostics::log("INFO", "keepalive", "yield_update_or_drain");
             self.running_since = None;
             return KeepaliveAction::Yield;
         }
@@ -148,7 +148,7 @@ impl KeepalivePolicy {
                     self.armed = false;
                     self.pending_boot = false;
                     self.user_stopped = true;
-                    crate::diagnostics::log("INFO", "keepalive", "explicit_stop");
+                    crate::platform::diagnostics::log("INFO", "keepalive", "explicit_stop");
                     self.in_recovery_probation = false;
                     self.next_attempt_at = None;
                     return KeepaliveAction::Yield;
@@ -168,7 +168,7 @@ impl KeepalivePolicy {
             }
             // ConfirmedDead means daemon.json still exists with a dead PID (crash).
             KeepaliveProbe::ConfirmedDead => {
-                crate::diagnostics::log("INFO", "keepalive", "crash_confirmed");
+                crate::platform::diagnostics::log("INFO", "keepalive", "crash_confirmed");
                 if self.user_stopped {
                     self.next_attempt_at = None;
                     return KeepaliveAction::Idle;
@@ -209,7 +209,7 @@ impl KeepalivePolicy {
         let retry_idx = (self.consecutive_failures - 1) as usize;
         if let Some(&delay) = KEEPALIVE_BACKOFF_STEPS.get(retry_idx) {
             self.next_attempt_at = Some(now + delay);
-            crate::diagnostics::log(
+            crate::platform::diagnostics::log(
                 "INFO",
                 "keepalive",
                 &format!("backoff seconds={}", delay.as_secs()),
@@ -217,7 +217,7 @@ impl KeepalivePolicy {
             false
         } else {
             self.tripped = true;
-            crate::diagnostics::log("INFO", "keepalive", "circuit_tripped");
+            crate::platform::diagnostics::log("INFO", "keepalive", "circuit_tripped");
             self.pending_boot = false;
             self.next_attempt_at = None;
             true

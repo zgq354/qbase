@@ -1,8 +1,11 @@
 use crate::capabilities::{self, parse_capabilities};
-use crate::{paths, transport};
+use crate::platform::{paths, transport};
+
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 use std::{fs, thread::sleep, time::Duration};
+
+pub const MAX_ACTION_ID_BYTES: usize = 64;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum IpcError {
@@ -397,7 +400,7 @@ impl Daemon {
     pub fn tray_action(&self, action_id: &str) -> Result<()> {
         ensure!(
             !action_id.is_empty()
-                && action_id.len() <= crate::tray_menu::MAX_ACTION_ID_BYTES
+                && action_id.len() <= MAX_ACTION_ID_BYTES
                 && action_id.bytes().all(|b| b > 0x1f && b != 0x7f)
         );
         active(&self.0)?;
@@ -418,7 +421,7 @@ impl Daemon {
         )?;
         input.push(b'\n');
         transport::exchange(self.0["ipc_path"].as_str().unwrap(), &input)
-            .inspect_err(|_| crate::diagnostics::log("WARN", "ipc", "exchange_failed"))
+            .inspect_err(|_| crate::platform::diagnostics::log("WARN", "ipc", "exchange_failed"))
     }
     pub fn current(&self, s: &Session) -> bool {
         self.0["instance_id"] == s.instance
@@ -632,12 +635,12 @@ mod tests {
         ensure!(d.0.get("http_origin").is_none());
         ensure!(d.supports_tray_menu());
         let raw_tray = d.tray_menu()?;
-        let parsed_tray = crate::tray_menu::parse_tray_menu(&raw_tray, 1)?;
+        let parsed_tray = crate::shell::tray_menu::parse_tray_menu(&raw_tray, 1)?;
         ensure!(!parsed_tray.revision.is_empty());
         ensure!(!parsed_tray.items.is_empty());
         ensure!(parsed_tray.items.iter().any(|n| matches!(
             n,
-            crate::tray_menu::SanitizedNode::Submenu { label, .. } if label == "其他知识库"
+            crate::shell::tray_menu::SanitizedNode::Submenu { label, .. } if label == "其他知识库"
         )));
         ensure!(d.tray_action("act_0000000000000000").is_err());
         // Confirm tray.menu / tray.action still did not trigger http.ensure (0 TCP ports).
@@ -698,9 +701,9 @@ mod tests {
         ensure!(auth().is_ok());
         let client = d.issue(false, |_| panic!("unconfirmed session"))?;
         let (exit, wait) = std::sync::mpsc::channel();
-        crate::control::start(
+        crate::daemon::control::start(
             move |quit, reply| {
-                let _ = reply.send(crate::control::Response {
+                let _ = reply.send(crate::daemon::control::Response {
                     window: true,
                     revoked: !quit || client.revoke(),
                     upgrading: false,
@@ -832,7 +835,7 @@ mod tests {
     #[test]
     fn shared_capability_vectors() {
         let vectors: Vec<Value> =
-            serde_json::from_str(include_str!("../tests/capability-vectors.json")).unwrap();
+            serde_json::from_str(include_str!("../../tests/capability-vectors.json")).unwrap();
         for v in vectors {
             let entries = match v["repeat"].as_u64() {
                 Some(n) => Value::Array(vec![v["entries"][0].clone(); n as usize]),
@@ -893,7 +896,7 @@ mod tests {
             io::{BufRead, BufReader, Write},
             os::unix::{fs::DirBuilderExt, net::UnixListener},
         };
-        let dir = std::path::PathBuf::from(format!("revoke-{}", crate::bootstrap::nonce()?));
+        let dir = std::path::PathBuf::from(format!("revoke-{}", crate::platform::nonce()?));
         fs::DirBuilder::new().mode(0o700).create(&dir)?;
         let socket = dir.join("ipc");
         let listener = UnixListener::bind(&socket)?;

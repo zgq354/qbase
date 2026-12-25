@@ -1,4 +1,5 @@
-use super::{lock, paths, regular_if_present, repair};
+use super::repair;
+use crate::platform::{legacy_preview, nonce, paths, regular_if_present};
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{
@@ -6,15 +7,169 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use std::{
+    fs::{File, OpenOptions},
+    io::Write,
+};
 
-pub fn internal(root: &Path) -> PathBuf {
-    root.join(if cfg!(windows) {
-        "bin/qbase.cmd"
-    } else {
-        "bin/qbase"
-    })
+pub fn lock(root: &Path) -> Result<File> {
+    let dir = root.parent().context("parent")?;
+    fs::create_dir_all(dir)?;
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let f = options.open(dir.join(legacy_preview::lock_name(root)))?;
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        ensure!(
+            unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
+            "installation busy"
+        );
+    }
+    Ok(f)
+}
+pub(crate) fn publish(path: &Path, text: &str) -> Result<()> {
+    let tmp = path.with_extension(nonce()?);
+    let f = File::create_new(&tmp)?;
+    let result = (|mut f: File| -> Result<()> {
+        f.write_all(text.as_bytes())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(fs::Permissions::from_mode(0o755))?;
+        }
+        f.sync_all()?;
+        Ok(())
+    })(f)
+    .and_then(|_| fs::hard_link(&tmp, path).map_err(Into::into));
+    let _ = fs::remove_file(tmp);
+    result
+}
+// Keep the original inode for rollback. New files use no-clobber publication.
+pub(super) fn replace_owned(
+    path: &Path,
+    text: &str,
+    backup: &Path,
+    validate: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    if !regular_if_present(path)? {
+        return publish(path, text);
+    }
+    validate(path)?;
+    fs::hard_link(path, backup)?;
+    let next = backup.with_extension("next");
+    publish(&next, text)?;
+    fs::rename(next, path)?;
+    Ok(())
 }
 
+pub(super) fn replace_launcher(
+    path: &Path,
+    text: &str,
+    backup: &Path,
+    previous: Option<&str>,
+) -> Result<()> {
+    if let Some(expected) = previous {
+        replace_owned(path, text, backup, |current| {
+            ensure!(paths::read_launcher(current)? == expected);
+            Ok(())
+        })
+    } else {
+        publish(path, text)
+    }
+}
+
+pub(crate) fn validate_migration_marker(path: &Path) -> Result<()> {
+    let metadata = paths::plain(path, false)?;
+    ensure!(metadata.len() < 16384 && !metadata.permissions().readonly());
+    let file = OpenOptions::new().read(true).write(true).open(path)?;
+    let v: Value = serde_json::from_reader(file)?;
+    ensure!(
+        v["schema_version"] == 1
+            && v["release_plan_id"]
+                .as_str()
+                .is_some_and(|id| !id.trim().is_empty())
+            && v["release"].as_str().is_some_and(paths::release)
+    );
+    Ok(())
+}
+
+pub(crate) fn retire_before_fresh_install(
+    managed: &Path,
+    stop: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    let Some(old) = retirement_target(managed)? else {
+        return Ok(());
+    };
+    retire(&old, &external(&old)?, &paths::data()?, stop)
+        .inspect(|_| crate::platform::diagnostics::log("INFO", "install", "legacy_retired"))
+}
+
+pub(crate) fn retirement_target(managed: &Path) -> Result<Option<std::path::PathBuf>> {
+    let old = legacy_preview::previous_root(managed);
+    if !old.is_symlink() && !old.try_exists()? {
+        return Ok(None);
+    }
+    if managed.try_exists()? {
+        paths::plain(managed, true)?;
+        let bin = managed.join("bin");
+        if bin.is_symlink() || bin.try_exists()? {
+            paths::plain(&bin, true)?;
+        }
+        if regular_if_present(&internal(managed))? {
+            paths::launcher_at(managed)?;
+            return Ok(None);
+        }
+        // Do not retire a working installation into a conflicting repair.
+        repair::inspect(managed, &internal(managed), None)?;
+        let marker = managed.join("v2-migrated.json");
+        if regular_if_present(&marker)? {
+            validate_migration_marker(&marker)?;
+        }
+        // Check every residual entry, including the marker's referenced release and UI.
+        super::uninstall::Plan::scan(managed)?;
+        #[cfg(unix)]
+        for dir in [managed, bin.as_path()] {
+            if dir.try_exists()? {
+                ensure!(!paths::plain(dir, true)?.permissions().readonly());
+            }
+        }
+    }
+    Ok(Some(old))
+}
+
+pub(crate) fn retire(
+    old: &Path,
+    entry: &Path,
+    data: &Path,
+    stop: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    remove(old, entry, data, || {
+        let root = dunce::canonicalize(old)?;
+        let internal = internal(&root);
+        let launcher = if regular_if_present(&internal)? {
+            &internal
+        } else {
+            entry
+        };
+        let name = repair::direct_release(&root, &paths::read_launcher(launcher)?)?;
+        paths::plain(&root.join(name), true)?;
+        stop(&root)
+    })
+    .context("无法安全清理旧安装，请检查陌生文件、收据和本地服务状态后重试")
+}
+
+pub use super::uninstall::internal;
 pub(super) fn external(root: &Path) -> Result<PathBuf> {
     if cfg!(windows) {
         return Ok(internal(root));
@@ -25,20 +180,7 @@ pub(super) fn external(root: &Path) -> Result<PathBuf> {
 }
 
 #[cfg(unix)]
-pub(super) fn entry(root: &Path, path: &Path) -> Result<Option<String>> {
-    let bin = path.parent().context("bin")?;
-    if bin.try_exists()? || bin.is_symlink() {
-        paths::plain(bin, true)?;
-    }
-    if !regular_if_present(path)? {
-        return Ok(None);
-    }
-    let text = paths::read_launcher(path)?;
-    if !super::legacy_preview::is_forwarder(root, &text) {
-        repair::direct_release(root, &text)?;
-    }
-    Ok(Some(text))
-}
+pub(crate) use super::repair::entry;
 
 #[cfg(unix)]
 fn cli(root: &Path, path: &Path, set: Option<bool>) -> Result<(bool, bool)> {
@@ -49,8 +191,8 @@ fn cli(root: &Path, path: &Path, set: Option<bool>) -> Result<(bool, bool)> {
             fs::create_dir_all(bin)?;
             paths::plain(bin, true)?;
             if old.as_deref() != Some(repair::FORWARDER) {
-                let backup = bin.join(format!(".qbase-{}", super::nonce()?));
-                super::replace_launcher(path, repair::FORWARDER, &backup, old.as_deref())?;
+                let backup = bin.join(format!(".qbase-{}", nonce()?));
+                replace_launcher(path, repair::FORWARDER, &backup, old.as_deref())?;
                 if old.is_some() {
                     fs::remove_file(backup)?;
                 }
@@ -104,7 +246,7 @@ pub fn status(ensure: bool, authorize: impl FnOnce() -> Result<()>) -> Result<Va
             repair::direct_release(&dunce::canonicalize(&root)?, &text)?;
             fs::create_dir_all(root.join("bin"))?;
             paths::plain(&root.join("bin"), true)?;
-            super::publish(&internal(&root), &text)?;
+            publish(&internal(&root), &text)?;
         }
         ensure!(paths::launcher()?.launcher_path == internal(&dunce::canonicalize(&root)?));
         status_at(&dunce::canonicalize(&root)?, &path, Some(true))
@@ -130,7 +272,7 @@ fn locked<T>(root: &Path, external_path: &Path, work: impl FnOnce() -> Result<T>
     ensure!(tables == 0, "unexpected lock database schema");
     let gui = root.join("gui-update-state.json");
     regular_if_present(&gui)?;
-    ensure!(!crate::keepalive::state_file_in_progress(&gui));
+    ensure!(!crate::daemon::keepalive::state_file_in_progress(&gui));
     #[cfg(unix)]
     let cli = entry(&dunce::canonicalize(root)?, external_path)
         .is_ok()
@@ -153,7 +295,7 @@ pub fn uninstall(stop: impl FnOnce() -> Result<()>) -> Result<()> {
     })
 }
 
-pub(super) fn remove(
+pub(crate) fn remove(
     root: &Path,
     path: &Path,
     data: &Path,

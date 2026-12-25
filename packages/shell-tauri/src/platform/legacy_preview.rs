@@ -1,13 +1,13 @@
 // Remove with the last installations that predate the channel-independent layout.
-use super::{maintenance, paths, regular_if_present, repair};
-use anyhow::{ensure, Context, Result};
+use super::{plain, regular_if_present, shell_path, template};
+use anyhow::{ensure, Result};
 use std::{collections::BTreeMap, path::Path};
 
 fn legacy(root: &Path) -> bool {
     root.file_name().is_some_and(|name| name == "preview")
 }
 
-pub(super) fn lock_name(root: &Path) -> &'static str {
+pub(crate) fn lock_name(root: &Path) -> &'static str {
     if legacy(root) {
         "preview.install.lock"
     } else {
@@ -15,7 +15,7 @@ pub(super) fn lock_name(root: &Path) -> &'static str {
     }
 }
 
-pub(super) fn write_receipt(dir: &Path, receipt: &serde_json::Value, current: bool) -> Result<()> {
+pub(crate) fn write_receipt(dir: &Path, receipt: &serde_json::Value, current: bool) -> Result<()> {
     let name = if current {
         "release.json"
     } else {
@@ -25,16 +25,16 @@ pub(super) fn write_receipt(dir: &Path, receipt: &serde_json::Value, current: bo
     Ok(())
 }
 
-pub(super) fn target_launcher(dir: &Path, name: &str) -> Result<String> {
+pub(crate) fn target_launcher(dir: &Path, name: &str) -> Result<String> {
     if cfg!(unix) && receipt_name(dir)? == "preview.json" {
-        let absolute = paths::shell_path(&dunce::canonicalize(dir)?);
-        return Ok(paths::template(name, &absolute, false).replacen(
+        let absolute = shell_path(&dunce::canonicalize(dir)?);
+        return Ok(template(name, &absolute, false).replacen(
             "# qbase-managed",
             "# qbase-preview",
             1,
         ));
     }
-    Ok(paths::template(
+    Ok(template(
         name,
         &format!("$HOME/.local/share/qbase/managed/{name}"),
         cfg!(windows),
@@ -50,14 +50,14 @@ pub(crate) fn receipt_name(dir: &Path) -> Result<&'static str> {
     Ok("release.json")
 }
 
-pub(super) fn check_duplicate(
+pub(crate) fn check_duplicate(
     dir: &Path,
     receipt: &serde_json::Value,
     allowed: &mut BTreeMap<String, Option<String>>,
 ) -> Result<()> {
     let old = dir.join("preview.json");
     if regular_if_present(&old)? && regular_if_present(&dir.join("release.json"))? {
-        ensure!(paths::plain(&old, false)?.len() <= 1024 * 1024);
+        ensure!(plain(&old, false)?.len() <= 1024 * 1024);
         ensure!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(old)?)? == *receipt);
         allowed.insert("preview.json".into(), None);
     }
@@ -68,12 +68,12 @@ pub(crate) fn matches_unix(root: &Path, name: &str, text: &str) -> bool {
     if cfg!(windows) {
         return false;
     }
-    let absolute = paths::template(name, &paths::shell_path(&root.join(name)), false);
+    let absolute = template(name, &shell_path(&root.join(name)), false);
     if text == absolute.replacen("# qbase-managed", "# qbase-preview", 1) {
         return true;
     }
     let base = if legacy(root) { "preview" } else { "managed" };
-    let home = paths::template(
+    let home = template(
         name,
         &format!("$HOME/.local/share/qbase/{base}/{name}"),
         false,
@@ -82,84 +82,25 @@ pub(crate) fn matches_unix(root: &Path, name: &str, text: &str) -> bool {
 }
 
 #[cfg(unix)]
-pub(super) fn is_forwarder(root: &Path, text: &str) -> bool {
+pub(crate) fn is_forwarder(root: &Path, text: &str, forwarder: &str) -> bool {
     let (template, prefix) = if legacy(root) {
         ("#!/bin/sh\n# qbase-preview-forwarder\nexec \"$HOME/.local/share/qbase/preview/bin/qbase\" \"$@\"\n", "$HOME/.local/share/qbase/preview")
     } else {
-        (repair::FORWARDER, "$HOME/.local/share/qbase/managed")
+        (forwarder, "$HOME/.local/share/qbase/managed")
     };
-    text == template || text == template.replace(prefix, &paths::shell_path(root))
+    text == template || text == template.replace(prefix, &shell_path(root))
 }
 
-pub(super) fn retire_before_fresh_install(
-    managed: &Path,
-    stop: impl FnOnce(&Path) -> Result<()>,
-) -> Result<()> {
-    let Some(old) = retirement_target(managed)? else {
-        return Ok(());
-    };
-    retire(&old, &maintenance::external(&old)?, &paths::data()?, stop)
-        .inspect(|_| crate::diagnostics::log("INFO", "install", "legacy_retired"))
-}
-
-fn retirement_target(managed: &Path) -> Result<Option<std::path::PathBuf>> {
-    let old = managed.with_file_name("preview");
-    if !old.is_symlink() && !old.try_exists()? {
-        return Ok(None);
-    }
-    if managed.try_exists()? {
-        paths::plain(managed, true)?;
-        let bin = managed.join("bin");
-        if bin.is_symlink() || bin.try_exists()? {
-            paths::plain(&bin, true)?;
-        }
-        if regular_if_present(&maintenance::internal(managed))? {
-            paths::launcher_at(managed)?;
-            return Ok(None);
-        }
-        // Do not retire a working installation into a conflicting repair.
-        repair::inspect(managed, &maintenance::internal(managed), None)?;
-        let marker = managed.join("v2-migrated.json");
-        if regular_if_present(&marker)? {
-            super::validate_migration_marker(&marker)?;
-        }
-        // Check every residual entry, including the marker's referenced release and UI.
-        super::uninstall::Plan::scan(managed)?;
-        #[cfg(unix)]
-        for dir in [managed, bin.as_path()] {
-            if dir.try_exists()? {
-                ensure!(!paths::plain(dir, true)?.permissions().readonly());
-            }
-        }
-    }
-    Ok(Some(old))
-}
-
-fn retire(
-    old: &Path,
-    entry: &Path,
-    data: &Path,
-    stop: impl FnOnce(&Path) -> Result<()>,
-) -> Result<()> {
-    maintenance::remove(old, entry, data, || {
-        let root = dunce::canonicalize(old)?;
-        let internal = maintenance::internal(&root);
-        let launcher = if regular_if_present(&internal)? {
-            &internal
-        } else {
-            entry
-        };
-        let name = repair::direct_release(&root, &paths::read_launcher(launcher)?)?;
-        paths::plain(&root.join(name), true)?;
-        stop(&root)
-    })
-    .context("无法安全清理旧安装，请检查陌生文件、收据和本地服务状态后重试")
+pub(crate) fn previous_root(managed: &Path) -> std::path::PathBuf {
+    managed.with_file_name("preview")
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::bootstrap::{lock, nonce, publish};
+    use crate::bootstrap::{maintenance, verify_then_retire};
+    use crate::platform::{nonce, paths};
+    use maintenance::{lock, publish, retire, retire_before_fresh_install, retirement_target};
     use serde_json::json;
     use std::fs;
 
@@ -209,9 +150,7 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap())?;
             fs::write(path, "keep")?;
         }
-        assert!(
-            crate::bootstrap::verify_then_retire(&managed, || anyhow::bail!("invalid UI")).is_err()
-        );
+        assert!(verify_then_retire(&managed, || anyhow::bail!("invalid UI")).is_err());
         assert!(!home.join("preview.install.lock").exists());
         assert!(internal.exists() && external.exists() && release.join("preview.json").exists());
         fs::create_dir(&managed)?;
@@ -238,7 +177,7 @@ mod tests {
             r#"{"schema_version":1,"release":"release.missing","release_plan_id":"old"}"#,
         )?;
         fs::set_permissions(&marker, std::os::unix::fs::PermissionsExt::from_mode(0o444))?;
-        assert!(crate::bootstrap::validate_migration_marker(&marker).is_err());
+        assert!(maintenance::validate_migration_marker(&marker).is_err());
         unchanged();
         fs::remove_file(marker)?;
         fs::remove_dir(&managed)?;

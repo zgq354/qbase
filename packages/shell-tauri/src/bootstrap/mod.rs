@@ -1,4 +1,7 @@
-pub(crate) mod legacy_preview;
+use crate::platform::{legacy_preview, nonce, regular_if_present};
+use maintenance::{lock, replace_launcher, replace_owned, validate_migration_marker};
+pub(crate) use uninstall::platform;
+use uninstall::is_valid_sha256;
 mod uninstall;
 #[cfg(windows)]
 mod user_path;
@@ -10,12 +13,12 @@ use progress::{Progress, Stage};
 #[cfg(test)]
 mod repair_tests;
 
-use crate::paths;
+use crate::platform::paths;
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Read, Write},
     path::Path,
     process::Command,
@@ -29,45 +32,6 @@ pub fn trusted(label: &str, url: &str) -> bool {
             url,
             "tauri://localhost/install.html" | "http://tauri.localhost/install.html"
         )
-}
-pub fn lock(root: &Path) -> Result<File> {
-    let dir = root.parent().context("parent")?;
-    fs::create_dir_all(dir)?;
-    let mut options = OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.share_mode(0);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    }
-    let f = options.open(dir.join(legacy_preview::lock_name(root)))?;
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsRawFd;
-        ensure!(
-            unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
-            "installation busy"
-        );
-    }
-    Ok(f)
-}
-pub fn nonce() -> Result<String> {
-    let mut buf = [0; 32];
-    getrandom::fill(&mut buf).map_err(|_| anyhow::anyhow!("random unavailable"))?;
-    Ok(format!("{:x}", Sha256::digest(buf)))
-}
-fn platform(os: &str, arch: &str) -> Result<&'static str> {
-    match (os, arch) {
-        ("windows", "x86_64") => Ok("win32-x64"),
-        ("macos", "aarch64") => Ok("darwin-arm64"),
-        ("linux", "x86_64") => Ok("linux-x64"),
-        _ => anyhow::bail!("暂不支持在 {os} ({arch}) 上安装本地服务"),
-    }
 }
 fn fetch(path: &str, seconds: u64) -> Result<impl Read> {
     let response = ureq::AgentBuilder::new()
@@ -112,12 +76,6 @@ pub fn hint() -> Value {
     drop(guard);
     trigger_refresh_once();
     json!({"state": "unavailable"})
-}
-
-fn is_valid_sha256(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
 fn is_valid_component_ref(module: &str, r: &Value, format: &str) -> bool {
@@ -479,28 +437,11 @@ fn unpack(part: &str, file: File, dir: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn publish(path: &Path, text: &str) -> Result<()> {
-    let tmp = path.with_extension(nonce()?);
-    let f = File::create_new(&tmp)?;
-    let result = (|mut f: File| -> Result<()> {
-        f.write_all(text.as_bytes())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            f.set_permissions(fs::Permissions::from_mode(0o755))?;
-        }
-        f.sync_all()?;
-        Ok(())
-    })(f)
-    .and_then(|_| fs::hard_link(&tmp, path).map_err(Into::into));
-    let _ = fs::remove_file(tmp);
-    result
-}
 pub(crate) fn validate_channel(channel: &str) -> Result<(), InstallProgress> {
     if matches!(channel, "preview" | "canary" | "stable") {
         return Ok(());
     }
-    crate::diagnostics::log("WARN", "install", "invalid_channel");
+    crate::platform::diagnostics::log("WARN", "install", "invalid_channel");
     Err(InstallProgress::REJECTED)
 }
 
@@ -509,10 +450,10 @@ pub fn install(
     mut send: impl FnMut(InstallProgress),
 ) -> Result<(), InstallProgress> {
     validate_channel(channel).inspect_err(|failure| send(*failure))?;
-    crate::diagnostics::log("INFO", "install", &format!("started channel={channel}"));
+    crate::platform::diagnostics::log("INFO", "install", &format!("started channel={channel}"));
     let mut progress = Progress::new(&mut send);
     install_release(channel, &mut progress)
-        .and_then(|_| crate::control::connected(Value::Null))
+        .and_then(|_| crate::daemon::control::connected(Value::Null))
         // Return the same bounded snapshot even when the Channel is absent or delayed.
         .inspect(|_| progress.done())
         .map_err(|err| {
@@ -532,11 +473,11 @@ fn probe_target(dir: &Path, flag: &str) -> Result<Value> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
-fn verify_then_retire(root: &Path, verify: impl FnOnce() -> Result<()>) -> Result<()> {
+pub(crate) fn verify_then_retire(root: &Path, verify: impl FnOnce() -> Result<()>) -> Result<()> {
     verify()?;
-    legacy_preview::retire_before_fresh_install(root, crate::daemon::stop_at)
-        .inspect(|_| crate::diagnostics::log("INFO", "install", "legacy_retirement_checked"))
-        .inspect_err(|_| crate::diagnostics::log("ERROR", "install", "legacy_retirement_failed"))
+    maintenance::retire_before_fresh_install(root, crate::daemon::client::stop_at)
+        .inspect(|_| crate::platform::diagnostics::log("INFO", "install", "legacy_retirement_checked"))
+        .inspect_err(|_| crate::platform::diagnostics::log("ERROR", "install", "legacy_retirement_failed"))
 }
 
 fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
@@ -598,7 +539,7 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
         db.busy_timeout(Duration::ZERO)?;
         let _tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         ensure!(
-            !crate::keepalive::state_file_in_progress(&root.join("gui-update-state.json")),
+            !crate::daemon::keepalive::state_file_in_progress(&root.join("gui-update-state.json")),
             "desktop update busy"
         );
         #[cfg(unix)]
@@ -644,46 +585,6 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
     }
     result
 }
-fn regular_if_present(path: &Path) -> Result<bool> {
-    match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        result => {
-            result?;
-            paths::plain(path, false)?;
-            Ok(true)
-        }
-    }
-}
-
-// Keep the original inode for rollback. New files use no-clobber publication.
-fn replace_owned(
-    path: &Path,
-    text: &str,
-    backup: &Path,
-    validate: impl FnOnce(&Path) -> Result<()>,
-) -> Result<()> {
-    if !regular_if_present(path)? {
-        return publish(path, text);
-    }
-    validate(path)?;
-    fs::hard_link(path, backup)?;
-    let next = backup.with_extension("next");
-    publish(&next, text)?;
-    fs::rename(next, path)?;
-    Ok(())
-}
-
-fn replace_launcher(path: &Path, text: &str, backup: &Path, previous: Option<&str>) -> Result<()> {
-    if let Some(expected) = previous {
-        replace_owned(path, text, backup, |current| {
-            ensure!(paths::read_launcher(current)? == expected);
-            Ok(())
-        })
-    } else {
-        publish(path, text)
-    }
-}
-
 fn restore(path: &Path, backup: &Path) -> io::Result<()> {
     if backup.try_exists()? {
         fs::rename(backup, path)
@@ -699,17 +600,6 @@ impl std::fmt::Display for RollbackFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "安装回滚失败：{}", self.0.join(", "))
     }
-}
-
-fn validate_migration_marker(path: &Path) -> Result<()> {
-    let metadata = paths::plain(path, false)?;
-    ensure!(metadata.len() < 16384 && !metadata.permissions().readonly());
-    let file = OpenOptions::new().read(true).write(true).open(path)?;
-    let v: Value = serde_json::from_reader(file)?;
-    ensure!(v["schema_version"] == 1
-        && v["release_plan_id"].as_str().is_some_and(|id| !id.trim().is_empty())
-        && v["release"].as_str().is_some_and(paths::release));
-    Ok(())
 }
 
 // Caller holds the installation and update locks until rollback completes.
@@ -808,10 +698,10 @@ fn commit_release(
             }
         }
         if !failures.is_empty() {
-            crate::diagnostics::log("ERROR", "install", "rollback_failed");
+            crate::platform::diagnostics::log("ERROR", "install", "rollback_failed");
             return Err(error.context(RollbackFailed(failures)));
         }
-        crate::diagnostics::log("WARN", "install", "rolled_back");
+        crate::platform::diagnostics::log("WARN", "install", "rolled_back");
         return Err(error);
     }
     Ok(())
@@ -823,7 +713,7 @@ mod tests {
 
     #[test]
     fn release_notes_shared_vectors() {
-        let cases: Value = serde_json::from_str(include_str!("../../core/test/release-notes.json")).unwrap();
+        let cases: Value = serde_json::from_str(include_str!("../../../core/test/release-notes.json")).unwrap();
         for case in cases["urls"].as_array().unwrap() {
             let raw = case[0].as_str().unwrap();
             let expected = case[1].as_str();

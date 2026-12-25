@@ -1,4 +1,5 @@
 use super::*;
+use super::maintenance::publish;
 use std::path::PathBuf;
 
 struct Installation {

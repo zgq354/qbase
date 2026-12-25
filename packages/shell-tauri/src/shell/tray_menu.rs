@@ -5,7 +5,7 @@ use std::collections::HashMap;
 pub const MAX_MENU_DEPTH: usize = 3;
 pub const MAX_MENU_NODES: usize = 256;
 pub const MAX_LABEL_CHARS: usize = 120;
-pub const MAX_ACTION_ID_BYTES: usize = 64;
+use crate::daemon::client::MAX_ACTION_ID_BYTES;
 pub const DYNAMIC_ID_PREFIX: &str = "dyn:";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
