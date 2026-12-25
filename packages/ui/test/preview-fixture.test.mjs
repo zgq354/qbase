@@ -1082,6 +1082,132 @@ async function assertDisclosurePanels(container) {
 // Playwright module entry when using an external browser installation.
 if (process.env.QBASE_PREVIEW_URL) {
   for (const engine of ["chromium", "firefox"]) {
+    test(`${engine} contains overflow across consecutive viewport resizes`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage();
+      page.setDefaultTimeout(5000);
+      const failures = [];
+      async function sweep(name, ready) {
+        await page.locator(ready).first().waitFor();
+        for (const [width, height] of [[1280, 800], [721, 540], [720, 539], [420, 640],
+          [381, 407], [380, 900], [499, 573], [781, 601], [1280, 960]]) {
+          await page.setViewportSize({ width, height });
+          const issues = await page.evaluate(async () => {
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            const shells = "html, body, #app, .desk, .workspace-pane, .settings-shell, .content-region, .keep-alive-host";
+            const scrolls = ".sidebar, .switcher-popover, .content-scroll, .tab-pane-scroll, .file-list, .ds-dialog-body, .welcome-shell, .expired-screen";
+            const issues = [];
+            for (const el of document.querySelectorAll(shells + ", " + scrolls)) {
+              if (!el.clientWidth || !el.clientHeight) continue;
+              const style = getComputedStyle(el);
+              const dx = el.scrollWidth - el.clientWidth;
+              const dy = el.scrollHeight - el.clientHeight;
+              const scroll = el.matches(scrolls);
+              if (dx > 0 || (scroll ? dy === 1 : dy > 0) ||
+                  (scroll && (style.overflowX !== "hidden" || style.overflowY !== "auto")) ||
+                  (el.matches(".workspace-pane, .settings-shell") && style.overflow !== "hidden")) {
+                issues.push([el.className || el.tagName, dx, dy, style.overflow]);
+              }
+            }
+            return issues;
+          });
+          if (issues.length) failures.push({ name, width, issues });
+        }
+      }
+      const url = new URL("app.html", process.env.QBASE_PREVIEW_URL);
+      await page.goto(url.href);
+      for (const title of ["概览", "版本历史", "应用接入"]) {
+        await page.locator(".sidebar-nav").getByText(title, { exact: true }).click();
+        await page.locator(".tab-pane-scroll:visible").getByRole("heading", { name: title, level: 1 }).waitFor();
+        await sweep(title, ".tab-pane-scroll:visible .module-stack");
+      }
+      url.search = "surface=settings&host=desktop&scenario=channel-skew";
+      await page.goto(url.href);
+      await sweep("设置", ".remove-service");
+      url.search = "scenario=zero-vault";
+      await page.goto(url.href);
+      await sweep("欢迎", ".welcome-main");
+      assert.deepEqual(failures, []);
+    });
+
+    test(`${engine} aligns uninstall options and applies autostart changes only on confirmation`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 380, height: 640 } });
+      page.setDefaultTimeout(5000);
+      await page.goto(new URL("app.html?surface=settings&host=desktop&autostart=enabled&slow=1", process.env.QBASE_PREVIEW_URL).href);
+      const toggle = page.locator('[aria-label="开机自动启动"]');
+      const open = page.locator(".remove-service");
+      const dialog = page.getByRole("dialog");
+      const card = dialog.locator("label.confirm-option-card");
+      const box = card.getByRole("checkbox");
+      await open.click();
+      assert.equal(await toggle.getAttribute("aria-checked"), "true");
+      assert.equal(await box.isChecked(), false);
+      await dialog.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+      const layout = await dialog.evaluate(el => {
+        const style = selector => getComputedStyle(el.querySelector(selector));
+        const size = selector => parseFloat(style(selector).fontSize);
+        const title = el.querySelector(".confirm-option-title").getBoundingClientRect();
+        const check = el.querySelector("input").getBoundingClientRect();
+        const firstLine = title.top + parseFloat(style(".confirm-option-title").lineHeight) / 2;
+        return [size(".ds-dialog-title"), size(".ds-dialog-description"), size(".confirm-option-title"),
+          size(".confirm-option-hint"), title.left - check.right, Math.abs(check.top + check.height / 2 - firstLine) < 1];
+      });
+      assert.deepEqual(layout, [16, 13, 13, 12, 10, true]);
+      assert.ok(await dialog.locator(".ds-dialog-body").evaluate(el =>
+        el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+      await card.click({ position: { x: 4, y: 4 } });
+      assert.equal(await box.isChecked(), true);
+      await dialog.getByRole("button", { name: "取消" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(await toggle.getAttribute("aria-checked"), "true");
+      await open.click();
+      assert.equal(await box.isChecked(), false);
+      await card.locator(".confirm-option-hint").click();
+      assert.equal(await box.isChecked(), true);
+      await dialog.getByRole("button", { name: "卸载本地服务", exact: true }).click();
+      await dialog.waitFor({ state: "hidden" });
+      await page.getByRole("button", { name: "卸载中…" }).waitFor();
+      await t.waitFor(async () => assert.equal(await toggle.getAttribute("aria-checked"), "false"));
+    });
+
+    test(`${engine} fits fractional auxiliary padding and scrolls in short windows`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      // 5vw at 413px gives 20.65px padding. Capture the native page's first size request.
+      const width = 413;
+      const page = await browser.newPage({ viewport: { width, height: 640 } });
+      await page.addInitScript(() => {
+        window.__TAURI_INTERNALS__ = {
+          async invoke(command, payload) {
+            if (command === "set_window_content_size") window.firstHeight ??= payload.request.height;
+          },
+        };
+      });
+      for (const name of ["install", "wait", "retry", "upgrade"]) {
+        await page.goto(new URL(`../../shell-tauri/pages/${name}.html`, import.meta.url).href);
+        const height = await page.evaluate(() => window.firstHeight);
+        assert.ok(Number.isInteger(height) && height > 120, name);
+        await page.setViewportSize({ width, height });
+        assert.deepEqual(await page.evaluate(() => {
+          const root = document.documentElement;
+          const bottom = document.querySelector("main").getBoundingClientRect().bottom;
+          return [root.scrollWidth - innerWidth, root.scrollHeight - innerHeight,
+            innerHeight === Math.ceil(bottom + parseFloat(getComputedStyle(document.body).paddingBottom))];
+        }), [0, 0, true], name);
+        await page.setViewportSize({ width, height: 120 });
+        assert.ok(await page.evaluate(() => {
+          window.scrollTo(0, document.documentElement.scrollHeight);
+          return scrollY > 0 && document.querySelector("main").getBoundingClientRect().bottom <= innerHeight;
+        }), name);
+      }
+    });
+
     test(`${engine} exposes local log recovery only on failure and retry pages`, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();
