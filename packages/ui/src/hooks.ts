@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export type ThemeMode = "system" | "light" | "dark";
+export type ThemeMode = import("@qbase/core/daemon-protocol").ThemePreference;
 export type ResolvedTheme = "light" | "dark";
 
 const THEME_KEY = "qbase.theme";
@@ -24,7 +24,7 @@ function applyTheme(mode: ThemeMode) {
   else root.setAttribute("data-theme", mode);
 }
 
-export function useTheme(): [ThemeMode, (mode: ThemeMode) => void] {
+export function useTheme(syncStorage = true): [ThemeMode, (mode: ThemeMode, cache?: boolean) => void] {
   const [theme, setThemeState] = useState<ThemeMode>(() => {
     const initial = readTheme();
     applyTheme(initial);
@@ -36,6 +36,7 @@ export function useTheme(): [ThemeMode, (mode: ThemeMode) => void] {
   }, [theme]);
 
   useEffect(() => {
+    if (!syncStorage) return;
     const onStorage = (event: StorageEvent) => {
       if (event.key === THEME_KEY) {
         const next = readTheme();
@@ -45,11 +46,12 @@ export function useTheme(): [ThemeMode, (mode: ThemeMode) => void] {
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  }, [syncStorage]);
 
-  function setTheme(mode: ThemeMode) {
+  function setTheme(mode: ThemeMode, cache = true) {
     setThemeState(mode);
     applyTheme(mode);
+    if (!cache) return;
     try {
       localStorage.setItem(THEME_KEY, mode);
     } catch {}

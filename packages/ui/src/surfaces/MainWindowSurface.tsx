@@ -1,3 +1,4 @@
+import { supportsPreferences } from "../data/preferences";
 import { useUnregisterVault } from "../data/useUnregisterVault";
 import { Brand } from "../components/Brand";
 import { BootScreen, ModuleSkeleton } from "../components/ModuleSkeleton";
@@ -17,6 +18,7 @@ import {
   invalidateVaultOperational,
   prefetchSectionQueries,
   qbaseKeys,
+  refreshPreferences,
   useDaemonHealthQuery,
   useVaultWriteMutation,
   useVaultsQuery,
@@ -302,7 +304,10 @@ export function MainWindowSurface({
       timer ??= window.setTimeout(flush, 180);
     }
 
-    const onFocus = () => queue();
+    const onFocus = () => {
+      if (supportsPreferences(client)) refreshPreferences(queryClient);
+      queue();
+    };
     window.addEventListener("focus", onFocus, { signal: c.signal });
     void client.events(
       key,
@@ -310,11 +315,16 @@ export function MainWindowSurface({
       (e) => {
         if (!isKnownDaemonEventType(e.type)) return;
         useAppStore.getState().recordDaemonEvent(e, key);
+        if (e.type === "preferences.changed") {
+          invalidateForDaemonEvent(queryClient, e, key);
+          return;
+        }
         if (e.type === "vaults.changed") {
           void queryClient.invalidateQueries({ queryKey: qbaseKeys.vaults });
           return;
         }
         if (e.type === "ready") {
+          refreshPreferences(queryClient);
           // SSE has no replay. Even the first watch can miss changes after bootstrap.
           queue();
           return;

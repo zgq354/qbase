@@ -1,3 +1,4 @@
+import { readPreferredAiLauncher, writePreferredAiLauncher } from "../data/launcher-cache.ts";
 import { create } from "zustand";
 import type { DaemonEvent, Outcome } from "@qbase/core/daemon-protocol";
 
@@ -73,26 +74,6 @@ export type AppStoreState = {
 
 const SKILL_GUIDE_DISMISSED_KEY = "qbase:skill-guide-dismissed:v1";
 const HANDOFF_PENDING_PREFIX = "qbase:vault-handoff:v1:";
-const PREFERRED_AI_LAUNCHER_KEY = "qbase:preferred-ai-launcher:v1";
-
-function readPreferredAiLauncher(): string | null {
-  try {
-    if (typeof localStorage === "undefined") return null;
-    const raw = localStorage.getItem(PREFERRED_AI_LAUNCHER_KEY);
-    return typeof raw === "string" && raw.trim() ? raw.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-function writePreferredAiLauncher(id: string | null): void {
-  try {
-    if (typeof localStorage === "undefined") return;
-    if (id && id.trim()) localStorage.setItem(PREFERRED_AI_LAUNCHER_KEY, id.trim());
-    else localStorage.removeItem(PREFERRED_AI_LAUNCHER_KEY);
-  } catch {}
-}
-
 function readVaultHandoffPending(vaultKey: string): boolean {
   try {
     return typeof localStorage !== "undefined" && localStorage.getItem(HANDOFF_PENDING_PREFIX + vaultKey) === "1";
@@ -245,7 +226,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({ skillGuideDismissed: true });
   },
   setPreferredAiLauncher: (id) => {
-    writePreferredAiLauncher(id);
     set({ preferredAiLauncher: id });
   },
   setOnboardingDialogOpen: (onboardingDialogOpen) => set({ onboardingDialogOpen }),

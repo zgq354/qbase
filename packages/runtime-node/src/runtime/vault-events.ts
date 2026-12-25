@@ -90,6 +90,8 @@ export class VaultEvents {
     return [...this.slots.keys()];
   }
 
+  preferencesChanged() { this.emit("preferences.changed"); }
+
   private emit(type: DaemonEvent["type"], key = "", payload: Record<string, unknown> = {}) {
     const text = frame(type, key, payload);
     for (const stream of this.streams) if (!key || stream.key === key) stream.send(text);

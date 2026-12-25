@@ -1,3 +1,4 @@
+import { createPreviewPreferences, type PreviewPreferences } from "./preferences.ts";
 import { resolveGuiUpdateForConfig } from "../config.ts";
 import { seedVaults } from "../tray-vaults.ts";
 import type { UpgradeRequired } from "../../src/store/app-store";
@@ -63,6 +64,7 @@ export type MockNativeActionEvent = {
 };
 
 export type CreateMockClientOptions = {
+  preferences?: PreviewPreferences;
   config: PreviewConfig;
   now?: () => Date;
   isObsidianRunning?: () => boolean;
@@ -657,6 +659,7 @@ type MockClient = Client & { publishVaultSnapshot(): void };
 
 export function createMockClient({
   config,
+  preferences = createPreviewPreferences(config.theme),
   now = () => new Date(),
   isObsidianRunning,
   onVaultChange,
@@ -993,7 +996,7 @@ export function createMockClient({
     ipc_protocol_version: 1,
     capabilities: [
       "vaults", "snapshots", "backups", "onboarding", "integrations",
-      CAPABILITIES.HTTP_BOOTSTRAP_V1, CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
+      CAPABILITIES.HTTP_PREFERENCES_V1, CAPABILITIES.HTTP_BOOTSTRAP_V1, CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
       CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.VAULTS_UNREGISTER, CAPABILITIES.OBSIDIAN_REGISTER,
     ],
     ui_mode: config.host === "desktop" ? "desktop" : "browser",
@@ -1083,13 +1086,22 @@ export function createMockClient({
     },
     initialHealth,
     shellHint: config.host === "desktop" && config.surface === "main" ? (vaultsMap.size ? "workspace" : "welcome") : undefined,
+    async preferences(signal, patch) {
+      signal.throwIfAborted();
+      requireActive();
+      if (patch !== undefined) {
+        if (scope !== "read_write") throw Error("FORBIDDEN");
+        preferences.update(patch);
+      }
+      return preferences.read();
+    },
     async readBootstrap(vaultKey, signal = new AbortController().signal) {
       if (config.slow) await delayRead(signal);
       requireActive();
       const target = vaultsMap.get(vaultKey ?? "") ?? vaultsMap.values().next().value;
       const key = target?.vault.vaultKey;
       return decodeBootstrap({
-        bootstrap_version: 1,
+        bootstrap_version: 1, preferences: preferences.read(),
         vaults: resourceData("vaults"),
         integrations: resourceData("integrations/status"),
         ...(!target && { onboardingContext: resourceData("onboarding/context") }),
@@ -1438,6 +1450,11 @@ export function createMockClient({
           resolve();
           return;
         }
+        const channel = new BroadcastChannel(preferences.channel);
+        channel.onmessage = () => {
+          if (!signal.aborted) onEvent({ v: 1, type: "preferences.changed", ts: Date.now(), payload: {} });
+        };
+        signal.addEventListener("abort", () => channel.close(), { once: true });
         listeners.add(onEvent);
         signal.addEventListener("abort", () => {
           listeners.delete(onEvent);

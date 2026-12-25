@@ -14,7 +14,7 @@ test("bootstrap v1 validates every present optional field and ignores future add
   const data = await fixture("active-workspace").readBootstrap();
   assert.deepEqual(decodeBootstrap({ ...data, future: true }), data);
   for (const patch of [{ bootstrap_version: 2 }, { vaults: [{}] }, { activeVaultKey: "bad" },
-    { activeVault: null }, { integrations: {} }, { onboardingContext: {} }]) {
+    { preferences: { theme: "blue" } }, { activeVault: null }, { integrations: {} }, { onboardingContext: {} }]) {
     assert.throws(() => decodeBootstrap({ ...data, ...patch }));
   }
   for (const field of ["status", "summary", "snapshots", "backups"]) {
@@ -41,6 +41,7 @@ for (const scenario of ["active-workspace", "zero-vault"]) {
     const key = result.activeVaultKey;
     await prefetchSectionQueries(cache, client, key ?? "", empty ? "onboarding" : "overview");
     assert.equal(calls, 1);
+    assert.deepEqual(cache.getQueryData(qbaseKeys.preferences), { theme: "light", preferredAiLauncher: null });
     assert.deepEqual(cache.getQueryData(qbaseKeys.vaults), result.vaults);
     assert.ok(cache.getQueryData(qbaseKeys.integrationsStatus));
     if (empty) assert.ok(cache.getQueryData(qbaseKeys.onboardingContext));

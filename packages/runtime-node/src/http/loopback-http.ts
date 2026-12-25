@@ -1,3 +1,5 @@
+import { decodePreferencesPatch } from "@qbase/core/daemon-protocol";
+import { readPreferences, writePreferences } from "../vault/preferences.js";
 import { homedir } from "node:os";
 import { registerObsidianVault } from "../integrations/connectors/obsidian.js";
 import { normalizePlatform, verifyVaultDirectory } from "../integrations/connectors/primitives.js";
@@ -32,6 +34,7 @@ import { BOOTSTRAP_VERSION, decodeDaemonHealth, UI_API_REV, fingerprintPattern, 
 import type { DaemonExecRequest, DaemonExecResult } from "./exec-contract.js";
 
 interface VaultEvents {
+  preferencesChanged(): void;
   readonly size: number;
   mutated(key: string): void;
   registryChanged(): Promise<void>;
@@ -317,14 +320,46 @@ export async function application(
     );
   }
 
+  if (path === "/v1/preferences") {
+    if (post && session.scope !== "read_write") return fail("FORBIDDEN");
+    if (!post) {
+      credentials.touch(session);
+      return readPreferences().then(success, () => fail("EXEC_FAILED"));
+    }
+    const input = await body(request);
+    if (input instanceof Response) return input;
+    let patch;
+    try {
+      patch = decodePreferencesPatch(input);
+    } catch {
+      return fail("BAD_REQUEST");
+    }
+    if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
+    if (request.signal.aborted || context.health().draining) return fail("DRAINING");
+    const run = async () => {
+      const result = await writePreferences(patch);
+      context.events.preferencesChanged();
+      return result;
+    };
+    try {
+      const result = await (context.trackWrite ? context.trackWrite(run) : run());
+      credentials.touch(session);
+      return success(result);
+    } catch {
+      return fail("EXEC_FAILED");
+    }
+  }
+
   if (path === "/v1/bootstrap") {
     if (post) return fail("METHOD");
     const match = /^\?vaultKey=(vk_[a-f0-9]{16})$/.exec(search);
     if (search && !match) return fail("BAD_REQUEST");
     credentials.touch(session);
-    const list = await vaults(session.scope === "read_write");
+    const [list, preferences] = await Promise.all([
+      vaults(session.scope === "read_write"), readPreferences().catch(() => undefined),
+    ]);
     const target = list.find(v => v.vaultKey === match?.[1]) ?? list[0];
-    const data = { bootstrap_version: BOOTSTRAP_VERSION, vaults: list };
+    const data = { bootstrap_version: BOOTSTRAP_VERSION, vaults: list, preferences };
     if (!target) {
       const [onboarding, integrations] = await Promise.allSettled([
         getOnboardingContext(session.kind), getIntegrationsStatus(),

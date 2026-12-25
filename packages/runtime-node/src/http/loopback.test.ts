@@ -1407,3 +1407,39 @@ test("read-only update check tolerates missing and untrusted release notes", asy
     assert.deepEqual(report.releaseNotes, expected);
   }
 });
+
+test("authenticated preferences are global, scoped and broadcast after commit", { timeout: 15000 }, async t => {
+  const daemon = await startDaemonServer({ uiReleaseDir: await stageUi(home) });
+  t.after(() => daemon.close());
+  const { origin, session_token } = await requestHttp("http.issue_session", "read_write", 1);
+  const write = client(origin, session_token);
+  const read = client(origin, (await requestHttp("http.issue_session", "read", 1)).session_token);
+  const path = "/v1/preferences";
+  assert.equal((await client(origin)(path)).status, 401);
+  assert.ok((await (await read("/v1/health")).json()).data.capabilities.includes("http.preferences.v1"));
+  assert.equal((await read(path, { theme: "dark" })).status, 403);
+  for (const invalid of [{}, { autostart: true }, { theme: "bad" }, { preferredAiLauncher: "A!" }])
+    assert.equal((await write(path, invalid)).status, 400);
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const next = frames(await read("/v1/events", undefined, {}, controller.signal));
+  await next("ready");
+  const value = { theme: "dark", preferredAiLauncher: "codex" };
+  assert.deepEqual((await (await write(path, value)).json()).data, value);
+  const event = await next("preferences.changed");
+  assert.ok(event && !("vaultKey" in event));
+  assert.deepEqual(event.payload, {});
+  controller.abort();
+  assert.deepEqual((await (await read(path)).json()).data, value);
+  assert.deepEqual(decodeBootstrap((await (await read("/v1/bootstrap")).json()).data).preferences, value);
+  const file = join(home, "preferences.json");
+  await writeFile(file, Buffer.alloc(65537));
+  try {
+    assert.equal((await read(path)).status, 500);
+    const partial = decodeBootstrap((await (await read("/v1/bootstrap")).json()).data);
+    assert.ok(Array.isArray(partial.vaults));
+    assert.ok(!("preferences" in partial));
+  } finally {
+    await rm(file);
+  }
+});

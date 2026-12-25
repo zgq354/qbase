@@ -1,6 +1,7 @@
+import { supportsPreferences } from "../data/preferences";
 import { ModuleSkeleton } from "../components/ModuleSkeleton";
 import { useQueryClient } from "@tanstack/react-query";
-import { prefetchSectionQueries, qbaseKeys } from "../data/queries";
+import { prefetchSectionQueries, qbaseKeys, refreshPreferences } from "../data/queries";
 import { loadLazyModule, startLazyModule } from "../platform/module-loader";
 import { Suspense, lazy, useEffect } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
@@ -46,13 +47,19 @@ export function SettingsWindowSurface({
         void queryClient.invalidateQueries({ queryKey: qbaseKeys.vaults });
       }
     };
-    window.addEventListener("focus", refresh);
+    const onFocus = () => {
+      if (supportsPreferences(client)) refreshPreferences(queryClient);
+      refresh();
+    };
+    window.addEventListener("focus", onFocus);
     void client.events("", signal, event => {
+      if (event.type === "ready" || event.type === "preferences.changed")
+        refreshPreferences(queryClient);
       if (event.type === "ready" || event.type === "vaults.changed") refresh();
     }, () => {});
     return () => {
       controller.abort();
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("focus", onFocus);
     };
   }, [active, client, queryClient]);
 

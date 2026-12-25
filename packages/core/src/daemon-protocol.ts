@@ -37,6 +37,7 @@ const types = [
   "vault.dirty",
   "vault.mutated",
   "vaults.changed",
+  "preferences.changed",
   "watch.degraded",
   "daemon.draining",
 ] as const;
@@ -78,6 +79,7 @@ export function decodeEvent(source: string): DaemonEvent {
     typeof e.payload !== "object" ||
     Array.isArray(e.payload) ||
     ("vaultKey" in e && (typeof e.vaultKey !== "string" || !vaultKeyPattern.test(e.vaultKey))) ||
+    (e.type === "preferences.changed" && ("vaultKey" in e || Object.keys(e.payload).length !== 0)) ||
     (e.type === "ready" && (typeof e.payload.instance_id !== "string" || typeof e.payload.watch !== "string")) ||
     (e.type === "watch.degraded" && !["preempted", "os_limit"].includes(e.payload.reason)) ||
     ((e.type.startsWith("vault.") || e.type === "watch.degraded") && !e.vaultKey)
@@ -669,7 +671,34 @@ export type BootstrapActiveVault = {
   backups?: BackupTarget[];
 };
 
+export type ThemePreference = "system" | "light" | "dark";
+export type UserPreferences = { theme: ThemePreference; preferredAiLauncher: string | null };
+export type UserPreferencesPatch = Partial<UserPreferences>;
+
+export function decodePreferencesPatch(x: unknown): UserPreferencesPatch {
+  const input = checked<Record<string, unknown>>(x, !!x && typeof x === "object" && !Array.isArray(x));
+  const keys = Object.keys(input);
+  if (!keys.length || keys.some(key => key !== "theme" && key !== "preferredAiLauncher"))
+    throw Error("Invalid preference fields");
+  const value = decodePreferences({ theme: "system", preferredAiLauncher: null, ...input });
+  return {
+    ...(keys.includes("theme") && { theme: value.theme }),
+    ...(keys.includes("preferredAiLauncher") && { preferredAiLauncher: value.preferredAiLauncher }),
+  };
+}
+
+export function decodePreferences(x: unknown): UserPreferences {
+  const raw = checked<Record<string, unknown>>(x, !!x && typeof x === "object" && !Array.isArray(x));
+  const { theme, preferredAiLauncher: id } = raw;
+  return {
+    theme: checked<ThemePreference>(theme, theme === "system" || theme === "light" || theme === "dark"),
+    preferredAiLauncher: checked<string | null>(id, id === null ||
+      typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)),
+  };
+}
+
 export type BootstrapPayload = {
+  preferences?: UserPreferences;
   bootstrap_version: typeof BOOTSTRAP_VERSION;
   vaults: Vault[];
   activeVaultKey?: string;
@@ -684,6 +713,7 @@ export function decodeBootstrap(x: unknown): BootstrapPayload {
     bootstrap_version: checked(raw.bootstrap_version, raw.bootstrap_version === BOOTSTRAP_VERSION),
     vaults: decodeVaults(raw.vaults),
   };
+  if ("preferences" in raw) payload.preferences = decodePreferences(raw.preferences);
   if ("activeVaultKey" in raw) {
     payload.activeVaultKey = checked<string>(raw.activeVaultKey,
       typeof raw.activeVaultKey === "string" && vaultKeyPattern.test(raw.activeVaultKey) &&

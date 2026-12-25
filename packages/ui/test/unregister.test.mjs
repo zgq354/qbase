@@ -59,9 +59,10 @@ async function mount(t, host = "browser-rw", surface = "main", missing = false, 
   const router = createAppRouter();
   router.update({ history: createMemoryHistory({ initialEntries: ["/"] }) });
   const queryClient = createDaemonQueryClient();
+  const bridge = createPreviewHost({ config }).host;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   root.render(createElement(AppRoot, {
-    runtime: { client, host: createPreviewHost({ config }).host }, router, queryClient,
+    runtime: { client, host: bridge }, router, queryClient,
   }));
   t.after(() => {
     root.unmount();
@@ -70,7 +71,7 @@ async function mount(t, host = "browser-rw", surface = "main", missing = false, 
   });
   const list = () => queryClient.getQueryData(qbaseKeys.vaults);
   await until(() => list()?.length === 2);
-  return { list, router, client, queryClient };
+  return { list, router, client, queryClient, bridge };
 }
 
 test("switcher cancel preserves both vaults, confirm selects overview, external removal opens welcome", async t => {
@@ -328,4 +329,130 @@ test("settings derives notes from the target channel and restores focus when the
   await until(() => dialog()?.textContent.includes("开发版"));
   setReport({ releaseNotes: undefined });
   await until(() => !dialog() && document.activeElement === check);
+});
+
+for (const mode of ["disabled", "unchecked", "checked", "pending_approval", "failure", "still-enabled", "cancel", "escape"]) {
+  test("uninstall confirmation and autostart: " + mode, async t => {
+    const { bridge } = await mount(t, "desktop", "settings", false, undefined,
+      { autostart: ["disabled", "pending_approval"].includes(mode) ? mode : "enabled" });
+    const calls = [];
+    bridge.autostart.setEnabled = async enabled => {
+      calls.push(enabled);
+      await delay(10);
+      if (mode === "still-enabled") return { supported: true, enabled: true };
+      if (mode === "failure") throw Error("failed");
+      return { supported: true, enabled };
+    };
+    bridge.serviceLifecycle.run = async action => {
+      calls.push(action);
+      return { supported: true };
+    };
+    await until(() => document.querySelector('[role="switch"]'));
+    const trigger = await until(() => button("卸载本地服务…"));
+    trigger.focus();
+    trigger.click();
+    await until(() => button("卸载本地服务"));
+    const box = document.querySelector('[role="dialog"] input[type="checkbox"]');
+    assert.equal(!!box, mode !== "disabled");
+    assert.ok(!box?.checked);
+    if (mode === "cancel" || mode === "escape") {
+      button("取消").focus();
+      if (mode === "cancel") await click("取消");
+      else document.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await until(() => !button("卸载本地服务") && document.activeElement === trigger);
+      assert.deepEqual(calls, []);
+      return;
+    }
+    const checked = ["checked", "pending_approval", "failure", "still-enabled"].includes(mode);
+    if (checked) box.click();
+    button("卸载本地服务").focus();
+    await click("卸载本地服务");
+    if (mode === "failure" || mode === "still-enabled") {
+      await until(() => document.body.textContent.includes("已取消卸载"));
+      await until(() => document.activeElement === trigger);
+      assert.deepEqual(calls, [false]);
+    } else {
+      await until(() => calls.includes("uninstall"));
+      assert.deepEqual(calls, checked ? [false, "uninstall"] : ["uninstall"]);
+    }
+  });
+}
+
+test("settings persists theme and follows remote preference changes", async t => {
+  const { client, queryClient } = await mount(t, "desktop", "settings");
+  await click("深色");
+  await until(() => queryClient.getQueryData(qbaseKeys.preferences)?.theme === "dark");
+  const signal = new AbortController().signal;
+  assert.equal((await client.preferences(signal)).theme, "dark");
+  await client.preferences(signal, { theme: "light", preferredAiLauncher: "codex" });
+  await until(() => mod.exports.useAppStore.getState().preferredAiLauncher === "codex");
+  assert.equal(document.documentElement.dataset.theme, "light");
+  mod.exports.useAppStore.getState().setPreferredAiLauncher("claude");
+  await until(() => queryClient.getQueryData(qbaseKeys.preferences)?.preferredAiLauncher === "claude");
+});
+
+for (const mode of ["legacy", "read", "failed"]) {
+  test("preferences fallback: " + mode, async t => {
+    let writes = 0;
+    await mount(t, "desktop", "settings", false, client => {
+      if (mode === "legacy") client.initialHealth.capabilities = [];
+      if (mode === "read") client.scope = "read";
+      const request = client.preferences;
+      client.preferences = async (signal, patch) => {
+        assert.notEqual(mode, "legacy");
+        if (!patch) return request(signal);
+        writes++;
+        throw Error("write failed");
+      };
+    });
+    await click("深色");
+    if (mode === "failed") {
+      await until(() => document.body.textContent.includes("界面偏好保存失败"));
+      assert.equal(document.documentElement.dataset.theme, "light");
+      assert.equal(writes, 1);
+    } else {
+      await until(() => document.documentElement.dataset.theme === "dark");
+      assert.equal(writes, 0);
+    }
+  });
+}
+
+for (const surface of ["settings", "main"]) {
+  test(surface + " refreshes preferences on focus without an SSE stream", async t => {
+    let stored = { theme: "light", preferredAiLauncher: null };
+    let watches = 0;
+    await mount(t, "desktop", surface, false, client => {
+      client.events = async (_key, _signal, _event, _retry, limit) => {
+        watches++;
+        limit?.();
+      };
+      client.preferences = async () => stored;
+    });
+    await until(() => watches && document.documentElement.dataset.theme === "light");
+    stored = { theme: "dark", preferredAiLauncher: "codex" };
+    window.dispatchEvent(new Event("focus"));
+    await until(() => document.documentElement.dataset.theme === "dark");
+    assert.equal(mod.exports.useAppStore.getState().preferredAiLauncher, "codex");
+  });
+}
+
+test("legacy service accepts same-origin theme storage events without preferences HTTP", async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: dom.localStorage });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  });
+  localStorage.setItem("qbase.theme", "light");
+  let calls = 0;
+  await mount(t, "desktop", "settings", false, client => {
+    client.initialHealth.capabilities = [];
+    client.preferences = async () => { calls++; throw Error(); };
+  });
+  await until(() => document.documentElement.dataset.theme === "light");
+  localStorage.setItem("qbase.theme", "dark");
+  window.dispatchEvent(new dom.StorageEvent("storage", { key: "qbase.theme", newValue: "dark" }));
+  window.dispatchEvent(new Event("focus"));
+  await until(() => document.documentElement.dataset.theme === "dark");
+  assert.equal(calls, 0);
 });
