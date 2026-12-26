@@ -501,6 +501,62 @@ async function checkReadyRefresh(t, scenario) {
   }
 }
 
+test("main focus refresh is throttled for four seconds and resumes afterwards", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 10_000;
+  t.mock.method(Date, "now", () => now);
+  const { createDaemonQueryClient } = await import("../src/data/queries.ts");
+  const cache = createDaemonQueryClient();
+  const effects = [];
+  let refreshes = 0;
+  globalThis.window = Object.assign(new EventTarget(), { setTimeout });
+  t.after(() => { cache.clear(); delete globalThis.window; });
+  const mocks = {
+    react: { ...React, useEffect: effect => effects.push(effect) },
+    "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
+    "@tanstack/react-query": { useQueryClient: () => cache },
+    "@qbase/core/daemon-protocol": protocol,
+    "../data/preferences": { supportsPreferences: () => false },
+    "../store/app-store": { useAppStore: Object.assign(select => select({}), { getState: () => ({ sessionExpired: false, setWatchedVault() {}, recordDaemonEvent() {} }) }) },
+    "../platform/module-loader": { startLazyModule() {} },
+    "../platform/runtime": { useHostBridge: () => ({}) },
+    "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../data/queries": {
+      createDaemonQueryClient,
+      invalidateAllOperational: () => { refreshes++; },
+      invalidateForDaemonEvent() {},
+      invalidateVaultOperational() {},
+      prefetchSectionQueries: async () => {},
+      qbaseKeys: { vaults: ["vaults"] },
+      refreshPreferences() {},
+      useDaemonHealthQuery: () => ({}),
+      useVaultsQuery: () => ({ data: [], isPending: false }),
+      useVaultWriteMutation: () => ({}),
+    },
+    "../components/ModuleSkeleton": { BootScreen: () => "boot" },
+  };
+  const { MainWindowSurface } = loadTsx("surfaces/MainWindowSurface.tsx", id => mocks[id] ?? {});
+  const client = { isActive: () => true, events: () => {} };
+  renderToStaticMarkup(React.createElement(MainWindowSurface, {
+    client, routeNav: "overview", routeVaultKey: "", guiUpdate: {}, desktop: true,
+  }));
+  for (const effect of effects) {
+    const cleanup = effect();
+    if (cleanup) t.after(cleanup);
+  }
+  window.dispatchEvent(new Event("focus"));
+  t.mock.timers.tick(180);
+  assert.equal(refreshes, 1);
+  now += 1_000;
+  window.dispatchEvent(new Event("focus"));
+  t.mock.timers.tick(180);
+  assert.equal(refreshes, 1);
+  now += 3_001;
+  window.dispatchEvent(new Event("focus"));
+  t.mock.timers.tick(180);
+  assert.equal(refreshes, 2);
+});
+
 test("keep-alive tabs place the header inside the default scroll pane or an opt-in viewport", () => {
   const { KeepAliveTabs } = loadTsx("components/KeepAliveTabs.tsx", id =>
     id === "./ModuleSkeleton" ? { ModuleSkeleton } : createRequire(import.meta.url)(id));

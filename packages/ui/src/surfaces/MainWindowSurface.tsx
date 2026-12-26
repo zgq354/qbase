@@ -285,6 +285,7 @@ export function MainWindowSurface({
     let timer: number | undefined;
     let pendingEvent: Parameters<typeof invalidateForDaemonEvent>[1] | null = null;
     let pendingFull = false;
+    let lastFocusAt = 0;
 
     function flush() {
       timer = undefined;
@@ -305,6 +306,9 @@ export function MainWindowSurface({
     }
 
     const onFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusAt < 4_000) return;
+      lastFocusAt = now;
       if (supportsPreferences(client)) refreshPreferences(queryClient);
       queue();
     };

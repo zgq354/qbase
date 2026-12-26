@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { checkDerived, pinnedRoot, rejectLinks } from "./pinned-root.js";
-import { git, hasGitHead } from "./git.js";
+import { git, gitObjectsFingerprint, hasGitHead, hasHistoryShapingMetadata, validateGitRepository, resolveHeadCommit, registerGitCacheReset } from "./git.js";
 import { mkdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import {
@@ -744,20 +744,46 @@ export interface SnapshotLogEntry {
   message: string;
 }
 
+const snapshotLogCache = new Map<string, SnapshotLogEntry[]>();
+registerGitCacheReset(() => snapshotLogCache.clear());
+
 export async function runSnapshotLog(cwd: string, options?: { limit?: number }): Promise<SnapshotLogEntry[]> {
   const repoRoot = await findQbaseRoot(cwd);
-  if (!(await hasGitHead(repoRoot))) {
-    return [];
-  }
+  const gitDir = await validateGitRepository(repoRoot);
   const limit = Math.max(1, Math.min(options?.limit ?? 10, 100));
-  const { stdout } = await git(repoRoot, ["log", `-n`, String(limit), "--pretty=format:%h%x09%cI%x09%s"]);
-  return stdout
+  const head = await resolveHeadCommit(repoRoot);
+  const historyShaped = await hasHistoryShapingMetadata(gitDir);
+  const objectsFingerprint = head && !historyShaped ? await gitObjectsFingerprint(gitDir, head) : null;
+  const key = head && objectsFingerprint && !historyShaped ? `${gitDir}\0${head}\0${objectsFingerprint}\0${limit}` : "";
+  const cached = key ? snapshotLogCache.get(key) : undefined;
+  if (cached) {
+    snapshotLogCache.delete(key);
+    snapshotLogCache.set(key, cached);
+    return cached.map(entry => ({ ...entry }));
+  }
+  let stdout = "";
+  try {
+    ({ stdout } = await git(repoRoot, ["log", `-n`, String(limit), "--pretty=format:%h%x09%cI%x09%s"]));
+  } catch (error) {
+    if (!head) {
+      try { if (!(await hasGitHead(repoRoot))) return []; }
+      catch { /* Preserve the original git log failure. */ }
+    }
+    throw error;
+  }
+  const result = stdout
     .split("\n")
     .filter((line) => line.trim().length > 0)
     .map((line) => {
       const [commit = "", date = "", ...msgParts] = line.split("\t");
       return { commit, date, message: msgParts.join("\t") };
     });
+  if (key && await resolveHeadCommit(repoRoot) === head && !await hasHistoryShapingMetadata(gitDir) &&
+      await gitObjectsFingerprint(gitDir, head!) === objectsFingerprint) {
+    snapshotLogCache.set(key, result);
+    if (snapshotLogCache.size > 64) snapshotLogCache.delete(snapshotLogCache.keys().next().value!);
+  }
+  return result.map(entry => ({ ...entry }));
 }
 
 export interface SnapshotRestoreResult {
