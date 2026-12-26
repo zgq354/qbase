@@ -40,6 +40,10 @@ export interface CodexAppDetectionOptions {
   appPaths?: string[];
   readPlistKey?: PlistReader;
   verifyCodesign?: CodesignMetadataVerifier;
+  readLink?: (path: string) => Promise<string>;
+  windowsLstat?: (path: string) => Promise<import("node:fs").Stats>;
+  windowsRealpath?: (path: string) => Promise<string>;
+  windowsRejectLinks?: (path: string) => Promise<void>;
   findThread?: (vaultRoot: string) => Promise<string | null>;
 }
 
@@ -48,6 +52,22 @@ export interface CodexAppDetectionResult {
   appPath?: string;
   cliPath?: string;
   bundleId?: string;
+}
+
+export interface CodexVerifiedApp {
+  appPath: string;
+  bundleId?: string;
+  cliPath?: string;
+}
+
+export interface CodexPlatformDriver {
+  detect(options?: CodexAppDetectionOptions): Promise<CodexAppDetectionResult>;
+  verifyForLaunch(appPath: string, options?: CodexAppDetectionOptions): Promise<CodexVerifiedApp | null>;
+  launchUri(uri: string, app: CodexVerifiedApp, options?: CodexAppDetectionOptions & { spawnDetached?: SpawnDetachedFn }): Promise<void>;
+  launchFallback(app: CodexVerifiedApp, vaultPath: string, options?: CodexAppDetectionOptions & { spawnDetached?: SpawnDetachedFn }): Promise<void>;
+  normalizeStoredCwd?(cwd: string): string;
+  matchesStoredCwd?(cwd: string, canonicalVaultRoot: string): boolean;
+  exactCwdValues?(canonicalVaultRoot: string): readonly string[];
 }
 
 export interface WorkBuddyAppDetectionOptions {

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access, lstat, realpath } from "node:fs/promises";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve, sep, win32 } from "node:path";
 import { checkLocalPath } from "../../vault/git.js";
 import { pinnedRoot, rejectLinks } from "../../vault/pinned-root.js";
 import { findQbaseRoot } from "../../vault/repo-fs.js";
@@ -42,6 +42,24 @@ export function normalizeComparePath(p: string, platform: ConnectorPlatform): st
   return platform === "darwin" || platform === "win32" ? trimmed.toLowerCase() : trimmed;
 }
 
+export function stripSafeWindowsExtendedPrefix(
+  raw: string,
+  platform: ConnectorPlatform = normalizePlatform(),
+): string {
+  return platform === "win32" && /^\\\\\?\\[A-Za-z]:\\/.test(raw) ? raw.slice(4) : raw;
+}
+
+export function resolveOptionalProgramFiles(env: NodeJS.ProcessEnv = process.env): string | null {
+  const value = env.ProgramFiles ?? env.PROGRAMFILES;
+  if (value && /[\x00-\x1f\x7f]/.test(value)) return null;
+  const raw = value?.trim();
+  if (
+    !raw || /[\x00-\x1f\x7f]/.test(raw) || /^\\\\/.test(raw) || /^\/\//.test(raw) ||
+    !/^[A-Za-z]:[\\/]/.test(raw) || raw.split(/[\\/]+/).some((segment) => segment === "..")
+  ) return null;
+  return raw;
+}
+
 export async function pathAccessible(p: string): Promise<boolean> {
   try {
     await access(p);
@@ -59,7 +77,7 @@ export function isUnsafeRemoteOrRelativePath(
   if (/^\\\\/.test(raw) || /^\/\/[^/]/.test(raw)) return true;
   if (/^\\[?.]\\/.test(raw)) return true;
   if (platform === "win32" && !/^[A-Za-z]:[\\/]/.test(raw)) return true;
-  return !isAbsolute(raw);
+  return !(platform === "win32" ? win32.isAbsolute(raw) : isAbsolute(raw));
 }
 
 export function resolveValidatedSystemRoot(env: NodeJS.ProcessEnv = process.env): string {

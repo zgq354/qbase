@@ -4,7 +4,7 @@ import { constants, type BigIntStats } from "node:fs";
 import { promisify } from "node:util";
 import { mkdir, open, rename, unlink, lstat, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, win32 } from "node:path";
 import type { ExternalAppConnectorStatus } from "@qbase/core/daemon-protocol";
 import { rejectLinks } from "../../vault/pinned-root.js";
 import {
@@ -16,6 +16,7 @@ import {
   pathAccessible,
   reverifyVaultDirectory,
   resolveValidatedSystemRoot,
+  resolveOptionalProgramFiles,
 } from "./primitives.js";
 import type {
   AppConnector,
@@ -50,13 +51,16 @@ export function defaultObsidianPaths(
   }
   if (platform === "win32") {
     const appData = env.APPDATA?.trim() || join(home, "AppData", "Roaming");
-    const localAppData = env.LOCALAPPDATA?.trim() || join(home, "AppData", "Local");
+    const localAppData = env.LOCALAPPDATA?.trim() || win32.join(home, "AppData", "Local");
+    const appPaths = [
+      win32.join(localAppData, "Programs", "Obsidian", "Obsidian.exe"),
+      win32.join(localAppData, "Obsidian", "Obsidian.exe"),
+    ];
+    const programFiles = resolveOptionalProgramFiles(env);
+    if (programFiles) appPaths.push(win32.join(programFiles, "Obsidian", "Obsidian.exe"));
     return {
       configPath: join(appData, "obsidian", "obsidian.json"),
-      appPaths: [
-        join(localAppData, "Programs", "Obsidian", "Obsidian.exe"),
-        join(localAppData, "Obsidian", "Obsidian.exe"),
-      ],
+      appPaths: [...new Set(appPaths)],
     };
   }
   const xdgConfig = env.XDG_CONFIG_HOME?.trim() || join(home, ".config");
