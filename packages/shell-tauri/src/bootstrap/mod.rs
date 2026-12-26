@@ -464,7 +464,13 @@ pub fn install(
 }
 
 fn probe_target(dir: &Path, flag: &str) -> Result<Value> {
-    let output = Command::new(dir.join(if cfg!(windows) { "node.exe" } else { "bin/node" }))
+    let mut cmd = Command::new(dir.join(if cfg!(windows) { "node.exe" } else { "bin/node" }));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let output = cmd
         .arg(dir.join("cli.mjs"))
         .arg(flag)
         .env_remove("NODE_OPTIONS")

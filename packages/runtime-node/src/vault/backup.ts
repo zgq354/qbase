@@ -425,7 +425,7 @@ export async function launchDirectoryOpener(dirPath: string, command?: string): 
       if (err) rejectOp(err);
       else resolveOp();
     };
-    const child = spawn(cmd, [dirPath], { stdio: "ignore", detached: true });
+    const child = spawn(cmd, [dirPath], { stdio: "ignore", detached: true, windowsHide: true });
     child.once("error", (err) => done(err));
     child.once("exit", (code, signal) => {
       if (process.platform === "win32") return done();

@@ -379,13 +379,16 @@ test("in-memory expiresAt check stops expired browser session before sending Bea
   // Expire while active -> next request stops locally without sending Bearer.
   {
     const env = setupBrowserEnv(t, { hash: "" });
+    // Load the module before stamping expiresAt so the dynamic import cost cannot
+    // eat the short lifetime this case is asserting on.
+    const mod = await import("../src/client.ts?runtime-exp=" + Date.now() + Math.random());
     env.storage.store.set(
       STORAGE_KEY,
       JSON.stringify({
         instanceId: "inst-exp2",
         token: VALID_TOKEN,
         scope: "read_write",
-        expiresAt: Date.now() + 25,
+        expiresAt: Date.now() + 120,
       }),
     );
     const seenBearer = [];
@@ -394,12 +397,11 @@ test("in-memory expiresAt check stops expired browser session before sending Bea
       if (url === "/v1/health") return Response.json({ ok: true, exitCode: 0, data: { instance_id: "inst-exp2" } });
       throw Error("Unexpected fetch: " + url);
     };
-    const mod = await import("../src/client.ts?runtime-exp=" + Date.now() + Math.random());
     let stopped = 0;
     const client = await mod.connect(() => {
       stopped++;
     });
-    await new Promise((r) => setTimeout(r, 40));
+    await new Promise((r) => setTimeout(r, 150));
     await assert.rejects(() => client.read("vaults", (x) => x, new AbortController().signal));
     assert.deepEqual(seenBearer, ["Bearer " + VALID_TOKEN]);
     assert.equal(stopped, 1);

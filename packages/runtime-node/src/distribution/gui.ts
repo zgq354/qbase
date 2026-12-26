@@ -293,6 +293,7 @@ export async function guiOperation(host: ShellHost, id: InstallIdentity, service
   async function launch(tx: GuiTransaction, restore = false) {
     tx.daemon_instance_id = await services.ready();
     const executable = mac ? join(tx.target_path, "Contents/MacOS/qbase-tray") : tx.target_path;
+    // windows-hide-exempt: launching the desktop shell, hiding it would suppress its own window.
     const proc = spawn(executable, tx.had_window ? [] : ["--background"], {
       detached: true,
       stdio: "ignore",

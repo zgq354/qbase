@@ -71,7 +71,7 @@ async function checkRepository(dir: string, env: NodeJS.ProcessEnv, kind: "local
   const config = join(dir, "config");
   if (!(await lstat(config)).isFile()) throw new Error("Expected a regular Git config");
   const { stdout } = await execute(executable, ["config", "--file", config, "--no-includes", "--null", "--name-only", "--list"], {
-    cwd: bundled ? bin : dirname(import.meta.dirname), env: { ...env, GIT_DIR: "/dev/null" },
+    cwd: bundled ? bin : dirname(import.meta.dirname), env: { ...env, GIT_DIR: "/dev/null" }, windowsHide: true,
   });
   if (stdout.split("\0").some(key => key && !allowedKey.test(key))) {
     throw new Error("Unsupported local Git config; use a plain repository without includes, filters or URL rewrites");
@@ -97,10 +97,11 @@ export async function git(cwd: string, args: string[], envOverrides?: NodeJS.Pro
     if (existing && (!bare || !existing.isDirectory() || (await readdir(dir)).length)) {
       throw new Error("Refusing to reinitialize an existing Git repository");
     }
-    return execute(executable, [...args, "--template="], { cwd, env });
+    return execute(executable, [...args, "--template="], { cwd, env, windowsHide: true });
   }
   await checkRepository(dir, env, "local");
-  return execute(executable, [`--git-dir=${dir}`, `--work-tree=${cwd}`, ...args], { cwd, env, maxBuffer: 32 * 1024 * 1024 });
+  return execute(executable, [`--git-dir=${dir}`, `--work-tree=${cwd}`, ...args],
+    { cwd, env, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
 }
 
 export async function pushMirror(cwd: string, mirror: string): Promise<void> {
@@ -139,14 +140,14 @@ export async function inspectBareRepo(
     const countRes = await execute(
       executable,
       [`--git-dir=${mirror}`, "rev-list", "--count", "refs/heads/main"],
-      { cwd: mirror, env, timeout: 4000 },
+      { cwd: mirror, env, timeout: 4000, windowsHide: true },
     );
     const snapshotCount = Number.parseInt(countRes.stdout.trim(), 10);
     if (!Number.isInteger(snapshotCount) || snapshotCount < 0) return null;
     const filesRes = await execute(
       executable,
       [`--git-dir=${mirror}`, "ls-tree", "-r", "--name-only", "-z", "refs/heads/main"],
-      { cwd: mirror, env, timeout: 4000, maxBuffer: 16 * 1024 * 1024 },
+      { cwd: mirror, env, timeout: 4000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
     );
     const noteFileCount = filesRes.stdout
       ? filesRes.stdout.split("\0").filter((p) => p && isDocumentPath(p)).length
