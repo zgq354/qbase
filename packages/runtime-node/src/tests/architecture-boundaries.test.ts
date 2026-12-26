@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix, resolve, sep } from "node:path";
 import test from "node:test";
 import ts from "typescript";
@@ -251,6 +251,14 @@ test("shell-tauri source layout and production module and layer DAGs", () => {
   }
   for (const layer of Object.keys(shellAllowed)) assert(files.has(layer), layer);
   assertRustDags(files);
+});
+
+test("Windows private IPC stays in process", () => {
+  for (const file of ["platform/transport.rs", "platform/win_ipc.rs", "daemon/control.rs"]) {
+    const code = readFileSync(join(shellSource, file), "utf8");
+    assert.doesNotMatch(code, /powershell|pipe\.ps1/i, file);
+  }
+  assert.equal(existsSync(join(shellSource, "platform/pipe.ps1")), false);
 });
 
 test("historical installation names stay in removable adapters", () => {

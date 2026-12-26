@@ -47,6 +47,11 @@
 - 通信前校验私有运行态目录、元数据文件及 Windows 命名管道 ACL，并以规范化安装根的 SHA-256 前 **12** 位十六进制值核对 `install_id`（安装身份定义见 [distribution-and-update.md](distribution-and-update.md) §1）。
 - 仅在实例锁内确认本地服务缺失或已死亡后才允许启动；身份不明、排空中或归属其他安装的实例不得接管。
 
+### 2.1 托盘壳原生 IPC 与常驻进程模型
+
+- 托盘壳常驻热路径中的 keepalive 探活、私有运行态记录读取、Named Pipe / Unix Socket IPC，以及控制目录 ACL 固化，统一由壳进程内原生 OS 系统调用完成。Unix 使用 POSIX 能力与 `UnixStream`；Windows 使用 Win32 API 与 `windows-sys`。
+- 常驻热路径不得为上述操作派生 `powershell.exe` 或其他脚本子进程，避免周期探活和状态读取引入额外进程启动开销。平台适配封装在 `platform/`，由 `daemon/` 通过窄接口调用。
+
 ---
 
 ## 3. 单实例托盘、声明式快捷菜单、命名业务窗与纯内存会话
