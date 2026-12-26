@@ -843,7 +843,9 @@ impl Shell {
                     if matches!(state, State::Running(d) if self.slot(surface).session.as_ref().is_some_and(|s| d.current(s)))
                     {
                         if let Some(w) = &self.slot(surface).window {
+                            // A minimized window must be restored and made visible before focus.
                             let _ = w.unminimize();
+                            let _ = w.show();
                             let _ = w.set_focus();
                         }
                         return;
