@@ -21,7 +21,8 @@ const bundle = buildSync({
     export { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
     export { createRoot } from "react-dom/client";
     export { flushSync } from "react-dom";
-    export { createElement } from "react";
+    export { createElement, useEffect } from "react";
+    export { useWindows } from "./src/platform/windows/WindowProvider";
     export { createMockClient, createPreviewHost } from "./preview/mocks/mock-client";
     export { DEFAULT_PREVIEW_CONFIG } from "./preview/config";
     export { createDaemonQueryClient } from "./src/data/queries";
@@ -33,8 +34,8 @@ const bundle = buildSync({
 const mod = {};
 new Function("module", bundle.outputFiles[0].text)(mod);
 const { AppRoot, createAppRouter, setRouteErrorReporter, RouterProvider, createMemoryHistory, createRoot,
-  createElement, createMockClient, createPreviewHost, DEFAULT_PREVIEW_CONFIG, createDaemonQueryClient,
-  useAppStore, flushSync } = mod.exports;
+  createElement, useEffect, useWindows, createMockClient, createPreviewHost, DEFAULT_PREVIEW_CONFIG,
+  createDaemonQueryClient, useAppStore, flushSync } = mod.exports;
 test.after(() => dom.close());
 
 const cardText = () => document.body.textContent;
@@ -116,4 +117,53 @@ test("the route error boundary reports and recovers without the outer boundary",
   [...document.querySelectorAll("button")].find((button) => button.textContent === "重新加载").click();
   await until(() => cardText().includes("页面显示遇到异常"));
   assert.doesNotMatch(cardText(), /useAppRuntime/);
+});
+
+test("a render throw inside an imperative WindowSlot window is caught by the recovery boundary", async (t) => {
+  t.mock.method(console, "error", () => {});
+  useAppStore.getState().resetForTest();
+  const config = { ...DEFAULT_PREVIEW_CONFIG, host: "browser-rw", surface: "main" };
+  const client = createMockClient({ config });
+  const router = createAppRouter();
+  router.update({ history: createMemoryHistory({ initialEntries: ["/"] }) });
+  await router.load();
+  const queryClient = createDaemonQueryClient();
+  const host = createPreviewHost({ config }).host;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  t.after(() => {
+    root.unmount();
+    setRouteErrorReporter(undefined);
+    queryClient.clear();
+    document.body.replaceChildren();
+  });
+  function Boom() {
+    throw new Error("对话框渲染失败 /Users/alice/Private Vault/私人 计划.md");
+  }
+  // 命令式窗口由 WindowSlot 渲染：它必须在恢复边界内，抛错才不会掀掉整个应用。
+  function Opener() {
+    const windows = useWindows();
+    useEffect(() => {
+      windows.open(() => createElement(Boom), "boom");
+    }, [windows]);
+    return null;
+  }
+  flushSync(() =>
+    root.render(createElement(AppRoot, { runtime: { client, host }, router, queryClient }, createElement(Opener))),
+  );
+
+  await until(() => cardText().includes("页面显示遇到异常"));
+  assert.match(cardText(), /你的本地知识库与笔记均不受影响/);
+  assert.doesNotMatch(cardText(), /对话框渲染失败|alice|Private|Vault|私人|计划\.md|Something went wrong/);
+  assert.deepEqual(buttonLabels(), ["重新加载", "打开日志目录"]);
+  await until(() => client.reportedClientErrors.length === 1);
+  const report = client.reportedClientErrors[0];
+  assert.equal(report.kind, "react_boundary");
+  assert.equal(report.surface, "browser");
+  assert.match(report.message ?? "", /对话框渲染失败/);
+  assert.doesNotMatch(report.message ?? "", /\/Users|alice|Private|Vault|私人/);
+
+  // 重新加载 复位边界：仍挂在窗口栈里的失败窗口会再次被同一边界接住。
+  [...document.querySelectorAll("button")].find((button) => button.textContent === "重新加载").click();
+  await until(() => cardText().includes("页面显示遇到异常"));
+  assert.doesNotMatch(cardText(), /对话框渲染失败|Something went wrong/);
 });

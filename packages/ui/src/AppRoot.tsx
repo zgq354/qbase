@@ -195,8 +195,9 @@ export function AppRoot({
                 expiredMessage={fallbackHost.expiredMessage}
               />
             )}
+            {/* 命令式窗口经 WindowSlot 渲染，必须在恢复边界内，否则抛错会掀掉整个应用。 */}
+            <WindowSlot />
           </ErrorBoundary>
-          <WindowSlot />
           <AppToaster theme={resolvedTheme} />
         </AppTooltipProvider>
       </WindowProvider>
