@@ -238,3 +238,13 @@
 | **Obsidian**（跨平台通用稳定版，2026-12-22 核验） | `obsidian.json`（上限 2 MiB、512 条），读取 `vaults.<id>.path` 匹配规范仓根（绝不向前端暴露 `vaultId`） | `obsidian://open?vault=<vaultId>`（`vaultId` 仅允许 `/^[A-Za-z0-9_-]{1,128}$/`） | `obsidian.json` 缺失、格式变更或仓未登记时，`obsidian.state` 变为 `installed_unregistered` / `not_installed`，直开返 `409 CONFLICT` | 默认只读。仅显式 POST `/v1/vaults/:vk/obsidian/register` 且 Obsidian 未运行时可原子更新 `obsidian.json`。运行中可退出后重试，或通过「仓库切换器 → 管理仓库 → 打开本地仓库」手动添加 | `packages/runtime-node/src/integrations/connectors/obsidian.ts` |
 | **Codex Desktop**（ChatGPT.app `26.1215.61830` build `46709`，2026-12-22 macOS 实机核验） | `$CODEX_HOME/state_<N>.sqlite`（默认 `~/.codex/`，取最大版本号 `N`，主库 ≤ 256 MiB；`node:sqlite { readOnly: true }` 无应用层写入，但 WAL 模式下仍可能打开/创建 `-wal`/`-shm` 边车，故前置拒绝软链/非普通边车）；只读查 `threads(id, cwd, archived, updated_at)` 中 `archived = 0` 行，拉起前同时复验仓目录 `dev`/`ino` 与应用 bundle/签名 | 续聊：`codex://threads/<id>`；空白新建：`codex://new?path=<vaultRoot>`；首次引导：`codex://new?path=<vaultRoot>&prompt=<starter>`（上限 4096 字符，禁 `#`/重复键，macOS 经 `open -a <verifiedBundle>` 防劫持） | `state_<N>.sqlite` 缺表/改列/加锁、URI 超长或应用调整 scheme 路由时，查库返回 `null` 或应用打开空白新窗而非目标线程 | 查库失败或不可写 WAL 目录自动降级为 `codex://new?path=...`；首次带文案超 4096 字符自动省略 `prompt`；最终 URI 仍超 4096 字符回退内置 CLI `codex app -- <vaultRoot>` 或 `open -a <verifiedBundle> <vaultRoot>` | `packages/runtime-node/src/integrations/connectors/codex.ts` |
 | **WorkBuddy Desktop**（`5.13.2`，2026-12-22 macOS 实机核验） | `$WORKBUDDY_HOME/workbuddy.db`（≤256 MiB，`node:sqlite { readOnly: true }`，前置拒软链/非普通 `-wal`/`-shm`）；查未删除 `sessions(id,cwd,updated_at,deleted_at)`，拉起前复验仓 `dev`/`ino` 与应用本体 | 续聊 `workbuddy://chat/<id>`，首次仅预填引导词，新建用空文本块绑定目录 | 查库失败时视为无匹配会话，新版可能忽略目录 | 超过 4096 字符改用空文本块，仍超限则拒绝启动。保留复制提示词入口 | `packages/runtime-node/src/integrations/connectors/workbuddy.ts` |
+
+## 9. 子进程派发节制与 Windows 兼容性边界
+
+Windows 未签名桌面常驻进程若高频派生隐藏 `git.exe`，会放大 `CreateProcessW` 与 MinGW 启动延迟，也可能触发 Defender 实时扫描尖峰及安全软件启发式敏感。节制派生不得削弱仓库安全检查、Git 配置白名单或数据新鲜度。
+
+- 所有 Git 子进程继续使用隐藏窗口启动；配置校验仍由真实 `git config --file ... --no-includes --null --name-only --list` 完成，不以手写解析器替代。
+- `.git/config` 先经 `lstat` 确认普通文件。不超过 64 KiB 时按原始字节 SHA-256 命中进程内有界白名单缓存；更大的合法普通文件跳过缓存并照常交给真实 Git 校验。未命中执行 Git 校验；仅当校验后再次读取的字节哈希未变且校验通过时缓存。仓库每次仍检查目录、存储树、禁用元数据文件及 config 文件类型。
+- HEAD、loose ref 与 `packed-refs` 可由只读 Node 解析器在有界读取及拒绝软链条件下解析。无法确定时回退 Git 命令；空仓、reftable、超限和不支持的布局不得复用陈旧结果。
+- Summary、快照列表和 bare mirror 统计按规范 Git 目录及当前 commit SHA 复用只读 DAG 结果；查缓存前必须先完成仓库安全检查，缓存有界且结果不得由调用方修改。
+- 首次 SSE `ready` 仍执行后台全量对账，以覆盖 bootstrap 到建连期间的外部变更；只读 DAG 按 commit SHA 复用后，HEAD 未变时该轮至多派生一次 `git status`。窗口 `focus` 全量刷新以四秒冷却窗合并，SSE 唤醒活跃度检查不受影响。

@@ -402,6 +402,7 @@ test("uninstall removes installed Skills before the service stops", async t => {
   };
   await until(() => queryClient.getQueryData(qbaseKeys.integrationsStatus));
   const trigger = await until(() => button("卸载服务…"));
+  await until(() => !trigger.disabled && trigger.getAttribute("aria-disabled") !== "true");
   trigger.click();
   const skillCard = await until(() => dialogOption("同时卸载已安装的 AI 助手 Skill"));
   assert.match(skillCard.textContent, /Codex、WorkBuddy、Claude Code/);

@@ -39,7 +39,7 @@ import type {
 import { antigravityHomes } from "../distribution/skill-files.js";
 import { rejectLinks } from "../vault/pinned-root.js";
 import { skillClientHomes } from "./skill-installation.js";
-import { git, hasGitHead } from "../vault/git.js";
+import { git, hasGitHead, validateGitRepository, resolveHeadCommit, registerGitCacheReset } from "../vault/git.js";
 import { checkDerived } from "../vault/pinned-root.js";
 import { findQbaseRoot, loadConfig } from "../vault/repo-fs.js";
 
@@ -328,16 +328,29 @@ async function scanBlobsBounded(
   }
 }
 
+const historyCache = new Map<string, { firstSnapshotAt: string | null; snapshotCount: number }>();
+registerGitCacheReset(() => historyCache.clear());
 async function readGitHistorySummary(
   repoRoot: string,
 ): Promise<{ firstSnapshotAt: string | null; snapshotCount: number }> {
-  if (!(await hasGitHead(repoRoot))) {
-    return { firstSnapshotAt: null, snapshotCount: 0 };
+  const gitDir = await validateGitRepository(repoRoot);
+  const head = await resolveHeadCommit(repoRoot);
+  const key = head ? `${gitDir}\0${head}` : "";
+  const cached = key ? historyCache.get(key) : undefined;
+  if (cached) { historyCache.delete(key); historyCache.set(key, cached); return { ...cached }; }
+  let countRes;
+  if (head) countRes = await git(repoRoot, ["rev-list", "--count", "HEAD"]);
+  else {
+    try { countRes = await git(repoRoot, ["rev-list", "--count", "HEAD"]); }
+    catch (error) {
+      if (!head) {
+        try { if (!(await hasGitHead(repoRoot))) return { firstSnapshotAt: null, snapshotCount: 0 }; }
+        catch { /* Preserve the original rev-list failure. */ }
+      }
+      throw error;
+    }
   }
-  const [countRes, rootsRes] = await Promise.all([
-    git(repoRoot, ["rev-list", "--count", "HEAD"]),
-    git(repoRoot, ["rev-list", "--max-parents=0", "--format=%cI", "HEAD"]),
-  ]);
+  const rootsRes = await git(repoRoot, ["rev-list", "--max-parents=0", "--format=%cI", "HEAD"]);
   const parsedCount = Number.parseInt(countRes.stdout.trim(), 10);
   const snapshotCount = Number.isSafeInteger(parsedCount) && parsedCount >= 0 ? parsedCount : 0;
 
@@ -352,7 +365,12 @@ async function readGitHistorySummary(
       earliestIso = line;
     }
   }
-  return { firstSnapshotAt: earliestIso, snapshotCount };
+  const result = { firstSnapshotAt: earliestIso, snapshotCount };
+  if (head && await resolveHeadCommit(repoRoot) === head) {
+    historyCache.delete(key); historyCache.set(key, result);
+    if (historyCache.size > 64) historyCache.delete(historyCache.keys().next().value!);
+  }
+  return { ...result };
 }
 
 export async function runVaultSummary(cwd: string, options?: VaultSummaryOptions): Promise<VaultSummary> {

@@ -1,7 +1,9 @@
 import { pinnedRoot } from "./pinned-root.js";
 import { execFile } from "node:child_process";
-import { lstat, readdir } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, open, readdir, realpath } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 
 declare const QBASE_BUNDLED: boolean;
@@ -9,6 +11,44 @@ const bundled = typeof QBASE_BUNDLED !== "undefined" && QBASE_BUNDLED;
 const bin = join(import.meta.dirname, "git", "bin");
 const executable = bundled ? join(bin, process.platform === "win32" ? "git.exe" : "git") : "git";
 const execute = promisify(execFile);
+let subprocessCount = 0;
+const configHashes = new Map<string, true>();
+const inspectCache = new Map<string, { snapshotCount: number; noteFileCount: number }>();
+const cacheResets = new Set<() => void>();
+const MAX_CACHE = 64;
+
+function remember<T>(cache: Map<string, T>, key: string, value: T): void {
+  cache.delete(key); cache.set(key, value);
+  if (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value!);
+}
+async function runFile(file: string, args: string[], options: Parameters<typeof execute>[2]) {
+  subprocessCount++;
+  return execute(file, args, { ...options, encoding: "utf8", windowsHide: true });
+}
+export function registerGitCacheReset(fn: () => void): void { cacheResets.add(fn); }
+export function gitTestStats(): { subprocessCount: number } { return { subprocessCount }; }
+export function resetGitTestState(): void {
+  subprocessCount = 0; configHashes.clear(); inspectCache.clear();
+  for (const reset of cacheResets) reset();
+}
+
+async function safeBytes(file: string, maxBytes: number): Promise<Buffer | null> {
+  let handle;
+  try {
+    handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > maxBytes) return null;
+    const bytes = Buffer.alloc(maxBytes + 1);
+    let bytesRead = 0;
+    while (bytesRead < bytes.length) {
+      const chunk = await handle.read(bytes, bytesRead, bytes.length - bytesRead, bytesRead);
+      if (chunk.bytesRead === 0) break;
+      bytesRead += chunk.bytesRead;
+    }
+    return bytesRead <= maxBytes ? bytes.subarray(0, bytesRead) : null;
+  } catch { return null; }
+  finally { await handle?.close().catch(() => {}); }
+}
 
 function environment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
@@ -70,12 +110,61 @@ async function checkRepository(dir: string, env: NodeJS.ProcessEnv, kind: "local
   }
   const config = join(dir, "config");
   if (!(await lstat(config)).isFile()) throw new Error("Expected a regular Git config");
-  const { stdout } = await execute(executable, ["config", "--file", config, "--no-includes", "--null", "--name-only", "--list"], {
+  const bytes = await safeBytes(config, 64 * 1024);
+  const hash = bytes ? createHash("sha256").update(bytes).digest("hex") : null;
+  if (hash && configHashes.has(hash)) { remember(configHashes, hash, true); return; }
+  const { stdout } = await runFile(executable, ["config", "--file", config, "--no-includes", "--null", "--name-only", "--list"], {
     cwd: bundled ? bin : dirname(import.meta.dirname), env: { ...env, GIT_DIR: "/dev/null" }, windowsHide: true,
   });
   if (stdout.split("\0").some(key => key && !allowedKey.test(key))) {
     throw new Error("Unsupported local Git config; use a plain repository without includes, filters or URL rewrites");
   }
+  const after = await safeBytes(config, 64 * 1024);
+  if (hash && after && createHash("sha256").update(after).digest("hex") === hash) remember(configHashes, hash, true);
+}
+export async function validateGitRepository(cwd: string): Promise<string> {
+  checkLocalPath(cwd);
+  const dir = join(cwd, ".git");
+  await checkRepository(dir, environment(), "local");
+  return await realpath(dir);
+}
+
+const validRef = (name: string) => name.startsWith("refs/") && !name.includes("..") && !name.includes("@{") &&
+  !/[\x00-\x20~^:?*\\[]/.test(name) && !name.endsWith(".") && !name.endsWith("/");
+export async function resolveRefCommit(gitDir: string, refName: string): Promise<string | null> {
+  if (!validRef(refName) || isAbsolute(refName)) return null;
+  const base = await realpath(gitDir).catch(() => null); if (!base) return null;
+  const path = join(base, ...refName.split("/"));
+  const rel = relative(base, path); if (rel.startsWith(`..${sep}`) || rel === "..") return null;
+  let cursor = base;
+  for (const part of refName.split("/")) {
+    cursor = join(cursor, part);
+    const info = await lstat(cursor).catch(() => null);
+    if (!info) break;
+    if (info.isSymbolicLink()) return null;
+    if (cursor !== path && !info.isDirectory()) return null;
+  }
+  const loose = await safeBytes(path, 1024);
+  if (loose) { const sha = loose.toString("ascii").trim(); return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null; }
+  const packed = await safeBytes(join(base, "packed-refs"), 1024 * 1024);
+  if (!packed) return null;
+  for (const line of packed.toString("ascii").split(/\r?\n/)) {
+    if (line.startsWith("#") || line.startsWith("^")) continue;
+    const [sha, ref] = line.split(" ");
+    if (ref === refName && /^[0-9a-f]{40,64}$/.test(sha ?? "")) return sha!;
+  }
+  return null;
+}
+export async function resolveHeadCommit(cwd: string): Promise<string | null> {
+  const dir = join(cwd, ".git");
+  const head = await safeBytes(join(dir, "HEAD"), 1024); if (!head) return null;
+  const value = head.toString("ascii").trim();
+  if (/^[0-9a-f]{40,64}$/.test(value)) return value;
+  const match = /^ref: (.+)$/.exec(value);
+  return match ? resolveRefCommit(dir, match[1]!) : null;
+}
+export async function canonicalGitDir(cwd: string): Promise<string | null> {
+  return realpath(join(cwd, ".git")).catch(() => null);
 }
 
 export function checkLocalPath(path: string): void {
@@ -97,10 +186,10 @@ export async function git(cwd: string, args: string[], envOverrides?: NodeJS.Pro
     if (existing && (!bare || !existing.isDirectory() || (await readdir(dir)).length)) {
       throw new Error("Refusing to reinitialize an existing Git repository");
     }
-    return execute(executable, [...args, "--template="], { cwd, env, windowsHide: true });
+    return runFile(executable, [...args, "--template="], { cwd, env, windowsHide: true });
   }
   await checkRepository(dir, env, "local");
-  return execute(executable, [`--git-dir=${dir}`, `--work-tree=${cwd}`, ...args],
+  return runFile(executable, [`--git-dir=${dir}`, `--work-tree=${cwd}`, ...args],
     { cwd, env, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
 }
 
@@ -137,14 +226,19 @@ export async function inspectBareRepo(
     checkLocalPath(mirror);
     const env = environment();
     await checkRepository(mirror, env, "mirror", maxEntries);
-    const countRes = await execute(
+    const mainSha = await resolveRefCommit(mirror, "refs/heads/main");
+    const canonical = await realpath(mirror);
+    const cacheKey = mainSha ? `${canonical}\0${mainSha}` : "";
+    const cached = mainSha ? inspectCache.get(cacheKey) : undefined;
+    if (cached) { remember(inspectCache, cacheKey, cached); return { ...cached }; }
+    const countRes = await runFile(
       executable,
       [`--git-dir=${mirror}`, "rev-list", "--count", "refs/heads/main"],
       { cwd: mirror, env, timeout: 4000, windowsHide: true },
     );
     const snapshotCount = Number.parseInt(countRes.stdout.trim(), 10);
     if (!Number.isInteger(snapshotCount) || snapshotCount < 0) return null;
-    const filesRes = await execute(
+    const filesRes = await runFile(
       executable,
       [`--git-dir=${mirror}`, "ls-tree", "-r", "--name-only", "-z", "refs/heads/main"],
       { cwd: mirror, env, timeout: 4000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
@@ -152,7 +246,9 @@ export async function inspectBareRepo(
     const noteFileCount = filesRes.stdout
       ? filesRes.stdout.split("\0").filter((p) => p && isDocumentPath(p)).length
       : 0;
-    return { snapshotCount, noteFileCount };
+    const result = { snapshotCount, noteFileCount };
+    if (mainSha && await resolveRefCommit(mirror, "refs/heads/main") === mainSha) remember(inspectCache, cacheKey, result);
+    return result;
   } catch {
     return null;
   }
