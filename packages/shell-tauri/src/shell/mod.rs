@@ -157,6 +157,42 @@ fn trusted_theme_window(
 }
 
 #[cfg(feature = "desktop")]
+fn empty_object_args(body: &serde_json::Value) -> bool {
+    body.as_object().is_some_and(|args| args.is_empty())
+}
+
+#[cfg(all(test, feature = "desktop"))]
+#[test]
+fn foreground_yield_requires_exact_empty_object() {
+    use serde_json::json;
+    for value in [json!({}), json!([]), json!(null), json!({"extra": true})] {
+        assert_eq!(empty_object_args(&value), value == json!({}));
+    }
+}
+
+/// Hand off the foreground lock to an external GUI launcher (runtime-and-ipc.md §9.2).
+#[cfg(feature = "desktop")]
+#[tauri::command(rename_all = "snake_case")]
+fn yield_foreground(
+    window: WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+    main: tauri::State<'_, MainTrust>,
+    settings: tauri::State<'_, SettingsTrust>,
+) -> Result<(), &'static str> {
+    if !matches!(request.body(), tauri::ipc::InvokeBody::Json(body) if empty_object_args(body)) {
+        return Err("unexpected foreground arguments");
+    }
+    let url = window.url().map_err(|_| "invalid window")?;
+    if !trusted_theme_window(window.label(), url.as_str(), &main, &settings) {
+        return Err("untrusted window");
+    }
+    if window.is_focused().unwrap_or(false) {
+        crate::platform::allow_external_foreground();
+    }
+    Ok(())
+}
+
+#[cfg(feature = "desktop")]
 #[tauri::command]
 fn set_window_theme(
     window: WebviewWindow,
@@ -866,6 +902,7 @@ pub fn run() {
             bootstrap_managed_core,
             crate::shell::window_sizing::set_window_content_size,
             set_window_theme,
+            yield_foreground,
             service::get_cli_launcher_status,
             service::ensure_cli_launcher,
             service::run_service_action,

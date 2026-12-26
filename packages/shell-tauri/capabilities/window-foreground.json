@@ -1,0 +1,8 @@
+{
+  "identifier": "window-foreground",
+  "description": "Yield the foreground lock for external GUI launches; see docs/spec/runtime-and-ipc.md §9.2.",
+  "local": false,
+  "remote": { "urls": ["http://127.0.0.1:*/*"] },
+  "windows": ["main-*", "settings-*"],
+  "permissions": ["allow-yield-foreground"]
+}

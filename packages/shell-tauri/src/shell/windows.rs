@@ -342,6 +342,8 @@ impl Shell {
         };
         match state {
             State::Running(d) if d.supports_tray_menu() => {
+                // The tray click owns the foreground interaction; hand it off before tray.action (runtime-and-ipc.md §9.2).
+                crate::platform::allow_external_foreground();
                 match self.accept_ipc(d.tray_action(action_id), true) {
                     Some(Ok(())) => {
                         self.status("运行中");

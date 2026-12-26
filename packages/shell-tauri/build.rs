@@ -6,6 +6,7 @@ fn main() {
                 "bootstrap_managed_core",
                 "set_window_content_size",
                 "set_window_theme",
+                "yield_foreground",
                 "get_autostart_status",
                 "set_autostart_enabled",
                 "get_cli_launcher_status",
