@@ -131,3 +131,22 @@ test("oversized sparse files never become oversized history", () => {
   assert.match(readFileSync(file, "utf8"), /next/);
   assert.ok(!existsSync(file + ".1") || statSync(file + ".1").size <= limit);
 });
+
+test("ui channel writes, rotates and reads like the other sources", () => {
+  const file = join(logsPath(), "ui.log");
+  diagnostic("ui.react_boundary", "error", "ERROR", { surface: "browser", module: "overview" });
+  diagnostic("ui.window_error", "error", "ERROR", { surface: "main" });
+  const records = readFileSync(file, "utf8").trimEnd().split("\n");
+  assert.equal(records.length, 2);
+  assert.deepEqual(readDiagnosticLogs({ source: "ui" }), records);
+  assert.match(records[0]!, /ERROR \[ui\.react_boundary\] error surface=browser module=overview$/);
+  assert.deepEqual(readDiagnosticLogs({ source: "daemon" }), []);
+  const data = "u".repeat(2 * 1024 * 1024 - 6) + "\nlast\n";
+  writeFileSync(file, data, { mode: 0o600 });
+  diagnostic("ui.window_error", "error", "ERROR", { surface: "settings" });
+  assert.equal(readFileSync(file + ".1", "utf8"), data);
+  assert.equal(readDiagnosticLogs({ source: "ui", lines: 2 })[0], "last");
+  const merged = readDiagnosticLogs({ source: "all" });
+  assert.ok(merged.some((line) => line.includes("[ui.window_error]")));
+  if (process.getuid) assert.equal(statSync(file).mode & 0o777, 0o600);
+});

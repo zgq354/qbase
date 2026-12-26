@@ -82,6 +82,7 @@
 | `http.bootstrap.v1` | daemon | ui | — |
 | `obsidian.register` | http | ui | — |
 | `diagnostics.open_logs` | http | ui | — |
+| `diagnostics.client_error` | http | ui | — |
 | `http.preferences.v1` | http | ui | — |
 | `host.autostart` | host | ui | settings |
 | `host.cli_launcher` | host | ui | settings |

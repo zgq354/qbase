@@ -33,7 +33,10 @@ import {
   type VaultOpenTarget,
   type SkillClientTarget,
   type IntegrationsStatus,
+  hasDaemonCapability,
 } from "@qbase/core/daemon-protocol";
+import { CAPABILITIES } from "@qbase/core/capabilities";
+import type { ClientErrorReport } from "./platform/error-reporting";
 
 export type { DaemonHealth };
 export type Surface = "main" | "settings";
@@ -679,6 +682,25 @@ export async function connect(
     async openLogs() {
       const reply = await readSessionReply(await request("diagnostics/open-logs", AbortSignal.timeout(10000), {}));
       if (!reply.ok) throw Error(reply.code);
+    },
+    // Fire-and-forget diagnostics. Older services never see the request at all.
+    reportClientError(payload: ClientErrorReport) {
+      if (!token || !hasDaemonCapability(initialHealth, CAPABILITIES.DIAGNOSTICS_CLIENT_ERROR)) return;
+      try {
+        void fetch("/v1/diagnostics/client-error", {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Qbase-Api-Rev": String(UI_API_REV),
+            Authorization: "Bearer " + token,
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(5000),
+        }).catch(() => {});
+      } catch {
+        // Reporting must never disturb the caller.
+      }
     },
     async unregisterVault(key: string) {
       const res = await request("vaults/" + key + "/unregister", AbortSignal.timeout(30000), {});

@@ -1,9 +1,13 @@
 import { UpgradeScreen } from "./components/UpgradeScreen";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { createClientErrorReporter, type ClientErrorSurface } from "./platform/error-reporting";
 import { writePreferredAiLauncher } from "./data/launcher-cache";
 import { connectPreferences, supportsPreferences } from "./data/preferences";
 import { toast } from "./components/Toaster";
 import { useRef, useLayoutEffect, useEffect, useMemo, type ReactNode } from "react";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { CAPABILITIES } from "@qbase/core/capabilities";
+import { hasDaemonCapability } from "@qbase/core/daemon-protocol";
 import { RouterProvider } from "@tanstack/react-router";
 import { CopyCommandButton } from "./components/CopyCommandButton";
 import { AppToaster } from "./components/Toaster";
@@ -33,6 +37,14 @@ function ExpiredScreen({ desktop, expiredMessage }: Pick<HostBridge, "desktop" |
       </div>
     </main>
   );
+}
+
+// Module label for diagnostics: the settings surface, or the active main-window tab.
+function activeModule(surface: ClientErrorSurface, pathname: string): string {
+  const segments = pathname.split("/").filter(Boolean);
+  if (surface === "settings" || segments[0] === "settings") return "settings";
+  const section = segments[2] ?? "";
+  return /^[a-z0-9_-]{1,32}$/.test(section) ? section : "overview";
 }
 
 export type AppRootProps = {
@@ -110,6 +122,27 @@ export function AppRoot({
     desktop: false,
     expiredMessage: "会话失效，请重新运行 qbase ui",
   };
+  const desktop = runtime?.host.desktop ?? fallbackHost.desktop;
+  const surface: ClientErrorSurface = desktop ? (runtime?.host.initialSurface ?? "main") : "browser";
+  const reporter = useMemo(
+    () =>
+      client
+        ? createClientErrorReporter({
+            surface,
+            getModule: () => activeModule(surface, router.state.location.pathname),
+            report: (payload) => client.reportClientError?.(payload),
+          })
+        : undefined,
+    [client, router, surface],
+  );
+  useEffect(() => {
+    if (!reporter) return;
+    return reporter.installGlobal();
+  }, [reporter]);
+  const canOpenLogs = Boolean(
+    client && client.scope === "read_write" &&
+      hasDaemonCapability(client.initialHealth, CAPABILITIES.DIAGNOSTICS_OPEN_LOGS),
+  );
 
   if (upgrade) {
     return <UpgradeScreen desktop={runtime?.host.desktop ?? fallbackHost.desktop} state={upgrade} />;
@@ -119,26 +152,32 @@ export function AppRoot({
     <LayerProvider>
       <WindowProvider>
         <AppTooltipProvider>
-          {runtime ? (
-            <AppRuntimeContext.Provider value={runtime}>
-              <QueryClientProvider client={queryClient}>
-                <AppShellContext.Provider
-                  value={{
-                    theme,
-                    onThemeChange,
-                  }}
-                >
-                  <RouterProvider router={router} />
-                  {children}
-                </AppShellContext.Provider>
-              </QueryClientProvider>
-            </AppRuntimeContext.Provider>
-          ) : (
-            <ExpiredScreen
-              desktop={fallbackHost.desktop}
-              expiredMessage={fallbackHost.expiredMessage}
-            />
-          )}
+          <ErrorBoundary
+            surface={surface}
+            onError={(input) => reporter?.report(input)}
+            onOpenLogs={canOpenLogs ? () => void client?.openLogs().catch(() => undefined) : undefined}
+          >
+            {runtime ? (
+              <AppRuntimeContext.Provider value={runtime}>
+                <QueryClientProvider client={queryClient}>
+                  <AppShellContext.Provider
+                    value={{
+                      theme,
+                      onThemeChange,
+                    }}
+                  >
+                    <RouterProvider router={router} />
+                    {children}
+                  </AppShellContext.Provider>
+                </QueryClientProvider>
+              </AppRuntimeContext.Provider>
+            ) : (
+              <ExpiredScreen
+                desktop={fallbackHost.desktop}
+                expiredMessage={fallbackHost.expiredMessage}
+              />
+            )}
+          </ErrorBoundary>
           <WindowSlot />
           <AppToaster theme={resolvedTheme} />
         </AppTooltipProvider>

@@ -1842,7 +1842,8 @@ button:has(.btn-spinner) {
   flex-shrink: 0;
 }
 
-.expired-screen {
+.expired-screen,
+.error-screen {
   overflow-y: auto;
   overflow-x: hidden;
   grid-template-columns: minmax(0, 1fr);

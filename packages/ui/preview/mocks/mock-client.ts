@@ -39,6 +39,7 @@ import type {
   HostBridge,
   Surface,
 } from "../../src/platform/runtime";
+import type { ClientErrorReport } from "../../src/platform/error-reporting";
 import type {
   VaultChange,
   PreviewAutostartMode,
@@ -655,7 +656,11 @@ function probePath(
   });
 }
 
-type MockClient = Client & { publishVaultSnapshot(): void };
+type MockClient = Client & {
+  publishVaultSnapshot(): void;
+  /** Client error reports the preview would have sent, in arrival order. */
+  reportedClientErrors: ClientErrorReport[];
+};
 
 export function createMockClient({
   config,
@@ -996,7 +1001,8 @@ export function createMockClient({
     ipc_protocol_version: 1,
     capabilities: [
       "vaults", "snapshots", "backups", "onboarding", "integrations",
-      CAPABILITIES.DIAGNOSTICS_OPEN_LOGS, CAPABILITIES.HTTP_PREFERENCES_V1, CAPABILITIES.HTTP_BOOTSTRAP_V1, CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
+      CAPABILITIES.DIAGNOSTICS_OPEN_LOGS, CAPABILITIES.DIAGNOSTICS_CLIENT_ERROR,
+      CAPABILITIES.HTTP_PREFERENCES_V1, CAPABILITIES.HTTP_BOOTSTRAP_V1, CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
       CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.VAULTS_UNREGISTER, CAPABILITIES.OBSIDIAN_REGISTER,
     ],
     ui_mode: config.host === "desktop" ? "desktop" : "browser",
@@ -1077,6 +1083,7 @@ export function createMockClient({
   }
 
   const client: MockClient = {
+    reportedClientErrors: [],
     publishVaultSnapshot() {
       if (config.surface !== "main") return;
       onVaultChange?.({
@@ -1156,6 +1163,10 @@ export function createMockClient({
         needsUpdate: false,
         outdatedSkills,
       });
+    },
+    // Preview keeps reports in memory instead of writing a local ui.log.
+    reportClientError(payload) {
+      client.reportedClientErrors.push({ ...payload });
     },
     async openLogs() {
       requireWritable();

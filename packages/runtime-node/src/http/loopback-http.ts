@@ -1,4 +1,5 @@
 import { diagnostic, diagnosticDirectory } from "../vault/diagnostics-log.js";
+import { ClientErrorRateLimit, readClientErrorReport } from "./client-error-reports.js";
 import { launchSystemDirectory } from "../integrations/connectors/primitives.js";
 import { decodePreferencesPatch } from "@qbase/core/daemon-protocol";
 import { readPreferences, writePreferences } from "../vault/preferences.js";
@@ -179,6 +180,7 @@ export interface DaemonRequestContext {
   onIntegrationsChanged?: () => void;
   onRegistryChanged?: () => void;
   credentials: Credentials;
+  clientErrors: ClientErrorRateLimit;
   events: VaultEvents;
 }
 
@@ -343,6 +345,25 @@ export async function application(
     } catch {
       return fail(context.health().draining ? "DRAINING" : "EXEC_FAILED");
     }
+  }
+  if (path === "/v1/diagnostics/client-error") {
+    if (!post) return fail("METHOD");
+    if (request.signal.aborted || context.health().draining) return fail("DRAINING");
+    const input = await body(request);
+    if (input instanceof Response) return input;
+    const report = readClientErrorReport(input);
+    if (!report) return fail("BAD_REQUEST");
+    // Background error reports never refresh a browser session idle timer.
+    if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
+    if (!context.clientErrors.take()) return success({ accepted: false });
+    diagnostic(`ui.${report.kind}`, "error", "ERROR", {
+      surface: report.surface,
+      ...(report.module !== undefined && { module: report.module }),
+      ...(report.name !== undefined && { name: report.name }),
+      ...(report.location !== undefined && { location: report.location }),
+      ...(report.message !== undefined && { message: report.message }),
+    });
+    return success({ accepted: true });
   }
   if (path === "/v1/preferences") {
     if (post && session.scope !== "read_write") return fail("FORBIDDEN");
@@ -689,10 +710,11 @@ export class Loopback {
   private transport = Promise.withResolvers<void>();
   private readonly revisions: typeof defaultRevisions;
   private credentials: Credentials;
+  private clientErrors = new ClientErrorRateLimit();
   private cleanup?: NodeJS.Timeout;
   constructor(
     readonly events: VaultEvents,
-    private context: Omit<DaemonRequestContext, "credentials" | "events">,
+    private context: Omit<DaemonRequestContext, "credentials" | "clientErrors" | "events">,
     private publish: (origin: string) => void,
     private ui = new StaticUi(),
     private options?: LoopbackOptions,
@@ -827,6 +849,7 @@ export class Loopback {
           ...this.context,
           events: this.events,
           credentials: this.credentials,
+          clientErrors: this.clientErrors,
         }, this.revisions).catch(() => fail("EXEC_FAILED"));
         if (!req.complete) res.shouldKeepAlive = false;
       }
