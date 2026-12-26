@@ -86,6 +86,7 @@ test("runtime-node source layout and production module and layer DAGs", () => {
 });
 
 const shellSource = resolve(source, "../../shell-tauri/src");
+const shellRoot = resolve(shellSource, "..");
 const shellAllowed: Record<string, readonly string[]> = {
   main: ["shell"],
   shell: ["bootstrap", "daemon", "platform", "capabilities"],
@@ -94,6 +95,16 @@ const shellAllowed: Record<string, readonly string[]> = {
   platform: [],
   capabilities: [],
 };
+
+test("shell-tauri root keeps assets and scripts in their owned directories", () => {
+  const rootFiles = readdirSync(shellRoot, { withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => entry.name);
+  assert.deepEqual(rootFiles.filter(file => /\.(?:png|icns|ico|c|mjs)$/.test(file)), []);
+  assert(existsSync(join(shellRoot, "assets/icons")));
+  assert(existsSync(join(shellRoot, "native/macos/swap-helper.c")));
+  assert(existsSync(join(shellRoot, "tests/smoke.mjs")));
+});
 
 // Tokenize before balancing braces. Rust permits nested block comments and raw
 // strings with arbitrary hash delimiters. Keep lifetimes distinct from chars.

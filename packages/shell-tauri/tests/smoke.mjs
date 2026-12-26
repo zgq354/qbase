@@ -2,15 +2,16 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
-import { lockInstaller } from "../runtime-node/dist/distribution/install-lock.js";
+import { lockInstaller } from "../../runtime-node/dist/distribution/install-lock.js";
 // Run the Rust client against a disposable managed installation of the built CLI and static UI.
 import { readFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync, spawn } from "node:child_process";
 import { buildSync } from "esbuild";
-import { launcherFor } from "../runtime-node/dist/distribution/managed-launcher.js";
+import { launcherFor } from "../../runtime-node/dist/distribution/managed-launcher.js";
 
-process.chdir(import.meta.dirname);
+const shellDir = resolve(import.meta.dirname, "..");
+process.chdir(shellDir);
 const build = spawnSync("cargo", ["test", "--locked", "--no-run", "--message-format=json", ...process.argv.slice(2)], {
   encoding: "utf8",
   maxBuffer: 32 * 1024 * 1024,
@@ -85,7 +86,7 @@ try {
   for (let n = 0; n < 50 && probe().status !== 0; n++) await delay(50);
   assert.equal(probe().status, 0);
   buildSync({
-    absWorkingDir: import.meta.dirname,
+    absWorkingDir: shellDir,
     entryPoints: ["../runtime-node/dist/cli.js"],
     platform: "node",
     format: "esm",

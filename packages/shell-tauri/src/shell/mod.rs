@@ -704,9 +704,9 @@ impl Shell {
                         if light != self.windows_light_tray {
                             if let Some(tray) = self.app.tray_by_id("main") {
                                 let icon = if light {
-                                    tauri::include_image!("tray-icon-dark.png")
+                                    tauri::include_image!("assets/icons/tray-icon-dark.png")
                                 } else {
-                                    tauri::include_image!("tray-icon-light.png")
+                                    tauri::include_image!("assets/icons/tray-icon-light.png")
                                 };
                                 if tray.set_icon(Some(icon)).is_ok() {
                                     self.windows_light_tray = light;
@@ -1069,7 +1069,7 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             {
-                tray = tray.icon_templated(tauri::include_image!("tray-icon.png"));
+                tray = tray.icon_templated(tauri::include_image!("assets/icons/tray-icon.png"));
             }
             #[cfg(target_os = "windows")]
             let windows_light_tray = windows_taskbar_uses_light_theme().unwrap_or(false);
@@ -1078,9 +1078,9 @@ pub fn run() {
                 // W2: transparent monochrome silhouette matching Windows taskbar theme
                 // (dark charcoal on light taskbar, white on dark taskbar).
                 let tray_icon = if windows_light_tray {
-                    tauri::include_image!("tray-icon-dark.png")
+                    tauri::include_image!("assets/icons/tray-icon-dark.png")
                 } else {
-                    tauri::include_image!("tray-icon-light.png")
+                    tauri::include_image!("assets/icons/tray-icon-light.png")
                 };
                 tray = tray.icon(tray_icon);
             }

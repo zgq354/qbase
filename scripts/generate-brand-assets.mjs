@@ -4,12 +4,12 @@
  *
  * Generates:
  *   - site/favicon.svg                          (120x120 vector monolith, pad 18 golden ratio)
- *   - packages/shell-tauri/icon.png             (512x512 PNG)
- *   - packages/shell-tauri/icon.icns            (macOS multi-resolution ICNS)
- *   - packages/shell-tauri/icon.ico             (Windows multi-resolution ICO: 16..256)
- *   - packages/shell-tauri/tray-icon.png        (44x44 macOS template PNG, 30.6x25.5 visible, 85% centered)
- *   - packages/shell-tauri/tray-icon-dark.png   (32x32 Windows dark silhouette for light taskbar, 22.1x18.7 visible, 85% centered)
- *   - packages/shell-tauri/tray-icon-light.png  (32x32 Windows white silhouette for dark taskbar, 22.1x18.7 visible, 85% centered)
+ *   - packages/shell-tauri/assets/icons/icon.png             (512x512 PNG)
+ *   - packages/shell-tauri/assets/icons/icon.icns            (macOS multi-resolution ICNS)
+ *   - packages/shell-tauri/assets/icons/icon.ico             (Windows multi-resolution ICO: 16..256)
+ *   - packages/shell-tauri/assets/icons/tray-icon.png        (44x44 macOS template PNG, 30.6x25.5 visible, 85% centered)
+ *   - packages/shell-tauri/assets/icons/tray-icon-dark.png   (32x32 Windows dark silhouette for light taskbar, 22.1x18.7 visible, 85% centered)
+ *   - packages/shell-tauri/assets/icons/tray-icon-light.png  (32x32 Windows white silhouette for dark taskbar, 22.1x18.7 visible, 85% centered)
  *   - site/assets/og-image.png                  (1200x630 Open Graph banner)
  *
  * Requires `rsvg-convert` in PATH when generating assets.
@@ -18,7 +18,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { inflateSync } from "node:zlib";
 
@@ -285,6 +285,7 @@ function inspectPngAlphaBbox(buf) {
 }
 
 function generateAll() {
+  mkdirSync(resolve(root, "packages/shell-tauri/assets/icons"), { recursive: true });
   const appSvg = buildAppIconSvg();
   writeFileSync(resolve(root, "site/favicon.svg"), appSvg);
 
@@ -293,7 +294,7 @@ function generateAll() {
     pngBySize.set(size, renderSvgToPng(appSvg, size, size));
   }
 
-  writeFileSync(resolve(root, "packages/shell-tauri/icon.png"), pngBySize.get(512));
+  writeFileSync(resolve(root, "packages/shell-tauri/assets/icons/icon.png"), pngBySize.get(512));
 
   const icns = packIcns([
     { tag: "icp4", png: pngBySize.get(16) },
@@ -308,7 +309,7 @@ function generateAll() {
     { tag: "ic13", png: pngBySize.get(256) },
     { tag: "ic14", png: pngBySize.get(512) },
   ]);
-  writeFileSync(resolve(root, "packages/shell-tauri/icon.icns"), icns);
+  writeFileSync(resolve(root, "packages/shell-tauri/assets/icons/icon.icns"), icns);
 
   const ico = packIco(
     [16, 24, 32, 48, 64, 128, 256].map((size) => ({
@@ -316,15 +317,15 @@ function generateAll() {
       png: pngBySize.get(size),
     })),
   );
-  writeFileSync(resolve(root, "packages/shell-tauri/icon.ico"), ico);
+  writeFileSync(resolve(root, "packages/shell-tauri/assets/icons/icon.ico"), ico);
 
-  writeFileSync(resolve(root, "packages/shell-tauri/tray-icon.png"), renderSvgToPng(buildMacTraySvg(), 44, 44));
+  writeFileSync(resolve(root, "packages/shell-tauri/assets/icons/tray-icon.png"), renderSvgToPng(buildMacTraySvg(), 44, 44));
   writeFileSync(
-    resolve(root, "packages/shell-tauri/tray-icon-dark.png"),
+    resolve(root, "packages/shell-tauri/assets/icons/tray-icon-dark.png"),
     renderSvgToPng(buildWindowsTraySvg("#121821"), 32, 32),
   );
   writeFileSync(
-    resolve(root, "packages/shell-tauri/tray-icon-light.png"),
+    resolve(root, "packages/shell-tauri/assets/icons/tray-icon-light.png"),
     renderSvgToPng(buildWindowsTraySvg("#FFFFFF"), 32, 32),
   );
 
@@ -332,7 +333,7 @@ function generateAll() {
 }
 
 function verifyAll() {
-  const iconPng = inspectPngAlphaBbox(readFileSync(resolve(root, "packages/shell-tauri/icon.png")));
+  const iconPng = inspectPngAlphaBbox(readFileSync(resolve(root, "packages/shell-tauri/assets/icons/icon.png")));
   assert.equal(iconPng.width, 512);
   assert.equal(iconPng.height, 512);
   // 10/120 * 512 = 42.67px transparent HIG margin on all four sides
@@ -341,7 +342,7 @@ function verifyAll() {
   assert.ok(511 - iconPng.maxX >= 40 && 511 - iconPng.maxX <= 46, `Unexpected icon.png right margin: ${511 - iconPng.maxX}`);
   assert.ok(511 - iconPng.maxY >= 40 && 511 - iconPng.maxY <= 46, `Unexpected icon.png bottom margin: ${511 - iconPng.maxY}`);
 
-  const macTray = inspectPngAlphaBbox(readFileSync(resolve(root, "packages/shell-tauri/tray-icon.png")));
+  const macTray = inspectPngAlphaBbox(readFileSync(resolve(root, "packages/shell-tauri/assets/icons/tray-icon.png")));
   assert.equal(macTray.width, 44);
   assert.equal(macTray.height, 44);
   assert.ok(macTray.minX >= 6 && macTray.minX <= 7, `Unexpected tray-icon.png left margin: ${macTray.minX}`);
@@ -351,7 +352,7 @@ function verifyAll() {
 
   const winTrays = {};
   for (const name of ["tray-icon-dark.png", "tray-icon-light.png"]) {
-    const box = inspectPngAlphaBbox(readFileSync(resolve(root, "packages/shell-tauri", name)));
+    const box = inspectPngAlphaBbox(readFileSync(resolve(root, "packages/shell-tauri/assets/icons", name)));
     assert.equal(box.width, 32);
     assert.equal(box.height, 32);
     assert.ok(box.minX >= 4 && box.minX <= 5, `Unexpected ${name} left margin: ${box.minX}`);
@@ -365,9 +366,9 @@ function verifyAll() {
   assert.equal(ogPng.width, 1200);
   assert.equal(ogPng.height, 630);
 
-  const ico = readFileSync(resolve(root, "packages/shell-tauri/icon.ico"));
+  const ico = readFileSync(resolve(root, "packages/shell-tauri/assets/icons/icon.ico"));
   assert.equal(ico.readUInt16LE(4), 7, "Expected 7 resolutions in icon.ico (16..256)");
-  const icns = readFileSync(resolve(root, "packages/shell-tauri/icon.icns"));
+  const icns = readFileSync(resolve(root, "packages/shell-tauri/assets/icons/icon.icns"));
   assert.equal(icns.subarray(0, 4).toString("ascii"), "icns");
   assert.equal(icns.readUInt32BE(4), icns.length);
 

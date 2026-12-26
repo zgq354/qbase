@@ -145,7 +145,7 @@ jobs:
           pnpm install --frozen-lockfile --config.strict-dep-builds=false
           pnpm build
           cd packages/shell-tauri
-          node smoke.mjs
+          node tests/smoke.mjs
       - run: npx --yes @tauri-apps/cli@2 build --debug --bundles ${{ matrix.bundle }}
 
       - if: runner.os == 'Windows'
@@ -157,4 +157,4 @@ jobs:
       - if: runner.os == 'macOS'
         run: |
           mkdir -p target/debug/bundle/macos/qbase.app/Contents/Helpers
-          clang -Os -Wall -Werror swap-helper.c -o target/debug/bundle/macos/qbase.app/Contents/Helpers/qbase-swap-helper
+          clang -Os -Wall -Werror native/macos/swap-helper.c -o target/debug/bundle/macos/qbase.app/Contents/Helpers/qbase-swap-helper
