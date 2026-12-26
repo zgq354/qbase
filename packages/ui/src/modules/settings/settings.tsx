@@ -94,7 +94,6 @@ export default function SettingsModule({ client, active, showHeader = true, them
     client,
     Boolean(desktop && lifecycle && active && client.scope === "read_write"),
   );
-  const uninstallableSkills = removableSkills(integrationsStatus.data);
 
   // A new service gets a new origin and a fresh settings window.
   const result = host.serviceLifecycle.result;
@@ -142,7 +141,10 @@ export default function SettingsModule({ client, active, showHeader = true, them
       } as const;
       const uninstall = action === "uninstall";
       const offerDisable = uninstall && offerDisableAutostart(autostart);
-      const skills = uninstall ? uninstallableSkills : [];
+      const latestIntegrations = integrationsStatus.readLatest
+        ? integrationsStatus.readLatest()
+        : integrationsStatus.data;
+      const skills = uninstall ? removableSkills(latestIntegrations) : [];
       let disable = false;
       let dropSkills = false;
       if (action !== "update_core") {

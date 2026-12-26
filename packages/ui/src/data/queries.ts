@@ -317,10 +317,17 @@ export function useOnboardingContextQuery(
 export function useIntegrationsStatusQuery(
   client: Client,
   active: boolean,
-): UseQueryResult<IntegrationsStatus, Error> {
-  return useQuery({
+): UseQueryResult<IntegrationsStatus, Error> & { readLatest?: () => IntegrationsStatus | undefined } {
+  const queryClient = useQueryClient();
+  const enabled = active && client.isActive();
+  const query = useQuery({
     ...integrationsStatusOptions(client),
-    enabled: active && client.isActive(),
+    enabled,
+  });
+  return Object.assign(query, {
+    readLatest: enabled
+      ? () => queryClient.getQueryData<IntegrationsStatus>(qbaseKeys.integrationsStatus) ?? query.data
+      : () => undefined,
   });
 }
 

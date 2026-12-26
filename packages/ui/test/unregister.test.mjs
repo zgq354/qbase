@@ -419,6 +419,26 @@ test("uninstall removes installed Skills before the service stops", async t => {
   assert.deepEqual(calls, ["codex", "workbuddy", "claude", "autostart:false", "run:uninstall"]);
 });
 
+test("uninstall reads newly cached Skills before React flushes", async t => {
+  const { queryClient } = await mount(t, "desktop", "settings");
+  const trigger = await until(() => button("卸载服务…"));
+  queryClient.setQueryData(qbaseKeys.integrationsStatus, {
+    clients: [
+      { target: "codex", label: "Codex", skillInstalled: true },
+      { target: "claude", label: "Claude Code", skillInstalled: true },
+    ],
+    connectors: [
+      { id: "codex", supportsUninstallSkill: true, state: "ready" },
+      { id: "claude", supportsUninstallSkill: true, state: "ready" },
+    ],
+  });
+  // Deliberately click in the same stack as the cache write. React has not
+  // rendered the updated query result yet, so the action must read the cache.
+  trigger.click();
+  const card = await until(() => dialogOption("同时卸载已安装的 AI 助手 Skill"));
+  assert.match(card.textContent, /Codex、Claude Code/);
+});
+
 test("a failed Skill removal keeps the service running and returns focus", async t => {
   const { client, bridge, queryClient } = await mount(t, "desktop", "settings");
   const calls = [];
