@@ -278,3 +278,210 @@ test("historical installation names stay in removable adapters", () => {
     }
   }
 });
+
+// Windows child processes without windowsHide / CREATE_NO_WINDOW open a console
+// window, so every spawn is either hidden or exempted where it is written.
+const childProcessApis = new Set(["execFile", "execFileSync", "spawn", "spawnSync"]);
+const hidden = /windowsHide\s*:\s*true/;
+// macOS-only (and Linux desktop) helpers never run on Windows. Windows-only
+// kinds such as explorer / rundll32 stay guarded.
+const posixExecutable = /^["'`](?:\/(?:usr|bin|sbin|opt|libexec)\/|(?:perl|pgrep|plutil|codesign|spctl|osascript)["'`])/;
+const posixSystemKind = /^resolveSystemExecutable\(\s*["'`](?:open|plutil|codesign|xdg-open|spctl|osascript)["'`]/;
+const exemptMarker = /windows-hide-exempt:\s*\S/;
+
+function walk(sourceFile: ts.SourceFile, visit: (node: ts.Node) => void) {
+  function node(n: ts.Node) {
+    visit(n);
+    ts.forEachChild(n, node);
+  }
+  node(sourceFile);
+}
+
+// Local names bound to a child-process runner, including promisify(execFile)
+// aliases and runners imported from a sibling production module.
+function runnerNames(file: string, code: string, exportedRunners: Map<string, Set<string>>) {
+  const tree = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+  const local = new Set<string>();
+  const exported = new Set<string>();
+  for (let changed = true; changed;) {
+    changed = false;
+    walk(tree, node => {
+      if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+        const bindings = node.importClause?.namedBindings;
+        if (!bindings) return;
+        if (node.moduleSpecifier.text === "node:child_process" || node.moduleSpecifier.text === "child_process") {
+          if (!ts.isNamedImports(bindings)) return;
+          for (const element of bindings.elements) {
+            const imported = element.propertyName?.text ?? element.name.text;
+            if (childProcessApis.has(imported) && !local.has(element.name.text)) {
+              local.add(element.name.text);
+              changed = true;
+            }
+          }
+        } else if (node.moduleSpecifier.text.startsWith(".") && ts.isNamedImports(bindings)) {
+          const target = posix.join(posix.dirname(file), node.moduleSpecifier.text.replace(/\.js$/, ".ts"));
+          const available = exportedRunners.get(target);
+          if (!available) return;
+          for (const element of bindings.elements) {
+            const imported = element.propertyName?.text ?? element.name.text;
+            if (available.has(imported) && !local.has(element.name.text)) {
+              local.add(element.name.text);
+              changed = true;
+            }
+          }
+        }
+        return;
+      }
+      if (!ts.isVariableDeclaration(node) || !node.initializer || !ts.isIdentifier(node.name)) return;
+      const statement = node.parent && ts.isVariableDeclarationList(node.parent) ? node.parent.parent : undefined;
+      const isExported = !!statement && ts.isVariableStatement(statement) &&
+        !!statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword);
+      const init = node.initializer;
+      // const run = promisify(execFile)
+      if (ts.isCallExpression(init) && ts.isIdentifier(init.expression) && init.expression.text === "promisify" &&
+        init.arguments[0] && ts.isIdentifier(init.arguments[0]) && local.has(init.arguments[0].text)) {
+        if (!local.has(node.name.text)) changed = true;
+        local.add(node.name.text);
+        if (isExported) exported.add(node.name.text);
+      }
+    });
+  }
+  return { local, exported };
+}
+
+function runnerFiles() {
+  const files = new Map<string, string>();
+  for (const path of readdirSync(source, { recursive: true, encoding: "utf8" })) {
+    const file = path.split(sep).join("/");
+    if (!file.endsWith(".ts") || file.endsWith(".test.ts") || file.startsWith("tests/")) continue;
+    files.set(file, readFileSync(join(source, path), "utf8"));
+  }
+  const exportedRunners = new Map<string, Set<string>>();
+  // gui.ts consumes run() through gui-native.ts, so resolve exported runners first.
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [file, code] of files) {
+      const { exported } = runnerNames(file, code, exportedRunners);
+      const known = exportedRunners.get(file) ?? new Set<string>();
+      for (const name of exported) if (!known.has(name)) { known.add(name); changed = true; }
+      exportedRunners.set(file, known);
+    }
+  }
+  return { files, exportedRunners };
+}
+
+test("runtime-node child processes hide their Windows console window", () => {
+  const { files, exportedRunners } = runnerFiles();
+  const failures: string[] = [];
+  for (const [file, code] of files) {
+    const tree = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+    const { local } = runnerNames(file, code, exportedRunners);
+    if (!local.size) continue;
+    const declarations = new Map<string, string[]>();
+    walk(tree, node => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+        declarations.set(node.name.text, [...(declarations.get(node.name.text) ?? []), node.initializer.getText()]);
+      }
+    });
+    const lines = code.split("\n");
+    const line = (node: ts.Node) => tree.getLineAndCharacterOfPosition(node.getStart()).line;
+    walk(tree, node => {
+      if (!ts.isCallExpression(node)) return;
+      const callee = node.expression;
+      const named = ts.isIdentifier(callee) && local.has(callee.text);
+      const promisified = ts.isCallExpression(callee) && ts.isIdentifier(callee.expression) &&
+        callee.expression.text === "promisify" && callee.arguments[0] &&
+        ts.isIdentifier(callee.arguments[0]) && local.has(callee.arguments[0].text);
+      if (!named && !promisified) return;
+      const at = `${file}:${line(node) + 1}`;
+      const executable = node.arguments[0]?.getText() ?? "";
+      if (posixExecutable.test(executable) || posixSystemKind.test(executable)) return;
+      const context = [lines[line(node) - 1] ?? "", lines[line(node)] ?? "", lines[line(node) + 1] ?? ""].join("\n");
+      if (exemptMarker.test(context)) return;
+      const options = node.arguments[2];
+      if (!options) {
+        failures.push(`${at}: ${executable} spawns without an options argument`);
+        return;
+      }
+      const texts = ts.isIdentifier(options) ? declarations.get(options.text) : [options.getText()];
+      if (!texts?.length) {
+        failures.push(`${at}: cannot resolve ${options.getText()}`);
+        return;
+      }
+      for (const text of texts) if (!hidden.test(text)) failures.push(`${at}: missing windowsHide: true`);
+    });
+  }
+  assert.deepEqual(failures, []);
+});
+
+// Length-preserving blank of Rust comments and string / char literals so that
+// brace matching and offsets stay aligned with the raw source.
+function rustCode(raw: string) {
+  const lex = /\/\/[^\n]*|\/\*|(?:br|r)(#*)"[\s\S]*?"\1|b?"(?:\\[\s\S]|[^"\\])*"|b?'(?:\\.|[^'\\])'/g;
+  const comments = /\/\*|\*\//g;
+  const code = raw.split("");
+  const blank = (from: number, to: number) => {
+    for (let i = from; i < to; i++) if (code[i] !== "\n") code[i] = " ";
+  };
+  for (let match; (match = lex.exec(raw));) {
+    if (match[0] === "/*") {
+      comments.lastIndex = lex.lastIndex;
+      for (let depth = 1; depth;) {
+        const next = comments.exec(raw);
+        assert(next, "Unclosed Rust comment");
+        depth += next[0] === "/*" ? 1 : -1;
+      }
+      blank(match.index, comments.lastIndex);
+      lex.lastIndex = comments.lastIndex;
+    } else {
+      blank(match.index, lex.lastIndex);
+    }
+  }
+  return code.join("");
+}
+
+function rustFunctions(code: string) {
+  const bodies: { name: string; start: number; end: number }[] = [];
+  const tests: [number, number][] = [];
+  for (let i = 0; (i = code.indexOf("#[cfg(test)]", i)) !== -1;) {
+    const open = code.indexOf("{", i);
+    if (open === -1) break;
+    tests.push([i, closing(code, open)]);
+    i = open;
+  }
+  for (const match of code.matchAll(/\bfn\s+([A-Za-z_]\w*)/g)) {
+    const open = code.indexOf("{", match.index);
+    if (open === -1) continue;
+    const end = closing(code, open);
+    const inside = tests.some(([from, to]) => match.index > from && match.index < to);
+    if (!inside) bodies.push({ name: match[1]!, start: open, end });
+  }
+  return bodies;
+}
+
+function closing(code: string, open: number) {
+  for (let depth = 0, i = open; i < code.length; i++) {
+    if (code[i] === "{") depth++;
+    else if (code[i] === "}" && !--depth) return i;
+  }
+  assert.fail("Unbalanced Rust block");
+}
+
+test("shell-tauri child processes hide their Windows console window", () => {
+  const creationFlag = /creation_flags\(\s*0x08000000\s*\)|CREATE_NO_WINDOW/;
+  const failures: string[] = [];
+  let commands = 0;
+  for (const path of readdirSync(shellSource, { recursive: true, encoding: "utf8" })) {
+    const file = path.split(sep).join("/");
+    if (!file.endsWith(".rs") || /_tests?\.rs$/.test(file)) continue;
+    const code = rustCode(readFileSync(join(shellSource, path), "utf8"));
+    for (const { name, start, end } of rustFunctions(code)) {
+      if (!code.slice(start, end).includes("Command::new")) continue;
+      commands++;
+      // Comments and literals are blanked in `code`, so only a real call counts.
+      if (!creationFlag.test(code.slice(start, end))) failures.push(`${file}#${name}: missing CREATE_NO_WINDOW`);
+    }
+  }
+  assert(commands > 0, "No shell-tauri Command::new found; the guard scanned nothing");
+  assert.deepEqual(failures, []);
+});

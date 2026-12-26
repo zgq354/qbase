@@ -166,6 +166,7 @@ export async function place(source: string, target: string, backup: string, firs
     const digest = await hashFile(helper);
     await codesign(helper);
     guard(digest === (await hashFile(helper)), "Changed swap helper");
+    // windows-hide-exempt: macOS-only bundle helper, never launched on Windows.
     await run(helper, [first ? "install" : "swap", source, target], { timeout: 15000 });
     return;
   }

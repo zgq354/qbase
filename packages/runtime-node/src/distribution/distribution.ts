@@ -214,7 +214,7 @@ async function testRelease(dir: string, expected: string, receipt?: Uint8Array) 
   const { nodePath, cliEntryPath, env } = runtime(dir);
   const probe = join(dir, `probe-${randomUUID()}`);
   const run = (...args: string[]) => execFileAsync(nodePath, [cliEntryPath, ...args], {
-    timeout: 30000, env: { ...env, QBASE_DATA_HOME: join(probe, "data") },
+    timeout: 30000, windowsHide: true, env: { ...env, QBASE_DATA_HOME: join(probe, "data") },
   });
   try {
     if ((await run("--version")).stdout.trim() !== `qbase ${expected}`) throw new Error("Version mismatch after staging");

@@ -285,7 +285,7 @@ async function main(): Promise<void> {
     const child = spawn(
       windows ? "rundll32.exe" : process.platform === "darwin" ? "open" : "xdg-open",
       windows ? ["url.dll,FileProtocolHandler", url] : [url],
-      { stdio: "ignore", detached: true },
+      { stdio: "ignore", detached: true, windowsHide: true },
     );
     child.on("error", () => {
       console.error("Cannot open browser. Run qbase ui --no-open");
