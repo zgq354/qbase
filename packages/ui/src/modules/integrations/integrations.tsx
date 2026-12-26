@@ -1,6 +1,7 @@
 import { useHostBridge } from "../../platform/runtime";
 import { SkeletonRows } from "../../components/ModuleSkeleton";
 import { CAPABILITIES } from "@qbase/core/capabilities";
+import { hasDaemonCapability } from "@qbase/core/daemon-protocol";
 import { useMemo } from "react";
 import type {
   ExternalAppConnectorStatus,
@@ -9,10 +10,12 @@ import type {
   VaultOpenMode,
 } from "@qbase/core/daemon-protocol";
 import type { Client } from "../../client";
+import { ActionLabel } from "../../components/ActionLabel";
 import { CopyCommandButton } from "../../components/CopyCommandButton";
 import { ObsidianRegisterButton } from "./obsidian-guide";
 import { toast } from "../../components/Toaster";
 import {
+  useCheckSkillUpdatesMutation,
   useInstallSkillMutation,
   useUninstallSkillMutation,
   useIntegrationsStatusQuery,
@@ -25,6 +28,7 @@ import {
   isUnknownConnectorState,
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
+  skillVersionSubtitle,
   statusPillInfo,
   type AiAssistantViewItem,
 } from "./integration-clients";
@@ -38,6 +42,7 @@ export {
   partitionAiAssistantItems,
   PREFERRED_AI_LAUNCHER_STORAGE_KEY,
   resolveOverviewAiLaunchers,
+  skillVersionSubtitle,
   statusPillInfo,
   type AiAssistantViewItem,
   type OverviewAiLauncher,
@@ -50,18 +55,6 @@ export type IntegrationsModuleProps = {
 };
 
 const LINKED_EXTERNAL_FALLBACK_COPY = "此工具的 Skill 目录链接到了其他位置，请前往原目录更新。";
-
-function skillVersionSubtitle(client: IntegrationClientStatus): string {
-  const current = `当前版本 ${client.installedVersion ?? "未知"}`;
-  if (client.outdated) {
-    return client.expectedVersion
-      ? `${current} · 可更新至 ${client.expectedVersion}`
-      : `${current} · 有可用更新`;
-  }
-  return client.expectedVersion && client.installedVersion === client.expectedVersion
-    ? `${current} · 已是最新`
-    : current;
-}
 
 export default function IntegrationsModule({ client, vault, showHeader = true }: IntegrationsModuleProps) {
   const confirm = useConfirmDialog();
@@ -80,6 +73,11 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   const installMutation = useInstallSkillMutation(client, vault.vaultKey);
   const uninstallMutation = useUninstallSkillMutation(client, vault.vaultKey);
   const openVaultMutation = useOpenVaultMutation(client, vault.vaultKey);
+  const checkSkillUpdates = useCheckSkillUpdatesMutation(client);
+  const checkedRemoteSkill = status.data?.skillUpdateCheck !== undefined;
+  const supportsSkillUpdateCheck = hasDaemonCapability(client.initialHealth, CAPABILITIES.INTEGRATIONS_SKILL_UPDATE_CHECK);
+  const canCheckSkillUpdates =
+    (status.data?.clients ?? []).some((c) => c.skillInstalled) && !sessionExpired && client.isActive();
 
   // Strictly distinguish new daemon (`connectors !== undefined`, even if `[]`) from legacy daemon (`connectors === undefined`).
   const hasConnectors = status.data?.connectors !== undefined;
@@ -154,6 +152,38 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     }
   };
 
+  const skillUpdateCheckUnsupported = () =>
+    toast.info("当前本地服务版本暂不支持检查 Skill 更新");
+
+  const handleCheckSkillUpdates = async () => {
+    // Older services advertise no capability and reject the query with 400 BAD_REQUEST;
+    // both mean "update the local service", not "the check failed".
+    if (!supportsSkillUpdateCheck) {
+      skillUpdateCheckUnsupported();
+      return;
+    }
+    try {
+      const checked = await checkSkillUpdates.mutateAsync();
+      if (!checked.skillUpdateCheck) {
+        skillUpdateCheckUnsupported();
+        return;
+      }
+      if (checked.clients.some((c) => c.skillInstalled && c.outdated)) {
+        toast.info("发现 Skill 更新", { description: "请点击对应客户端的「更新 Skill」完成同步。" });
+        return;
+      }
+      toast.success("已安装的 Skill 均为最新版本");
+    } catch (err) {
+      if ((err as { code?: unknown } | null)?.code === "BAD_REQUEST") {
+        skillUpdateCheckUnsupported();
+        return;
+      }
+      toast.error("检查 Skill 更新失败", {
+        description: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   const handleOpen = async (
     target: "obsidian" | "codex" | "workbuddy",
     label: string,
@@ -212,7 +242,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
               : isUnknown
                 ? (connector?.detail ?? "暂时无法读取此工具状态，请稍后重试")
                 : clientInfo?.skillInstalled
-                  ? skillVersionSubtitle(clientInfo)
+                  ? skillVersionSubtitle(clientInfo, checkedRemoteSkill)
                   : item.detected
                     ? (connector?.guidance?.summary ?? "已检测到客户端，点击右侧一键安装 qbase-vault Skill")
                     : (connector?.guidance?.summary ?? "未检测到本机安装，安装客户端后即可一键接入")}
@@ -303,7 +333,21 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
               安装 <code>qbase-vault</code> Skill 后，AI 助手进入你的知识库即可遵循统一约定整理笔记、存快照与管理素材。
             </p>
           </div>
-          {!writable && <span className="status-pill status-pill-muted">只读模式</span>}
+          <div className="action-row">
+            {canCheckSkillUpdates && (
+              <button
+                type="button"
+                className="mini-btn"
+                aria-label={checkSkillUpdates.isPending ? "检查中…" : "检查更新"}
+                disabled={checkSkillUpdates.isPending || isDisconnected || installMutation.isPending ||
+                  uninstallMutation.isPending}
+                onClick={() => void handleCheckSkillUpdates()}
+              >
+                <ActionLabel idle="检查更新" pending="检查中…" loading={checkSkillUpdates.isPending} />
+              </button>
+            )}
+            {!writable && <span className="status-pill status-pill-muted">只读模式</span>}
+          </div>
         </div>
 
         {host.desktop && (launcher === "disabled" || launcher === "conflict") && (

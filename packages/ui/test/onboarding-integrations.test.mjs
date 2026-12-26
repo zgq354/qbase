@@ -18,6 +18,7 @@ import {
   partitionAiAssistantItems,
   resolveOverviewAiLaunchers,
   resolveStarterAction,
+  skillVersionSubtitle,
   statusPillInfo,
 } from "../src/modules/integrations/integration-clients.ts";
 
@@ -247,8 +248,10 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   assert.doesNotMatch(integrationsSrc, /重新校验|复制命令|同步更新|"其他目录管理"|copyCommand/);
   assert.match(integrationsSrc, /!isLinkedExternal &&\s+isClientAvailable &&\s+\(!clientInfo\?\.skillInstalled \|\| clientInfo\.outdated\)/);
   assert.match(integrationsSrc, /canInstallSkill && clientInfo &&[\s\S]*className="mini-btn btn-primary"[\s\S]*clientInfo\.skillInstalled \? "更新 Skill" : "安装 Skill"/);
-  assert.match(integrationsSrc, /integration-row-meta[\s\S]*skillVersionSubtitle\(clientInfo\)/);
-  assert.match(integrationsSrc, /client\.installedVersion === client\.expectedVersion[\s\S]*· 已是最新/);
+  assert.match(integrationsSrc, /integration-row-meta[\s\S]*skillVersionSubtitle\(clientInfo, checkedRemoteSkill\)/);
+  assert.match(integrationsSrc, /const checkedRemoteSkill = status\.data\?\.skillUpdateCheck !== undefined/);
+  assert.match(integrationsHelpersSrc, /export function skillVersionSubtitle\(client: IntegrationClientStatus, checkedRemote = false\)/);
+  assert.match(integrationsHelpersSrc, /client\.expectedVersion !== client\.installedVersion[\s\S]*· 可更新至 \$\{client\.expectedVersion\}[\s\S]*· 发现内容更新/);
   assert.match(readFileSync(new URL("../src/data/queries.ts", import.meta.url), "utf8"), /invalidateQueries\(\{ queryKey: qbaseKeys\.updateCheck \}\)/);
   assert.match(integrationsSrc, /hasConnectors && connector\?\.supportsUninstallSkill/);
   assert.match(integrationsSrc, /canUninstallSkill && clientInfo\?\.skillInstalled[\s\S]*disabled=\{!writable \|\| busy\}[\s\S]*卸载中….*卸载 Skill/);
@@ -784,4 +787,41 @@ test("starter actions prioritize direct launchers and switch from install to lau
   cli.linkedExternal = true;
   assert.equal(resolveStarterAction(status, null).kind, "manual");
   assert.equal(resolveStarterAction({ clients: [], connectors: [] }, null).kind, "none");
+});
+
+test("skill subtitles distinguish a version bump from same-version content drift", () => {
+  const client = (patch) => ({
+    target: "codex",
+    label: "Codex",
+    detected: true,
+    skillInstalled: true,
+    installedVersion: "0.1.0-dev",
+    expectedVersion: "0.1.0-dev",
+    outdated: false,
+    installCommand: "qbase skill install --target codex",
+    ...patch,
+  });
+
+  // Version bump: the row names the target version once.
+  assert.equal(
+    skillVersionSubtitle(client({ installedVersion: "0.1.0", outdated: true })),
+    "当前版本 0.1.0 · 可更新至 0.1.0-dev",
+  );
+  // Same version, different published bytes: never repeat the version as "可更新至".
+  assert.equal(
+    skillVersionSubtitle(client({ outdated: true })),
+    "当前版本 0.1.0-dev · 发现内容更新",
+  );
+  // Current against a known or freshly checked remote reference.
+  assert.equal(skillVersionSubtitle(client({})), "当前版本 0.1.0-dev · 已是最新");
+  assert.equal(
+    skillVersionSubtitle(client({ expectedVersion: null }), true),
+    "当前版本 0.1.0-dev · 已是最新",
+  );
+  // No reference at all: report the local version only.
+  assert.equal(skillVersionSubtitle(client({ expectedVersion: null })), "当前版本 0.1.0-dev");
+  assert.equal(
+    skillVersionSubtitle(client({ installedVersion: undefined, expectedVersion: null })),
+    "当前版本 未知",
+  );
 });

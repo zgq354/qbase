@@ -101,7 +101,10 @@ test("preview v1 and current readers consume the same authenticated loopback rep
       assert.equal(response.code, "BAD_REQUEST");
       assert.equal(response.error, "Invalid exec payload");
     }
-    for (const name of ["tray.menu", "tray.action", "integrations.skill_uninstall", "vaults.unregister", "http.bootstrap.v1", "obsidian.register"]) {
+    for (const name of [
+      "tray.menu", "tray.action", "integrations.skill_uninstall", "integrations.skill_update_check",
+      "vaults.unregister", "http.bootstrap.v1", "obsidian.register",
+    ]) {
       assert.ok(current.hasDaemonCapability(health, name));
     }
     const vaults = await read("vaults", preview.decodeVaults, current.decodeVaults);
