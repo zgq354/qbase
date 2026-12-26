@@ -122,8 +122,8 @@
 /* Keep macOS native overlay scrollbars; WebKit/Blink sizing applies only elsewhere. */
 :root[data-platform="windows"] *::-webkit-scrollbar,
 :root[data-platform="other"] *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 12px;
+  height: 12px;
 }
 
 :root[data-platform="windows"] *::-webkit-scrollbar-track,
