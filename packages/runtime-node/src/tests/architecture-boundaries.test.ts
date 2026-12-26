@@ -309,7 +309,8 @@ const windowsHideExemptFiles = new Set([
   "integrations/connectors/primitives.ts",
 ]);
 // macOS-only (and Linux desktop) helpers never run on Windows. Windows-only
-// kinds such as explorer / rundll32 stay guarded.
+// GUI launchers, including the Codex MSIX alias, must stay exempt from hiding;
+// CUI tools keep the positive windowsHide guard below.
 const posixExecutable = /^["'`](?:\/(?:usr|bin|sbin|opt|libexec)\/|(?:perl|pgrep|plutil|codesign|spctl|osascript)["'`])/;
 const posixSystemKind = /^resolveSystemExecutable\(\s*["'`](?:open|plutil|codesign|xdg-open|spctl|osascript)["'`]/;
 const exemptMarker = /windows-hide-exempt:\s*\S/;

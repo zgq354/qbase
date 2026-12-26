@@ -9,16 +9,28 @@ import type {
 } from "@qbase/core/daemon-protocol";
 import { rejectLinks } from "../../vault/pinned-root.js";
 import {
-  inspectMacOsAppBundle,
   isUnsafeRemoteOrRelativePath,
   normalizeComparePath,
   normalizePlatform,
-  resolveSystemExecutable,
   reverifyVaultDirectory,
   spawnDetachedFixed,
-  verifyMacOsCodesignMetadata,
   verifyOptionalSqliteSidecar,
 } from "./primitives.js";
+import { codexDarwinDriver } from "./codex-darwin.js";
+import { codexWin32Driver } from "./codex-win32.js";
+export {
+  CODEX_EMBEDDED_CLI_REL_PATH,
+  CODEX_EMBEDDED_CLI_REL_PATHS,
+  CODEX_MACOS_BUNDLE_IDS,
+  defaultCodexMacOsCandidates,
+} from "./codex-darwin.js";
+export {
+  CODEX_WINDOWS_ALIAS_NAME,
+  CODEX_WINDOWS_PACKAGE_FAMILY,
+  defaultCodexWindowsCandidates,
+  inspectWindowsCodexExe,
+  WINDOWS_APPS_CODEX_TARGET_PATTERN,
+} from "./codex-win32.js";
 import {
   installSkillForTarget,
   uninstallSkillForTarget,
@@ -30,6 +42,7 @@ import type {
   CodesignMetadataVerifier,
   CodexAppDetectionOptions,
   CodexAppDetectionResult,
+  CodexPlatformDriver,
   ConnectorPlatform,
   ConnectorProbeContext,
   ConnectorProbeDetailedResult,
@@ -39,12 +52,10 @@ import type {
   VerifiedVaultContext,
 } from "./types.js";
 
-export const CODEX_MACOS_BUNDLE_IDS = ["com.openai.codex"] as const;
-export const CODEX_EMBEDDED_CLI_REL_PATHS = [
-  join("Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex"),
-  join("Contents", "Resources", "codex-cli", "bin", "codex"),
-] as const;
-export const CODEX_EMBEDDED_CLI_REL_PATH = CODEX_EMBEDDED_CLI_REL_PATHS[1];
+const CODEX_PLATFORM_DRIVERS: Partial<Record<ConnectorPlatform, CodexPlatformDriver>> = {
+  darwin: codexDarwinDriver,
+  win32: codexWin32Driver,
+};
 export const CODEX_THREAD_ID_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}$/;
 export const MAX_CODEX_URI_LENGTH = 4096;
 export const MAX_CODEX_DB_BYTES = 256 * 1024 * 1024; // 256 MiB
@@ -62,41 +73,9 @@ export class CodexAppNotInstalledError extends Error {
   }
 }
 
-export function defaultCodexMacOsCandidates(home: string): string[] {
-  return [
-    "/Applications/Codex.app",
-    join(home, "Applications", "Codex.app"),
-    "/Applications/ChatGPT.app",
-    join(home, "Applications", "ChatGPT.app"),
-  ];
-}
-
 export async function detectCodexApp(options?: CodexAppDetectionOptions): Promise<CodexAppDetectionResult> {
   const platform = options?.platform ?? normalizePlatform();
-  if (platform !== "darwin") {
-    return { installed: false };
-  }
-  const home = options?.homeDir ?? homedir();
-  const candidates = options?.appPaths ?? defaultCodexMacOsCandidates(home);
-
-  for (const candidate of candidates) {
-    if (!candidate || candidate.includes("\0") || isUnsafeRemoteOrRelativePath(candidate, "darwin")) {
-      continue;
-    }
-    const verified = await inspectMacOsAppBundle(candidate, CODEX_MACOS_BUNDLE_IDS, {
-      ...(options?.readPlistKey ? { readPlistKey: options.readPlistKey } : {}),
-      optionalCliRelPaths: CODEX_EMBEDDED_CLI_REL_PATHS,
-    });
-    if (verified) {
-      return {
-        installed: true,
-        appPath: verified.bundlePath,
-        ...(verified.cliPath ? { cliPath: verified.cliPath } : {}),
-        bundleId: verified.bundleId,
-      };
-    }
-  }
-  return { installed: false };
+  return (await CODEX_PLATFORM_DRIVERS[platform]?.detect(options)) ?? { installed: false };
 }
 
 export function defaultCodexHomeDir(home: string, env: NodeJS.ProcessEnv = process.env): string {
@@ -186,6 +165,8 @@ export async function findLatestCodexThreadForVault(
   options?: FindCodexThreadOptions,
 ): Promise<string | null> {
   const platform = options?.platform ?? normalizePlatform();
+  const driver = CODEX_PLATFORM_DRIVERS[platform];
+  const exactCwdValues = driver?.exactCwdValues?.(canonicalVaultRoot) ?? [canonicalVaultRoot];
   const dbPath =
     options?.dbPath !== undefined
       ? (await verifyCodexSqliteFile(options.dbPath, platform))
@@ -221,11 +202,11 @@ export async function findLatestCodexThreadForVault(
          WHERE archived = 0
            AND typeof(id) = 'text' AND length(id) <= 128
            AND typeof(cwd) = 'text' AND length(cwd) <= 4096
-           AND cwd = ?
+           AND (cwd = ${exactCwdValues.map(() => "?").join(" OR cwd = ")})
          ORDER BY updated_at DESC
          LIMIT 10`,
       );
-      const exactRows = exactStmt.all(canonicalVaultRoot) as Array<{ id?: unknown }>;
+      const exactRows = exactStmt.all(...exactCwdValues) as Array<{ id?: unknown }>;
       for (const exactRow of exactRows) {
         if (typeof exactRow?.id === "string" && CODEX_THREAD_ID_PATTERN.test(exactRow.id)) {
           exactFallbackId = exactRow.id;
@@ -249,10 +230,11 @@ export async function findLatestCodexThreadForVault(
     const cwd = row?.cwd;
     if (typeof id !== "string" || !CODEX_THREAD_ID_PATTERN.test(id)) continue;
     if (typeof cwd !== "string" || !cwd || cwd.includes("\0")) continue;
-    if (isUnsafeRemoteOrRelativePath(cwd, platform)) continue;
+    const normalizedCwd = driver?.normalizeStoredCwd?.(cwd) ?? cwd;
+    if (isUnsafeRemoteOrRelativePath(normalizedCwd, platform)) continue;
 
     // Exact byte-for-byte match fast path (zero lstat, preserves strict updated_at DESC order).
-    if (cwd === canonicalVaultRoot) {
+    if (normalizedCwd === canonicalVaultRoot) {
       return id;
     }
 
@@ -260,8 +242,8 @@ export async function findLatestCodexThreadForVault(
     statAttempts++;
 
     try {
-      await rejectLinks(cwd);
-      const entryInfo = await lstat(cwd, { bigint: true });
+      await rejectLinks(normalizedCwd);
+      const entryInfo = await lstat(normalizedCwd, { bigint: true });
       if (entryInfo.isSymbolicLink() || !entryInfo.isDirectory()) continue;
       if (targetStat && targetStat.ino !== 0n && entryInfo.ino !== 0n) {
         if (entryInfo.dev === targetStat.dev && entryInfo.ino === targetStat.ino) {
@@ -269,7 +251,7 @@ export async function findLatestCodexThreadForVault(
         }
         continue;
       }
-      const entryCanonical = await realpath(cwd);
+      const entryCanonical = await realpath(normalizedCwd);
       if (normalizeComparePath(entryCanonical, platform) === targetNorm) {
         return id;
       }
@@ -358,17 +340,12 @@ export async function launchCodexUri(
   spawnFn: SpawnDetachedFn = spawnDetachedFixed,
 ): Promise<void> {
   assertValidCodexUri(uri);
-  if (platform !== "darwin") {
-    throw new CodexAppNotInstalledError("Codex desktop app launch is only supported on macOS");
-  }
-  // Bind explicitly to the verified com.openai.codex bundle so hijacked URL handlers cannot intercept codex://.
-  await spawnFn(resolveSystemExecutable("open", env), ["-a", appPath, uri], { platform: "darwin" });
+  const driver = CODEX_PLATFORM_DRIVERS[platform];
+  if (!driver) throw new CodexAppNotInstalledError("Codex desktop app launch is not supported on this platform");
+  await driver.launchUri(uri, { appPath }, { platform, env, spawnDetached: spawnFn });
 }
 
-export interface LaunchCodexAppOptions {
-  platform?: ConnectorPlatform;
-  readPlistKey?: PlistReader;
-  verifyCodesign?: CodesignMetadataVerifier;
+export interface LaunchCodexAppOptions extends CodexAppDetectionOptions {
   spawnDetached?: SpawnDetachedFn;
 }
 
@@ -378,34 +355,16 @@ export async function launchCodexApp(
   options?: LaunchCodexAppOptions,
 ): Promise<void> {
   const platform = options?.platform ?? normalizePlatform();
-  if (platform !== "darwin") {
-    throw new CodexAppNotInstalledError("Codex desktop app launch is only supported on macOS");
+  const driver = CODEX_PLATFORM_DRIVERS[platform];
+  if (!driver) throw new CodexAppNotInstalledError("Codex desktop app launch is not supported on this platform");
+  let verified: Awaited<ReturnType<CodexPlatformDriver["verifyForLaunch"]>>;
+  try {
+    verified = await driver.verifyForLaunch(appPath, options);
+  } catch (error) {
+    throw new CodexAppNotInstalledError(error instanceof Error ? error.message : "Codex app verification failed");
   }
-  const verified = await inspectMacOsAppBundle(appPath, CODEX_MACOS_BUNDLE_IDS, {
-    ...(options?.readPlistKey ? { readPlistKey: options.readPlistKey } : {}),
-    optionalCliRelPaths: CODEX_EMBEDDED_CLI_REL_PATHS,
-  });
-  if (!verified) {
-    throw new CodexAppNotInstalledError();
-  }
-
-  // User-writable locations outside /Applications/ require offline codesign metadata verification.
-  if (!verified.bundlePath.startsWith("/Applications/")) {
-    const verifyCodesign = options?.verifyCodesign ?? verifyMacOsCodesignMetadata;
-    const signedOk = await verifyCodesign(verified.bundlePath, verified.bundleId);
-    if (!signedOk) {
-      throw new CodexAppNotInstalledError("Codex bundle failed offline codesign metadata check");
-    }
-  }
-
-  const spawnFn = options?.spawnDetached ?? spawnDetachedFixed;
-  if (verified.cliPath) {
-    await spawnFn(verified.cliPath, ["app", "--", vaultPath], { platform: "darwin" });
-    return;
-  }
-  await spawnFn(resolveSystemExecutable("open"), ["-a", verified.bundlePath, vaultPath], {
-    platform: "darwin",
-  });
+  if (!verified) throw new CodexAppNotInstalledError();
+  await driver.launchFallback(verified, vaultPath, options);
 }
 
 async function probeCodexDetailed(ctx: ConnectorProbeContext): Promise<ConnectorProbeDetailedResult> {
@@ -418,7 +377,8 @@ async function probeCodexDetailed(ctx: ConnectorProbeContext): Promise<Connector
     detectCodexApp(codexOpts),
   ]);
   const skill = skillOutcome.client;
-  const canOpenVault = (codexOpts.platform ?? ctx.platform) === "darwin" && app.installed;
+  const effectivePlatform = codexOpts.platform ?? ctx.platform;
+  const canOpenVault = Boolean(CODEX_PLATFORM_DRIVERS[effectivePlatform]) && app.installed;
 
   if (skillOutcome.probeError) {
     const capabilities: ExternalAppConnectorCapability[] = [
@@ -514,22 +474,25 @@ export const codexConnector: AppConnector = {
       homeDir: ctx.homeDir,
     };
     const effectivePlatform = codexOpts.platform ?? vaultCtx.platform;
-    const detected = await detectCodexApp({
+    const driver = CODEX_PLATFORM_DRIVERS[effectivePlatform];
+    if (!driver) throw new CodexAppNotInstalledError();
+    const launchOptions = {
       ...codexOpts,
       platform: effectivePlatform,
-    });
+      env: codexOpts.env ?? ctx.env,
+      ...(ctx.spawnDetached ? { spawnDetached: ctx.spawnDetached } : {}),
+    };
+    const detected = await driver.detect(launchOptions);
     if (!detected.installed || !detected.appPath) {
       throw new CodexAppNotInstalledError();
     }
-
-    // User-writable macOS locations outside /Applications/ require offline codesign metadata verification.
-    if (effectivePlatform === "darwin" && !detected.appPath.startsWith("/Applications/")) {
-      const verifyCodesign = codexOpts.verifyCodesign ?? verifyMacOsCodesignMetadata;
-      const signedOk = await verifyCodesign(detected.appPath, detected.bundleId ?? CODEX_MACOS_BUNDLE_IDS[0]);
-      if (!signedOk) {
-        throw new CodexAppNotInstalledError("Codex bundle failed offline codesign metadata check");
-      }
+    let verifiedApp: Awaited<ReturnType<CodexPlatformDriver["verifyForLaunch"]>>;
+    try {
+      verifiedApp = await driver.verifyForLaunch(detected.appPath, launchOptions);
+    } catch (error) {
+      throw new CodexAppNotInstalledError(error instanceof Error ? error.message : "Codex app verification failed");
     }
+    if (!verifiedApp) throw new CodexAppNotInstalledError("Codex app failed launch verification");
 
     const mode: VaultOpenMode = openOptions?.mode ?? "default";
     const threadId =
@@ -550,45 +513,35 @@ export const codexConnector: AppConnector = {
     // Reverify vault directory identity and app bundle immediately before invoking the launcher
     // to eliminate TOCTOU windows during async SQLite thread lookup.
     await reverifyVaultDirectory(vaultCtx);
-    const reverifiedApp = await inspectMacOsAppBundle(detected.appPath, CODEX_MACOS_BUNDLE_IDS, {
-      ...(codexOpts.readPlistKey ? { readPlistKey: codexOpts.readPlistKey } : {}),
-      optionalCliRelPaths: CODEX_EMBEDDED_CLI_REL_PATHS,
-    });
-    if (!reverifiedApp) {
-      throw new CodexAppNotInstalledError("Codex bundle changed or became invalid before launch");
+    let reverifiedApp: Awaited<ReturnType<CodexPlatformDriver["verifyForLaunch"]>>;
+    try {
+      reverifiedApp = await driver.verifyForLaunch(detected.appPath, launchOptions);
+    } catch (error) {
+      throw new CodexAppNotInstalledError(error instanceof Error ? error.message : "Codex app verification failed");
     }
-    if (!reverifiedApp.bundlePath.startsWith("/Applications/")) {
-      const verifyCodesign = codexOpts.verifyCodesign ?? verifyMacOsCodesignMetadata;
-      const signedOk = await verifyCodesign(reverifiedApp.bundlePath, reverifiedApp.bundleId);
-      if (!signedOk) {
-        throw new CodexAppNotInstalledError("Codex bundle failed offline codesign metadata check");
-      }
+    if (!reverifiedApp) {
+      throw new CodexAppNotInstalledError("Codex app changed or became invalid before launch");
     }
 
     if (uri.length > MAX_CODEX_URI_LENGTH) {
       if (ctx.launchCodex) {
-        await ctx.launchCodex(reverifiedApp.bundlePath, vaultCtx.vaultRoot);
+        await ctx.launchCodex(reverifiedApp.appPath, vaultCtx.vaultRoot);
         return;
       }
-      await launchCodexApp(reverifiedApp.bundlePath, vaultCtx.vaultRoot, {
-        platform: effectivePlatform,
-        ...(codexOpts.readPlistKey ? { readPlistKey: codexOpts.readPlistKey } : {}),
-        ...(codexOpts.verifyCodesign ? { verifyCodesign: codexOpts.verifyCodesign } : {}),
-        ...(ctx.spawnDetached ? { spawnDetached: ctx.spawnDetached } : {}),
-      });
+      await driver.launchFallback(reverifiedApp, vaultCtx.vaultRoot, launchOptions);
       return;
     }
 
     assertValidCodexUri(uri);
     if (ctx.launchCodexUri) {
-      await ctx.launchCodexUri(uri, reverifiedApp.bundlePath);
+      await ctx.launchCodexUri(uri, reverifiedApp.appPath);
       return;
     }
     if (ctx.launchUri) {
       await ctx.launchUri(uri);
       return;
     }
-    await launchCodexUri(uri, reverifiedApp.bundlePath, effectivePlatform, codexOpts.env ?? ctx.env, ctx.spawnDetached);
+    await driver.launchUri(uri, reverifiedApp, launchOptions);
   },
 
   async installSkill(ctx: ConnectorProbeContext): Promise<void> {

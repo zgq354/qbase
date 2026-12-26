@@ -1,6 +1,6 @@
 import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type {
   ExternalAppConnectorCapability,
@@ -13,8 +13,10 @@ import {
   isUnsafeRemoteOrRelativePath,
   normalizeComparePath,
   normalizePlatform,
+  resolveOptionalProgramFiles,
   resolveSystemExecutable,
   reverifyVaultDirectory,
+  stripSafeWindowsExtendedPrefix,
   spawnDetachedFixed,
   verifyMacOsCodesignMetadata,
   verifyOptionalSqliteSidecar,
@@ -62,12 +64,15 @@ export function defaultWorkBuddyMacOsCandidates(home: string): string[] {
   return ["/Applications/WorkBuddy.app", join(home, "Applications", "WorkBuddy.app")];
 }
 
-export function defaultWorkBuddyWindowsCandidates(home: string, env: NodeJS.ProcessEnv): string[] {
-  const localAppData = env.LOCALAPPDATA?.trim() || join(home, "AppData", "Local");
-  return [
-    join(localAppData, "Programs", "WorkBuddy", "WorkBuddy.exe"),
-    join(localAppData, "WorkBuddy", "WorkBuddy.exe"),
+export function defaultWorkBuddyWindowsCandidates(home: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const localAppData = env.LOCALAPPDATA?.trim() || win32.join(home, "AppData", "Local");
+  const candidates = [
+    win32.join(localAppData, "Programs", "WorkBuddy", "WorkBuddy.exe"),
+    win32.join(localAppData, "WorkBuddy", "WorkBuddy.exe"),
   ];
+  const programFiles = resolveOptionalProgramFiles(env);
+  if (programFiles) candidates.push(win32.join(programFiles, "WorkBuddy", "WorkBuddy.exe"));
+  return [...new Set(candidates)];
 }
 
 export function defaultWorkBuddyDbPath(home: string, env: NodeJS.ProcessEnv = process.env): string {
@@ -196,11 +201,13 @@ export async function findLatestWorkBuddySessionForVault(
          WHERE (deleted_at IS NULL OR deleted_at <= 0)
            AND typeof(id) = 'text' AND length(id) <= 128
            AND typeof(cwd) = 'text' AND length(cwd) <= 4096
-           AND cwd = ?
+           AND (cwd = ?${platform === "win32" ? " OR cwd = ?" : ""})
          ORDER BY updated_at DESC
          LIMIT 10`,
       );
-      const exactRows = exactStmt.all(canonicalVaultRoot) as Array<{ id?: unknown }>;
+      const exactRows = (platform === "win32"
+        ? exactStmt.all(canonicalVaultRoot, `\\\\?\\${canonicalVaultRoot}`)
+        : exactStmt.all(canonicalVaultRoot)) as Array<{ id?: unknown }>;
       for (const exactRow of exactRows) {
         if (typeof exactRow?.id === "string" && WORKBUDDY_SESSION_ID_PATTERN.test(exactRow.id)) {
           exactFallbackId = exactRow.id;
@@ -224,10 +231,11 @@ export async function findLatestWorkBuddySessionForVault(
     const cwd = row?.cwd;
     if (typeof id !== "string" || !WORKBUDDY_SESSION_ID_PATTERN.test(id)) continue;
     if (typeof cwd !== "string" || !cwd || cwd.includes("\0")) continue;
-    if (isUnsafeRemoteOrRelativePath(cwd, platform)) continue;
+    const normalizedCwd = stripSafeWindowsExtendedPrefix(cwd, platform);
+    if (isUnsafeRemoteOrRelativePath(normalizedCwd, platform)) continue;
 
     // Exact byte-for-byte match fast path (zero lstat, preserves strict updated_at DESC order).
-    if (cwd === canonicalVaultRoot) {
+    if (normalizedCwd === canonicalVaultRoot) {
       return id;
     }
 
@@ -235,8 +243,8 @@ export async function findLatestWorkBuddySessionForVault(
     statAttempts++;
 
     try {
-      await rejectLinks(cwd);
-      const entryInfo = await lstat(cwd, { bigint: true });
+      await rejectLinks(normalizedCwd);
+      const entryInfo = await lstat(normalizedCwd, { bigint: true });
       if (entryInfo.isSymbolicLink() || !entryInfo.isDirectory()) continue;
       if (targetStat && targetStat.ino !== 0n && entryInfo.ino !== 0n) {
         // When both sides have valid inodes, decide strictly by (dev, ino) to prevent
@@ -246,7 +254,7 @@ export async function findLatestWorkBuddySessionForVault(
         }
         continue;
       }
-      const entryCanonical = await realpath(cwd);
+      const entryCanonical = await realpath(normalizedCwd);
       if (normalizeComparePath(entryCanonical, platform) === targetNorm) {
         return id;
       }

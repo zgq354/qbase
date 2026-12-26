@@ -2,9 +2,9 @@ import { launchSystemDirectory } from "./connectors/primitives.js";
 import { VaultEvents } from "../runtime/vault-events.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -18,16 +18,21 @@ import {
   CODEX_MACOS_BUNDLE_IDS,
   CODEX_STARTER_PROMPT,
   CODEX_THREAD_ID_PATTERN,
+  CODEX_WINDOWS_ALIAS_NAME,
+  CODEX_WINDOWS_PACKAGE_FAMILY,
+  defaultCodexWindowsCandidates,
   CodexAppNotInstalledError,
   codexConnector,
   detectCodexApp,
   findLatestCodexStateDbPath,
   findLatestCodexThreadForVault,
+  inspectWindowsCodexExe,
   launchCodexApp,
   launchCodexUri,
   MAX_CODEX_URI_LENGTH,
 } from "./connectors/codex.js";
 import {
+  defaultObsidianPaths,
   detectObsidianVault,
   listLocalObsidianVaults,
   MAX_OBSIDIAN_CONFIG_BYTES,
@@ -38,10 +43,12 @@ import {
   inspectMacOsAppBundle,
   launchObsidianUri,
   normalizeComparePath,
+  resolveOptionalProgramFiles,
   readMacOsPlistKey,
   resolveValidatedSystemRoot,
   reverifyVaultDirectory,
   spawnDetachedFixed,
+  stripSafeWindowsExtendedPrefix,
   verifyVaultDirectory,
 } from "./connectors/primitives.js";
 import {
@@ -54,6 +61,7 @@ import {
   assertValidWorkBuddyUri,
   buildWorkBuddyOpenUri,
   detectWorkBuddyApp,
+  defaultWorkBuddyWindowsCandidates,
   findLatestWorkBuddySessionForVault,
   launchWorkBuddyUri,
   MAX_WORKBUDDY_URI_LENGTH,
@@ -210,6 +218,26 @@ test("P1 security primitives: pinnedRoot TOCTOU, SystemRoot validation, and abso
     assert.throws(() => resolveValidatedSystemRoot({ SystemRoot: "relative\\win" }), /Invalid SystemRoot/);
     assert.throws(() => resolveValidatedSystemRoot({ SystemRoot: "\\\\?\\C:\\Windows" }), /Invalid SystemRoot/);
 
+    assert.equal(stripSafeWindowsExtendedPrefix("\\\\?\\C:\\Users\\demo", "win32"), "C:\\Users\\demo");
+    assert.equal(stripSafeWindowsExtendedPrefix("\\\\?\\UNC\\server\\share", "win32"), "\\\\?\\UNC\\server\\share");
+    assert.equal(stripSafeWindowsExtendedPrefix("\\\\.\\pipe\\name", "win32"), "\\\\.\\pipe\\name");
+    assert.equal(stripSafeWindowsExtendedPrefix("\\\\?\\C:\\Users\\demo", "linux"), "\\\\?\\C:\\Users\\demo");
+    assert.equal(resolveOptionalProgramFiles({ ProgramFiles: "D:\\Program Files" }), "D:\\Program Files");
+    assert.equal(resolveOptionalProgramFiles({ PROGRAMFILES: "E:\\Program Files" }), "E:\\Program Files");
+    assert.equal(resolveOptionalProgramFiles({ ProgramFiles: "\\\\server\\share" }), null);
+    assert.equal(resolveOptionalProgramFiles({ ProgramFiles: "C:\\safe\\..\\escape" }), null);
+    assert.equal(resolveOptionalProgramFiles({ ProgramFiles: "C:\\Program Files\n" }), null);
+    assert.ok(defaultObsidianPaths("win32", "C:\\Users\\demo", { APPDATA: "C:\\Roaming", LOCALAPPDATA: "C:\\Local", ProgramFiles: "D:\\Program Files" }).appPaths.includes(win32.join("D:\\Program Files", "Obsidian", "Obsidian.exe")));
+    assert.equal(defaultObsidianPaths("win32", "C:\\Users\\demo", { APPDATA: "C:\\Roaming", LOCALAPPDATA: "C:\\Local", ProgramFiles: "\\\\server\\share" }).appPaths.length, 2);
+    assert.deepEqual(defaultCodexWindowsCandidates("C:\\Users\\demo", { LOCALAPPDATA: "C:\\Users\\demo\\AppData\\Local" }), [
+      win32.join("C:\\Users\\demo\\AppData\\Local", "Microsoft", "WindowsApps", CODEX_WINDOWS_PACKAGE_FAMILY, CODEX_WINDOWS_ALIAS_NAME),
+    ]);
+    assert.deepEqual(
+      defaultWorkBuddyWindowsCandidates("C:\\Users\\demo", { LOCALAPPDATA: "C:\\Local", ProgramFiles: "D:\\Program Files" }),
+      [win32.join("C:\\Local", "Programs", "WorkBuddy", "WorkBuddy.exe"), win32.join("C:\\Local", "WorkBuddy", "WorkBuddy.exe"), win32.join("D:\\Program Files", "WorkBuddy", "WorkBuddy.exe")],
+    );
+    assert.equal(defaultWorkBuddyWindowsCandidates("C:\\Users\\demo", { LOCALAPPDATA: "C:\\Local", ProgramFiles: "\\\\server\\share" }).length, 2);
+
     // P1-3: spawnDetachedFixed rejects non-absolute executables
     assert.throws(() => assertAbsoluteExecutablePath("open", "darwin"), /absolute POSIX path/);
     assert.throws(() => assertAbsoluteExecutablePath("//server/open", "darwin"), /absolute POSIX path/);
@@ -219,6 +247,74 @@ test("P1 security primitives: pinnedRoot TOCTOU, SystemRoot validation, and abso
   } finally {
     if (prevQbaseDataHome === undefined) delete process.env.QBASE_DATA_HOME;
     else process.env.QBASE_DATA_HOME = prevQbaseDataHome;
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Windows Codex MSIX alias inspection accepts only the protected OpenAI target", async () => {
+  const tmp = await mkRealTempDir("qbase-codex-win-alias-");
+  try {
+    const targetFile = join(tmp, "fixture.exe");
+    const aliasFile = join(tmp, "alias.exe");
+    await writeFile(targetFile, "fixture", "utf8");
+    await symlink(targetFile, aliasFile);
+    const aliasInfo = await lstat(aliasFile);
+    const parentInfo = await lstat(tmp);
+    const candidate = "C:\\Users\\demo\\AppData\\Local\\Microsoft\\WindowsApps\\OpenAI.Codex_2p2nqsd0c76g0\\chatgpt-desktop.exe";
+    const parent = candidate.slice(0, candidate.lastIndexOf("\\"));
+    const winLstat = async (path: string) => path === parent ? parentInfo : aliasInfo;
+    const readLink = async () => "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1215.9514.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe";
+    const hooks = { readLink, windowsLstat: winLstat, windowsRejectLinks: async () => {} };
+    assert.equal(await inspectWindowsCodexExe(candidate, hooks), candidate);
+    assert.equal(await detectCodexApp({ platform: "win32", appPaths: [candidate], ...hooks }).then((r) => r.installed), true);
+    const launched: Array<{ uri: string; appPath?: string }> = [];
+    const probeCtx: ConnectorProbeContext = {
+      platform: "win32",
+      homeDir: tmp,
+      env: {},
+      clientHomes: { codex: join(tmp, "missing-codex-home") },
+      expectedSkillVersion: null,
+      expectedSkillSha256: null,
+      codexApp: { platform: "win32", appPaths: [candidate], ...hooks },
+    };
+    const probe = await codexConnector.probeDetailed!(probeCtx);
+    assert.equal(probe.status.capabilities.includes("open_vault"), true);
+    assert.equal(probe.status.supportsNewChat, true);
+    const vaultPath = join(tmp, "win-codex-vault");
+    await mkdir(vaultPath, { recursive: true });
+    await runInit(vaultPath, { layout: "minimal", skipBackup: true });
+    const vaultCtx = await verifyVaultDirectory(vaultPath, "win32");
+    let inspections = 0;
+    const inspectHooks = { ...hooks, windowsLstat: async (path: string) => { inspections++; return winLstat(path); } };
+    await codexConnector.openVault!(vaultCtx, {
+      ...probeCtx,
+      codexApp: { ...probeCtx.codexApp!, ...inspectHooks },
+      launchCodexUri: async (uri, appPath) => {
+        launched.push({ uri, ...(appPath ? { appPath } : {}) });
+      },
+    }, { mode: "new" });
+    assert.equal(launched[0]?.uri, `codex://new?path=${encodeURIComponent(vaultCtx.vaultRoot)}`);
+    assert.equal(launched[0]?.appPath, candidate);
+    assert.ok(inspections >= 4, "application alias is checked during detection and again before launch");
+    const spawnCalls: Array<{ cmd: string; args: string[]; options?: unknown }> = [];
+    await launchCodexUri("codex://threads/thread-1", candidate, "win32", {}, async (cmd, args, options) => {
+      spawnCalls.push({ cmd, args, options });
+    });
+    assert.equal(spawnCalls[0]?.cmd, candidate);
+    assert.deepEqual(spawnCalls[0]?.args, ["--single-argument", "codex://threads/thread-1"]);
+    await launchCodexApp(candidate, "C:\\Users\\demo\\vault", {
+      platform: "win32",
+      ...hooks,
+      spawnDetached: async (cmd, args, options) => {
+        spawnCalls.push({ cmd, args, options });
+      },
+    });
+    assert.equal(spawnCalls[1]?.cmd, candidate);
+    assert.deepEqual(spawnCalls[1]?.args, ["C:\\Users\\demo\\vault"]);
+    assert.equal(await inspectWindowsCodexExe(candidate, { ...hooks, readLink: async () => "C:\\Tools\\evil.exe" }), null);
+    assert.equal(await inspectWindowsCodexExe(candidate, { ...hooks, windowsLstat: async (path) => path === parent ? aliasInfo : aliasInfo }), null);
+    assert.equal(await inspectWindowsCodexExe(candidate, { ...hooks, readLink: async () => "\\\\?\\UNC\\server\\share\\ChatGPT.exe" }), null);
+  } finally {
     await rm(tmp, { recursive: true, force: true });
   }
 });
@@ -896,6 +992,18 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
       dbPath,
     });
     assert.equal(matched, "sess-latest_002");
+    if (process.platform === "win32") {
+      const prefixedDbPath = join(dbDir, "windows-prefixed-cwd.db");
+      const prefixedDb = new DatabaseSync(prefixedDbPath);
+      try {
+        prefixedDb.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, updated_at INTEGER, deleted_at INTEGER);");
+        prefixedDb.prepare("INSERT INTO sessions (id, cwd, updated_at, deleted_at) VALUES (?, ?, ?, ?)")
+          .run("sess-extended-cwd", `\\\\?\\${canonicalVault}`, 10, 0);
+      } finally {
+        prefixedDb.close();
+      }
+      assert.equal(await findLatestWorkBuddySessionForVault(canonicalVault, { platform: "win32", dbPath: prefixedDbPath }), "sess-extended-cwd");
+    }
 
     // Newer equivalent-path session (trailing slash pointing to same dev/ino) must win over older exact-path session
     const equivDbPath = join(dbDir, "equiv-newer.db");
@@ -934,6 +1042,20 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
       assert.equal(
         await findLatestWorkBuddySessionForVault(upperDir, { platform: "darwin", dbPath: caseDbPath }),
         null,
+      );
+      const inodeGuardDbPath = join(dbDir, "case-inode-guard.db");
+      const inodeGuardDb = new DatabaseSync(inodeGuardDbPath);
+      try {
+        inodeGuardDb.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, updated_at INTEGER, deleted_at INTEGER);");
+        const ins = inodeGuardDb.prepare("INSERT INTO sessions (id, cwd, updated_at, deleted_at) VALUES (?, ?, ?, ?)");
+        ins.run("sess-case-distinct", lowerDir, 3000, 0);
+        ins.run("sess-same-inode-spelling", `${upperDir}/`, 2000, 0);
+      } finally {
+        inodeGuardDb.close();
+      }
+      assert.equal(
+        await findLatestWorkBuddySessionForVault(upperDir, { platform: "darwin", dbPath: inodeGuardDbPath }),
+        "sess-same-inode-spelling",
       );
     }
 
@@ -1483,6 +1605,20 @@ test("codexConnector parity: state_<N>.sqlite read-only lookup, URI modes, TOCTO
       await findLatestCodexThreadForVault(canonicalVault, { platform: "darwin", codexHomeDir: codexHome }),
       "thr-latest_010",
     );
+    if (process.platform === "win32") {
+      const prefixedDb = join(tmp, "windows-prefixed-cwd.sqlite");
+      const extendedVault = `\\\\?\\${canonicalVault}`;
+      createThreadsDb(prefixedDb, [["thr-extended-cwd", extendedVault, 0, 10]]);
+      assert.equal(await findLatestCodexThreadForVault(canonicalVault, { platform: "win32", dbPath: prefixedDb }), "thr-extended-cwd");
+
+      const prefixedFallbackDb = join(tmp, "windows-prefixed-fallback.sqlite");
+      const fallbackRows: Array<[string, string, number, number]> = [
+        ["thr-extended-fallback", extendedVault, 0, 1],
+      ];
+      for (let i = 0; i < 205; i++) fallbackRows.push([`thr-win-other-${i}`, `C:\\other\\${i}`, 0, 1000 + i]);
+      createThreadsDb(prefixedFallbackDb, fallbackRows);
+      assert.equal(await findLatestCodexThreadForVault(canonicalVault, { platform: "win32", dbPath: prefixedFallbackDb }), "thr-extended-fallback");
+    }
 
     // 5. Strict updated_at DESC priority: newer equivalent-path (trailing slash, same dev/ino) wins over older exact
     const equivHome = join(tmp, ".codex-equiv");
@@ -1529,6 +1665,16 @@ test("codexConnector parity: state_<N>.sqlite read-only lookup, URI modes, TOCTO
       assert.equal(
         await findLatestCodexThreadForVault(upperDir, { platform: "darwin", codexHomeDir: caseHome }),
         null,
+      );
+      const inodeGuardHome = join(tmp, ".codex-inode-guard");
+      await mkdir(inodeGuardHome, { recursive: true });
+      createThreadsDb(join(inodeGuardHome, "state_1.sqlite"), [
+        ["thr-case-distinct", lowerDir, 0, 3000],
+        ["thr-same-inode-spelling", `${upperDir}/`, 0, 2000],
+      ]);
+      assert.equal(
+        await findLatestCodexThreadForVault(upperDir, { platform: "darwin", codexHomeDir: inodeGuardHome }),
+        "thr-same-inode-spelling",
       );
     }
 
