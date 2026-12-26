@@ -4,10 +4,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { version } from "../distribution/install-identity.js";
-import { BACKUP_MANIFEST_FILE, inspectBackupStats, runBackupAdd, runBackupSync } from "./backup.js";
+import { BACKUP_MANIFEST_FILE, formatDisplayPath, inspectBackupStats, runBackupAdd, runBackupSync } from "./backup.js";
 import { runInit } from "./commands.js";
 import { git } from "./git.js";
 import { loadConfig } from "./repo-fs.js";
+
+test("display paths abbreviate Unix home directories and preserve native Windows paths", () => {
+  assert.equal(formatDisplayPath("/Users/demo/qbase/my-qbase", "darwin", "/Users/demo"), "~/qbase/my-qbase");
+  assert.equal(formatDisplayPath("/home/demo/qbase/my-qbase", "linux", "/home/demo"), "~/qbase/my-qbase");
+  assert.equal(
+    formatDisplayPath("C:\\Users\\demo\\qbase\\my-qbase", "win32", "C:\\Users\\demo"),
+    "C:\\Users\\demo\\qbase\\my-qbase",
+  );
+});
 
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(await realpath(tmpdir()), "qbase-manifest-"));

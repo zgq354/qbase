@@ -291,6 +291,12 @@ test("historical installation names stay in removable adapters", () => {
 // window, so every spawn is either hidden or exempted where it is written.
 const childProcessApis = new Set(["execFile", "execFileSync", "spawn", "spawnSync"]);
 const hidden = /windowsHide\s*:\s*true/;
+const windowsHideExemptFiles = new Set([
+  "cli.ts",
+  "distribution/gui.ts",
+  "vault/backup.ts",
+  "integrations/connectors/primitives.ts",
+]);
 // macOS-only (and Linux desktop) helpers never run on Windows. Windows-only
 // kinds such as explorer / rundll32 stay guarded.
 const posixExecutable = /^["'`](?:\/(?:usr|bin|sbin|opt|libexec)\/|(?:perl|pgrep|plutil|codesign|spctl|osascript)["'`])/;
@@ -382,6 +388,11 @@ test("runtime-node child processes hide their Windows console window", () => {
   const { files, exportedRunners } = runnerFiles();
   const failures: string[] = [];
   for (const [file, code] of files) {
+    const hasExemption = exemptMarker.test(code);
+    exemptMarker.lastIndex = 0;
+    if (hasExemption && !windowsHideExemptFiles.has(file)) {
+      failures.push(`${file}: windows-hide-exempt is only allowed in GUI launcher files`);
+    }
     const tree = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
     const { local } = runnerNames(file, code, exportedRunners);
     if (!local.size) continue;
@@ -402,10 +413,30 @@ test("runtime-node child processes hide their Windows console window", () => {
         ts.isIdentifier(callee.arguments[0]) && local.has(callee.arguments[0].text);
       if (!named && !promisified) return;
       const at = `${file}:${line(node) + 1}`;
+      let ancestor: ts.Node | undefined = node.parent;
+      let macOnly = false;
+      while (ancestor) {
+        if (ts.isIfStatement(ancestor) && ts.isIdentifier(ancestor.expression) && ancestor.expression.text === "mac") {
+          macOnly = ancestor.thenStatement.getStart() <= node.getStart() &&
+            ancestor.thenStatement.getEnd() >= node.getEnd();
+          if (macOnly) break;
+        }
+        ancestor = ancestor.parent;
+      }
+      if (macOnly) return;
       const executable = node.arguments[0]?.getText() ?? "";
       if (posixExecutable.test(executable) || posixSystemKind.test(executable)) return;
       const context = [lines[line(node) - 1] ?? "", lines[line(node)] ?? "", lines[line(node) + 1] ?? ""].join("\n");
-      if (exemptMarker.test(context)) return;
+      if (exemptMarker.test(context)) {
+        const options = node.arguments[2];
+        const texts = options && ts.isIdentifier(options) ? declarations.get(options.text) : options ? [options.getText()] : [];
+        if (texts?.some(text => hidden.test(text))) {
+          failures.push(`${at}: GUI launcher exemption must not include windowsHide: true`);
+        }
+        exemptMarker.lastIndex = 0;
+        return;
+      }
+      exemptMarker.lastIndex = 0;
       const options = node.arguments[2];
       if (!options) {
         failures.push(`${at}: ${executable} spawns without an options argument`);

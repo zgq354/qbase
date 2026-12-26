@@ -194,12 +194,16 @@ export const spawnDetachedFixed: SpawnDetachedFn = async (
       if (err) rejectOp(err);
       else resolveOp();
     };
+    // windows-hide-exempt: GUI application launcher must display its window on Windows
     const child = spawn(cmd, args, {
       stdio: "ignore",
       detached: true,
       shell: false,
       ...(platform === "win32"
-        ? { windowsHide: true, ...(options?.cwd ? { cwd: options.cwd } : {}) }
+        ? {
+            ...(options?.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+            ...(options?.cwd ? { cwd: options.cwd } : {}),
+          }
         : {}),
     });
     child.once("error", (err) => done(err));
@@ -230,14 +234,23 @@ export async function launchSystemDirectory(
       : platform === "win32"
         ? resolveSystemExecutable("explorer", env)
         : resolveSystemExecutable("xdg-open", env);
-  const args = action === "open" ? [dirPath] : platform === "darwin"
-    ? ["-R", dirPath]
-    : platform === "win32" && !/^[a-z]:[\\/]*$/i.test(dirPath) && !dirPath.includes(",")
-      ? [`/select,${dirPath}`]
-      : [dirPath];
+  const selectPath = dirPath.replace(/[\\/]+$/, "");
+  const canSelectWindowsPath =
+    platform === "win32" &&
+    action === "reveal" &&
+    !/^[a-z]:[\\/]*$/i.test(dirPath) &&
+    !/[,"\r\n\0]/.test(selectPath);
+  const args = action === "open"
+    ? [dirPath]
+    : platform === "darwin"
+      ? ["-R", dirPath]
+      : canSelectWindowsPath
+        ? [`/select,"${selectPath}"`]
+        : [dirPath];
   await spawnFn(cmd, args, {
     platform,
     ...(systemRoot ? { cwd: systemRoot } : {}),
+    ...(canSelectWindowsPath ? { windowsVerbatimArguments: true } : {}),
   });
 }
 

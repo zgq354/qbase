@@ -394,7 +394,7 @@ export async function runVaultSummary(cwd: string, options?: VaultSummaryOptions
   const truncated = noteScan.truncated || blobScan.truncated;
   return {
     folderName: basename(canonicalRoot) || canonicalRoot,
-    displayPath: formatDisplayPath(canonicalRoot),
+    displayPath: formatDisplayPath(canonicalRoot, platform),
     canonicalPath: canonicalRoot,
     firstSnapshotAt: history.firstSnapshotAt,
     snapshotCount: history.snapshotCount,
