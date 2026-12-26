@@ -92,9 +92,9 @@ test("provider unmount settles pending guards and fire-and-forget dismissals saf
 
 const source = path => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 
-test("the root mounts one platform slot and a shell-independent window provider", () => {
+test("the root mounts one platform slot inside the recovery boundary and a shell-independent window provider", () => {
   const root = source("AppRoot.tsx");
-  assert.match(root, /<LayerProvider>\s*<WindowProvider>\s*<AppTooltipProvider>[\s\S]*<WindowSlot \/>\s*<AppToaster/);
+  assert.match(root, /<LayerProvider>\s*<WindowProvider>\s*<AppTooltipProvider>[\s\S]*<ErrorBoundary[\s\S]*<WindowSlot \/>\s*<\/ErrorBoundary>\s*<AppToaster/);
   const provider = source("platform/windows/WindowProvider.tsx");
   assert.doesNotMatch(provider, /components\/|modules\/|windows\/ConfirmDialog/);
   assert.match(provider, /key=\{entry.occurrenceId\}/);

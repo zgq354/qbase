@@ -169,6 +169,21 @@ export function overviewSkillActions(status: IntegrationsStatus | undefined, pri
   });
 }
 
+/**
+ * Second line of an installed client row. `checkedRemote` marks that a remote Skill
+ * reference was applied, so an identical version can still report "已是最新" even when
+ * the published Skill carries no version string.
+ */
+export function skillVersionSubtitle(client: IntegrationClientStatus, checkedRemote = false): string {
+  const current = `当前版本 ${client.installedVersion ?? "未知"}`;
+  if (client.outdated) {
+    return client.expectedVersion && client.expectedVersion !== client.installedVersion
+      ? `${current} · 可更新至 ${client.expectedVersion}`
+      : `${current} · 发现内容更新`;
+  }
+  return client.expectedVersion || checkedRemote ? `${current} · 已是最新` : current;
+}
+
 export function statusPillInfo(item: AiAssistantViewItem): StatusPillInfo {
   if (isUnknownConnectorState(item.connector)) {
     return { label: "状态未知", className: "status-pill status-pill-muted" };

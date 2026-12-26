@@ -3,10 +3,12 @@ export const CAPABILITIES = {
   TRAY_MENU: "tray.menu",
   TRAY_ACTION: "tray.action",
   INTEGRATIONS_SKILL_UNINSTALL: "integrations.skill_uninstall",
+  INTEGRATIONS_SKILL_UPDATE_CHECK: "integrations.skill_update_check",
   VAULTS_UNREGISTER: "vaults.unregister",
   HTTP_BOOTSTRAP_V1: "http.bootstrap.v1",
   OBSIDIAN_REGISTER: "obsidian.register",
   DIAGNOSTICS_OPEN_LOGS: "diagnostics.open_logs",
+  DIAGNOSTICS_CLIENT_ERROR: "diagnostics.client_error",
   HTTP_PREFERENCES_V1: "http.preferences.v1",
   HOST_AUTOSTART: "host.autostart",
   HOST_CLI_LAUNCHER: "host.cli_launcher",
@@ -28,8 +30,10 @@ export const DAEMON_FEATURE_CAPABILITIES = [
 export type DaemonFeatureCapability = (typeof DAEMON_FEATURE_CAPABILITIES)[number];
 
 export const HTTP_CAPABILITIES = [
+  CAPABILITIES.INTEGRATIONS_SKILL_UPDATE_CHECK,
   CAPABILITIES.OBSIDIAN_REGISTER,
   CAPABILITIES.DIAGNOSTICS_OPEN_LOGS,
+  CAPABILITIES.DIAGNOSTICS_CLIENT_ERROR,
   CAPABILITIES.HTTP_PREFERENCES_V1,
 ] as const;
 export type HttpCapability = (typeof HTTP_CAPABILITIES)[number];
@@ -56,10 +60,12 @@ export const CAPABILITY_CATALOG = [
   {"id":"tray.menu","scope":"daemon","consumers":["shell"]},
   {"id":"tray.action","scope":"daemon","consumers":["shell"]},
   {"id":"integrations.skill_uninstall","scope":"daemon","consumers":["ui"]},
+  {"id":"integrations.skill_update_check","scope":"http","consumers":["ui"]},
   {"id":"vaults.unregister","scope":"daemon","consumers":["ui"]},
   {"id":"http.bootstrap.v1","scope":"daemon","consumers":["ui"]},
   {"id":"obsidian.register","scope":"http","consumers":["ui"]},
   {"id":"diagnostics.open_logs","scope":"http","consumers":["ui"]},
+  {"id":"diagnostics.client_error","scope":"http","consumers":["ui"]},
   {"id":"http.preferences.v1","scope":"http","consumers":["ui"]},
   {"id":"host.autostart","scope":"host","consumers":["ui"],"surface":"settings"},
   {"id":"host.cli_launcher","scope":"host","consumers":["ui"],"surface":"settings"},

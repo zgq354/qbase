@@ -38,7 +38,7 @@
 
 `http.issue_session` 和 `http.issue_ticket` 兼容旧调用方。省略 `api_compat` 或提供不支持的正安全整数（如 2）时仅签发只读凭据。显式传入 `null`、字符串、非整数或非正数等非法值时返回 `BAD_REQUEST`，不签发凭据。
 
-**软能力**在门禁通过后逐项判断。新增标识使用 `<domain>.<feature>[.vN]`，如 `tray.menu`、`tray.action`、`integrations.skill_uninstall`、`http.bootstrap.v1`、`host.autostart` 和 `host.directory_picker`。按完整字符串匹配，不从 SemVer、通道或构建日期推断。能力仅描述功能可用性，权限和写入条件仍须逐次校验。
+**软能力**在门禁通过后逐项判断。新增标识使用 `<domain>.<feature>[.vN]`，如 `tray.menu`、`tray.action`、`integrations.skill_uninstall`、`integrations.skill_update_check`、`http.bootstrap.v1`、`host.autostart` 和 `host.directory_picker`。按完整字符串匹配，不从 SemVer、通道或构建日期推断。能力仅描述功能可用性，权限和写入条件仍须逐次校验。
 
 ## 4. 三条在线演进红线
 
@@ -78,10 +78,12 @@
 | `tray.menu` | daemon | shell | — |
 | `tray.action` | daemon | shell | — |
 | `integrations.skill_uninstall` | daemon | ui | — |
+| `integrations.skill_update_check` | http | ui | — |
 | `vaults.unregister` | daemon | ui | — |
 | `http.bootstrap.v1` | daemon | ui | — |
 | `obsidian.register` | http | ui | — |
 | `diagnostics.open_logs` | http | ui | — |
+| `diagnostics.client_error` | http | ui | — |
 | `http.preferences.v1` | http | ui | — |
 | `host.autostart` | host | ui | settings |
 | `host.cli_launcher` | host | ui | settings |

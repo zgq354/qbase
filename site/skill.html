@@ -113,7 +113,7 @@ Changelog: https://qbase.zgq.me/changelog.md</code></pre>
 <tr><td><strong>备份</strong></td><td><code>qbase backup list</code> / <code>add &lt;dir&gt; --name &lt;名&gt;</code> / <code>sync</code></td><td>管理本机备份目标；失败返回退出码 1 但保留本地快照，排除故障后重跑 <code>sync</code> 即可</td></tr>
 <tr><td><strong>工作区</strong></td><td><code>qbase workspace init &lt;slug&gt;</code> / <code>list</code> / <code>archive &lt;slug&gt;</code></td><td>在仓库外生成、登记并归档代码/草稿工作区</td></tr>
 <tr><td><strong>导出</strong></td><td><code>qbase eject &lt;out-dir&gt;</code></td><td>无损导出人类可读文件名与普通目录结构的脱离 qbase 快照</td></tr>
-<tr><td><strong>本地诊断</strong></td><td><code>qbase logs [--source &lt;source&gt;] [--lines &lt;n&gt;] [--path] [--json]</code></td><td>离线读取 shell、daemon、cli 或 all（默认）日志，跨上一份 <code>.1</code> 按时间合并，默认 100 行，范围 1–1000。<code>--path</code> 仅显示目录</td></tr>
+<tr><td><strong>本地诊断</strong></td><td><code>qbase logs [--source &lt;source&gt;] [--lines &lt;n&gt;] [--path] [--json]</code></td><td>离线读取 shell、daemon、cli、ui 或 all（默认）日志，跨上一份 <code>.1</code> 按时间合并，默认 100 行，范围 1–1000。<code>--path</code> 仅显示目录</td></tr>
 <tr><td><strong>本地服务</strong></td><td><code>qbase daemon start [--foreground] [--json]</code> / <code>stop [--json]</code> / <code>status [--json]</code></td><td>启停或查看本地服务 状态</td></tr>
 <tr><td><strong>多仓登记</strong></td><td><code>qbase vault list [--json]</code> / <code>register [dir] [--json]</code> / <code>unregister &lt;vaultKey / path&gt; [--json]</code></td><td>查看多仓跟踪列表、添加或停止跟踪知识库</td></tr>
 <tr><td><strong>Skill 与升级</strong></td><td><code>qbase skill install</code> / <code>qbase skill uninstall</code> / <code>qbase update [check] [--channel &lt;name&gt;] [--json]</code></td><td>安装、更新或卸载 Skill，检查或原地原子升级 CLI（对外默认 <code>preview</code>）</td></tr>

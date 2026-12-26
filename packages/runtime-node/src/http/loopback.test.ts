@@ -28,6 +28,7 @@ import { tmpdir } from "node:os";
 import { decodeUpdateCheck, decodeBootstrap, decodeEvent, decodeReply } from "@qbase/core/daemon-protocol";
 import { tryForwardToDaemon, sendIpcRequest, getDaemonStatus, stopDaemon, requestHttp, startDaemonServer } from "../runtime/daemon.js";
 import { application, Loopback } from "./loopback-http.js";
+import { readDiagnosticLogs } from "../vault/diagnostics-log.js";
 
 const home = await mkdtemp(join(tmpdir(), "qbase-http-"));
 process.env.QBASE_DATA_HOME = home;
@@ -449,7 +450,12 @@ test("cancelling SSE during vault resolution cannot promote the previous vault",
     signal: abort.signal,
   });
   // Cancel at the first await, without depending on socket close timing.
-  const pending = application(request, { ...context, credentials: http["credentials"], events: http.events });
+  const pending = application(request, {
+    ...context,
+    credentials: http["credentials"],
+    clientErrors: http["clientErrors"],
+    events: http.events,
+  });
   abort.abort();
   assert.equal((await pending).status, 503);
   assert.deepEqual(accessed, []);
@@ -1418,6 +1424,7 @@ test("authenticated preferences are global, scoped and broadcast after commit", 
   assert.equal((await client(origin)(path)).status, 401);
   assert.ok((await (await read("/v1/health")).json()).data.capabilities.includes("http.preferences.v1"));
   assert.ok((await (await read("/v1/health")).json()).data.capabilities.includes("diagnostics.open_logs"));
+  assert.ok((await (await read("/v1/health")).json()).data.capabilities.includes("diagnostics.client_error"));
   assert.equal((await read(path, { theme: "dark" })).status, 403);
   for (const invalid of [{}, { autostart: true }, { theme: "bad" }, { preferredAiLauncher: "A!" }])
     assert.equal((await write(path, invalid)).status, 400);
@@ -1493,4 +1500,92 @@ test("open logs requires a writable session, empty object and tracked fixed path
     await rm(link);
   }
   assert.deepEqual(calls, [join(home, "runtime", "logs")]);
+});
+
+test("client error reports stay authenticated, sanitized and rate limited", { timeout: 20000 }, async t => {
+  let now = 0;
+  let draining = false;
+  const http = new Loopback(new VaultEvents(), {
+    health: () => ({ draining }),
+    outcome: () => null,
+    async execute(): Promise<never> { throw Error("unexpected exec"); },
+  }, () => {}, undefined, { monotonicNow: () => now, browserIdleTtlMs: 100 });
+  t.after(async () => {
+    http.drain();
+    await http.finish();
+  });
+  let origin = "";
+  const session = async () => {
+    const grant = await http.issue("http.issue_ticket", "read", true);
+    assert.ok("ticket" in grant);
+    origin = grant.origin;
+    const response = await client(grant.origin)("/v1/auth/exchange", { ticket: grant.ticket }, { origin: grant.origin });
+    assert.equal(response.status, 200);
+    return client(grant.origin, (await response.json()).data.session_token);
+  };
+  const path = "/v1/diagnostics/client-error";
+  const first = await session();
+  assert.equal((await client(origin)(path, {})).status, 401);
+  assert.equal((await first(path)).status, 405);
+  assert.equal((await first(path, {}, { "Content-Type": "text/plain" })).status, 415);
+  for (const invalid of [
+    {},
+    { kind: "react_boundary" },
+    { kind: "other", surface: "main" },
+    { kind: "window_error", surface: "desktop" },
+    { kind: "window_error", surface: "main", extra: "x" },
+    { kind: "window_error", surface: "main", module: "Bad Module" },
+    { kind: "window_error", surface: "main", name: "Type Error!" },
+    { kind: "window_error", surface: "main", message: "字".repeat(241) },
+    { kind: "window_error", surface: "main", location: "/Users/alice/qbase/assets/index.js:1:2" },
+    { kind: "window_error", surface: "main", location: "index.js:0:0x" },
+  ]) assert.equal((await first(path, invalid)).status, 400);
+  const oversized = await first(path, { kind: "window_error", surface: "main", message: "a".repeat(17000) });
+  assert.equal(oversized.status, 413);
+  draining = true;
+  assert.equal((await first(path, { kind: "window_error", surface: "main" })).status, 503);
+  draining = false;
+  assert.deepEqual(readDiagnosticLogs({ source: "ui" }), []);
+
+  now = 50;
+  const secret = "a".repeat(64);
+  const accepted = await first(path, {
+    kind: "react_boundary",
+    surface: "browser",
+    module: "overview",
+    name: "TypeError",
+    message:
+      "读取 /Users/alice/Vault/secret note.md 与 私人日记.md 失败 fetch http://127.0.0.1:8080/assets/app.js?v=1#frag token=private " +
+      secret,
+    location: "index-DcBP4Odi.js:12:34",
+  });
+  assert.deepEqual((await accepted.json()).data, { accepted: true });
+  const lines = readDiagnosticLogs({ source: "ui" });
+  assert.equal(lines.length, 1);
+  assert.match(
+    lines[0]!,
+    /ERROR \[ui\.react_boundary\] error surface=browser module=overview name=TypeError location=index-DcBP4Odi\.js:12:34 message=/,
+  );
+  assert.match(lines[0]!, /\[path\]/);
+  // The spaced file name belongs to the path span; the bare Unicode name redacts on its own.
+  assert.match(lines[0]!, /\[path\] 与 \[file\] 失败/);
+  assert.doesNotMatch(lines[0]!, /alice|secret|note\.md|私人日记|日记\.md|private|a{64}|v=1|frag/);
+  assert.match(lines[0]!, /redacted|\[redacted\]/);
+  // A background error report never refreshes the browser idle timer.
+  now = 120;
+  assert.equal((await first("/v1/health")).status, 401);
+  const second = await session();
+  now = 170;
+  assert.equal((await second("/v1/health")).status, 200);
+  now = 250;
+  assert.equal((await second("/v1/health")).status, 200);
+
+  for (let i = 1; i < 30; i++) {
+    const body = { kind: "window_error", surface: "main", name: "Error", message: "burst " + i };
+    assert.deepEqual((await (await second(path, body)).json()).data, { accepted: true });
+  }
+  const written = readDiagnosticLogs({ source: "ui" }).length;
+  const excess = await (await second(path, { kind: "window_error", surface: "main", message: "burst excess" })).json();
+  assert.deepEqual(excess.data, { accepted: false });
+  assert.equal(readDiagnosticLogs({ source: "ui" }).length, written);
 });

@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { resolveLocalDataHome } from "./data-home.js";
 
 const limit = 2 * 1024 * 1024;
-const sources = ["daemon", "cli", "shell"] as const;
+const sources = ["daemon", "cli", "shell", "ui"] as const;
 export type LogSource = typeof sources[number] | "all";
 export const logsPath = () => resolve(resolveLocalDataHome(), "runtime", "logs");
 
@@ -119,8 +119,12 @@ function appendRecord(file: string, record: Buffer) {
   }
 }
 
+function sourceOf(component: string) {
+  return component.startsWith("cli.") ? "cli" : component.startsWith("ui.") ? "ui" : "daemon";
+}
+
 // Only fixed event names and explicit scalar fields. Never pass raw errors or request data.
-export function diagnostic(component: `daemon.${string}` | `cli.${string}`, event: string,
+export function diagnostic(component: `daemon.${string}` | `cli.${string}` | `ui.${string}`, event: string,
   level: "INFO" | "WARN" | "ERROR" = "INFO", fields: Record<string, string | number | boolean> = {}) {
   try {
     const suffix = Object.entries(fields).map(([key, value]) => " " + key + "=" + value).join("");
@@ -132,7 +136,7 @@ export function diagnostic(component: `daemon.${string}` | `cli.${string}`, even
       line = bytes.toString("utf8", 0, end) + "...";
     }
     const record = Buffer.from(line + "\n");
-    const file = join(directory(true), component.startsWith("cli.") ? "cli.log" : "daemon.log");
+    const file = join(directory(true), sourceOf(component) + ".log");
     appendRecord(file, record);
   } catch { /* Logging must never fail the operation. */ }
 }

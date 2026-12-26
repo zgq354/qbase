@@ -42,7 +42,7 @@ async function until(check) {
   }
   assert.fail(String(check) + " timed out: " + document.body.textContent.slice(0, 300));
 }
-const buttonLabel = el => (el.querySelector(".settings-action-label > span:not([aria-hidden])") ?? el).textContent.trim();
+const buttonLabel = el => (el.querySelector(".action-label > span:not([aria-hidden])") ?? el).textContent.trim();
 const button = label => [...document.querySelectorAll("button")].find(b => buttonLabel(b) === label);
 const click = async label => (await until(() => button(label))).click();
 

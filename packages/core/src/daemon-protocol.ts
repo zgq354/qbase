@@ -242,12 +242,18 @@ export type IntegrationClientStatus = {
   linkedExternal?: boolean;
   installCommand: string;
 };
+export type SkillUpdateCheck = {
+  checkedAt: string;
+  latestVersion: string | null;
+  latestSha256: string;
+};
 export type IntegrationsStatus = {
   cliLauncherState?: "enabled" | "disabled" | "conflict";
   clients: IntegrationClientStatus[];
   codexApp: { installed: boolean };
   obsidian: { installed: boolean; vaultCount: number };
   connectors?: ExternalAppConnectorStatus[];
+  skillUpdateCheck?: SkillUpdateCheck;
 };
 export type VaultSummary = {
   folderName: string;
@@ -597,7 +603,15 @@ export function decodeIntegrationsStatus(x: any) {
       !Array.isArray(x.obsidian) &&
       bool(x.obsidian.installed) &&
       count(x.obsidian.vaultCount) &&
-      (x.connectors === undefined || list(x.connectors, validExternalAppConnector)),
+      (x.connectors === undefined || list(x.connectors, validExternalAppConnector)) &&
+      (x.skillUpdateCheck === undefined ||
+        (x.skillUpdateCheck !== null &&
+          typeof x.skillUpdateCheck === "object" &&
+          !Array.isArray(x.skillUpdateCheck) &&
+          string(x.skillUpdateCheck.checkedAt) &&
+          (x.skillUpdateCheck.latestVersion === null || string(x.skillUpdateCheck.latestVersion)) &&
+          string(x.skillUpdateCheck.latestSha256) &&
+          /^[a-f0-9]{64}$/.test(x.skillUpdateCheck.latestSha256))),
   );
 }
 export function decodeCheck(x: any) {

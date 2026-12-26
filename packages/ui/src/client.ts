@@ -33,7 +33,10 @@ import {
   type VaultOpenTarget,
   type SkillClientTarget,
   type IntegrationsStatus,
+  hasDaemonCapability,
 } from "@qbase/core/daemon-protocol";
+import { CAPABILITIES } from "@qbase/core/capabilities";
+import type { ClientErrorReport } from "./platform/error-reporting";
 
 export type { DaemonHealth };
 export type Surface = "main" | "settings";
@@ -613,6 +616,24 @@ export async function connect(
       if (!reply.ok) throw Error(reply.code);
       return decode(reply.data);
     },
+    async integrationsStatus(
+      signal: AbortSignal,
+      options: { checkSkillUpdates?: boolean } = {},
+    ): Promise<IntegrationsStatus> {
+      // Only the explicit check reaches the network; a plain read must stay offline-first.
+      const query = options.checkSkillUpdates ? "?checkSkillUpdates=1" : "";
+      const res = await request(
+        "integrations/status" + query,
+        AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+      );
+      const reply = await readSessionReply(res);
+      if (!reply.ok) {
+        // Older services reject the unknown query with BAD_REQUEST; callers map that to
+        // "this service cannot check yet" instead of a generic failure.
+        throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
+      }
+      return decodeIntegrationsStatus(reply.data);
+    },
     readHealth,
     async checkUpdates(signal: AbortSignal): Promise<UpdateCheckReport> {
       const reply = decodeReply(
@@ -679,6 +700,25 @@ export async function connect(
     async openLogs() {
       const reply = await readSessionReply(await request("diagnostics/open-logs", AbortSignal.timeout(10000), {}));
       if (!reply.ok) throw Error(reply.code);
+    },
+    // Fire-and-forget diagnostics. Older services never see the request at all.
+    reportClientError(payload: ClientErrorReport) {
+      if (!token || !hasDaemonCapability(initialHealth, CAPABILITIES.DIAGNOSTICS_CLIENT_ERROR)) return;
+      try {
+        void fetch("/v1/diagnostics/client-error", {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Qbase-Api-Rev": String(UI_API_REV),
+            Authorization: "Bearer " + token,
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(5000),
+        }).catch(() => {});
+      } catch {
+        // Reporting must never disturb the caller.
+      }
     },
     async unregisterVault(key: string) {
       const res = await request("vaults/" + key + "/unregister", AbortSignal.timeout(30000), {});

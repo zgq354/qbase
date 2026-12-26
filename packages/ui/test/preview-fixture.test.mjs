@@ -2011,3 +2011,54 @@ test("preview logs action reports a simulated directory and enforces scope", asy
   assert.deepEqual(events.map(e => e.kind), ["open-logs", "open-logs"]);
   assert.match(events[0].message, /模拟动作.*日志目录/);
 });
+
+test("preview integrations check stays offline until asked and then caches the remote Skill reference", async () => {
+  const client = createMockClient({
+    config: { ...DEFAULT_PREVIEW_CONFIG, platform: "macos", host: "desktop", scenario: "active-workspace" },
+    now: FIXED_NOW,
+  });
+  const signal = new AbortController().signal;
+
+  const plain = await client.integrationsStatus(signal);
+  assert.equal(plain.skillUpdateCheck, undefined);
+  assert.equal(plain.clients.find((c) => c.target === "codex")?.outdated, false);
+  assert.equal(plain.connectors.find((c) => c.id === "claude")?.state, "skill_outdated");
+
+  const checked = await client.integrationsStatus(signal, { checkSkillUpdates: true });
+  assert.ok(checked.skillUpdateCheck);
+  assert.equal(checked.skillUpdateCheck.checkedAt, FIXED_NOW().toISOString());
+  assert.match(checked.skillUpdateCheck.latestSha256, /^[a-f0-9]{64}$/);
+  // Same version as the installed copy: the drift is detected by content, not by version.
+  assert.equal(checked.skillUpdateCheck.latestVersion, "0.2.0");
+  for (const item of checked.clients.filter((c) => c.skillInstalled)) {
+    assert.equal(item.outdated, true, item.target);
+  }
+  assert.equal(checked.connectors.find((c) => c.id === "codex")?.state, "skill_outdated");
+
+  const cached = await client.integrationsStatus(signal);
+  assert.deepEqual(cached.skillUpdateCheck, checked.skillUpdateCheck);
+
+  const updated = await client.installIntegrationSkill("codex");
+  assert.equal(updated.clients.find((c) => c.target === "codex")?.outdated, false);
+  assert.equal(updated.clients.find((c) => c.target === "claude")?.outdated, true);
+  assert.equal(updated.connectors.find((c) => c.id === "codex")?.state, "ready");
+
+  // A second check keeps the synced copy current and still flags the untouched one.
+  const rechecked = await client.integrationsStatus(signal, { checkSkillUpdates: true });
+  assert.equal(rechecked.clients.find((c) => c.target === "codex")?.outdated, false);
+  assert.equal(rechecked.connectors.find((c) => c.id === "codex")?.state, "ready");
+  assert.equal(rechecked.clients.find((c) => c.target === "claude")?.outdated, true);
+
+  // Uninstalling drops the sync marker, so a reinstall after a new check drifts again.
+  await client.uninstallIntegrationSkill("codex");
+  const afterReinstall = await client.installIntegrationSkill("codex");
+  assert.equal(afterReinstall.clients.find((c) => c.target === "codex")?.outdated, false);
+  const checkedAgain = await client.integrationsStatus(signal, { checkSkillUpdates: true });
+  assert.equal(checkedAgain.clients.find((c) => c.target === "codex")?.outdated, false);
+
+  // The simulated remote round trip is abortable, so a hanging check cannot wedge the card.
+  const abort = new AbortController();
+  const pending = client.integrationsStatus(abort.signal, { checkSkillUpdates: true });
+  abort.abort();
+  await assert.rejects(pending);
+});

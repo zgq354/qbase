@@ -1,0 +1,180 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+import { buildSync } from "esbuild";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const bundle = buildSync({
+  absWorkingDir: root,
+  stdin: {
+    resolveDir: root,
+    contents: `
+      export { AppRoot } from "./src/AppRoot";
+      export { createAppRouter } from "./src/router";
+      export { createRoot } from "react-dom/client";
+      export { createElement } from "react";
+      export { createMemoryHistory } from "@tanstack/react-router";
+      export { createMockClient, createPreviewHost } from "./preview/mocks/mock-client";
+      export { DEFAULT_PREVIEW_CONFIG } from "./preview/config";
+      export { createDaemonQueryClient, qbaseKeys } from "./src/data/queries";
+      export { toast } from "./src/components/Toaster";
+    `,
+  },
+  bundle: true, write: false, format: "cjs", jsx: "automatic", loader: { ".css": "empty" },
+  define: { "process.env.NODE_ENV": '"production"' },
+});
+const mod = {};
+new Function("module", bundle.outputFiles[0].text)(mod);
+const {
+  AppRoot, createAppRouter, createRoot, createElement, createMemoryHistory,
+  createMockClient, createPreviewHost, DEFAULT_PREVIEW_CONFIG, createDaemonQueryClient, qbaseKeys, toast,
+} = mod.exports;
+
+async function setup() {
+  const { Window } = await import("happy-dom");
+  const dom = new Window({ url: "http://localhost/" });
+  for (const name of [
+    "window", "document", "self", "location", "history", "HTMLElement", "Element", "Node",
+    "scrollTo", "NodeFilter", "MutationObserver", "ResizeObserver", "CustomEvent", "Event", "getComputedStyle",
+    "requestAnimationFrame", "cancelAnimationFrame",
+  ]) {
+    globalThis[name] = dom[name];
+  }
+  return dom;
+}
+
+const dom = await setup();
+test.after(() => dom.close());
+
+async function until(check) {
+  for (let i = 0; i < 250; i++) {
+    const result = check();
+    if (result) return result;
+    await delay(20);
+  }
+  assert.fail(String(check) + " timed out: " + document.body.textContent.slice(0, 400));
+}
+
+const label = el => (el.querySelector(".action-label > span:not([aria-hidden])") ?? el).textContent.trim();
+const buttons = text => [...document.querySelectorAll("button")].filter(b => label(b) === text);
+const one = text => buttons(text)[0];
+const rowOf = target => [...document.querySelectorAll(".integration-row")]
+  .find(row => row.querySelector(".integration-row-title strong")?.textContent === target);
+
+async function openIntegrations(t, configure) {
+  toast.dismiss();
+  const config = { ...DEFAULT_PREVIEW_CONFIG, host: "browser-rw", surface: "main" };
+  const client = createMockClient({ config });
+  configure?.(client);
+  const router = createAppRouter();
+  router.update({ history: createMemoryHistory({ initialEntries: ["/"] }) });
+  const queryClient = createDaemonQueryClient();
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  root.render(createElement(AppRoot, {
+    runtime: { client, host: createPreviewHost({ config }).host }, router, queryClient,
+  }));
+  t.after(() => {
+    root.unmount();
+    queryClient.clear();
+    document.body.replaceChildren();
+  });
+  await until(() => queryClient.getQueryData(qbaseKeys.vaults)?.length);
+  (await until(() => one("应用接入"))).click();
+  await until(() => document.querySelector(".integration-list"));
+  return { client, queryClient };
+}
+
+test("检查更新 probes the remote Skill, then 更新 Skill closes the loop", async t => {
+  const { queryClient } = await openIntegrations(t);
+  const before = queryClient.getQueryData(qbaseKeys.integrationsStatus);
+  assert.equal(before.skillUpdateCheck, undefined);
+  assert.equal(rowOf("Codex").querySelector(".integration-row-meta").textContent, "当前版本 0.2.0 · 已是最新");
+
+  const check = await until(() => one("检查更新"));
+  check.click();
+
+  await until(() => queryClient.getQueryData(qbaseKeys.integrationsStatus)?.skillUpdateCheck);
+  await until(() => rowOf("Codex").querySelector(".status-pill")?.textContent === "待更新");
+  // Same version string, different published bytes: the row must not repeat the version twice.
+  assert.equal(rowOf("Codex").querySelector(".integration-row-meta").textContent, "当前版本 0.2.0 · 发现内容更新");
+  assert.ok(one("更新 Skill"));
+  await until(() => document.body.textContent.includes("发现 Skill 更新"));
+
+  one("更新 Skill").click();
+  await until(() => rowOf("Codex").querySelector(".status-pill")?.textContent === "已接入");
+  assert.equal(rowOf("Codex").querySelector(".integration-row-meta").textContent, "当前版本 0.2.0 · 已是最新");
+  await until(() => document.body.textContent.includes("Skill 已更新"));
+});
+
+test("a failed 检查更新 keeps the local client rows and reports the reason", async t => {
+  const { client } = await openIntegrations(t, c => {
+    const status = c.integrationsStatus.bind(c);
+    c.integrationsStatus = async (signal, options) => {
+      if (options?.checkSkillUpdates) throw new Error("无法从更新服务获取 Skill 版本信息，请检查网络后重试");
+      return status(signal, options);
+    };
+  });
+  const rows = () => document.querySelectorAll(".integration-row").length;
+  const before = rows();
+  assert.ok(before > 0);
+
+  const check = await until(() => one("检查更新"));
+  check.click();
+  await until(() => document.body.textContent.includes("检查 Skill 更新失败"));
+  assert.ok(document.body.textContent.includes("无法从更新服务获取 Skill 版本信息"));
+  assert.equal(rows(), before);
+  assert.ok(rowOf("Codex"));
+  assert.equal(client.isActive(), true);
+});
+
+test("检查更新 hides itself when no client has the Skill installed", async t => {
+  await openIntegrations(t, c => {
+    const status = c.integrationsStatus.bind(c);
+    c.integrationsStatus = async (signal, options) => {
+      const data = await status(signal, options);
+      for (const item of data.clients) {
+        item.skillInstalled = false;
+        item.outdated = false;
+        delete item.installedVersion;
+      }
+      for (const connector of data.connectors ?? []) {
+        if (connector.kind === "ai_agent") connector.state = "installed_unregistered";
+      }
+      return data;
+    };
+  });
+  await until(() => document.querySelector(".integration-list"));
+  assert.equal(one("检查更新"), undefined);
+});
+
+test("older services without the capability get the unsupported-version hint, not an error", async t => {
+  const { client, queryClient } = await openIntegrations(t, c => {
+    // The handshake result is what `connect()` hands to modules as `initialHealth`.
+    c.initialHealth.capabilities = c.initialHealth.capabilities
+      .filter(id => id !== "integrations.skill_update_check");
+  });
+  assert.ok(!client.initialHealth.capabilities.includes("integrations.skill_update_check"));
+
+  const check = await until(() => one("检查更新"));
+  check.click();
+  await until(() => document.body.textContent.includes("当前本地服务版本暂不支持检查 Skill 更新"));
+  assert.doesNotMatch(document.body.textContent, /检查 Skill 更新失败/);
+  assert.equal(queryClient.getQueryData(qbaseKeys.integrationsStatus).skillUpdateCheck, undefined);
+  assert.ok(rowOf("Codex"));
+});
+
+test("a 400 from an older service during the check still reads as unsupported", async t => {
+  await openIntegrations(t, c => {
+    const status = c.integrationsStatus.bind(c);
+    c.integrationsStatus = async (signal, options) => {
+      if (options?.checkSkillUpdates) throw Object.assign(new Error("BAD_REQUEST"), { code: "BAD_REQUEST" });
+      return status(signal, options);
+    };
+  });
+  const check = await until(() => one("检查更新"));
+  check.click();
+  await until(() => document.body.textContent.includes("当前本地服务版本暂不支持检查 Skill 更新"));
+  assert.doesNotMatch(document.body.textContent, /检查 Skill 更新失败/);
+  assert.ok(rowOf("Codex"));
+});

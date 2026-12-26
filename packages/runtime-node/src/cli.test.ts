@@ -591,8 +591,11 @@ test("logs reads local tails without starting a service", async t => {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await writeFile(join(dir, "cli.log"), "first\nsecond\n", { mode: 0o600 });
   await writeFile(join(dir, "shell.log"), "shell\n", { mode: 0o600 });
+  await writeFile(join(dir, "ui.log"), "ui\n", { mode: 0o600 });
   assert.deepEqual(JSON.parse(await logs("--json", "--source", "cli", "--lines", "1")), ["second"]);
   assert.equal(await logs("--source", "shell"), "shell");
+  assert.equal(await logs("--source", "ui"), "ui");
+  assert.equal(JSON.parse(await logs("--json", "--lines", "3")).length, 3);
   await assert.rejects(logs("--source", "../other"));
   for (const n of ["-1", "0", "1.5", "1001"]) await assert.rejects(logs("--lines", n), /1 to 1000/);
   assert.equal(await logs("--lines", "1000", "--source", "shell"), "shell");
