@@ -863,6 +863,14 @@ test("desktop placeholder apps and contextual tray menus dispatch distinct actio
       assert.equal(find(".os-toast").textContent, "模拟应用：" + app.title + "（仅占位）");
     }
     assert.deepEqual(opened, []);
+    flushSync(() => find(".tray-icon").click());
+    if (platform === "windows") {
+      assert.deepEqual(opened, ["main"]);
+      assert.equal(find(".os-menu"), null);
+    } else {
+      assert.deepEqual(opened, []);
+      assert.ok(find(".tray-menu"));
+    }
     rightClick(".tray-icon");
     assert.ok(find(".tray-menu"));
     assert.equal(Number(find(".menu-bar, .taskbar").style.zIndex), store.z("bar"));
@@ -887,9 +895,23 @@ test("desktop placeholder apps and contextual tray menus dispatch distinct actio
     click("打开 qbase 主窗口");
     rightClick(".notification-area");
     click("打开设置...");
-    assert.deepEqual(opened, ["main", "settings"]);
+    assert.deepEqual(opened, platform === "windows" ? ["main", "main", "settings"] : ["main", "settings"]);
     assert.equal(find(".os-menu"), null);
   }
+});
+
+test("Windows tray left click opens upgrade guidance in the upgrade-required scenario", async t => {
+  const { vite, root, createElement, flushSync } = await mountPreviewDom(t);
+  const { OsDesktopChrome } = await vite.ssrLoadModule("/preview/desktop/OsDesktopChrome.tsx");
+  const opened = [];
+  const store = createDesktopWindowStore();
+  flushSync(() => root.render(createElement(OsDesktopChrome, {
+    config: { ...DEFAULT_PREVIEW_CONFIG, platform: "windows", scenario: "upgrade-required" },
+    store, windows: store.getSnapshot(), vaults: [], open: surface => opened.push(surface),
+  })));
+  flushSync(() => document.querySelector(".tray-icon").click());
+  assert.deepEqual(opened, ["shell-upgrade"]);
+  assert.equal(document.querySelector(".os-menu"), null);
 });
 
 test("reset drops auxiliary layers and restores a single centered, unminimized surface", () => {
