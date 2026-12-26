@@ -1,23 +1,25 @@
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
-import { promisify } from "node:util";
 import { mkdir, open, rename, unlink, lstat, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve, win32 } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { ExternalAppConnectorStatus } from "@qbase/core/daemon-protocol";
 import { rejectLinks } from "../../vault/pinned-root.js";
 import {
   isUnsafeRemoteOrRelativePath,
-  launchObsidianUri,
   normalizeComparePath,
   normalizePlatform,
   OBSIDIAN_VAULT_ID_PATTERN,
   pathAccessible,
   reverifyVaultDirectory,
-  resolveValidatedSystemRoot,
-  resolveOptionalProgramFiles,
+  spawnDetachedFixed,
 } from "./primitives.js";
+import { obsidianDarwinDriver } from "./obsidian-darwin.js";
+import { obsidianLinuxDriver } from "./obsidian-linux.js";
+import { obsidianWin32Driver } from "./obsidian-win32.js";
+export { defaultObsidianDarwinPaths } from "./obsidian-darwin.js";
+export { defaultObsidianLinuxPaths } from "./obsidian-linux.js";
+export { defaultObsidianWin32Paths, inspectWindowsObsidianExe } from "./obsidian-win32.js";
 import type {
   AppConnector,
   ConnectorPlatform,
@@ -25,11 +27,18 @@ import type {
   ConnectorProbeDetailedResult,
   ObsidianDetectionOptions,
   ObsidianDetectionResult,
+  ObsidianPlatformDriver,
+  ObsidianLaunchOptions,
   VerifiedVaultContext,
 } from "./types.js";
 
 export const MAX_OBSIDIAN_CONFIG_BYTES = 2 * 1024 * 1024; // 2 MiB
 export const MAX_OBSIDIAN_VAULT_ENTRIES = 512;
+const OBSIDIAN_PLATFORM_DRIVERS: Record<ConnectorPlatform, ObsidianPlatformDriver> = {
+  darwin: obsidianDarwinDriver,
+  linux: obsidianLinuxDriver,
+  win32: obsidianWin32Driver,
+};
 
 export class ObsidianVaultNotRegisteredError extends Error {
   constructor(message = "Current vault is not registered in Obsidian") {
@@ -43,40 +52,20 @@ export function defaultObsidianPaths(
   home: string,
   env: NodeJS.ProcessEnv,
 ): { configPath: string; appPaths: string[] } {
-  if (platform === "darwin") {
-    return {
-      configPath: join(home, "Library", "Application Support", "obsidian", "obsidian.json"),
-      appPaths: ["/Applications/Obsidian.app", join(home, "Applications", "Obsidian.app")],
-    };
-  }
-  if (platform === "win32") {
-    const appData = env.APPDATA?.trim() || join(home, "AppData", "Roaming");
-    const localAppData = env.LOCALAPPDATA?.trim() || win32.join(home, "AppData", "Local");
-    const appPaths = [
-      win32.join(localAppData, "Programs", "Obsidian", "Obsidian.exe"),
-      win32.join(localAppData, "Obsidian", "Obsidian.exe"),
-    ];
-    const programFiles = resolveOptionalProgramFiles(env);
-    if (programFiles) appPaths.push(win32.join(programFiles, "Obsidian", "Obsidian.exe"));
-    return {
-      configPath: join(appData, "obsidian", "obsidian.json"),
-      appPaths: [...new Set(appPaths)],
-    };
-  }
-  const xdgConfig = env.XDG_CONFIG_HOME?.trim() || join(home, ".config");
-  const xdgData = env.XDG_DATA_HOME?.trim() || join(home, ".local", "share");
-  return {
-    configPath: join(xdgConfig, "obsidian", "obsidian.json"),
-    appPaths: [
-      "/usr/bin/obsidian",
-      "/usr/local/bin/obsidian",
-      "/snap/bin/obsidian",
-      "/usr/share/applications/obsidian.desktop",
-      join(xdgData, "applications", "obsidian.desktop"),
-      "/var/lib/flatpak/exports/bin/md.obsidian.Obsidian",
-      join(xdgData, "flatpak", "exports", "bin", "md.obsidian.Obsidian"),
-    ],
-  };
+  return OBSIDIAN_PLATFORM_DRIVERS[platform]!.defaultPaths(home, env);
+}
+
+export async function launchObsidianUri(
+  uri: string,
+  platform: ConnectorPlatform = normalizePlatform(),
+  env: NodeJS.ProcessEnv = process.env,
+  spawnFn: import("./types.js").SpawnDetachedFn = spawnDetachedFixed,
+  options?: ObsidianLaunchOptions,
+): Promise<void> {
+  if (!uri.startsWith("obsidian://open?vault=") || uri.includes("\0")) throw new Error("Unsupported external URI");
+  const vaultId = uri.slice("obsidian://open?vault=".length);
+  if (!OBSIDIAN_VAULT_ID_PATTERN.test(vaultId)) throw new Error("Invalid Obsidian vault identifier");
+  await OBSIDIAN_PLATFORM_DRIVERS[platform]!.launchUri(uri, { ...options, env, spawnDetached: spawnFn });
 }
 
 interface ObsidianConfigReadResult {
@@ -338,21 +327,7 @@ export type ObsidianRegistration = {
 
 async function obsidianRunning(ctx: ConnectorProbeContext) {
   if (ctx.isObsidianRunningFn) return ctx.isObsidianRunningFn();
-  const run = promisify(execFile);
-  const options = { timeout: 2500, maxBuffer: 256 * 1024, windowsHide: true, shell: false } as const;
-  if (ctx.platform === "win32") {
-    const exe = join(resolveValidatedSystemRoot(ctx.env), "System32", "tasklist.exe");
-    const { stdout } = await run(exe, ["/FI", "IMAGENAME eq Obsidian.exe", "/FO", "CSV", "/NH"], options);
-    if (!stdout.trim()) throw Error("Unable to determine Obsidian process state");
-    return /^\s*"Obsidian\.exe",/im.test(stdout);
-  }
-  try {
-    await run("/usr/bin/pgrep", ["-x", ctx.platform === "darwin" ? "Obsidian" : "obsidian"], options);
-    return true;
-  } catch (error) {
-    if ((error as { code?: unknown }).code === 1) return false;
-    throw error;
-  }
+  return OBSIDIAN_PLATFORM_DRIVERS[ctx.platform]!.isRunning(ctx.env);
 }
 
 function sameRevision(a: BigIntStats, b: BigIntStats) {
@@ -427,7 +402,10 @@ async function register(
     try {
       await reverifyVaultDirectory(vaultCtx);
       if (ctx.launchUri) await ctx.launchUri(uri);
-      else await launchObsidianUri(uri, ctx.platform, ctx.env, ctx.spawnDetached);
+      else await launchObsidianUri(uri, ctx.platform, ctx.obsidian?.env ?? ctx.env, ctx.spawnDetached, {
+        homeDir: ctx.obsidian?.homeDir ?? ctx.homeDir,
+        appPaths: ctx.obsidian?.appPaths,
+      });
       return { status, opened: true };
     } catch {
       return { status, opened: false };
@@ -513,6 +491,9 @@ export const obsidianConnector: AppConnector = {
       await ctx.launchUri(uri);
       return;
     }
-    await launchObsidianUri(uri, vaultCtx.platform, ctx.env, ctx.spawnDetached);
+    await launchObsidianUri(uri, vaultCtx.platform, ctx.obsidian?.env ?? ctx.env, ctx.spawnDetached, {
+      homeDir: ctx.obsidian?.homeDir ?? ctx.homeDir,
+      appPaths: ctx.obsidian?.appPaths,
+    });
   },
 };

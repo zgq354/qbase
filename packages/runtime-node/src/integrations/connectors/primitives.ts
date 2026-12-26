@@ -37,7 +37,7 @@ export function normalizePlatform(platform: string = process.platform): Connecto
 export function normalizeComparePath(p: string, platform: ConnectorPlatform): string {
   const trimmed =
     platform === "win32"
-      ? p.replace(/[\\/]+$/, "") || p
+      ? p.replace(/\//g, "\\").replace(/\\+$/, "") || p
       : p.replace(/\/+$/, "") || p;
   return platform === "darwin" || platform === "win32" ? trimmed.toLowerCase() : trimmed;
 }
@@ -269,35 +269,6 @@ export async function launchSystemDirectory(
     platform,
     ...(systemRoot ? { cwd: systemRoot } : {}),
     ...(canSelectWindowsPath ? { windowsVerbatimArguments: true } : {}),
-  });
-}
-
-export async function launchObsidianUri(
-  uri: string,
-  platform: ConnectorPlatform = normalizePlatform(),
-  env: NodeJS.ProcessEnv = process.env,
-  spawnFn: SpawnDetachedFn = spawnDetachedFixed,
-): Promise<void> {
-  if (!uri.startsWith("obsidian://open?vault=") || uri.includes("\0")) {
-    throw new Error("Unsupported external URI");
-  }
-  const vaultId = uri.slice("obsidian://open?vault=".length);
-  if (!OBSIDIAN_VAULT_ID_PATTERN.test(vaultId)) {
-    throw new Error("Invalid Obsidian vault identifier");
-  }
-
-  const systemRoot = platform === "win32" ? resolveValidatedSystemRoot(env) : undefined;
-  const cmd =
-    platform === "darwin"
-      ? resolveSystemExecutable("open", env)
-      : platform === "win32"
-        ? resolveSystemExecutable("rundll32", env)
-        : resolveSystemExecutable("xdg-open", env);
-  const args = platform === "win32" ? ["url.dll,FileProtocolHandler", uri] : [uri];
-
-  await spawnFn(cmd, args, {
-    platform,
-    ...(systemRoot ? { cwd: systemRoot } : {}),
   });
 }
 

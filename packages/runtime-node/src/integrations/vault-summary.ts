@@ -15,11 +15,11 @@ import {
 } from "./connectors/codex.js";
 import {
   detectObsidianVault as detectObsidianVaultConnector,
+  launchObsidianUri,
   listLocalObsidianVaults as listLocalObsidianVaultsConnector,
   ObsidianVaultNotRegisteredError,
 } from "./connectors/obsidian.js";
 import {
-  launchObsidianUri,
   normalizePlatform,
   OBSIDIAN_VAULT_ID_PATTERN,
   verifyVaultDirectory,
