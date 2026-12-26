@@ -22,9 +22,8 @@ test("bare Unicode note filenames are redacted, not only ASCII ones", () => {
     ["see 日記.txt here", `see ${privateFile} here`],
   ];
   for (const [raw, expected] of cases) assert.equal(scrubClientErrorText(raw), expected, raw);
-  // ASCII names keep working, while script assets and unknown extensions stay readable.
+  // ASCII names keep working, while bare names and unknown extensions stay readable.
   assert.equal(scrubClientErrorText("读取 note.md 失败"), `读取 ${privateFile} 失败`);
-  assert.equal(scrubClientErrorText("render /assets/overview-abc.js failed"), "render /assets/overview-abc.js failed");
   assert.equal(scrubClientErrorText("读取 note.yaml 失败"), "读取 note.yaml 失败");
 });
 
@@ -79,5 +78,36 @@ test("quoted and unquoted private spans with spaces are redacted whole", () => {
   }
   // Ordinary punctuation and prose around a path stay readable.
   assert.equal(scrubClientErrorText("open /Users/alice/Private Vault/notes, then retry"), "open [path], then retry");
-  assert.equal(scrubClientErrorText("render /assets/overview-abc.js failed"), "render /assets/overview-abc.js failed");
+});
+
+test("structural path forms are redacted without a hardcoded root allowlist", () => {
+  const cases: Array<[string, string]> = [
+    // Any multi-segment Unix absolute path, not only /Users, /home and friends.
+    ["ENOENT: open /media/alice/PrivateVault/Secret.md", "ENOENT: open [path]"],
+    ["ENOENT: open /data/vaults/work/a.md failed", "ENOENT: open [path] failed"],
+    ["读取 /mnt/backup/我的 笔记/清单.md 失败", "读取 [path] 失败"],
+    ["open /srv/git/mirror/notes failed", "open [path] failed"],
+    // Windows drive and UNC shares keep their spaces too.
+    ["ENOENT: open C:\\Users\\bob\\My Vault\\Secret.md", "ENOENT: open [path]"],
+    ["ENOENT: open \\\\fileserver\\PrivateShare\\My Vault\\Secret.md", "ENOENT: open [path]"],
+    ["ENOENT: open \\\\fileserver\\PrivateShare\\notes failed", "ENOENT: open [path] failed"],
+    // Quoted spans follow the same shapes.
+    ['ENOENT: open "/media/alice/Private Vault/Secret.md"', 'ENOENT: open "[path]"'],
+    ['ENOENT: open "C:\\Users\\bob\\My Vault\\Secret.md"', 'ENOENT: open "[path]"'],
+    ['ENOENT: open "\\\\fileserver\\Private Share\\My Vault\\Secret.md"', 'ENOENT: open "[path]"'],
+    ["无法读取 「/media/alice/私人 计划.md」", "无法读取 「[path]」"],
+    // qbase API routes, URL paths and protocol-relative URLs stay readable.
+    ["POST /v1/diagnostics/client-error failed", "POST /v1/diagnostics/client-error failed"],
+    ["GET /v1/vaults 与 /v1/health 失败", "GET /v1/vaults 与 /v1/health 失败"],
+    ["fetch http://127.0.0.1:8080/v1/vaults failed", "fetch http://127.0.0.1:8080/v1/vaults failed"],
+    ["fetch http://127.0.0.1:8080/assets/app.js failed", "fetch http://127.0.0.1:8080/assets/app.js failed"],
+    ["//cdn.example.com/a/b.js failed", "//cdn.example.com/a/b.js failed"],
+  ];
+  for (const [raw, expected] of cases) assert.equal(scrubClientErrorText(raw), expected, raw);
+  // None of the structural forms may leak a member of the private path.
+  const leaks: Array<[string, RegExp]> = [
+    ["ENOENT: open /media/alice/PrivateVault/Secret.md", /media|alice|PrivateVault|Secret/],
+    ["ENOENT: open \\\\fileserver\\PrivateShare\\My Vault\\Secret.md", /fileserver|PrivateShare|Vault|Secret/],
+  ];
+  for (const [raw, pattern] of leaks) assert.doesNotMatch(scrubClientErrorText(raw), pattern, raw);
 });

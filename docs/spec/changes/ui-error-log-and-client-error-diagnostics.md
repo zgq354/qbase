@@ -26,8 +26,9 @@
    - `ErrorBoundary` 在 `componentDidCatch` 以 `kind: "react_boundary"` 上报一次，并以中性中文恢复卡（`页面显示遇到异常`）替代崩溃子树，提供「重新加载」与可选的「打开日志目录」，不暴露原始堆栈或内部错误码。
    - `Client.reportClientError()` 仅在认证健康响应声明 `diagnostics.client_error` 时以 5 秒超时 fire-and-forget 上报，吞掉全部失败；预览 Mock 声明同一能力并把上报记录在内存中。
    - `AppRoot` 统一装配：桌面主窗为 `main`、桌面设置窗为 `settings`、浏览器工作台为 `browser`，`module` 取当前路由分区。
-   - 路由内层边界：根路由的 `errorComponent` 复用同一恢复卡，`onCatch` 经 `setRouteErrorReporter` 登记的上报器写入同一条 `react_boundary` 记录。TanStack Router 自带的边界先于最外层 `ErrorBoundary` 捕获路由渲染错误，故内层边界是主窗与设置窗的第一道收口，最外层 `ErrorBoundary` 只兜底路由之外的部分。上报器在每个页面的应用根 render 阶段幂等登记，因为内层边界可能在任何 effect 之前触发。
+   - 路由内层边界：根路由的 `errorComponent` 复用同一恢复卡，`onCatch` 经 `setRouteErrorReporter` 登记的上报器写入同一条 `react_boundary` 记录。TanStack Router 自带的边界先于最外层 `ErrorBoundary` 捕获路由渲染错误，故内层边界是主窗与设置窗的第一道收口，最外层 `ErrorBoundary` 只兜底路由之外的部分，其中命令式窗口槽位 `WindowSlot` 必须在边界之内（否则窗口渲染抛错会连根卸载整个应用，连恢复卡都渲染不出来）。上报器在每个页面的应用根 render 阶段幂等登记，因为内层边界可能在任何 effect 之前触发。
    - 文件名脱敏使用 Unicode 感知的匹配：裸中文文件名（如 `私人日记.md`）同样替换为 `[文件]`，不再只识别 ASCII 名称。
+   - 路径脱敏按**结构形态**识别，不依赖 `/Users`、`/home` 这类根目录枚举：`file://` URI、Windows 盘符路径、Windows UNC 网络共享（`\\host\share\...`）与任意多段 Unix 绝对路径（`/media/...`、`/data/vaults/work/a.md`）一律替换为 `[路径]`；判定时跳过 URL 尾部（`://host` 之后的段）与单词内片段，并保留 qbase 自身的短 API 路由（`/v1/...`）。含空格的三类形态（Unix 多段、盘符、UNC）在带引号与不带引号时都整体脱敏。
 
 ## MODIFIED
 
@@ -51,7 +52,9 @@
    - 被接受的记录写为单行并已剥离路径、文件名、URL 查询与片段及 64 位摘要。
    - `read` 会话上报后不在空闲 TTL 内被续期，而 `GET /v1/health` 仍会续期。
    - 同一实例超过 30 条后返回 `{ accepted: false }` 且不再落盘；认证健康响应包含 `diagnostics.client_error`。
-4. **前端契约（`packages/ui/test/error-reporting.test.mjs`）**：路径 / 文件名（含裸中文文件名）/ 查询片段清洗、`资产文件名:行:列` 提取、非法字段省略、10 秒指纹去重、单页 20 条上限、全局 `error` 与 `unhandledrejection` 监听与解绑、`ErrorBoundary` 恢复卡文案与按钮、「重新加载」重置后可正常渲染。
-5. **路由内层边界（`packages/ui/test/route-error-boundary.test.mjs`）**：设置窗渲染抛错时内层边界渲染中文恢复卡（而非路由默认错误界面）、经 `client.reportClientError` 上报一条 `react_boundary` 且路径已脱敏、恢复卡「打开日志目录」来自应用根的恢复上下文；无最外层边界时路由边界仍能上报并重置。
-6. **服务端 Unicode 脱敏（`packages/runtime-node/src/http/client-error-reports.test.ts`）**：裸中文 / 繁体 / 全角扩展名与大小写扩展名一律替换为 `[file]`，脚本资产与未知扩展名保持原样；限流按滑动窗口计数。
-7. **规范与站点洁净（`packages/runtime-node/src/tests/spec-hygiene.test.ts`、`pnpm site:sync`）**：`site/spec/` 与 `site/manifest.json` 与 `docs/spec/` 逐字节同步，单行 ≤ 600 字符，零内部代号。
+4. **结构路径脱敏（`packages/runtime-node/src/http/client-error-reports.test.ts`、`packages/ui/test/error-reporting.test.mjs`）**：`/media/alice/PrivateVault/Secret.md`、`\\fileserver\PrivateShare\My Vault\Secret.md`、盘符与含空格变体（含引号包裹）均整体替换为 `[路径]` / `[path]` 且不残留任何段名；`POST /v1/diagnostics/client-error`、`/v1/vaults`、`/v1/health`、URL 尾部与协议相对 URL 保持可读。
+5. **前端契约（`packages/ui/test/error-reporting.test.mjs`）**：路径 / 文件名（含裸中文文件名）/ 查询片段清洗、`资产文件名:行:列` 提取、非法字段省略、10 秒指纹去重、单页 20 条上限、全局 `error` 与 `unhandledrejection` 监听与解绑、`ErrorBoundary` 恢复卡文案与按钮、「重新加载」重置后可正常渲染。
+6. **路由内层边界（`packages/ui/test/route-error-boundary.test.mjs`）**：设置窗渲染抛错时内层边界渲染中文恢复卡（而非路由默认错误界面）、经 `client.reportClientError` 上报一条 `react_boundary` 且路径已脱敏、恢复卡「打开日志目录」来自应用根的恢复上下文；无最外层边界时路由边界仍能上报并重置。
+7. **命令式窗口兜底（`packages/ui/test/route-error-boundary.test.mjs`）**：经 `WindowSlot` 打开的窗口在渲染阶段抛错时，最外层 `ErrorBoundary` 渲染中文恢复卡并上报一条已脱敏的 `react_boundary`，「重新加载」复位后仍由同一边界接住；槽位被移出边界时该用例超时失败。
+8. **服务端 Unicode 脱敏（`packages/runtime-node/src/http/client-error-reports.test.ts`）**：裸中文 / 繁体 / 全角扩展名与大小写扩展名一律替换为 `[file]`，脚本资产与未知扩展名保持原样；限流按滑动窗口计数。
+9. **规范与站点洁净（`packages/runtime-node/src/tests/spec-hygiene.test.ts`、`pnpm site:sync`）**：`site/spec/` 与 `site/manifest.json` 与 `docs/spec/` 逐字节同步，单行 ≤ 600 字符，零内部代号。

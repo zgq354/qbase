@@ -5,8 +5,11 @@ const modulePattern = /^[a-z0-9_-]{1,32}$/;
 const namePattern = /^[A-Za-z0-9_.$:-]{1,64}$/;
 // Asset filename plus line and column only. Never a filesystem path or URL.
 const locationPattern = /^[A-Za-z0-9._-]{1,80}\.(?:js|mjs|ts|tsx|css):\d{1,6}:\d{1,6}$/;
-const privateRootSource = String.raw`file:\/\/|\/(?:Users|home|tmp|var|private|Volumes|mnt|opt|root|srv|etc|usr|bin|lib|dev|proc)\/|\b[A-Za-z]:[\\/]`;
-const privateRootPattern = new RegExp(privateRootSource);
+// Structural path shapes: file URIs, Windows UNC shares, Windows drive letters and any
+// multi-segment Unix absolute path. qbase's own short API routes (/v1/...) stay readable.
+// The leading group captures the boundary character, which keeps this free of lookbehind.
+const pathStartPattern =
+  /(?:^|[^\w:/\\])(file:\/\/|\\\\[^\s/\\]+\\[^\s/\\]+|[A-Za-z]:[\/\\]|\/(?!v1\/)[^\s/\\]+\/[^\s/\\]+)/;
 const documentExtensionPattern = /\.(?:md|markdown|canvas|txt|pdf|docx?|xlsx?|png|jpe?g|gif|webp|svg)$/iu;
 // Quoted values keep their spaces, so redact the whole quoted span instead of one word.
 const quotedSpanPattern = /(['"`「『“])([^'"`」』”\n]{1,400})(['"`」』”])/g;
@@ -35,10 +38,17 @@ export type ClientErrorReport = {
   location?: string;
 };
 
+// Offset of the first structural path inside `text`; URL tails and word continuations are skipped.
+function pathStartIndex(text: string): number | undefined {
+  const match = pathStartPattern.exec(text);
+  if (!match) return undefined;
+  return match.index + match[0].length - match[1]!.length;
+}
+
 function redactQuotedSpans(text: string, labels: Labels) {
   return text.replace(quotedSpanPattern, (whole, open: string, content: string, close: string) => {
     const value = content.trim();
-    if (privateRootPattern.test(value)) return open + labels.path + close;
+    if (pathStartIndex(value) !== undefined) return open + labels.path + close;
     if (documentExtensionPattern.test(value)) return open + labels.file + close;
     return whole;
   });
@@ -56,8 +66,8 @@ function redactPrivatePaths(text: string, labels: Labels) {
   const output: string[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index]!;
-    const root = privateRootPattern.exec(token);
-    if (!root) {
+    const rootIndex = pathStartIndex(token);
+    if (rootIndex === undefined) {
       output.push(token);
       continue;
     }
@@ -69,7 +79,7 @@ function redactPrivatePaths(text: string, labels: Labels) {
       if (documentExtensionPattern.test(next.replace(trailingPunctuationPattern, ""))) break;
     }
     const trailing = trailingPunctuationPattern.exec(tokens[end]!)?.[0] ?? "";
-    output.push(token.slice(0, root.index) + labels.path + trailing);
+    output.push(token.slice(0, rootIndex) + labels.path + trailing);
     index = end;
   }
   return output.join(" ");

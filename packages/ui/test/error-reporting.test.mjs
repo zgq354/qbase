@@ -56,6 +56,30 @@ test("client error payloads keep only sanitized summary fields", () => {
     const scrubbed = buildClientErrorPayload("main", { kind: "window_error", message: raw }).message;
     assert.doesNotMatch(scrubbed, /alice|Private|Vault|Secret|Merger|Plan|私人|计划/, raw);
   }
+  // Structural path forms are redacted without a hardcoded root allowlist, in every shape.
+  for (const [raw, expected] of [
+    ["ENOENT: open /media/alice/PrivateVault/Secret.md", "ENOENT: open [路径]"],
+    ["ENOENT: open /data/vaults/work/a.md failed", "ENOENT: open [路径] failed"],
+    ["读取 /mnt/backup/我的 笔记/清单.md 失败", "读取 [路径] 失败"],
+    ["ENOENT: open C:\\Users\\bob\\My Vault\\Secret.md", "ENOENT: open [路径]"],
+    ["ENOENT: open \\\\fileserver\\PrivateShare\\My Vault\\Secret.md", "ENOENT: open [路径]"],
+    ["ENOENT: open \\\\fileserver\\PrivateShare\\notes failed", "ENOENT: open [路径] failed"],
+    ['ENOENT: open "/media/alice/Private Vault/Secret.md"', 'ENOENT: open "[路径]"'],
+    ['ENOENT: open "\\\\fileserver\\Private Share\\My Vault\\Secret.md"', 'ENOENT: open "[路径]"'],
+    ["无法读取 「/media/alice/私人 计划.md」", "无法读取 「[路径]」"],
+    ["POST /v1/diagnostics/client-error failed", "POST /v1/diagnostics/client-error failed"],
+    ["GET /v1/vaults 与 /v1/health 失败", "GET /v1/vaults 与 /v1/health 失败"],
+    ["fetch http://127.0.0.1:8080/v1/vaults failed", "fetch http://127.0.0.1:8080/v1/vaults failed"],
+    ["//cdn.example.com/a/b.js failed", "//cdn.example.com/a/b.js failed"],
+  ]) {
+    assert.equal(buildClientErrorPayload("main", { kind: "window_error", message: raw }).message, expected, raw);
+  }
+  for (const [raw, pattern] of [
+    ["ENOENT: open /media/alice/PrivateVault/Secret.md", /media|alice|PrivateVault|Secret/],
+    ["ENOENT: open \\\\fileserver\\PrivateShare\\My Vault\\Secret.md", /fileserver|PrivateShare|Vault|Secret/],
+  ]) {
+    assert.doesNotMatch(buildClientErrorPayload("main", { kind: "window_error", message: raw }).message, pattern, raw);
+  }
   // Windows paths, bare note names and oversized text never survive.
   const scrubbed = buildClientErrorPayload("main", {
     kind: "unhandled_rejection",
