@@ -5,6 +5,8 @@ pub mod paths;
 pub mod picker;
 pub mod preferences;
 pub mod transport;
+#[cfg(windows)]
+pub(crate) mod win_ipc;
 
 use anyhow::{ensure, Result};
 use sha2::{Digest, Sha256};

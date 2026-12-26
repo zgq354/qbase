@@ -1,73 +1,26 @@
-use anyhow::{ensure, Result};
-use std::{io::Write, path::Path, time::Duration};
-
-#[cfg(windows)]
-fn powershell(key: &str, value: &str, input: &[u8]) -> Result<Vec<u8>> {
-    use std::{
-        os::windows::process::CommandExt,
-        process::{Command, Stdio},
-        time::Instant,
-    };
-    let exe = Path::new(&std::env::var("SystemRoot")?)
-        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-    let mut child = Command::new(exe)
-        .creation_flags(0x08000000)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            include_str!("pipe.ps1"),
-        ])
-        .env_remove("QBASE_RECORD")
-        .env(key, value)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(if cfg!(test) {
-            Stdio::inherit()
-        } else {
-            Stdio::null()
-        })
-        .spawn()?;
-    let mut stdout = child.stdout.take().unwrap();
-    let reader = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
-        use std::io::Read;
-        let mut buf = Vec::new();
-        stdout.by_ref().take(1024 * 1024).read_to_end(&mut buf)?;
-        Ok(buf)
-    });
-    {
-        let mut stdin = child.stdin.take().unwrap();
-        stdin.write_all(input)?;
-    }
-    let deadline = Instant::now() + Duration::from_secs(9);
-    while child.try_wait()?.is_none() {
-        if Instant::now() > deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = reader.join();
-            anyhow::bail!("pipe timeout")
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    let status = child.wait()?;
-    let out = reader
-        .join()
-        .map_err(|_| anyhow::anyhow!("pipe stdout reader panicked"))??;
-    ensure!(status.success());
-    Ok(out)
-}
+use anyhow::Result;
+#[cfg(unix)]
+use anyhow::ensure;
+#[cfg(unix)]
+use std::{io::Write, time::Duration};
+use std::path::Path;
 
 pub fn record(path: &Path) -> Result<Vec<u8>> {
     crate::platform::paths::private(path, false)?;
     #[cfg(windows)]
-    return powershell("QBASE_RECORD", path.to_str().unwrap(), &[]);
+    return super::win_ipc::read_private_file(path);
     #[cfg(unix)]
     Ok(std::fs::read(path)?)
 }
 
 pub fn exchange(path: &str, input: &[u8]) -> Result<Vec<u8>> {
     #[cfg(windows)]
-    return powershell("QBASE_PIPE", &path[9..], input);
+    {
+        let name = path
+            .strip_prefix(r"\\.\pipe\")
+            .ok_or_else(|| anyhow::anyhow!("invalid pipe path"))?;
+        return super::win_ipc::exchange_private_pipe(name, input);
+    }
     #[cfg(unix)]
     {
         use std::{

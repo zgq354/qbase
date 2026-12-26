@@ -317,20 +317,7 @@ pub fn start(
 
 #[cfg(windows)]
 fn secure(dir: &std::path::Path) -> Result<String> {
-    use std::os::windows::process::CommandExt;
-    let out=std::process::Command::new(PathBuf::from(std::env::var("SystemRoot")?).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
- .creation_flags(0x08000000).env("QBASE_DIR",dir).args(["-NoProfile","-NonInteractive","-Command",r#"
- $ErrorActionPreference='Stop'
- $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
- $acl=[IO.Directory]::GetAccessControl($env:QBASE_DIR)
- if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @($sid.Value,'S-1-5-32-544')) {throw 'owner'}
- $acl.SetAccessRuleProtection($true,$false)
- foreach($r in $acl.Access){$acl.RemoveAccessRuleSpecific($r)}
- $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
- [IO.Directory]::SetAccessControl($env:QBASE_DIR,$acl)
- [Console]::Write($sid.Value)"#]).output()?;
-    ensure!(out.status.success());
-    Ok(String::from_utf8(out.stdout)?)
+    crate::platform::win_ipc::secure_private_dir(dir)
 }
 #[cfg(windows)]
 fn pipe(path: &std::path::Path, sid: &str) -> Result<fs::File> {
