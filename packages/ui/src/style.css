@@ -5,6 +5,8 @@
   --text: #121821;
   --muted: #586477;
   --line: #dce3ec;
+  --scrollbar-thumb: rgba(88, 100, 119, 0.36);
+  --scrollbar-thumb-hover: rgba(88, 100, 119, 0.58);
   --ink: #1f6e82;
   --primary: #1f6e82;
   --primary-hover: #185868;
@@ -41,6 +43,8 @@
     --text: #edf2f7;
     --muted: #909fb3;
     --line: #293240;
+    --scrollbar-thumb: rgba(144, 159, 179, 0.36);
+    --scrollbar-thumb-hover: rgba(144, 159, 179, 0.60);
     --ink: #64b6ca;
     --primary: #64b6ca;
     --primary-hover: #7ac6d8;
@@ -70,6 +74,8 @@
   --text: #edf2f7;
   --muted: #909fb3;
   --line: #293240;
+  --scrollbar-thumb: rgba(144, 159, 179, 0.36);
+  --scrollbar-thumb-hover: rgba(144, 159, 179, 0.60);
   --ink: #64b6ca;
   --primary: #64b6ca;
   --primary-hover: #7ac6d8;
@@ -92,6 +98,65 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --scrollbar-thumb: rgba(18, 24, 33, 0.64);
+    --scrollbar-thumb-hover: rgba(18, 24, 33, 0.86);
+  }
+
+  :root[data-theme="dark"] {
+    --scrollbar-thumb: rgba(237, 242, 247, 0.62);
+    --scrollbar-thumb-hover: rgba(237, 242, 247, 0.84);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --scrollbar-thumb: rgba(237, 242, 247, 0.62);
+      --scrollbar-thumb-hover: rgba(237, 242, 247, 0.84);
+    }
+  }
+}
+
+/* Keep macOS native overlay scrollbars; WebKit/Blink sizing applies only elsewhere. */
+:root[data-platform="windows"] *::-webkit-scrollbar,
+:root[data-platform="other"] *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+:root[data-platform="windows"] *::-webkit-scrollbar-track,
+:root[data-platform="other"] *::-webkit-scrollbar-track,
+:root[data-platform="windows"] *::-webkit-scrollbar-corner,
+:root[data-platform="other"] *::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:root[data-platform="windows"] *::-webkit-scrollbar-button,
+:root[data-platform="other"] *::-webkit-scrollbar-button {
+  display: none;
+}
+
+:root[data-platform="windows"] *::-webkit-scrollbar-thumb,
+:root[data-platform="other"] *::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+:root[data-platform="windows"] *::-webkit-scrollbar-thumb:hover,
+:root[data-platform="other"] *::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  :root[data-platform="windows"] *,
+  :root[data-platform="other"] * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
 }
 
 * {
@@ -2361,15 +2426,16 @@ body.ds-dialog-open {
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-gutter: stable both-edges;
-  padding: 16px 20px 32px;
+  padding: 0;
   background: var(--bg);
 }
 
 .welcome-main {
   flex: none;
   width: 100%;
-  max-width: 640px;
+  max-width: 680px;
   margin: 0 auto;
+  padding: 16px 20px 32px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2378,7 +2444,7 @@ body.ds-dialog-open {
 .welcome-main .session-notice { flex-wrap: wrap; }
 
 @media (min-width: 780px) {
-  .welcome-shell { padding: clamp(32px, 8vh, 80px) 112px 48px; }
+  .welcome-main { max-width: 864px; padding: clamp(32px, 8vh, 80px) 112px 48px; }
 
   .welcome-actions {
     position: fixed;

@@ -120,7 +120,7 @@ test("raw headers, CLI bootstrap, scope and strict fields", async (t) => {
   assert.match(page.headers.get("content-security-policy")!, /frame-ancestors 'none'/);
   assert.equal(page.headers.get("cache-control"), "no-store");
   assert.equal(page.headers.get("referrer-policy"), "no-referrer");
-  assert.match(await page.text(), /正在读取本地仓库/);
+  assert.match(await page.text(), /class="boot-shell"/);
   for (const extra of [
     "Host: localhost",
     "Origin: null",

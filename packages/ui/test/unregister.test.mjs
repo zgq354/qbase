@@ -442,6 +442,7 @@ test("a failed Skill removal keeps the service running and returns focus", async
   };
   await until(() => queryClient.getQueryData(qbaseKeys.integrationsStatus));
   const trigger = await until(() => button("卸载服务…"));
+  await until(() => !trigger.disabled && trigger.getAttribute("aria-disabled") !== "true");
   trigger.focus();
   trigger.click();
   const skillCard = await until(() => dialogOption("同时卸载已安装的 AI 助手 Skill"));

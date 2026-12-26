@@ -7,6 +7,8 @@ import { createDaemonQueryClient, qbaseKeys } from "./data/queries";
 import { createProductionHost } from "./platform/production-host";
 import { createAppRouter } from "./router";
 import { useAppStore } from "./store/app-store";
+import { startLazyModule } from "./platform/module-loader";
+import { loadSettingsModule } from "./surfaces/SettingsWindowSurface";
 
 const queryClient = createDaemonQueryClient();
 const router = createAppRouter();
@@ -14,6 +16,8 @@ const host = createProductionHost();
 const [,, vaultKey = "", section = ""] = router.history.location.pathname.split("/");
 if (host.initialSurface === "main") {
   preloadMain(shellHint, isNavKey(section) ? section : "overview");
+} else if (host.initialSurface === "settings") {
+  startLazyModule(loadSettingsModule);
 }
 
 const root = createRoot(document.getElementById("app")!);
