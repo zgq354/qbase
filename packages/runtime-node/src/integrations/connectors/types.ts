@@ -66,7 +66,6 @@ export interface CodexPlatformDriver {
   launchUri(uri: string, app: CodexVerifiedApp, options?: CodexAppDetectionOptions & { spawnDetached?: SpawnDetachedFn }): Promise<void>;
   launchFallback(app: CodexVerifiedApp, vaultPath: string, options?: CodexAppDetectionOptions & { spawnDetached?: SpawnDetachedFn }): Promise<void>;
   normalizeStoredCwd?(cwd: string): string;
-  matchesStoredCwd?(cwd: string, canonicalVaultRoot: string): boolean;
   exactCwdValues?(canonicalVaultRoot: string): readonly string[];
 }
 

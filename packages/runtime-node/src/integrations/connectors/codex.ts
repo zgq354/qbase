@@ -234,7 +234,7 @@ export async function findLatestCodexThreadForVault(
     if (isUnsafeRemoteOrRelativePath(normalizedCwd, platform)) continue;
 
     // Exact byte-for-byte match fast path (zero lstat, preserves strict updated_at DESC order).
-    if (normalizedCwd === canonicalVaultRoot || driver?.matchesStoredCwd?.(normalizedCwd, canonicalVaultRoot)) {
+    if (normalizedCwd === canonicalVaultRoot) {
       return id;
     }
 

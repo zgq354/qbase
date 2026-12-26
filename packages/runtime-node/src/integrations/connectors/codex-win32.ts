@@ -4,7 +4,6 @@ import { win32 } from "node:path";
 import { rejectLinks } from "../../vault/pinned-root.js";
 import {
   isUnsafeRemoteOrRelativePath,
-  normalizeComparePath,
   spawnDetachedFixed,
   stripSafeWindowsExtendedPrefix,
 } from "./primitives.js";
@@ -89,7 +88,5 @@ export const codexWin32Driver: CodexPlatformDriver = {
   launchUri,
   launchFallback,
   normalizeStoredCwd: (cwd) => stripSafeWindowsExtendedPrefix(cwd, "win32"),
-  matchesStoredCwd: (cwd, canonicalVaultRoot) =>
-    normalizeComparePath(cwd, "win32") === normalizeComparePath(canonicalVaultRoot, "win32"),
   exactCwdValues: (canonicalVaultRoot) => [canonicalVaultRoot, `\\\\?\\${canonicalVaultRoot}`],
 };

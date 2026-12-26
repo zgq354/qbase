@@ -235,7 +235,7 @@ export async function findLatestWorkBuddySessionForVault(
     if (isUnsafeRemoteOrRelativePath(normalizedCwd, platform)) continue;
 
     // Exact byte-for-byte match fast path (zero lstat, preserves strict updated_at DESC order).
-    if (normalizedCwd === canonicalVaultRoot || (platform === "win32" && normalizeComparePath(normalizedCwd, platform) === targetNorm)) {
+    if (normalizedCwd === canonicalVaultRoot) {
       return id;
     }
 

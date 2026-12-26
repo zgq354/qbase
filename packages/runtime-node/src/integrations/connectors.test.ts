@@ -1043,6 +1043,20 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
         await findLatestWorkBuddySessionForVault(upperDir, { platform: "darwin", dbPath: caseDbPath }),
         null,
       );
+      const inodeGuardDbPath = join(dbDir, "case-inode-guard.db");
+      const inodeGuardDb = new DatabaseSync(inodeGuardDbPath);
+      try {
+        inodeGuardDb.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, updated_at INTEGER, deleted_at INTEGER);");
+        const ins = inodeGuardDb.prepare("INSERT INTO sessions (id, cwd, updated_at, deleted_at) VALUES (?, ?, ?, ?)");
+        ins.run("sess-case-distinct", lowerDir, 3000, 0);
+        ins.run("sess-same-inode-spelling", `${upperDir}/`, 2000, 0);
+      } finally {
+        inodeGuardDb.close();
+      }
+      assert.equal(
+        await findLatestWorkBuddySessionForVault(upperDir, { platform: "darwin", dbPath: inodeGuardDbPath }),
+        "sess-same-inode-spelling",
+      );
     }
 
     // P1-3: Symlinked -wal or -shm sidecar causes safe degradation to null
@@ -1651,6 +1665,16 @@ test("codexConnector parity: state_<N>.sqlite read-only lookup, URI modes, TOCTO
       assert.equal(
         await findLatestCodexThreadForVault(upperDir, { platform: "darwin", codexHomeDir: caseHome }),
         null,
+      );
+      const inodeGuardHome = join(tmp, ".codex-inode-guard");
+      await mkdir(inodeGuardHome, { recursive: true });
+      createThreadsDb(join(inodeGuardHome, "state_1.sqlite"), [
+        ["thr-case-distinct", lowerDir, 0, 3000],
+        ["thr-same-inode-spelling", `${upperDir}/`, 0, 2000],
+      ]);
+      assert.equal(
+        await findLatestCodexThreadForVault(upperDir, { platform: "darwin", codexHomeDir: inodeGuardHome }),
+        "thr-same-inode-spelling",
       );
     }
 
