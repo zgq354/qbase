@@ -25,6 +25,7 @@ import {
   type RouteErrorRecovery,
 } from "./router";
 import { useAppStore } from "./store/app-store";
+import { detectHostPlatform } from "./platform/runtime";
 import "sonner/dist/styles.css";
 import "./style.css";
 
@@ -84,6 +85,12 @@ export function AppRoot({
     void sync.current?.save({ theme: next });
   }
   const resolvedTheme = useResolvedTheme(theme);
+  const hostPlatform = runtime?.host.platform ?? detectHostPlatform();
+  useLayoutEffect(() => {
+    document.documentElement.dataset.platform = hostPlatform === "macos"
+      ? "mac"
+      : hostPlatform === "windows" ? "windows" : "other";
+  }, [hostPlatform]);
   const upgrade = useAppStore((s) => s.upgradeRequired);
   const sessionExpired = useAppStore((s) => s.sessionExpired);
 

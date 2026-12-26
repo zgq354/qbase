@@ -85,11 +85,21 @@ test("scroll containers stay flush with pane boundaries without shell padding", 
   const css = readFileSync(resolve(uiRoot, "src/style.css"), "utf8");
   const settingsTsx = readFileSync(resolve(uiRoot, "src/surfaces/SettingsWindowSurface.tsx"), "utf8");
 
-  // Initial document shell skeleton must not leak padding onto mounted <main> or <aside class="sidebar">.
-  assert.match(html, /main\{[^}]*padding:0[^}]*\}/);
-  assert.match(html, /main\[aria-busy="true"\]\{[^}]*padding:/);
-  assert.match(html, /aside:not\(\.sidebar\)\{[^}]*padding:/);
-  assert.match(html, /aside:not\(\.sidebar\)\{display:none\}/);
+  assert.doesNotMatch(html, /<aside\b|正在读取本地仓库|class="ghost"/);
+  assert.match(html, /class="boot-shell"/);
+  assert.match(html, /viewBox="3 5\.5 18 14"/);
+  assert.match(html, /\.boot-shell-bar\{width:80px;height:4px/);
+  assert.match(html, /opacity:0;animation:[^}]*200ms/);
+  assert.match(html, /prefers-reduced-motion:reduce[^}]*\.boot-shell[^}]*animation-duration:0s;animation-delay:200ms/s);
+  const scriptTags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
+  assert.ok(scriptTags.length > 0);
+  for (const [, attributes, body] of scriptTags) {
+    assert.match(attributes, /(?:^|\s)src\s*=/i);
+    assert.equal(body.trim(), "");
+  }
+  assert.match(html, /color-scheme:light dark/);
+  assert.match(html, /background:#f5f7fa/);
+  assert.match(html, /background:#101419/);
 
   // Every scroll container / host boundary must remain edge-to-edge (padding: 0); inner content owns padding.
   for (const selector of [".sidebar", ".content-scroll", ".content-region", ".keep-alive-host", ".tab-pane-scroll"]) {
@@ -102,6 +112,46 @@ test("scroll containers stay flush with pane boundaries without shell padding", 
   // Settings window scrollport must remain full-width while centering inner content wrapper.
   assert.doesNotMatch(settingsTsx, /className="[^"]*content-scroll[^"]*settings-content/);
   assert.match(settingsTsx, /<main className="content-scroll">[\s\S]*<div className="settings-content">/);
+});
+
+test("platform scrollbars stay narrow off macOS and preserve native macOS behavior", () => {
+  const css = readFileSync(resolve(uiRoot, "src/style.css"), "utf8");
+  assert.match(css, /--scrollbar-thumb:/);
+  assert.match(css, /--scrollbar-thumb-hover:/);
+  assert.match(css, /@media \(prefers-contrast: more\)/);
+  assert.match(css, /:root\[data-platform="windows"\][\s\S]*::-webkit-scrollbar/);
+  assert.match(css, /:root\[data-platform="other"\][\s\S]*::-webkit-scrollbar/);
+  assert.match(css, /::-webkit-scrollbar-button\s*\{\s*display:\s*none/);
+  assert.match(css, /::-webkit-scrollbar-track[\s\S]*background:\s*transparent/);
+  assert.match(css, /::-webkit-scrollbar-thumb\s*\{[^}]*border-radius:\s*999px;[^}]*border:\s*2px solid transparent;[^}]*background-clip:\s*content-box/s);
+  assert.match(css, /@supports not selector\(::-webkit-scrollbar\)[\s\S]*scrollbar-width:\s*thin;[\s\S]*scrollbar-color:\s*var\(--scrollbar-thumb\) transparent/);
+  assert.doesNotMatch(css, /data-platform="mac"[^{}]*::-webkit-scrollbar/);
+  assert.doesNotMatch(css, /scrollbar-(?:color|width)[^;]*transition|transition[^;]*scrollbar-(?:color|width)/);
+  const welcome = css.match(/\.welcome-shell\s*\{([^}]*)\}/)?.[1];
+  assert.ok(welcome);
+  assert.match(welcome, /scrollbar-gutter:\s*stable both-edges;/);
+  assert.doesNotMatch(css, /:root\[data-platform="(?:windows|other)"\]\s*\*\s*\{[^}]*scrollbar-gutter:\s*auto;/s);
+  for (const selector of [".sidebar", ".content-scroll", ".content-region", ".keep-alive-host", ".tab-pane-scroll", ".welcome-shell"]) {
+    const escaped = selector.replace(".", "\\.");
+    const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+    assert.ok(match, `Expected CSS rule for ${selector}`);
+    assert.match(match[1], /\bpadding:\s*0\s*;/, `${selector} must keep padding: 0`);
+  }
+});
+
+test("settings surface preloads its lazy module while connect starts", () => {
+  const main = readFileSync(resolve(uiRoot, "src/main.tsx"), "utf8");
+  assert.match(main, /else if \(host\.initialSurface === "settings"\)\s*\{\s*startLazyModule\(loadSettingsModule\);/);
+  assert.match(main, /import \{ loadSettingsModule \} from "\.\/surfaces\/SettingsWindowSurface"/);
+});
+
+test("AppRoot synchronizes platform marker for production and preview surfaces", () => {
+  const appRoot = readFileSync(resolve(uiRoot, "src/AppRoot.tsx"), "utf8");
+  const preview = readFileSync(resolve(uiRoot, "preview/shell/PreviewApp.tsx"), "utf8");
+  assert.match(appRoot, /runtime\?\.host\.platform \?\? detectHostPlatform\(\)/);
+  assert.match(appRoot, /dataset\.platform = hostPlatform === "macos"\s*\? "mac"\s*:\s*hostPlatform === "windows" \? "windows" : "other"/);
+  assert.match(preview, /host: previewHost\.host/);
+  assert.match(preview, /\[client, previewHost\]/);
 });
 
 test("brand mark uses tight-cropped staggered bedrock SVG and C2 color tokens", () => {

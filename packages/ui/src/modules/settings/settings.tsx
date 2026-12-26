@@ -3,7 +3,7 @@ import { ActionLabel } from "../../components/ActionLabel";
 import { CopyTextButton } from "../../components/CopyTextButton";
 import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
 import type { CliLauncherStatus, ServiceAction } from "../../platform/runtime";
-import { SkeletonRows } from "../../components/ModuleSkeleton";
+import { DelayedFallback, SkeletonRows } from "../../components/ModuleSkeleton";
 import { useEffect, useRef, useState } from "react";
 import { CAPABILITIES, hasDaemonCapability, type GuiUpdate } from "@qbase/core/daemon-protocol";
 import { ReleaseNotesDialog } from "./ReleaseNotesDialog";
@@ -396,7 +396,9 @@ export default function SettingsModule({ client, active, showHeader = true, them
 
       <section className="card">
         <div className="card-head"><h2>正在跟踪的知识库</h2></div>
-        {vaults.isPending && !vaults.data && <SkeletonRows layout="vaults" label="正在加载知识库列表" />}
+        {vaults.isPending && !vaults.data && (
+          <DelayedFallback><SkeletonRows layout="vaults" label="正在加载知识库列表" /></DelayedFallback>
+        )}
         {vaults.error && (
           <div className="setting-row">
             <span className="muted-copy">无法读取知识库列表</span>
@@ -541,7 +543,9 @@ export default function SettingsModule({ client, active, showHeader = true, them
           </div>
         )}
         {!info ? (
-          !health.error ? <SkeletonRows layout="health" label="正在加载本地服务状态" /> : null
+          !health.error ? (
+            <DelayedFallback><SkeletonRows layout="health" label="正在加载本地服务状态" /></DelayedFallback>
+          ) : null
         ) : (
           <dl className="kv-grid">
             <dt>运行状态</dt>
