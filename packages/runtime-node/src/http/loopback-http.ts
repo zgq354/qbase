@@ -233,7 +233,14 @@ export async function application(
   const { pathname: path, search, origin } = new URL(request.url);
   const { credentials } = context;
   const post = request.method === "POST";
-  if (search && path !== "/v1/bootstrap" && path !== "/v1/events" && !/^\/v1\/vaults\/vk_[a-f0-9]{16}\/snapshots$/.test(path))
+  const skillUpdateQuery = /^\?checkSkillUpdates=(?:1|true)$/.test(search);
+  if (
+    search &&
+    path !== "/v1/bootstrap" &&
+    path !== "/v1/events" &&
+    path !== "/v1/integrations/status" &&
+    !/^\/v1\/vaults\/vk_[a-f0-9]{16}\/snapshots$/.test(path)
+  )
     return fail("BAD_REQUEST");
   if (!post && request.method !== "GET") return fail("METHOD");
   if (!post && path === "/") return probe(String(context.health().instance_id));
@@ -565,11 +572,15 @@ export async function application(
   }
   if (path === "/v1/integrations/status") {
     if (post) return fail("METHOD");
+    if (search && !skillUpdateQuery) return fail("BAD_REQUEST");
     credentials.touch(session);
     try {
-      return success(await getIntegrationsStatus());
+      return success(await getIntegrationsStatus(undefined, { checkSkillUpdates: skillUpdateQuery }));
     } catch {
-      return fail("EXEC_FAILED");
+      return fail(
+        "EXEC_FAILED",
+        skillUpdateQuery ? "无法从更新服务获取 Skill 版本信息，请检查网络后重试" : undefined,
+      );
     }
   }
   if (path === "/v1/integrations/skill/install" || path === "/v1/integrations/skill/uninstall") {

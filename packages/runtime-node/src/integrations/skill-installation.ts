@@ -2,8 +2,8 @@ import { lstat, mkdir, rmdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
-  antigravityHomes, existingHomes, clients, detected, MAX_SKILL_FILE_BYTES, readSkillFile, skillDigest, skillUrl,
-  SkillInstallError, SkillLocalChangesError, SkillTargetLinkedError,
+  antigravityHomes, existingHomes, clients, detected, fetchRemoteSkillReference, MAX_SKILL_FILE_BYTES, readSkillFile,
+  skillUrl, SkillInstallError, SkillLocalChangesError, SkillTargetLinkedError, type RemoteSkillReference,
 } from "../distribution/skill-files.js";
 export {
   MAX_SKILL_FILE_BYTES, readSkillFile, skillClientHomes, SkillInstallError, SkillLocalChangesError, SkillTargetLinkedError,
@@ -133,9 +133,13 @@ export async function installSkill(args: string[]) {
   return installSkillDirectories(await selectDirectories(args));
 }
 
-export async function installSkillDirectories(dirs: string[]) {
+export async function installSkillDirectories(
+  dirs: string[],
+  onReference?: (reference: RemoteSkillReference) => void,
+) {
   const targets = await Promise.all(dirs.map(inspectInstallation));
-  const expected = await skillDigest();
+  const reference = await fetchRemoteSkillReference();
+  const expected = reference.sha256;
   let downloadPromise: Promise<Buffer> | undefined;
   const getBytes = () => downloadPromise ??= download(skillUrl, MAX_SKILL_FILE_BYTES);
   const results = [];
@@ -145,6 +149,9 @@ export async function installSkillDirectories(dirs: string[]) {
     }
   }
   for (const target of targets) results.push(await installInto(target, expected, getBytes));
+  // Report the reference only once every target holds it, so callers comparing later
+  // reads against it never adopt something that was not written.
+  onReference?.(reference);
   return results.join("\n");
 }
 

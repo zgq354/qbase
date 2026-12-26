@@ -169,6 +169,7 @@ test("overview starts independent reads immediately and shares in-flight queries
   const paths = [];
   const client = {
     read(path) { paths.push(path); return new Promise(() => {}); },
+    integrationsStatus() { paths.push("integrations/status"); return new Promise(() => {}); },
     readHealth() { return this.read("health"); },
   };
   try {
@@ -561,6 +562,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
       useDaemonHealthQuery: () => ({ data: health }),
       useUpdateCheckQuery: () => check,
     },
+    "../../components/ActionLabel": { ActionLabel: ({ idle }) => idle },
     "../../components/ModuleSkeleton": { SkeletonRows },
     "../../components/StableCopyLabel": { StableCopyLabel: () => null },
   })[id] ?? {});

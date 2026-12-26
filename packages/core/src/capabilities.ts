@@ -3,6 +3,7 @@ export const CAPABILITIES = {
   TRAY_MENU: "tray.menu",
   TRAY_ACTION: "tray.action",
   INTEGRATIONS_SKILL_UNINSTALL: "integrations.skill_uninstall",
+  INTEGRATIONS_SKILL_UPDATE_CHECK: "integrations.skill_update_check",
   VAULTS_UNREGISTER: "vaults.unregister",
   HTTP_BOOTSTRAP_V1: "http.bootstrap.v1",
   OBSIDIAN_REGISTER: "obsidian.register",
@@ -29,6 +30,7 @@ export const DAEMON_FEATURE_CAPABILITIES = [
 export type DaemonFeatureCapability = (typeof DAEMON_FEATURE_CAPABILITIES)[number];
 
 export const HTTP_CAPABILITIES = [
+  CAPABILITIES.INTEGRATIONS_SKILL_UPDATE_CHECK,
   CAPABILITIES.OBSIDIAN_REGISTER,
   CAPABILITIES.DIAGNOSTICS_OPEN_LOGS,
   CAPABILITIES.DIAGNOSTICS_CLIENT_ERROR,
@@ -58,6 +60,7 @@ export const CAPABILITY_CATALOG = [
   {"id":"tray.menu","scope":"daemon","consumers":["shell"]},
   {"id":"tray.action","scope":"daemon","consumers":["shell"]},
   {"id":"integrations.skill_uninstall","scope":"daemon","consumers":["ui"]},
+  {"id":"integrations.skill_update_check","scope":"http","consumers":["ui"]},
   {"id":"vaults.unregister","scope":"daemon","consumers":["ui"]},
   {"id":"http.bootstrap.v1","scope":"daemon","consumers":["ui"]},
   {"id":"obsidian.register","scope":"http","consumers":["ui"]},

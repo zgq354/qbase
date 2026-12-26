@@ -1,4 +1,5 @@
 import { offerDisableAutostart, disableBeforeUninstall } from "./uninstall";
+import { ActionLabel } from "../../components/ActionLabel";
 import { CopyTextButton } from "../../components/CopyTextButton";
 import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
 import type { CliLauncherStatus, ServiceAction } from "../../platform/runtime";
@@ -44,16 +45,6 @@ function formatChannelLabel(channel: string): string {
 function truncateId(value: string): string {
   if (value.length <= 18) return value;
   return `${value.slice(0, 10)}…${value.slice(-6)}`;
-}
-
-function ActionLabel({ idle, pending, loading }: { idle: string; pending: string; loading: boolean }) {
-  return <span className="settings-action-label">
-    <span aria-hidden={loading || undefined}>{idle}</span>
-    <span aria-hidden={!loading || undefined}>
-      <span className={loading ? "btn-spinner" : "spinner-placeholder"} aria-hidden="true" />
-      {pending}
-    </span>
-  </span>;
 }
 
 export default function SettingsModule({ client, active, showHeader = true, theme, onThemeChange, guiUpdate, desktop }: SettingsProps) {

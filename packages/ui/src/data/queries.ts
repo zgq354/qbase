@@ -5,7 +5,6 @@ import {
   decodeBackups,
   decodeCheck,
   decodeHistory,
-  decodeIntegrationsStatus,
   decodeOnboardingContext,
   decodeStatus,
   decodeVaultSummary,
@@ -165,7 +164,7 @@ function onboardingContextOptions(client: Client) {
 function integrationsStatusOptions(client: Client) {
   return queryOptions({
     queryKey: qbaseKeys.integrationsStatus,
-    queryFn: ({ signal }) => client.read("integrations/status", decodeIntegrationsStatus, signal),
+    queryFn: ({ signal }) => client.integrationsStatus(signal),
     staleTime: 15_000,
   });
 }
@@ -362,6 +361,18 @@ export function useUnregisterVaultMutation(client: Client, clearStore: (key: str
 export function useAttachVaultMutation(client: Client) {
   return useMutation<VaultAttachResult, Error, { path: string; confirmCodeRepo?: boolean }>({
     mutationFn: (payload) => client.attachVault(payload),
+  });
+}
+
+/** Explicit 「检查更新」: the only Skill status request that may reach the network. */
+export function useCheckSkillUpdatesMutation(client: Client) {
+  const qc = useQueryClient();
+  return useMutation<IntegrationsStatus, Error, void>({
+    mutationFn: () => client.integrationsStatus(AbortSignal.timeout(15000), { checkSkillUpdates: true }),
+    onSuccess(updated) {
+      // Failure keeps the previous cached rows, so the list never blanks out.
+      qc.setQueryData(qbaseKeys.integrationsStatus, updated);
+    },
   });
 }
 

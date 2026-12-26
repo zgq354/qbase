@@ -40,12 +40,23 @@ export async function readSkillFile(path: string): Promise<Buffer | undefined> {
 }
 
 export const skillUrl = `${site}/skills/qbase-vault/SKILL.md`;
-export async function skillDigest(): Promise<string> {
+
+export type RemoteSkillReference = { version: string | null; sha256: string };
+
+// Single validation site for the published Skill reference: the install digest and
+// the remote update check must agree on what a valid manifest entry looks like.
+export async function fetchRemoteSkillReference(): Promise<RemoteSkillReference> {
   const manifest = JSON.parse((await download(`${site}/manifest.json`)).toString());
   if (manifest.schema_version !== 1 || manifest.skill?.name !== "qbase-vault" || manifest.skill.url !== skillUrl) {
     throw new Error("Invalid qbase Skill manifest");
   }
-  return checksum(manifest.skill.sha256);
+  const sha256 = checksum(manifest.skill.sha256);
+  const version = typeof manifest.skill.version === "string" ? manifest.skill.version.trim() : "";
+  return { version: version || null, sha256 };
+}
+
+export async function skillDigest(): Promise<string> {
+  return (await fetchRemoteSkillReference()).sha256;
 }
 
 export function antigravityHomes(home = homedir(), env = process.env): string[] {

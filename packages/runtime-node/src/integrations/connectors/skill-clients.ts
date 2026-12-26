@@ -278,7 +278,7 @@ export async function uninstallSkillForTarget(target: SkillClientTarget, ctx: Co
 export async function installSkillForTarget(target: SkillClientTarget, ctx: ConnectorProbeContext): Promise<void> {
   const dirs = await checkedSkillsDirectories(target, ctx);
   if (ctx.installSkillFn) await ctx.installSkillFn(["--target", target]);
-  else await installSkillDirectories(dirs);
+  else await installSkillDirectories(dirs, ctx.onSkillReference);
 }
 
 export function createSkillClientConnector(
