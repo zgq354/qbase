@@ -56,4 +56,11 @@ test("SkillUpdateCheck keeps the previous reference when a refresh fails or the 
     checkedAt: "2026-02-03T04:05:06.000Z",
   });
   assert.equal(check.current()?.sha256, laterSha256);
+
+  // An installer that fetched the published manifest itself can adopt that reference.
+  assert.deepEqual(
+    check.remember({ version: "0.3.0", sha256 }),
+    { version: "0.3.0", sha256, checkedAt: "2026-02-03T04:05:06.000Z" },
+  );
+  assert.equal(check.current()?.version, "0.3.0");
 });

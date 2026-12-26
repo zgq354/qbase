@@ -144,8 +144,11 @@ export async function installIntegrationSkill(
   }
   const effective = options ?? integrationsHooks ?? undefined;
   const registry = effective?.registry ?? getDefaultConnectorRegistry();
+  const updates = effective?.skillUpdateCheck ?? daemonSkillUpdateCheck;
   const ctx = buildProbeContext(effective);
-  await registry.installSkill(target, ctx);
+  // The install fetches the published manifest itself. Adopt that reference before probing
+  // so a Skill published after the last check is not compared against the older sha256.
+  await registry.installSkill(target, { ...ctx, onSkillReference: (reference) => updates.remember(reference) });
   return getIntegrationsStatus(effective);
 }
 

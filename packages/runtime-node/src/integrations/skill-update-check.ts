@@ -27,14 +27,21 @@ export class SkillUpdateCheck {
     return this.reference;
   }
 
-  /** One remote round trip; callers decide how a rejection surfaces. */
-  async refresh(): Promise<SkillUpdateReference> {
-    const reference = await this.fetchReference();
+  /**
+   * Adopt a reference that was just obtained elsewhere — installing the Skill fetches
+   * the same manifest, and that copy is what actually landed on disk.
+   */
+  remember(reference: RemoteSkillReference): SkillUpdateReference {
     this.reference = {
       version: reference.version,
       sha256: reference.sha256,
       checkedAt: new Date(this.now()).toISOString(),
     };
     return this.reference;
+  }
+
+  /** One remote round trip; callers decide how a rejection surfaces. */
+  async refresh(): Promise<SkillUpdateReference> {
+    return this.remember(await this.fetchReference());
   }
 }

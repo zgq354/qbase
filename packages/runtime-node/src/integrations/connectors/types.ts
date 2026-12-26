@@ -1,3 +1,4 @@
+import type { RemoteSkillReference } from "../../distribution/skill-files.js";
 import type {
   ExternalAppConnectorKind,
   ExternalAppConnectorStatus,
@@ -95,6 +96,8 @@ export interface ConnectorProbeContext {
   obsidian?: ObsidianDetectionOptions;
   installSkillFn?: (args: string[]) => Promise<string>;
   uninstallSkillFn?: (args: string[]) => Promise<string>;
+  /** Reference the install actually wrote, reported for post-install status comparisons. */
+  onSkillReference?: (reference: RemoteSkillReference) => void;
   launchDirectory?: (dirPath: string) => Promise<void>;
   launchUri?: (uri: string) => Promise<void>;
   isObsidianRunningFn?: () => Promise<boolean>;
