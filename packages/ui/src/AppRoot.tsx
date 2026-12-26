@@ -1,9 +1,13 @@
 import { UpgradeScreen } from "./components/UpgradeScreen";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { createClientErrorReporter, type ClientErrorSurface } from "./platform/error-reporting";
 import { writePreferredAiLauncher } from "./data/launcher-cache";
 import { connectPreferences, supportsPreferences } from "./data/preferences";
 import { toast } from "./components/Toaster";
-import { useRef, useLayoutEffect, useEffect, useMemo, type ReactNode } from "react";
+import { useRef, useLayoutEffect, useEffect, useMemo, useCallback, type ReactNode } from "react";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { CAPABILITIES } from "@qbase/core/capabilities";
+import { hasDaemonCapability } from "@qbase/core/daemon-protocol";
 import { RouterProvider } from "@tanstack/react-router";
 import { CopyCommandButton } from "./components/CopyCommandButton";
 import { AppToaster } from "./components/Toaster";
@@ -13,7 +17,13 @@ import { useResolvedTheme, useTheme, type ThemeMode } from "./hooks";
 import { LayerProvider } from "./platform/layers/LayerProvider";
 import { WindowProvider, WindowSlot } from "./platform/windows/WindowProvider";
 import { AppRuntimeContext, type AppRuntime, type HostBridge } from "./platform/runtime";
-import { AppShellContext, createAppRouter } from "./router";
+import {
+  AppShellContext,
+  RouteErrorRecoveryContext,
+  createAppRouter,
+  setRouteErrorReporter,
+  type RouteErrorRecovery,
+} from "./router";
 import { useAppStore } from "./store/app-store";
 import "sonner/dist/styles.css";
 import "./style.css";
@@ -33,6 +43,14 @@ function ExpiredScreen({ desktop, expiredMessage }: Pick<HostBridge, "desktop" |
       </div>
     </main>
   );
+}
+
+// Module label for diagnostics: the settings surface, or the active main-window tab.
+function activeModule(surface: ClientErrorSurface, pathname: string): string {
+  const segments = pathname.split("/").filter(Boolean);
+  if (surface === "settings" || segments[0] === "settings") return "settings";
+  const section = segments[2] ?? "";
+  return /^[a-z0-9_-]{1,32}$/.test(section) ? section : "overview";
 }
 
 export type AppRootProps = {
@@ -110,6 +128,37 @@ export function AppRoot({
     desktop: false,
     expiredMessage: "会话失效，请重新运行 qbase ui",
   };
+  const desktop = runtime?.host.desktop ?? fallbackHost.desktop;
+  const surface: ClientErrorSurface = desktop ? (runtime?.host.initialSurface ?? "main") : "browser";
+  const reporter = useMemo(
+    () =>
+      client
+        ? createClientErrorReporter({
+            surface,
+            getModule: () => activeModule(surface, router.state.location.pathname),
+            report: (payload) => client.reportClientError?.(payload),
+          })
+        : undefined,
+    [client, router, surface],
+  );
+  useEffect(() => {
+    if (!reporter) return;
+    return reporter.installGlobal();
+  }, [reporter]);
+  // 路由内层错误边界可能在任何 effect 之前触发，登记必须发生在 render 阶段。
+  useMemo(() => setRouteErrorReporter(reporter), [reporter]);
+  useEffect(() => () => setRouteErrorReporter(undefined), []);
+  const openLogs = useCallback(() => {
+    void client?.openLogs().catch(() => undefined);
+  }, [client]);
+  const canOpenLogs = Boolean(
+    client && client.scope === "read_write" &&
+      hasDaemonCapability(client.initialHealth, CAPABILITIES.DIAGNOSTICS_OPEN_LOGS),
+  );
+  const errorRecovery = useMemo<RouteErrorRecovery>(
+    () => ({ onOpenLogs: canOpenLogs ? openLogs : undefined }),
+    [canOpenLogs, openLogs],
+  );
 
   if (upgrade) {
     return <UpgradeScreen desktop={runtime?.host.desktop ?? fallbackHost.desktop} state={upgrade} />;
@@ -119,27 +168,36 @@ export function AppRoot({
     <LayerProvider>
       <WindowProvider>
         <AppTooltipProvider>
-          {runtime ? (
-            <AppRuntimeContext.Provider value={runtime}>
-              <QueryClientProvider client={queryClient}>
-                <AppShellContext.Provider
-                  value={{
-                    theme,
-                    onThemeChange,
-                  }}
-                >
-                  <RouterProvider router={router} />
-                  {children}
-                </AppShellContext.Provider>
-              </QueryClientProvider>
-            </AppRuntimeContext.Provider>
-          ) : (
-            <ExpiredScreen
-              desktop={fallbackHost.desktop}
-              expiredMessage={fallbackHost.expiredMessage}
-            />
-          )}
-          <WindowSlot />
+          <ErrorBoundary
+            surface={surface}
+            onError={(input) => reporter?.report(input)}
+            onOpenLogs={errorRecovery.onOpenLogs}
+          >
+            {runtime ? (
+              <AppRuntimeContext.Provider value={runtime}>
+                <QueryClientProvider client={queryClient}>
+                  <AppShellContext.Provider
+                    value={{
+                      theme,
+                      onThemeChange,
+                    }}
+                  >
+                    <RouteErrorRecoveryContext.Provider value={errorRecovery}>
+                      <RouterProvider router={router} />
+                      {children}
+                    </RouteErrorRecoveryContext.Provider>
+                  </AppShellContext.Provider>
+                </QueryClientProvider>
+              </AppRuntimeContext.Provider>
+            ) : (
+              <ExpiredScreen
+                desktop={fallbackHost.desktop}
+                expiredMessage={fallbackHost.expiredMessage}
+              />
+            )}
+            {/* 命令式窗口经 WindowSlot 渲染，必须在恢复边界内，否则抛错会掀掉整个应用。 */}
+            <WindowSlot />
+          </ErrorBoundary>
           <AppToaster theme={resolvedTheme} />
         </AppTooltipProvider>
       </WindowProvider>

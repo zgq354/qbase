@@ -115,6 +115,7 @@
 | `GET /`、`/assets/<file>` | — | 匿名 | 否 | 否 | 否 | 仅允许清单白名单资源；根页面与错误响应 `no-store` |
 | `GET /v1/bootstrap[?vaultKey=<vk>]` | `http.bootstrap.v1` | `read` / `read_write` | 否 | 否 | 否 | 首屏预注，要求 Bearer 会话并执行最低修订检查 |
 | `POST /v1/diagnostics/open-logs` | `diagnostics.open_logs` | `read_write` | 否 | 是 | 否 | 仅接收 `{}`，只读返回 403，多余字段返回 400。校验或创建固定日志目录后用系统文件管理器打开，成功返回 `data: null` |
+| `POST /v1/diagnostics/client-error` | `diagnostics.client_error` | `read` / `read_write` | 否 | 否 | 否 | 仅接受 `kind`、`surface`、`module`、`name`、`location`、`message` 六个字段，未知字段或越界取值返 400；写入前剥离路径、URL 查询与片段及笔记文件名；单实例每 60 秒最多接受 30 条；不刷新浏览器会话空闲计时 |
 | `GET /v1/preferences` | `http.preferences.v1` | `read` / `read_write` | 否 | 否 | 否 | Bearer 会话与最低修订检查，返回主题和首选助手 |
 | `POST /v1/preferences` | `http.preferences.v1` | `read_write` | 否 | 是 | 否 | 同上，仅接收非空局部修改，返回完整偏好 |
 | `GET /v1/health` | — | 匿名最小 / Bearer 完整 | 否 | 否 | 否 | 匿名数据仅含 `instance_id`，认证数据另含 `api_rev` 与 `min_ui_rev` |

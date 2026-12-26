@@ -8,6 +8,7 @@ export const CAPABILITIES = {
   HTTP_BOOTSTRAP_V1: "http.bootstrap.v1",
   OBSIDIAN_REGISTER: "obsidian.register",
   DIAGNOSTICS_OPEN_LOGS: "diagnostics.open_logs",
+  DIAGNOSTICS_CLIENT_ERROR: "diagnostics.client_error",
   HTTP_PREFERENCES_V1: "http.preferences.v1",
   HOST_AUTOSTART: "host.autostart",
   HOST_CLI_LAUNCHER: "host.cli_launcher",
@@ -32,6 +33,7 @@ export const HTTP_CAPABILITIES = [
   CAPABILITIES.INTEGRATIONS_SKILL_UPDATE_CHECK,
   CAPABILITIES.OBSIDIAN_REGISTER,
   CAPABILITIES.DIAGNOSTICS_OPEN_LOGS,
+  CAPABILITIES.DIAGNOSTICS_CLIENT_ERROR,
   CAPABILITIES.HTTP_PREFERENCES_V1,
 ] as const;
 export type HttpCapability = (typeof HTTP_CAPABILITIES)[number];
@@ -63,6 +65,7 @@ export const CAPABILITY_CATALOG = [
   {"id":"http.bootstrap.v1","scope":"daemon","consumers":["ui"]},
   {"id":"obsidian.register","scope":"http","consumers":["ui"]},
   {"id":"diagnostics.open_logs","scope":"http","consumers":["ui"]},
+  {"id":"diagnostics.client_error","scope":"http","consumers":["ui"]},
   {"id":"http.preferences.v1","scope":"http","consumers":["ui"]},
   {"id":"host.autostart","scope":"host","consumers":["ui"],"surface":"settings"},
   {"id":"host.cli_launcher","scope":"host","consumers":["ui"],"surface":"settings"},

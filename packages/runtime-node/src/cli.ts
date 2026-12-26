@@ -65,7 +65,7 @@ Usage:
   qbase --version
   qbase skill uninstall [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>] [--force]
   qbase skill install [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>]
-  qbase logs [--source shell|daemon|cli|all] [--lines <n>] [--path] [--json]
+  qbase logs [--source shell|daemon|cli|ui|all] [--lines <n>] [--path] [--json]
   qbase gui install | update | status [--json] (experimental)
   qbase update [--channel <name>] [--json]
   qbase update check [--channel <name>] [--json]
@@ -153,7 +153,7 @@ async function main(): Promise<void> {
       else if (arg === "--lines") lines = Number(argv[++i]);
       else if (arg !== "--json" && arg !== "--path") throw Error("Invalid logs option");
     }
-    if (source !== "shell" && source !== "daemon" && source !== "cli" && source !== "all")
+    if (source !== "shell" && source !== "daemon" && source !== "cli" && source !== "ui" && source !== "all")
       throw Error("Invalid log source");
     if (!Number.isSafeInteger(lines) || lines < 1 || lines > 1000) throw Error("--lines must be an integer from 1 to 1000");
     const json = argv.includes("--json");
