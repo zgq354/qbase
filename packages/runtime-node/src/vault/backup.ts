@@ -405,9 +405,14 @@ export async function inspectBackupStats(
   }
 }
 
-export function formatDisplayPath(targetPath: string): string {
-  const home = homedir();
-  if (home && (targetPath === home || targetPath.startsWith(home + sep))) {
+export function formatDisplayPath(
+  targetPath: string,
+  platform: NodeJS.Platform = process.platform,
+  homeDir?: string,
+): string {
+  if (platform === "win32") return targetPath;
+  const home = homeDir ?? homedir();
+  if (home && (targetPath === home || targetPath.startsWith(home + "/"))) {
     return "~" + targetPath.slice(home.length);
   }
   return targetPath;
@@ -425,7 +430,8 @@ export async function launchDirectoryOpener(dirPath: string, command?: string): 
       if (err) rejectOp(err);
       else resolveOp();
     };
-    const child = spawn(cmd, [dirPath], { stdio: "ignore", detached: true, windowsHide: true });
+    // windows-hide-exempt: GUI file manager must display its window on Windows
+    const child = spawn(cmd, [dirPath], { stdio: "ignore", detached: true });
     child.once("error", (err) => done(err));
     child.once("exit", (code, signal) => {
       if (process.platform === "win32") return done();

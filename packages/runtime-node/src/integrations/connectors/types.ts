@@ -19,6 +19,7 @@ export interface SpawnDetachedOptions {
   cwd?: string;
   timeoutMs?: number;
   ignoreExitCodeOnWin32?: boolean;
+  windowsVerbatimArguments?: boolean;
 }
 
 export type SpawnDetachedFn = (cmd: string, args: string[], options?: SpawnDetachedOptions) => Promise<void>;

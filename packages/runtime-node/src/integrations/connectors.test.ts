@@ -1767,7 +1767,7 @@ test("system folder reveal selects the vault where supported", async () => {
   for (const [platform, path, args] of [
     ["darwin", "/notes", ["-R", "/notes"]],
     ["linux", "/notes", ["/notes"]],
-    ["win32", "C:\\My Notes", ["/select,C:\\My Notes"]],
+    ["win32", "C:\\My Notes", ['/select,"C:\\My Notes"']],
     ["win32", "D:\\", ["D:\\"]],
     ["win32", "C:\\a,b", ["C:\\a,b"]],
   ] as const) {
@@ -1776,4 +1776,28 @@ test("system folder reveal selects the vault where supported", async () => {
       assert.deepEqual(actual, args);
     });
   }
+});
+
+test("Windows folder reveal quotes paths with spaces and only uses verbatim arguments when safe", async () => {
+  const launches: Array<{ args: string[]; options: import("./connectors/types.js").SpawnDetachedOptions | undefined }> = [];
+  const spawnFn = async (_cmd: string, args: string[], options?: import("./connectors/types.js").SpawnDetachedOptions) => {
+    launches.push({ args, options });
+  };
+  await launchSystemDirectory("C:\\Users\\demo\\My Vault", "win32", { SystemRoot: "C:\\Windows" }, spawnFn);
+  await launchSystemDirectory("C:\\My Notes\\", "win32", { SystemRoot: "C:\\Windows" }, spawnFn);
+  await launchSystemDirectory("C:\\Users\\demo\\My Vault", "win32", { SystemRoot: "C:\\Windows" }, spawnFn, "open");
+  await launchSystemDirectory("C:\\", "win32", { SystemRoot: "C:\\Windows" }, spawnFn);
+  await launchSystemDirectory("C:\\Users\\demo\\A,B", "win32", { SystemRoot: "C:\\Windows" }, spawnFn);
+  assert.deepEqual(launches.map(({ args }) => args), [
+    ['/select,"C:\\Users\\demo\\My Vault"'],
+    ['/select,"C:\\My Notes"'],
+    ["C:\\Users\\demo\\My Vault"],
+    ["C:\\"],
+    ["C:\\Users\\demo\\A,B"],
+  ]);
+  assert.equal(launches[0]?.options?.windowsVerbatimArguments, true);
+  assert.equal(launches[1]?.options?.windowsVerbatimArguments, true);
+  assert.equal(launches[2]?.options?.windowsVerbatimArguments, undefined);
+  assert.equal(launches[3]?.options?.windowsVerbatimArguments, undefined);
+  assert.equal(launches[4]?.options?.windowsVerbatimArguments, undefined);
 });

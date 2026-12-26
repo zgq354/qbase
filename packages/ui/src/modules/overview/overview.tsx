@@ -596,7 +596,7 @@ export default function OverviewHealthModule({
                         <button
                           type="button"
                           className="copy-path-btn"
-                          onClick={() => handleCopyPath(sum.displayPath)}
+                          onClick={() => handleCopyPath(sum.canonicalPath ?? sum.displayPath)}
                         >
                           <StableCopyLabel copied={copiedPath} idleLabel="复制路径" />
                         </button>
@@ -732,7 +732,7 @@ export default function OverviewHealthModule({
         {copyFailed && sum && (
           <div className="inline-alert accumulation-feedback" role="status">
             <span className="muted-copy">
-              当前环境无法自动写入剪贴板，请手动选中复制：<code>{sum.displayPath}</code>
+              当前环境无法自动写入剪贴板，请手动选中复制：<code>{sum.canonicalPath ?? sum.displayPath}</code>
             </span>
             <button type="button" className="icon-btn" aria-label="关闭提示" onClick={() => setCopyFailed(false)}>
               ×

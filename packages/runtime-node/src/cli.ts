@@ -282,10 +282,11 @@ async function main(): Promise<void> {
     const url = origin + "/#ticket=" + ticket;
     if (noOpen) return console.log(url);
     const windows = process.platform === "win32";
+    // windows-hide-exempt: GUI browser launcher must display its window on Windows
     const child = spawn(
       windows ? "rundll32.exe" : process.platform === "darwin" ? "open" : "xdg-open",
       windows ? ["url.dll,FileProtocolHandler", url] : [url],
-      { stdio: "ignore", detached: true, windowsHide: true },
+      { stdio: "ignore", detached: true },
     );
     child.on("error", () => {
       console.error("Cannot open browser. Run qbase ui --no-open");
