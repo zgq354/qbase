@@ -643,13 +643,13 @@ mod tests {
             )
         };
         assert!(!pipe.is_null() && pipe != (-1isize as HANDLE));
+        let mut file = unsafe { std::fs::File::from_raw_handle(pipe) };
         let (tx, rx) = mpsc::channel();
         let thread = std::thread::spawn(move || unsafe {
             let _ = tx.send(());
-            let connected = ConnectNamedPipe(pipe, ptr::null_mut()) != 0
+            let connected = ConnectNamedPipe(file.as_raw_handle(), ptr::null_mut()) != 0
                 || GetLastError() == windows_sys::Win32::Foundation::ERROR_PIPE_CONNECTED;
             if connected {
-                let mut file = std::fs::File::from_raw_handle(pipe);
                 let mut request = Vec::new();
                 let mut byte = [0u8; 1];
                 while file.read(&mut byte).unwrap_or(0) == 1 {
@@ -664,8 +664,6 @@ mod tests {
                 } else if !request.is_empty() {
                     std::thread::sleep(Duration::from_secs(8));
                 }
-            } else {
-                CloseHandle(pipe);
             }
         });
         (rx, thread)
