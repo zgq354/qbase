@@ -51,3 +51,33 @@ test("the report budget is a sliding sixty second window", () => {
   assert.equal(budget.take(1020), true);
   assert.equal(budget.take(1030), false);
 });
+
+test("quoted and unquoted private spans with spaces are redacted whole", () => {
+  const cases: Array<[string, string]> = [
+    ["ENOENT: open '/Users/alice/Private Vault/Secret Plan.md'", "ENOENT: open '[path]'"],
+    ['cannot open "Secret Merger Plan.md"', 'cannot open "[file]"'],
+    ["ENOENT: open `/Users/alice/Private Vault/Secret Plan.md`", "ENOENT: open `[path]`"],
+    ["无法读取 「2026 私人 计划.md」", "无法读取 「[file]」"],
+    ["读取 『2026 私人 计划.docx』 失败", "读取 『[file]』 失败"],
+    ["ENOENT: open '/Users/alice/Private Vault/notes'", "ENOENT: open '[path]'"],
+    ["open /Users/alice/Private Vault/Secret Plan.md failed", "open [path] failed"],
+    ["open /Users/alice/Private Vault/notes failed", "open [path] failed"],
+    ["打开 /home/bob/我的 笔记/清单.md 失败", "打开 [path] 失败"],
+    ["C:\\Users\\bob\\我的 笔记\\清单.md 打不开", "[path] 打不开"],
+    ["file:///Users/alice/My Vault/a.md denied", "[path] denied"],
+  ];
+  for (const [raw, expected] of cases) assert.equal(scrubClientErrorText(raw), expected, raw);
+  // Nothing of the private span may survive in any of those shapes.
+  const leaks = [
+    "ENOENT: open '/Users/alice/Private Vault/Secret Plan.md'",
+    "Failed to read \"Secret Merger Plan.md\"",
+    "无法读取 「2026 私人 计划.md」",
+  ];
+  for (const raw of leaks) {
+    const scrubbed = scrubClientErrorText(raw);
+    assert.doesNotMatch(scrubbed, /alice|Private|Vault|Secret|Merger|Plan|私人|计划/, raw);
+  }
+  // Ordinary punctuation and prose around a path stay readable.
+  assert.equal(scrubClientErrorText("open /Users/alice/Private Vault/notes, then retry"), "open [path], then retry");
+  assert.equal(scrubClientErrorText("render /assets/overview-abc.js failed"), "render /assets/overview-abc.js failed");
+});

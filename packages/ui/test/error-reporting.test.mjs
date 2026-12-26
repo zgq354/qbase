@@ -27,7 +27,7 @@ test("client error payloads keep only sanitized summary fields", () => {
       module: "overview",
       name: "TypeError",
       location: "overview-NLotJC1j.js:12:34",
-      message: "读取 [路径] [文件] 失败 http://127.0.0.1:8080/assets/x.js",
+      message: "读取 [路径] 失败 http://127.0.0.1:8080/assets/x.js",
     },
   );
   // Bare Unicode note names (no path, no ASCII) must be redacted too.
@@ -37,6 +37,25 @@ test("client error payloads keep only sanitized summary fields", () => {
   });
   assert.equal(unicode.message, "无法读取 [文件] 与 [文件]");
   assert.doesNotMatch(unicode.message, /私人日记|年度总结|\.md/);
+  // Quoted and unquoted private spans with spaces must be redacted whole, quotes preserved.
+  for (const [raw, expected] of [
+    ["ENOENT: open '/Users/alice/Private Vault/Secret Plan.md'", "ENOENT: open '[路径]'"],
+    ['cannot open "Secret Merger Plan.md"', 'cannot open "[文件]"'],
+    ["无法读取 「2026 私人 计划.md」", "无法读取 「[文件]」"],
+    ["ENOENT: open `/Users/alice/Private Vault/Secret Plan.md`", "ENOENT: open `[路径]`"],
+    ["open /Users/alice/Private Vault/notes failed", "open [路径] failed"],
+    ["打开 /home/bob/我的 笔记/清单.md 失败", "打开 [路径] 失败"],
+  ]) {
+    assert.equal(buildClientErrorPayload("main", { kind: "window_error", message: raw }).message, expected, raw);
+  }
+  for (const raw of [
+    "ENOENT: open '/Users/alice/Private Vault/Secret Plan.md'",
+    'Failed to read "Secret Merger Plan.md"',
+    "无法读取 「2026 私人 计划.md」",
+  ]) {
+    const scrubbed = buildClientErrorPayload("main", { kind: "window_error", message: raw }).message;
+    assert.doesNotMatch(scrubbed, /alice|Private|Vault|Secret|Merger|Plan|私人|计划/, raw);
+  }
   // Windows paths, bare note names and oversized text never survive.
   const scrubbed = buildClientErrorPayload("main", {
     kind: "unhandled_rejection",

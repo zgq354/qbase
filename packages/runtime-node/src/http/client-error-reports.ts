@@ -5,12 +5,20 @@ const modulePattern = /^[a-z0-9_-]{1,32}$/;
 const namePattern = /^[A-Za-z0-9_.$:-]{1,64}$/;
 // Asset filename plus line and column only. Never a filesystem path or URL.
 const locationPattern = /^[A-Za-z0-9._-]{1,80}\.(?:js|mjs|ts|tsx|css):\d{1,6}:\d{1,6}$/;
-const privatePathPattern = /(?:file:\/\/\S*|\b[A-Za-z]:[\\/]\S*|\/(?:Users|home|tmp|var|private|Volumes|mnt|opt|root|srv|etc|usr|bin|lib|dev|proc)\/\S*)/g;
+const privateRootSource = String.raw`file:\/\/|\/(?:Users|home|tmp|var|private|Volumes|mnt|opt|root|srv|etc|usr|bin|lib|dev|proc)\/|\b[A-Za-z]:[\\/]`;
+const privateRootPattern = new RegExp(privateRootSource);
+const documentExtensionPattern = /\.(?:md|markdown|canvas|txt|pdf|docx?|xlsx?|png|jpe?g|gif|webp|svg)$/iu;
+// Quoted values keep their spaces, so redact the whole quoted span instead of one word.
+const quotedSpanPattern = /(['"`「『“])([^'"`」』”\n]{1,400})(['"`」』”])/g;
 // Note and asset filenames never belong in a diagnostic record.
 // A run of non-whitespace, non-delimiter characters ending in a document or image extension.
 // Unicode-aware: bare CJK names such as "私人日记.md" must be redacted too, not only ASCII ones.
 const privateFilePattern = /[^\s"'`()<>[\]{}|,:;/\\]+\.(?:md|markdown|canvas|txt|pdf|docx?|xlsx?|png|jpe?g|gif|webp|svg)/giu;
+const trailingPunctuationPattern = /[.,;:!?…]+$/u;
 const queryOrFragmentPattern = /[?#]\S*/g;
+const maxSpanTokens = 16;
+
+type Labels = { path: string; file: string };
 
 export const CLIENT_ERROR_MESSAGE_LIMIT = 240;
 export const CLIENT_ERROR_REPORT_LIMIT = 30;
@@ -27,11 +35,51 @@ export type ClientErrorReport = {
   location?: string;
 };
 
-// Summary only: drop private paths and URL query/fragment before the record is built.
+function redactQuotedSpans(text: string, labels: Labels) {
+  return text.replace(quotedSpanPattern, (whole, open: string, content: string, close: string) => {
+    const value = content.trim();
+    if (privateRootPattern.test(value)) return open + labels.path + close;
+    if (documentExtensionPattern.test(value)) return open + labels.file + close;
+    return whole;
+  });
+}
+
+// Private paths may contain spaces: keep consuming tokens that continue the path or end its name.
+function continuesSpan(token: string) {
+  const trimmed = token.replace(trailingPunctuationPattern, "");
+  if (trimmed.includes("/") || trimmed.includes("\\")) return true;
+  return documentExtensionPattern.test(trimmed);
+}
+
+function redactPrivatePaths(text: string, labels: Labels) {
+  const tokens = text.split(" ");
+  const output: string[] = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
+    const root = privateRootPattern.exec(token);
+    if (!root) {
+      output.push(token);
+      continue;
+    }
+    let end = index;
+    while (end + 1 < tokens.length && end - index < maxSpanTokens) {
+      const next = tokens[end + 1]!;
+      if (!continuesSpan(next)) break;
+      end += 1;
+      if (documentExtensionPattern.test(next.replace(trailingPunctuationPattern, ""))) break;
+    }
+    const trailing = trailingPunctuationPattern.exec(tokens[end]!)?.[0] ?? "";
+    output.push(token.slice(0, root.index) + labels.path + trailing);
+    index = end;
+  }
+  return output.join(" ");
+}
+
+// Summary only: drop private paths, filenames and URL query/fragment before the record is built.
 export function scrubClientErrorText(raw: string) {
-  const text = raw
-    .replace(privatePathPattern, "[path]")
-    .replace(privateFilePattern, "[file]")
+  const labels: Labels = { path: "[path]", file: "[file]" };
+  const text = redactPrivatePaths(redactQuotedSpans(raw, labels), labels)
+    .replace(privateFilePattern, labels.file)
     .replace(queryOrFragmentPattern, "")
     .replace(/\s+/g, " ")
     .trim();
