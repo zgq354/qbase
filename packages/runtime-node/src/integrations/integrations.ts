@@ -86,9 +86,10 @@ export async function getIntegrationsStatus(
   const effective = options ?? integrationsHooks ?? undefined;
   const registry = effective?.registry ?? getDefaultConnectorRegistry();
   const updates = effective?.skillUpdateCheck ?? daemonSkillUpdateCheck;
-  // A remote reference, fresh or still cached, outranks the bundled copy so a client
-  // updated by `installIntegrationSkill` immediately reports the newer content.
-  const remote = request.checkSkillUpdates ? await updates.refresh() : updates.cached();
+  // A remote reference outranks the bundled copy so a client updated by
+  // `installIntegrationSkill` immediately reports the newer content, and offline reads
+  // keep comparing against the last successful check instead of the shipped copy.
+  const remote = request.checkSkillUpdates ? await updates.refresh() : updates.current();
   const reference = remote
     ? { version: remote.version, sha256: remote.sha256 }
     : await resolveBundledSkillReference(effective?.expectedVersion, effective?.expectedSha256);

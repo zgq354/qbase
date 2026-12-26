@@ -4,6 +4,7 @@
     { "id": "tray.menu", "scope": "daemon", "consumers": ["shell"] },
     { "id": "tray.action", "scope": "daemon", "consumers": ["shell"] },
     { "id": "integrations.skill_uninstall", "scope": "daemon", "consumers": ["ui"] },
+    { "id": "integrations.skill_update_check", "scope": "http", "consumers": ["ui"] },
     { "id": "vaults.unregister", "scope": "daemon", "consumers": ["ui"] },
     { "id": "http.bootstrap.v1", "scope": "daemon", "consumers": ["ui"] },
     { "id": "obsidian.register", "scope": "http", "consumers": ["ui"] },

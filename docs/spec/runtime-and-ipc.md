@@ -133,7 +133,7 @@
 | `POST /v1/vaults/probe` | `vault.onboarding` | `read` / `read_write` | 否 | 否 | 否 | 探测路径四态分类与云盘风险；浏览器会话受路径白名单约束 |
 | `POST /v1/vaults/:vk/unregister` | `vaults.unregister` | `read_write` | 否 | 是 | 否 | 仅接受 `{}`，按登记键取消本机跟踪，无需访问知识库 |
 | `POST /v1/vaults/{create,attach}` | `vault.onboarding` | `read_write` | 否 | 是 | 否 | 纳入排空追踪但不接受 `requestId`；桌面端受信；浏览器严禁任意路径初始化，越界前置于目录枚举返 `403` |
-| `GET /v1/integrations/status` | `integrations.manage` | `read` / `read_write` | 否 | 否 | 否 | 零网络只读探测，先扩后收返回旧字段与可选 `connectors` |
+| `GET /v1/integrations/status[?checkSkillUpdates=1]` | `integrations.manage`；显式校验另需 `integrations.skill_update_check` | `read` / `read_write` | 否 | 否 | 否 | 默认零网络只读探测，先扩后收返回旧字段与可选 `connectors`；显式校验单次远端比对并附加可选 `skillUpdateCheck` |
 | `POST /v1/integrations/skill/install` | `integrations.manage` | `read_write` | 否 | 是 | 否 | 纳入排空追踪但不接受 `requestId`；仅允许枚举白名单客户端 |
 | `POST /v1/integrations/skill/uninstall` | `integrations.manage` | `read_write` | 否 | 是 | 否 | 仅接受单字段 `{ target }`，纳入排空追踪 |
 | `GET /v1/requests/:requestId` | — | 原会话 Bearer | 否 | 否 | — | 查询本会话最近 128 个写请求结果；无法确认返回 `OUTCOME_UNKNOWN` |
@@ -220,6 +220,8 @@
   - Antigravity 使用一个 `agy` 条目。设置 `AGY_HOME` 时仅使用该目录，否则依次探测 `~/.gemini/antigravity`（桌面）与 `~/.gemini/antigravity-cli`（命令行）。任一目录存在即检出，任一安装即记为已装。现有目录缺少 Skill 或任一文件摘要不符时标记 `outdated`，全部缺失时界面仍提示安装。任一路径含链接时按 `linked_external` 处理，禁止写入和卸载。
   - 安装和更新覆盖所有已存在的真实目录，各自写入 `skills/qbase-vault/SKILL.md` 并保存独立收据。没有候选目录时，显式指定 `--target agy` 在桌面目录安装（有覆盖值时使用覆盖目录）。卸载先检查所有目标与收据，再逐项复验并移除，仅清理空的 `qbase-vault` 目录。
   - `GET /v1/integrations/status`（零网络只读）遵循先扩后收契约：保留既有 `clients`、`codexApp`、`obsidian` 字段 100% 向后兼容，增量提供可选 `connectors?: ExternalAppConnectorStatus[]`（含 `id`、`kind`、`label`、`detected`、`state`、`capabilities` 及可选 `supportsNewChat` / `supportsUninstallSkill` / `guidance` / `detail`）；仅当客户端已检测到或已安装 Skill 且未命中外部软链时声明 `install_skill`；
+  - `GET /v1/integrations/status?checkSkillUpdates=1|true` 是唯一联网路径，健康响应声明 `integrations.skill_update_check` 后才可请求。校验站点 `manifest.json` 的 `schema_version`、`skill.name`、`skill.url` 与 `sha256`，成功后以远端 `{ version, sha256 }` 作为期望参考重探全部客户端与连接器，并附加可选 `skillUpdateCheck: { checkedAt, latestVersion, latestSha256 }`。
+  - 远端参考在进程生命周期内保留，供后续零网络读取继续按远端内容比对；不因时间流逝回退到随二进制发布的内置副本，校验失败也保留上次成功值。其他查询值返回 `400 BAD_REQUEST`，远端校验失败返回 `500 EXEC_FAILED` 且不改变已保留的参考，默认只读路径不受影响。
   - 注册表 `probeAllDetailed()` 单次探测并对单个 connector 异常与超时（默认 **3000 ms**）独立隔离降级为 `state: "unknown"`，前端优先按 `capabilities` 驱动渲染并在连接旧版服务时平滑回退；
   - `POST /v1/integrations/skill/install`（`read_write`，纳入排空追踪）采用严格枚举白名单（仅允许 `codex | claude | agy | pi | dsh | workbuddy`），按三阶段守卫执行：安装前校验目标路径链无软链逃逸 → `distribution.ts` 写入前二次复验（`mkdir` 前与 `replaceFile` 前）→ 安装完成后重探最新状态返回。
   - 为兼容已发布的客户端，`api_compat: 1` 响应中的 `capabilities` 仅发送 `open_vault`、`install_skill`、`copy_launch_command`、`copy_starter_prompt`。新版解码器按[能力协商规范](capability-and-compatibility.md)校验扩展标识与列表长度。

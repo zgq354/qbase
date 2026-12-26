@@ -18,6 +18,7 @@ const bundle = buildSync({
       export { createMockClient, createPreviewHost } from "./preview/mocks/mock-client";
       export { DEFAULT_PREVIEW_CONFIG } from "./preview/config";
       export { createDaemonQueryClient, qbaseKeys } from "./src/data/queries";
+      export { toast } from "./src/components/Toaster";
     `,
   },
   bundle: true, write: false, format: "cjs", jsx: "automatic", loader: { ".css": "empty" },
@@ -27,7 +28,7 @@ const mod = {};
 new Function("module", bundle.outputFiles[0].text)(mod);
 const {
   AppRoot, createAppRouter, createRoot, createElement, createMemoryHistory,
-  createMockClient, createPreviewHost, DEFAULT_PREVIEW_CONFIG, createDaemonQueryClient, qbaseKeys,
+  createMockClient, createPreviewHost, DEFAULT_PREVIEW_CONFIG, createDaemonQueryClient, qbaseKeys, toast,
 } = mod.exports;
 
 async function setup() {
@@ -62,6 +63,7 @@ const rowOf = target => [...document.querySelectorAll(".integration-row")]
   .find(row => row.querySelector(".integration-row-title strong")?.textContent === target);
 
 async function openIntegrations(t, configure) {
+  toast.dismiss();
   const config = { ...DEFAULT_PREVIEW_CONFIG, host: "browser-rw", surface: "main" };
   const client = createMockClient({ config });
   configure?.(client);
@@ -144,4 +146,35 @@ test("检查更新 hides itself when no client has the Skill installed", async t
   });
   await until(() => document.querySelector(".integration-list"));
   assert.equal(one("检查更新"), undefined);
+});
+
+test("older services without the capability get the unsupported-version hint, not an error", async t => {
+  const { client, queryClient } = await openIntegrations(t, c => {
+    // The handshake result is what `connect()` hands to modules as `initialHealth`.
+    c.initialHealth.capabilities = c.initialHealth.capabilities
+      .filter(id => id !== "integrations.skill_update_check");
+  });
+  assert.ok(!client.initialHealth.capabilities.includes("integrations.skill_update_check"));
+
+  const check = await until(() => one("检查更新"));
+  check.click();
+  await until(() => document.body.textContent.includes("当前本地服务版本暂不支持检查 Skill 更新"));
+  assert.doesNotMatch(document.body.textContent, /检查 Skill 更新失败/);
+  assert.equal(queryClient.getQueryData(qbaseKeys.integrationsStatus).skillUpdateCheck, undefined);
+  assert.ok(rowOf("Codex"));
+});
+
+test("a 400 from an older service during the check still reads as unsupported", async t => {
+  await openIntegrations(t, c => {
+    const status = c.integrationsStatus.bind(c);
+    c.integrationsStatus = async (signal, options) => {
+      if (options?.checkSkillUpdates) throw Object.assign(new Error("BAD_REQUEST"), { code: "BAD_REQUEST" });
+      return status(signal, options);
+    };
+  });
+  const check = await until(() => one("检查更新"));
+  check.click();
+  await until(() => document.body.textContent.includes("当前本地服务版本暂不支持检查 Skill 更新"));
+  assert.doesNotMatch(document.body.textContent, /检查 Skill 更新失败/);
+  assert.ok(rowOf("Codex"));
 });

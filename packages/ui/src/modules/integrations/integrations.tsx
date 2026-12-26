@@ -1,6 +1,7 @@
 import { useHostBridge } from "../../platform/runtime";
 import { SkeletonRows } from "../../components/ModuleSkeleton";
 import { CAPABILITIES } from "@qbase/core/capabilities";
+import { hasDaemonCapability } from "@qbase/core/daemon-protocol";
 import { useMemo } from "react";
 import type {
   ExternalAppConnectorStatus,
@@ -74,6 +75,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   const openVaultMutation = useOpenVaultMutation(client, vault.vaultKey);
   const checkSkillUpdates = useCheckSkillUpdatesMutation(client);
   const checkedRemoteSkill = status.data?.skillUpdateCheck !== undefined;
+  const supportsSkillUpdateCheck = hasDaemonCapability(client.initialHealth, CAPABILITIES.INTEGRATIONS_SKILL_UPDATE_CHECK);
   const canCheckSkillUpdates =
     (status.data?.clients ?? []).some((c) => c.skillInstalled) && !sessionExpired && client.isActive();
 
@@ -150,11 +152,20 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     }
   };
 
+  const skillUpdateCheckUnsupported = () =>
+    toast.info("当前本地服务版本暂不支持检查 Skill 更新");
+
   const handleCheckSkillUpdates = async () => {
+    // Older services advertise no capability and reject the query with 400 BAD_REQUEST;
+    // both mean "update the local service", not "the check failed".
+    if (!supportsSkillUpdateCheck) {
+      skillUpdateCheckUnsupported();
+      return;
+    }
     try {
       const checked = await checkSkillUpdates.mutateAsync();
       if (!checked.skillUpdateCheck) {
-        toast.info("当前本地服务版本暂不支持检查 Skill 更新");
+        skillUpdateCheckUnsupported();
         return;
       }
       if (checked.clients.some((c) => c.skillInstalled && c.outdated)) {
@@ -163,6 +174,10 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
       }
       toast.success("已安装的 Skill 均为最新版本");
     } catch (err) {
+      if ((err as { code?: unknown } | null)?.code === "BAD_REQUEST") {
+        skillUpdateCheckUnsupported();
+        return;
+      }
       toast.error("检查 Skill 更新失败", {
         description: err instanceof Error ? err.message : String(err),
       });

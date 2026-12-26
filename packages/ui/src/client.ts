@@ -624,7 +624,11 @@ export async function connect(
         AbortSignal.any([signal, AbortSignal.timeout(15000)]),
       );
       const reply = await readSessionReply(res);
-      if (!reply.ok) throw Error(reply.error || reply.code);
+      if (!reply.ok) {
+        // Older services reject the unknown query with BAD_REQUEST; callers map that to
+        // "this service cannot check yet" instead of a generic failure.
+        throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
+      }
       return decodeIntegrationsStatus(reply.data);
     },
     readHealth,

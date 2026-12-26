@@ -86,9 +86,10 @@ test("integrations status only reaches the network for an explicit Skill update 
 
   let remoteFetches = 0;
   let failRemote = false;
+  let now = Date.parse("2026-02-03T04:05:06.000Z");
   let remote: SkillUpdateReference = { version: "0.1.0-dev", sha256: remoteSha, checkedAt: "" };
   const skillUpdateCheck = new SkillUpdateCheck({
-    now: () => Date.parse("2026-02-03T04:05:06.000Z"),
+    now: () => now,
     fetchReference: async () => {
       remoteFetches++;
       if (failRemote) throw new Error("offline");
@@ -144,13 +145,19 @@ test("integrations status only reaches the network for an explicit Skill update 
     assert.equal(clientStatus(installedData, "codex").outdated, false);
     assert.equal(clientStatus(installedData, "claude").outdated, true);
 
-    // 4. A plain refresh keeps using the cache: no network, same verdicts.
+    // 4. A plain refresh keeps using the retained reference: no network, same verdicts,
+    //    even days later — it never degrades back to the bundled Skill copy.
+    now += 7 * 24 * 60 * 60 * 1000;
     const refreshed = await status(server.origin, server.token);
     assert.equal(refreshed.status, 200);
     assert.equal(remoteFetches, 1);
     assert.equal(clientStatus(refreshed.data!, "codex").outdated, false);
     assert.equal(clientStatus(refreshed.data!, "claude").outdated, true);
-    assert.equal(refreshed.data!.skillUpdateCheck!.latestSha256, remoteSha);
+    assert.deepEqual(refreshed.data!.skillUpdateCheck, {
+      checkedAt: "2026-02-03T04:05:06.000Z",
+      latestVersion: "0.1.0-dev",
+      latestSha256: remoteSha,
+    });
 
     // 5. A failing remote fetch surfaces a clean error and leaves offline reads intact.
     failRemote = true;
