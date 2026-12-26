@@ -55,6 +55,13 @@ test("skeleton presets expose a single labelled status only when revealed", () =
   assert.match(source("style.css"), /@media \(prefers-reduced-motion: reduce\)\s*{[^}]*\.skeleton-bar[^}]*animation: none/);
 });
 
+test("settings initial vault and service rows reveal through the delayed fallback", () => {
+  const settings = source("modules/settings/settings.tsx");
+  assert.match(settings, /vaults\.isPending && !vaults\.data && \(\s*<DelayedFallback><SkeletonRows layout="vaults"/);
+  assert.match(settings, /!health\.error \? \(\s*<DelayedFallback><SkeletonRows layout="health"/);
+  assert.match(settings, /import \{ DelayedFallback, SkeletonRows \} from "\.\.\/\.\.\/components\/ModuleSkeleton"/);
+});
+
 test("onboarding dialog reserves height without visible bars during the 120ms delay", () => {
   const fallback = React.createElement(DelayedFallback, { placeholder: "reserved" }, "revealed");
   assert.equal(renderToStaticMarkup(fallback), "reserved");
@@ -622,7 +629,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
       useIntegrationsStatusQuery: () => ({ data: undefined }),
     },
     "../../components/ActionLabel": { ActionLabel: ({ idle }) => idle },
-    "../../components/ModuleSkeleton": { SkeletonRows },
+    "../../components/ModuleSkeleton": { SkeletonRows, DelayedFallback: ({ children }) => children },
     "../../components/StableCopyLabel": { StableCopyLabel: () => null },
   })[id] ?? {});
   function render(state, desktop = true, scope = "read_write") {

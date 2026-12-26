@@ -102,7 +102,10 @@ function mountSettings({ status, health = { data: { pid: 42819, release_id: "pre
     "../../platform/runtime": { useHostBridge: () => host },
     "../../components/ActionLabel": { ActionLabel: ({ idle }) => idle },
     "../../components/CopyTextButton": { CopyTextButton: () => null },
-    "../../components/ModuleSkeleton": { SkeletonRows: ({ label }) => React.createElement("div", { role: "status" }, label) },
+    "../../components/ModuleSkeleton": {
+      DelayedFallback: ({ children }) => children,
+      SkeletonRows: ({ label }) => React.createElement("div", { role: "status" }, label),
+    },
     "../../components/StableCopyLabel": { StableCopyLabel: () => null },
     "../../components/Toaster": { toast: { success(message) { toasts.push(["success", message]); }, error(message, options) { toasts.push(["error", message, options]); } } },
     "../../components/Tooltip": { Tooltip: ({ children }) => children },
