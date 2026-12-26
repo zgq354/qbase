@@ -7,7 +7,9 @@ import type {
   IntegrationClientStatus,
   SkillClientTarget,
 } from "@qbase/core/daemon-protocol";
-import { antigravityHomes, existingHomes } from "../../distribution/skill-files.js";
+import {
+  antigravityCopiesOutdated, antigravityHomes, antigravityTargetHomes,
+} from "../../distribution/skill-files.js";
 import { installSkillDirectories, uninstallSkillDirectories, SkillTargetLinkedError, skillClientHomes, readSkillFile } from "../skill-installation.js";
 import { LinkedPathError, rejectLinks } from "../../vault/pinned-root.js";
 import type { AppConnector, ConnectorProbeContext, ConnectorProbeDetailedResult } from "./types.js";
@@ -128,15 +130,33 @@ export async function probeSkillClientDetailed(
   const ref = reference ?? (await resolveBundledSkillReference(ctx.expectedSkillVersion, ctx.expectedSkillSha256));
   const homes = candidateHomes(target, ctx);
   const probes = await Promise.all(homes.map(dir => probeHome(target, dir, ref)));
+  if (target === "agy") return mergeAntigravityProbes(probes);
   const blocked = probes.find(p => p.client.linkedExternal) ?? probes.find(p => p.probeError);
   if (blocked) return blocked;
   const existing = probes.filter(p => p.client.detected);
-  const installed = existing.find(p => p.client.skillInstalled);
-  const result = installed ?? existing[0] ?? probes[0]!;
-  if (target === "agy") {
-    result.client.outdated = existing.some(p => !p.client.skillInstalled || p.client.outdated);
-  }
-  return result;
+  return existing.find(p => p.client.skillInstalled) ?? existing[0] ?? probes[0]!;
+}
+
+// Antigravity reports one client for several homes: any home makes it detected, any link fails
+// closed, and only homes that already hold a Skill copy can make the shared install outdated.
+function mergeAntigravityProbes(probes: SkillClientProbeOutcome[]): SkillClientProbeOutcome {
+  const blocked = probes.find(p => p.client.linkedExternal) ?? probes.find(p => p.probeError);
+  if (blocked) return blocked;
+  const primary = probes[0]!;
+  const installed = probes.filter(p => p.client.skillInstalled);
+  const anchor = (primary.client.skillInstalled ? primary : installed[0])
+    ?? probes.find(p => p.client.detected) ?? primary;
+  return {
+    client: {
+      ...anchor.client,
+      detected: probes.some(p => p.client.detected),
+      skillInstalled: installed.length > 0,
+      outdated: antigravityCopiesOutdated(
+        primary.client.skillInstalled,
+        installed.map(p => Boolean(p.client.outdated)),
+      ),
+    },
+  };
 }
 
 function candidateHomes(target: SkillClientTarget, ctx: ConnectorProbeContext) {
@@ -243,8 +263,13 @@ async function checkedSkillsDirectories(
   ctx: ConnectorProbeContext,
 ): Promise<string[]> {
   const candidates = candidateHomes(target, ctx);
-  const homes = target === "agy" ? await existingHomes(candidates.filter(Boolean)) : [];
-  return Promise.all((homes.length ? homes : [candidates[0]!]).map(home => checkedSkillsDirectory(target, home)));
+  if (target !== "agy") return [await checkedSkillsDirectory(target, candidates[0]!)];
+  // Explicit client homes keep their single target. Otherwise writes reach the shared home plus
+  // legacy homes that already hold a copy, so an upgrade never seeds a duplicate.
+  const homes = ctx.clientHomes
+    ? candidates.filter(Boolean)
+    : await antigravityTargetHomes(ctx.homeDir, ctx.env);
+  return Promise.all((homes.length ? homes : candidates.filter(Boolean)).map(home => checkedSkillsDirectory(target, home)));
 }
 
 async function checkedSkillsDirectory(target: SkillClientTarget, clientHome: string) {

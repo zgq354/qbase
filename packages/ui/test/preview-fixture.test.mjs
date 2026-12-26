@@ -1376,6 +1376,7 @@ if (process.env.QBASE_PREVIEW_URL) {
       const restart = frame.getByRole("button", { name: "重启本地服务" });
       const idleHeight = await restart.evaluate(el => el.getBoundingClientRect().height);
       await restart.click();
+      await frame.getByRole("dialog").getByRole("button", { name: "重启本地服务", exact: true }).click();
       assert.deepEqual(await frame.locator(".btn-spinner").evaluate(el => {
         const ring = el.getBoundingClientRect();
         const button = el.closest("button").getBoundingClientRect();
@@ -1405,7 +1406,7 @@ if (process.env.QBASE_PREVIEW_URL) {
         }));
         for (const [row, label, pending, confirm] of [
           [about, "检查更新", "检查中…"],
-          [service, "重启本地服务", "重启中…"],
+          [service, "重启本地服务", "重启中…", "重启本地服务"],
           [service, "修复本地服务", "修复中…", "修复本地服务"],
           [service, "卸载本地服务…", "卸载中…", "卸载本地服务"],
           [core, "立即更新", "更新中…"],

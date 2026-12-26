@@ -59,12 +59,14 @@ async function until(check) {
 const label = el => (el.querySelector(".action-label > span:not([aria-hidden])") ?? el).textContent.trim();
 const buttons = text => [...document.querySelectorAll("button")].filter(b => label(b) === text);
 const one = text => buttons(text)[0];
+const aiCardHead = () => [...document.querySelectorAll("h2")]
+  .find(node => node.textContent === "AI 助手与 Skill 接入").closest(".card-head");
 const rowOf = target => [...document.querySelectorAll(".integration-row")]
   .find(row => row.querySelector(".integration-row-title strong")?.textContent === target);
 
-async function openIntegrations(t, configure) {
+async function openIntegrations(t, configure, host = "browser-rw") {
   toast.dismiss();
-  const config = { ...DEFAULT_PREVIEW_CONFIG, host: "browser-rw", surface: "main" };
+  const config = { ...DEFAULT_PREVIEW_CONFIG, host, surface: "main" };
   const client = createMockClient({ config });
   configure?.(client);
   const router = createAppRouter();
@@ -126,6 +128,42 @@ test("a failed 检查更新 keeps the local client rows and reports the reason",
   assert.equal(rows(), before);
   assert.ok(rowOf("Codex"));
   assert.equal(client.isActive(), true);
+});
+
+test("检查更新 落在「本机已检测到」分组标题行，不挤占卡片说明文案", async t => {
+  await openIntegrations(t);
+  const check = await until(() => one("检查更新"));
+  const groupHead = check.closest(".integration-group-head");
+  assert.ok(groupHead, "检查更新 must live in the group head");
+  assert.equal(groupHead.querySelector(".integration-group-label")?.textContent, "本机已检测到");
+  assert.equal(check.closest(".card-head"), null, "检查更新 must not squeeze the section copy");
+  // A writable session adds no pill either, so the copy keeps the full card-head width.
+  const cardHead = aiCardHead();
+  assert.equal(cardHead.querySelector(".mini-btn"), null);
+  assert.equal(cardHead.querySelector(".status-pill"), null);
+  assert.equal(groupHead.querySelector("button"), check);
+});
+
+test("只读会话把 只读模式 pill 留在卡片头部，检查更新 不回到卡片头部", async t => {
+  await openIntegrations(t, undefined, "browser-ro");
+  const check = await until(() => one("检查更新"));
+  assert.equal(check.closest(".integration-group-head")?.querySelector(".integration-group-label")?.textContent, "本机已检测到");
+  const cardHead = aiCardHead();
+  assert.equal(cardHead.querySelector(".status-pill")?.textContent, "只读模式");
+  assert.equal(cardHead.querySelector(".mini-btn"), null);
+});
+
+test("Obsidian 协作说明本地 Markdown 直接双编，并交代后续插件规划", async t => {
+  await openIntegrations(t);
+  const heading = [...document.querySelectorAll("h2")].find(node => node.textContent === "Obsidian 协作");
+  assert.ok(heading, "Obsidian 协作 section must render");
+  const cardHead = heading.closest(".card-head");
+  const copy = cardHead.querySelector(".muted-copy").textContent.replace(/\s+/g, "");
+  assert.equal(
+    copy,
+    "qbase知识库本身就是标准的本地Markdown目录，目前无需安装任何插件即可直接在Obsidian中双向编辑；后续还将规划更深入的Obsidian插件集成。",
+  );
+  assert.equal(cardHead.querySelector("button"), null, "the check-update entry belongs to the AI section");
 });
 
 test("检查更新 hides itself when no client has the Skill installed", async t => {

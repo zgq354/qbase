@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { checksum } from "./manifest-v2.js";
 import { LinkedPathError, rejectLinks } from "../vault/pinned-root.js";
-import { download, site } from "./distribution-io.js";
+import { digest, download, site } from "./distribution-io.js";
 
 export const MAX_SKILL_FILE_BYTES = 256 * 1024;
 
@@ -59,9 +59,82 @@ export async function skillDigest(): Promise<string> {
   return (await fetchRemoteSkillReference()).sha256;
 }
 
+const ANTIGRAVITY_SHARED_DIR = "config";
+const ANTIGRAVITY_LEGACY_DIRS = ["antigravity", "antigravity-cli", "antigravity-ide"];
+
+// Antigravity 2.0, the Antigravity embedded in Gemini.app, Antigravity IDE and the Antigravity
+// CLI all read one shared Skill directory. The legacy per-surface homes stay candidates only so
+// an existing copy is detected and migrated, never so a new copy lands there.
 export function antigravityHomes(home = homedir(), env = process.env): string[] {
   if (env.AGY_HOME) return [env.AGY_HOME];
-  return ["antigravity", "antigravity-cli"].map(name => join(home, ".gemini", name));
+  const gemini = join(home, ".gemini");
+  return [join(gemini, ANTIGRAVITY_SHARED_DIR), ...ANTIGRAVITY_LEGACY_DIRS.map(name => join(gemini, name))];
+}
+
+export function antigravityPrimaryHome(home = homedir(), env = process.env): string {
+  return antigravityHomes(home, env)[0]!;
+}
+
+// A legacy home joins a write only when it already holds a copy, or when any path the probe
+// inspects is a link: upgrades stay idempotent without seeding duplicates, and linked homes
+// reach the write guard instead of being skipped, so detection and writes fail closed together.
+async function antigravityLegacyTargets(legacy: string[]): Promise<string[]> {
+  const flags = await Promise.all(legacy.map(async dir => {
+    for (const candidate of [dir, join(dir, "skills"), join(dir, "skills", "qbase-vault")]) {
+      try {
+        await rejectLinks(candidate);
+      } catch (error) {
+        if (error instanceof LinkedPathError) return true;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+        break;
+      }
+    }
+    try {
+      // lstat (not stat) keeps a linked copy visible to the write guard.
+      await lstat(join(dir, "skills", "qbase-vault"));
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return false;
+      throw error;
+    }
+  }));
+  return legacy.filter((_, index) => flags[index]);
+}
+
+export async function antigravityTargetHomes(home = homedir(), env = process.env): Promise<string[]> {
+  const [primary, ...legacy] = antigravityHomes(home, env);
+  return [primary!, ...(await antigravityLegacyTargets(legacy))];
+}
+
+// The shared home decides whether an install is complete; legacy copies only matter when they
+// already exist. An empty legacy home must never turn a current install into an outdated one.
+export function antigravityCopiesOutdated(primaryInstalled: boolean, installedCopiesOutdated: boolean[]): boolean {
+  return installedCopiesOutdated.length > 0 && (!primaryInstalled || installedCopiesOutdated.some(Boolean));
+}
+
+export type SkillCopyStatus = "current" | "different" | "not-installed" | "unavailable";
+
+export async function antigravitySkillStatus(
+  expectedSha256: string,
+  home = homedir(),
+  env = process.env,
+): Promise<SkillCopyStatus> {
+  const homes = antigravityHomes(home, env);
+  let copies: Array<Buffer | undefined>;
+  try {
+    copies = await Promise.all(homes.map(dir => readSkillFile(join(dir, "skills", "qbase-vault", "SKILL.md"))));
+  } catch {
+    return "unavailable";
+  }
+  const installed = copies.filter((bytes): bytes is Buffer => bytes !== undefined);
+  if (!installed.length) return "not-installed";
+  const outdated = antigravityCopiesOutdated(
+    copies[0] !== undefined,
+    installed.map(bytes => digest(bytes) !== expectedSha256),
+  );
+  return outdated ? "different" : "current";
 }
 
 // Keep linked candidates visible so a write cannot silently skip a managed path.
@@ -83,7 +156,7 @@ export function skillClientHomes(): Record<string, string> {
   return {
     codex: process.env.CODEX_HOME || join(homedir(), ".codex"),
     claude: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
-    agy: antigravityHomes()[0]!,
+    agy: antigravityPrimaryHome(),
     pi: process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"),
     dsh: process.env.DSH_HOME || join(homedir(), ".dsh"),
     workbuddy: process.env.WORKBUDDY_HOME || join(homedir(), ".workbuddy"),
@@ -99,8 +172,11 @@ export async function detected(onUnavailable?: (name: string) => void) {
   for (const [name, home] of Object.entries(clients())) {
     // Discovery can skip one inaccessible client. Explicit writes still check every candidate.
     try {
-      const homes = await existingHomes(name === "agy" ? antigravityHomes() : [home]);
-      if (homes.length) groups.push([name, homes]);
+      const existing = await existingHomes(name === "agy" ? antigravityHomes() : [home]);
+      if (!existing.length) continue;
+      // Antigravity detection looks at every candidate, while writes use the shared home plus
+      // legacy homes that already hold a copy.
+      groups.push([name, name === "agy" ? await antigravityTargetHomes() : [home]]);
     } catch {
       onUnavailable?.(name);
     }

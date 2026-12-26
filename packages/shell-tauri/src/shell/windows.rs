@@ -524,7 +524,12 @@ impl Shell {
             .prevent_overflow()
             .center()
             .background_color(window_background(dark.unwrap_or(false)))
-            .visible(false)
+            .visible(false);
+        // The transparent style drops FullSizeContentView, so the native title bar shows the
+        // window background instead of a separate system-tinted strip.
+        #[cfg(target_os = "macos")]
+        let builder = builder.title_bar_style(tauri::TitleBarStyle::Transparent);
+        let builder = builder
             .on_new_window(|_, _| NewWindowResponse::Deny)
             .on_navigation(move |url| {
                 if let Some(action) = recovery(&path, url.as_str()) {
@@ -564,10 +569,19 @@ impl Shell {
             return None;
         }
         let control = self.control.clone();
+        let app_handle = self.app.clone();
         w.on_window_event(move |event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                control.send(Event::Close(WindowTarget::Aux(serial)));
+            match event {
+                // Look the window up by label: holding a strong WebviewWindow here would keep the
+                // window alive past teardown.
+                WindowEvent::ThemeChanged(theme) => {
+                    sync_window_background(&app_handle, label, matches!(theme, tauri::Theme::Dark));
+                }
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    control.send(Event::Close(WindowTarget::Aux(serial)));
+                }
+                _ => {}
             }
         });
         self.aux = Some(AuxWindow {
@@ -663,6 +677,12 @@ impl Shell {
             }
         }
 
+        // Same transparent title bar as the auxiliary windows: the surface background paints it.
+        #[cfg(target_os = "macos")]
+        {
+            builder = builder.title_bar_style(tauri::TitleBarStyle::Transparent);
+        }
+
         let Ok(w) = builder.build() else {
             log("ERROR", "window", "create_failed");
             self.destroy_surface(surface);
@@ -682,10 +702,18 @@ impl Shell {
             let _ = w.set_background_color(Some(window_background(true)));
         }
         let control = self.control.clone();
+        let app_handle = self.app.clone();
         let event_label = label.clone();
         w.on_window_event(move |event| {
             if surface == Surface::Main && matches!(event, WindowEvent::Focused(false)) {
                 control.send(Event::RefreshTray);
+            }
+            if let WindowEvent::ThemeChanged(theme) = event {
+                sync_window_background(
+                    &app_handle,
+                    &event_label,
+                    matches!(theme, tauri::Theme::Dark),
+                );
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -975,6 +1003,14 @@ impl Shell {
         }
     }
 }
+// A transparent title bar shows NSWindow.backgroundColor, so a system theme switch has to repaint
+// it through a fresh handle rather than a captured WebviewWindow.
+fn sync_window_background(app: &AppHandle, label: &str, dark: bool) {
+    if let Some(window) = app.get_webview_window(label) {
+        let _ = window.set_background_color(Some(window_background(dark)));
+    }
+}
+
 pub(crate) fn window_background(dark: bool) -> tauri::webview::Color {
     if dark {
         tauri::webview::Color(16, 20, 25, 255)
