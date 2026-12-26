@@ -680,6 +680,25 @@ export function createMockClient({
     return { installedCount: installed.length, installedClients: installed };
   };
 
+  // Simulated published Skill: same version string as the bundled copy but different
+  // bytes, so the preview exercises the content-drift path rather than a version bump.
+  let remoteSkill: IntegrationsStatus["skillUpdateCheck"];
+  // Clients whose copy already matches that remote Skill; a repeat check must not
+  // re-flag them until they are uninstalled again.
+  const syncedTargets = new Set<SkillClientTarget>();
+  const integrationsStatusPayload = () => ({
+    ...(config.cli === "legacy" ? {} : { cliLauncherState: config.cli }),
+    clients: integrations.clients.map((c) => ({ ...c })),
+    codexApp: { ...integrations.codexApp },
+    obsidian: { ...integrations.obsidian },
+    connectors: buildConnectorsFromIntegrations(
+      config.platform,
+      integrations.clients,
+      integrations.obsidian,
+    ),
+    ...(remoteSkill ? { skillUpdateCheck: { ...remoteSkill } } : {}),
+  });
+
   const obsidianVaults: ObsidianDiscoveredVault[] = paths.discoveredObsidian.map((v) => ({ ...v }));
   const listeners = new Set<(event: DaemonEvent) => void>();
   const vaultsMap = new Map<string, VaultFixtureState>();
@@ -961,21 +980,13 @@ export function createMockClient({
       delete item.installedVersion;
     }
     item.outdated = false;
+    if (installed && remoteSkill) syncedTargets.add(target);
+    else syncedTargets.delete(target);
     const nextSkills = installedClientsSummary();
     for (const state of vaultsMap.values()) {
       state.summary.skills = nextSkills;
     }
-    return decodeIntegrationsStatus({
-      ...(config.cli === "legacy" ? {} : { cliLauncherState: config.cli }),
-      clients: integrations.clients.map((c) => ({ ...c })),
-      codexApp: { ...integrations.codexApp },
-      obsidian: { ...integrations.obsidian },
-      connectors: buildConnectorsFromIntegrations(
-        config.platform,
-        integrations.clients,
-        integrations.obsidian,
-      ),
-    });
+    return decodeIntegrationsStatus(integrationsStatusPayload());
   }
 
   function requireWritable(): void {
@@ -1021,19 +1032,7 @@ export function createMockClient({
       };
       return ctx;
     }
-    if (pathname === "integrations/status") {
-      return {
-        ...(config.cli === "legacy" ? {} : { cliLauncherState: config.cli }),
-        clients: integrations.clients.map((c) => ({ ...c })),
-        codexApp: { ...integrations.codexApp },
-        obsidian: { ...integrations.obsidian },
-        connectors: buildConnectorsFromIntegrations(
-          config.platform,
-          integrations.clients,
-          integrations.obsidian,
-        ),
-      };
-    }
+    if (pathname === "integrations/status") return integrationsStatusPayload();
 
     const vaultMatch = /^vaults\/(vk_[0-9a-f]{16})\/(status|summary|snapshots|backups|check)$/.exec(pathname ?? "");
     if (vaultMatch) {
@@ -1326,6 +1325,28 @@ export function createMockClient({
         path: canonical,
         mode: probe.kind === "existing_qbase" ? "attached" : "initialized",
       });
+    },
+    async integrationsStatus(
+      signal: AbortSignal,
+      options: { checkSkillUpdates?: boolean } = {},
+    ): Promise<IntegrationsStatus> {
+      if (config.slow) await delayRead(signal);
+      requireActive();
+      if (options.checkSkillUpdates) {
+        // Abortable round trip so a hanging check cannot wedge the card.
+        await delayRead(signal, config.slow ? 900 : 400);
+        requireActive();
+        remoteSkill = {
+          checkedAt: now().toISOString(),
+          latestVersion: integrations.clients.find((c) => c.expectedVersion)?.expectedVersion ?? null,
+          latestSha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        };
+        for (const client of integrations.clients) {
+          const synced = syncedTargets.has(client.target);
+          client.outdated = client.skillInstalled && !synced;
+        }
+      }
+      return decodeIntegrationsStatus(integrationsStatusPayload());
     },
     async installIntegrationSkill(target: SkillClientTarget) {
       return changeSkill(target, true);

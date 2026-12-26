@@ -1,4 +1,5 @@
 import { probeCliLauncher } from "../distribution/managed-launcher.js";
+import { SkillUpdateCheck } from "./skill-update-check.js";
 import { homedir } from "node:os";
 import type { IntegrationClientStatus, IntegrationsStatus } from "@qbase/core/daemon-protocol";
 import { normalizePlatform } from "./connectors/primitives.js";
@@ -34,6 +35,7 @@ export interface IntegrationsOptions {
   installSkillFn?: (args: string[]) => Promise<string>;
   uninstallSkillFn?: (args: string[]) => Promise<string>;
   registry?: ReadonlyConnectorRegistry;
+  skillUpdateCheck?: SkillUpdateCheck;
 }
 
 // Optional test-only runtime hooks for loopback integration tests.
@@ -41,6 +43,15 @@ let integrationsHooks: IntegrationsOptions | null = null;
 
 export function setIntegrationsHooksForTest(hooks: IntegrationsOptions | null): void {
   integrationsHooks = hooks;
+}
+
+// One daemon runs per process, so a module-level cache is the daemon-scoped cache.
+// Tests inject their own instance through `IntegrationsOptions.skillUpdateCheck`.
+const daemonSkillUpdateCheck = new SkillUpdateCheck();
+
+export interface IntegrationsStatusOptions {
+  /** Only an explicit user-triggered check may reach the network. */
+  checkSkillUpdates?: boolean;
 }
 
 function buildProbeContext(
@@ -68,10 +79,19 @@ function buildProbeContext(
   };
 }
 
-export async function getIntegrationsStatus(options?: IntegrationsOptions): Promise<IntegrationsStatus> {
+export async function getIntegrationsStatus(
+  options?: IntegrationsOptions,
+  request: IntegrationsStatusOptions = {},
+): Promise<IntegrationsStatus> {
   const effective = options ?? integrationsHooks ?? undefined;
   const registry = effective?.registry ?? getDefaultConnectorRegistry();
-  const reference = await resolveBundledSkillReference(effective?.expectedVersion, effective?.expectedSha256);
+  const updates = effective?.skillUpdateCheck ?? daemonSkillUpdateCheck;
+  // A remote reference, fresh or still cached, outranks the bundled copy so a client
+  // updated by `installIntegrationSkill` immediately reports the newer content.
+  const remote = request.checkSkillUpdates ? await updates.refresh() : updates.cached();
+  const reference = remote
+    ? { version: remote.version, sha256: remote.sha256 }
+    : await resolveBundledSkillReference(effective?.expectedVersion, effective?.expectedSha256);
   const ctx = buildProbeContext(effective, reference);
 
   // Single-pass fault-isolated probe across all registered connectors.
@@ -104,6 +124,13 @@ export async function getIntegrationsStatus(options?: IntegrationsOptions): Prom
     codexApp: { installed: codexInstalled },
     obsidian: obsidianSummary,
     connectors: detailedResults.map((r) => r.status),
+    ...(remote && {
+      skillUpdateCheck: {
+        checkedAt: remote.checkedAt,
+        latestVersion: remote.version,
+        latestSha256: remote.sha256,
+      },
+    }),
   };
 }
 

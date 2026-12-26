@@ -613,6 +613,20 @@ export async function connect(
       if (!reply.ok) throw Error(reply.code);
       return decode(reply.data);
     },
+    async integrationsStatus(
+      signal: AbortSignal,
+      options: { checkSkillUpdates?: boolean } = {},
+    ): Promise<IntegrationsStatus> {
+      // Only the explicit check reaches the network; a plain read must stay offline-first.
+      const query = options.checkSkillUpdates ? "?checkSkillUpdates=1" : "";
+      const res = await request(
+        "integrations/status" + query,
+        AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+      );
+      const reply = await readSessionReply(res);
+      if (!reply.ok) throw Error(reply.error || reply.code);
+      return decodeIntegrationsStatus(reply.data);
+    },
     readHealth,
     async checkUpdates(signal: AbortSignal): Promise<UpdateCheckReport> {
       const reply = decodeReply(
