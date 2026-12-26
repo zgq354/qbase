@@ -1188,9 +1188,23 @@ if (process.env.QBASE_PREVIEW_URL) {
       const toggle = page.locator('[aria-label="开机自动启动"]');
       const open = page.locator(".remove-service");
       const dialog = page.getByRole("dialog");
-      const card = dialog.locator("label.confirm-option-card");
+      const card = dialog.locator("label.confirm-option-card", { hasText: "同时关闭桌面端开机自动启动" });
       const box = card.getByRole("checkbox");
-      await open.click();
+      // The optional Skill card needs the integrations read to resolve first.
+      const openWithSkills = async () => {
+        for (let attempt = 0; attempt < 30; attempt += 1) {
+          const cancel = dialog.getByRole("button", { name: "取消" });
+          if (await cancel.isVisible()) {
+            await cancel.click();
+            await dialog.waitFor({ state: "hidden" });
+          }
+          await open.click();
+          await dialog.waitFor();
+          if (await dialog.locator("label.confirm-option-card").count() === 2) return;
+        }
+        assert.fail("installed Skills never reached the uninstall dialog");
+      };
+      await openWithSkills();
       assert.equal(await toggle.getAttribute("aria-checked"), "true");
       assert.equal(await box.isChecked(), false);
       await dialog.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
@@ -1206,12 +1220,18 @@ if (process.env.QBASE_PREVIEW_URL) {
       assert.deepEqual(layout, [16, 13, 13, 12, 10, true]);
       assert.ok(await dialog.locator(".ds-dialog-body").evaluate(el =>
         el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+      // Installed Skills in the preview are removable, so both options stack on one rhythm.
+      assert.deepEqual(await dialog.locator(".confirm-options").evaluate(el => {
+        const style = getComputedStyle(el);
+        const [first, second] = [...el.querySelectorAll("label.confirm-option-card")].map(node => node.getBoundingClientRect());
+        return [style.display, style.flexDirection, style.gap, second.top - first.bottom];
+      }), ["flex", "column", "10px", 10]);
       await card.click({ position: { x: 4, y: 4 } });
       assert.equal(await box.isChecked(), true);
       await dialog.getByRole("button", { name: "取消" }).click();
       await dialog.waitFor({ state: "hidden" });
       assert.equal(await toggle.getAttribute("aria-checked"), "true");
-      await open.click();
+      await openWithSkills();
       assert.equal(await box.isChecked(), false);
       await card.locator(".confirm-option-hint").click();
       assert.equal(await box.isChecked(), true);
@@ -1373,7 +1393,7 @@ if (process.env.QBASE_PREVIEW_URL) {
       assert.deepEqual(await row.boundingBox(), before);
       await summary.click();
       assert.deepEqual(await row.boundingBox(), before);
-      const restart = frame.getByRole("button", { name: "重启本地服务" });
+      const restart = frame.getByRole("button", { name: "重启服务", exact: true });
       const idleHeight = await restart.evaluate(el => el.getBoundingClientRect().height);
       await restart.click();
       await frame.getByRole("dialog").getByRole("button", { name: "重启本地服务", exact: true }).click();
@@ -1406,9 +1426,9 @@ if (process.env.QBASE_PREVIEW_URL) {
         }));
         for (const [row, label, pending, confirm] of [
           [about, "检查更新", "检查中…"],
-          [service, "重启本地服务", "重启中…", "重启本地服务"],
-          [service, "修复本地服务", "修复中…", "修复本地服务"],
-          [service, "卸载本地服务…", "卸载中…", "卸载本地服务"],
+          [service, "重启服务", "重启中…", "重启本地服务"],
+          [service, "修复服务", "修复中…", "修复本地服务"],
+          [service, "卸载服务…", "卸载中…", "卸载本地服务"],
           [core, "立即更新", "更新中…"],
         ]) {
           const idle = row.getByRole("button", { name: label, exact: true });
@@ -1489,7 +1509,7 @@ if (process.env.QBASE_PREVIEW_URL) {
           const button = name => frame.getByRole("button", { name, exact: true });
           const miniHeight = await height(button("打开日志目录"));
           assert.ok(miniHeight[1] > 0 && miniHeight[1] < 30);
-          for (const name of ["重启本地服务", "修复本地服务", "卸载本地服务…", "检查更新"]) {
+          for (const name of ["重启服务", "修复服务", "卸载服务…", "检查更新"]) {
             assert.deepEqual(await height(button(name)), miniHeight, name);
           }
           for (const [row, title, versions] of [[gui, "桌面端", "0.2.0 → 0.2.1"], [core, "本地服务", "0.2.0-preview.3 → 0.2.0-preview.5"]]) {

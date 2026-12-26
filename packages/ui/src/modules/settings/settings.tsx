@@ -1,4 +1,4 @@
-import { offerDisableAutostart, disableBeforeUninstall } from "./uninstall";
+import { offerDisableAutostart, disableBeforeUninstall, removableSkills } from "./uninstall";
 import { ActionLabel } from "../../components/ActionLabel";
 import { CopyTextButton } from "../../components/CopyTextButton";
 import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
@@ -12,7 +12,12 @@ import { StableCopyLabel } from "../../components/StableCopyLabel";
 import { toast } from "../../components/Toaster";
 import { Tooltip } from "../../components/Tooltip";
 import { useUnregisterVault } from "../../data/useUnregisterVault";
-import { useVaultsQuery, useDaemonHealthQuery, useUpdateCheckQuery } from "../../data/queries";
+import {
+  useVaultsQuery,
+  useDaemonHealthQuery,
+  useUpdateCheckQuery,
+  useIntegrationsStatusQuery,
+} from "../../data/queries";
 import type { ThemeMode } from "../../hooks";
 
 export type SettingsProps = {
@@ -83,6 +88,13 @@ export default function SettingsModule({ client, active, showHeader = true, them
     setBusy(null);
   }
   const lifecycle = desktop && host.serviceLifecycle.supported;
+  // Read-only, zero-network lookup of installed Skills. Only meaningful while the
+  // modern daemon is reachable and this session may write.
+  const integrationsStatus = useIntegrationsStatusQuery(
+    client,
+    Boolean(desktop && lifecycle && active && client.scope === "read_write"),
+  );
+  const uninstallableSkills = removableSkills(integrationsStatus.data);
 
   // A new service gets a new origin and a fresh settings window.
   const result = host.serviceLifecycle.result;
@@ -128,37 +140,81 @@ export default function SettingsModule({ client, active, showHeader = true, them
         uninstall: ["卸载本地服务", "将停止并移除本地服务及其命令行入口。你的知识库、笔记、历史版本、备份、已跟踪的知识库列表、界面偏好与 AI 助手 Skill 都会完整保留，重装本地服务后会自动恢复。"],
         update_gui: ["更新桌面端", "应用将短暂退出并自动重启，本地文件不受影响。"],
       } as const;
+      const uninstall = action === "uninstall";
+      const offerDisable = uninstall && offerDisableAutostart(autostart);
+      const skills = uninstall ? uninstallableSkills : [];
+      let disable = false;
+      let dropSkills = false;
       if (action !== "update_core") {
-        const [label, description] = prompts[action];
-        let disable = false;
-        const offer = action === "uninstall" && offerDisableAutostart(autostart);
+        const [label, preset] = prompts[action];
+        // Keep the promise honest: once a Skill removal is offered, say that the
+        // default keeps them.
+        const description = uninstall && skills.length > 0
+          ? "将停止并移除本地服务及其命令行入口。你的知识库、笔记、历史版本、备份、已跟踪的知识库列表与界面偏好都会完整保留。AI 助手 Skill 默认保留，勾选下方选项可一并清理。"
+          : preset;
         if (!await confirm({
           size: "sm",
-          content: offer ? (
-            <label className="confirm-option-card">
-              <input type="checkbox" defaultChecked={false}
-                onChange={event => { disable = event.currentTarget.checked; }} />
-              <span className="confirm-option-text">
-                <span className="confirm-option-title">同时关闭桌面端开机自动启动</span>
-                <span className="confirm-option-hint">卸载本地服务不会删除桌面应用；若计划彻底移除 qbase，可顺手关闭开机自启。</span>
-              </span>
-            </label>
+          content: offerDisable || skills.length > 0 ? (
+            <div className="confirm-options">
+              {offerDisable && <label className="confirm-option-card">
+                <input type="checkbox" defaultChecked={false}
+                  onChange={event => { disable = event.currentTarget.checked; }} />
+                <span className="confirm-option-text">
+                  <span className="confirm-option-title">同时关闭桌面端开机自动启动</span>
+                  <span className="confirm-option-hint">卸载本地服务不会删除桌面应用；若计划彻底移除 qbase，可顺手关闭开机自启。</span>
+                </span>
+              </label>}
+              {skills.length > 0 && <label className="confirm-option-card">
+                <input type="checkbox" defaultChecked={false}
+                  onChange={event => { dropSkills = event.currentTarget.checked; }} />
+                <span className="confirm-option-text">
+                  <span className="confirm-option-title">同时卸载已安装的 AI 助手 Skill</span>
+                  <span className="confirm-option-hint">
+                    将移除 {skills.map(item => item.label).join("、")} 中通过 qbase 安装的 Skill，不会影响你的知识库或笔记；若有本地改动将安全中止。
+                  </span>
+                </span>
+              </label>}
+            </div>
           ) : null,
           title: label + "？", description, confirmLabel: label,
-          destructive: action === "uninstall",
+          destructive: uninstall,
         }).result.catch(() => false)) return;
-        if (disable && client.isActive()) {
-          try {
-            setAutostart(await disableBeforeUninstall(host.autostart));
-          } catch {
-            toast.error("未能关闭开机自动启动，已取消卸载。");
-            return;
+        if (!client.isActive()) return;
+      }
+      // Enter the executing state before any pre-stop side effect so a second
+      // click cannot re-enter while Skills are being removed.
+      setExecuting(action);
+      if (dropSkills) {
+        try {
+          for (const item of skills) {
+            if (!client.isActive()) return;
+            try {
+              await client.uninstallIntegrationSkill(item.target);
+            } catch (error) {
+              // Stop before touching the service: it must stay up while a Skill
+              // is still installed.
+              toast.error(`未能卸载 ${item.label} Skill，已取消卸载。`, {
+                description: error instanceof Error ? error.message : String(error),
+              });
+              return;
+            }
           }
+        } finally {
+          // Refresh on every exit, so an aborted autostart or service step cannot
+          // leave a stale "still installed" list behind the next dialog.
+          void integrationsStatus.refetch();
+        }
+      }
+      if (disable && client.isActive()) {
+        try {
+          setAutostart(await disableBeforeUninstall(host.autostart));
+        } catch {
+          toast.error("未能关闭开机自动启动，已取消卸载。");
+          return;
         }
       }
       if (!client.isActive()) return;
       restoreUninstallFocus.current = false;
-      setExecuting(action);
       const result = await host.serviceLifecycle.run(action);
       if (!result.supported) return;
       if (action === "repair" || action === "uninstall") return;
@@ -466,7 +522,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
 
       <section className="card">
         <div className="card-head">
-          <h2>运行状态</h2>
+          <h2>本地服务</h2>
           {client.scope === "read" && <span className="pill">只读</span>}
           <span className={`status-pill status-pill-${progress || !info ? "muted" : health.error ? "warn" : "ok"}`} role="status">
             {progress || (health.error ? "连接异常" : info ? "运行中" : "连接中…")}
@@ -485,10 +541,10 @@ export default function SettingsModule({ client, active, showHeader = true, them
           </div>
         )}
         {!info ? (
-          !health.error ? <SkeletonRows layout="health" label="正在加载运行状态" /> : null
+          !health.error ? <SkeletonRows layout="health" label="正在加载本地服务状态" /> : null
         ) : (
           <dl className="kv-grid">
-            <dt>服务进程</dt>
+            <dt>运行状态</dt>
             <dd>{health.error ? "上次连接" : "运行中"}{info.pid ? ` · PID ${info.pid}` : ""}</dd>
             {!desktop && <><dt>打开方式</dt><dd>浏览器</dd></>}
             <dt>Release ID</dt>
@@ -519,9 +575,9 @@ export default function SettingsModule({ client, active, showHeader = true, them
         )}
         {(lifecycle || canOpenLogs) && <div className="action-row service-actions">
           {lifecycle && <>
-            {actionButton("restart", "重启本地服务", "重启中…")}
-            {actionButton("repair", "修复本地服务", "修复中…")}
-            {actionButton("uninstall", "卸载本地服务…", "卸载中…")}
+            {actionButton("restart", "重启服务", "重启中…")}
+            {actionButton("repair", "修复服务", "修复中…")}
+            {actionButton("uninstall", "卸载服务…", "卸载中…")}
           </>}
           {canOpenLogs && <button type="button" className="mini-btn" disabled={!active || openingLogs || !!busy}
             onClick={() => void openLogs()}>打开日志目录</button>}

@@ -2289,6 +2289,12 @@ body.ds-dialog-open {
   padding: 0 20px 18px;
 }
 
+.confirm-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .confirm-option-card {
   display: flex;
   align-items: flex-start;
