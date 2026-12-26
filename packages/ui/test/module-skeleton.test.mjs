@@ -644,6 +644,7 @@ test("settings serializes same-render mutations and restart never queries /v1/up
   const calls = [];
   let release;
   const waiting = new Promise(resolve => { release = resolve; });
+  const dialogs = [];
   const host = {
     serviceLifecycle: { supported: true, async run(action) { calls.push(action); return { supported: true }; } },
     autostart: { async setEnabled() { calls.push("autostart"); await waiting; return { enabled: true }; } },
@@ -658,7 +659,12 @@ test("settings serializes same-render mutations and restart never queries /v1/up
     },
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
     "../../platform/runtime": { useHostBridge: () => host },
-    "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => assert.fail("unexpected dialog") },
+    "../../components/windows/ConfirmDialog": {
+      useConfirmDialog: () => options => {
+        dialogs.push(options);
+        return { result: Promise.resolve(true) };
+      },
+    },
     "../../components/Toaster": { toast: { success() {} } },
     "../../components/Tooltip": { Tooltip: "span" },
     "../../components/StableCopyLabel": { StableCopyLabel: "span" },
@@ -684,11 +690,19 @@ test("settings serializes same-render mutations and restart never queries /v1/up
   click("开机自动启动");
   for (const label of ["补齐命令行入口", "重启本地服务", "修复本地服务", "卸载本地服务…", "立即更新"]) click(label);
   assert.deepEqual(calls, ["autostart"]);
+  // Actions serialized behind the in-flight one never reach their confirmation dialog.
+  assert.deepEqual(dialogs, []);
   release();
   await new Promise(setImmediate);
   click("重启本地服务");
   await new Promise(setImmediate);
   assert.deepEqual(calls, ["autostart", "restart", "health"]);
+  assert.equal(dialogs.length, 1);
+  assert.equal(dialogs[0].title, "重启本地服务？");
+  assert.equal(dialogs[0].confirmLabel, "重启本地服务");
+  assert.equal(dialogs[0].destructive, false);
+  assert.equal(dialogs[0].size, "sm");
+  assert.match(dialogs[0].description, /将短暂关闭所有已打开的窗口并重新启动本地服务/);
   click("立即更新");
   await new Promise(setImmediate);
   assert.deepEqual(calls.slice(3), ["update_core", "health", "/v1/update/check"]);

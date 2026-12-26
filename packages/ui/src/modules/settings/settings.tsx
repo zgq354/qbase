@@ -123,11 +123,12 @@ export default function SettingsModule({ client, active, showHeader = true, them
     restoreUninstallFocus.current = action === "uninstall";
     try {
       const prompts = {
+        restart: ["重启本地服务", "将短暂关闭所有已打开的窗口并重新启动本地服务，你的知识库、笔记与备份均不受影响。"],
         repair: ["修复本地服务", "将关闭当前窗口，重新下载并校验运行环境与界面。知识库、笔记、备份与 Skill 都会完整保留。"],
         uninstall: ["卸载本地服务", "将停止并移除本地服务及其命令行入口。你的知识库、笔记、历史版本、备份、已跟踪的知识库列表、界面偏好与 AI 助手 Skill 都会完整保留，重装本地服务后会自动恢复。"],
         update_gui: ["更新桌面端", "应用将短暂退出并自动重启，本地文件不受影响。"],
       } as const;
-      if (action !== "restart" && action !== "update_core") {
+      if (action !== "update_core") {
         const [label, description] = prompts[action];
         let disable = false;
         const offer = action === "uninstall" && offerDisableAutostart(autostart);

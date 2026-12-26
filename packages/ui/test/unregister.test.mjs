@@ -379,6 +379,39 @@ for (const mode of ["disabled", "unchecked", "checked", "pending_approval", "fai
   });
 }
 
+for (const mode of ["cancel", "confirm"]) {
+  test("restart asks for confirmation before touching the local service: " + mode, async t => {
+    const { bridge } = await mount(t, "desktop", "settings");
+    const calls = [];
+    bridge.serviceLifecycle.run = async action => {
+      calls.push(action);
+      return { supported: true };
+    };
+    const trigger = await until(() => button("重启本地服务"));
+    trigger.focus();
+    trigger.click();
+    const dialog = await until(() => document.querySelector('[role="dialog"]'));
+    assert.match(dialog.textContent, /将短暂关闭所有已打开的窗口并重新启动本地服务/);
+    assert.match(dialog.textContent, /你的知识库、笔记与备份均不受影响/);
+    assert.doesNotMatch(dialog.textContent, /同时关闭桌面端开机自动启动/);
+    const confirm = [...dialog.querySelectorAll("button")].find(node => buttonLabel(node) === "重启本地服务");
+    assert.ok(confirm, "confirmation keeps the 重启本地服务 label");
+    if (mode === "cancel") {
+      await click("取消");
+      await until(() => !document.querySelector('[role="dialog"]'));
+      assert.deepEqual(calls, []);
+      // Cancelling leaves the service untouched and the trigger idle.
+      assert.equal(button("重启中…"), undefined);
+      assert.ok(button("重启本地服务"));
+      return;
+    }
+    confirm.click();
+    await until(() => calls.includes("restart"));
+    assert.deepEqual(calls, ["restart"]);
+    await until(() => document.body.textContent.includes("本地服务已重启"));
+  });
+}
+
 test("settings persists theme and follows remote preference changes", async t => {
   const { client, queryClient } = await mount(t, "desktop", "settings");
   await click("深色");

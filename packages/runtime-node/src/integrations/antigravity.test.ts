@@ -12,6 +12,8 @@ import { detectInstalledSkills } from "./vault-summary.js";
 
 const args = ["--target", "agy"];
 const file = (home: string) => join(home, "skills", "qbase-vault", "SKILL.md");
+const gemini = (home: string, name: string) => join(home, ".gemini", name);
+const legacyNames = ["antigravity", "antigravity-cli", "antigravity-ide"] as const;
 
 async function fixture(t: TestContext) {
   const home = await mkdtemp(join(await realpath(tmpdir()), "qbase-agy-"));
@@ -39,72 +41,164 @@ async function fixture(t: TestContext) {
       : Response.json({ schema_version: 1, skill: { name: "qbase-vault", url, sha256: sha() } });
   });
   const ctx = { platform: "darwin" as const, homeDir: home, env: process.env };
+  const shared = gemini(home, "config");
+  const legacyDirs = legacyNames.map(name => gemini(home, name));
   return {
-    home, ctx, desktop: join(home, ".gemini", "antigravity"), cli: join(home, ".gemini", "antigravity-cli"),
+    home, ctx, shared, legacyDirs,
     probe: () => probeSkillClient("agy", ctx, { version: null, sha256: sha() }),
+    report: () => checkUpdates({ installDir: home, channel: "preview" }),
+    receipts: () => readdir(join(home, "data", "skills")).then(files => files.length),
     upgrade: () => { content = "second"; },
   };
 }
 
-for (const mode of ["desktop", "cli", "neither", "override"]) {
-  test(`Antigravity targets only the selected home: ${mode}`, async t => {
-    const { home, desktop, cli, probe } = await fixture(t);
-    const target = mode === "override" ? join(home, "override") : mode === "cli" ? cli : desktop;
+for (const mode of ["shared", "antigravity", "antigravity-cli", "antigravity-ide", "neither", "override"] as const) {
+  test(`Antigravity detects ${mode} and installs into the shared home`, async t => {
+    const { home, shared, legacyDirs, probe, report, receipts } = await fixture(t);
+    const override = join(home, "override");
+    const seeded = mode === "shared" ? shared
+      : mode === "neither" || mode === "override" ? undefined
+      : gemini(home, mode);
+    if (seeded) await mkdir(seeded, { recursive: true });
     if (mode === "override") {
-      await mkdir(desktop, { recursive: true });
-      process.env.AGY_HOME = target;
-    } else if (mode !== "neither") await mkdir(target, { recursive: true });
-    assert.equal((await probe()).detected, mode === "desktop" || mode === "cli");
+      await mkdir(legacyDirs[0]!, { recursive: true });
+      process.env.AGY_HOME = override;
+    }
+    assert.equal((await probe()).detected, mode !== "neither" && mode !== "override");
+
     await installSkill(args);
+    // The shared home is the only write target; legacy homes only follow an existing copy.
+    const target = mode === "override" ? override : shared;
     assert.equal(await readFile(file(target), "utf8"), "first");
-    assert.equal((await probe()).skillInstalled, true);
-    assert.equal((await probe()).outdated, false);
-    for (const other of [cli, desktop].filter(dir => dir !== target)) await assert.rejects(readFile(file(other)), { code: "ENOENT" });
+    for (const dir of [shared, ...legacyDirs].filter(dir => dir !== target)) {
+      await assert.rejects(readdir(join(dir, "skills")), { code: "ENOENT" }, dir);
+    }
+    const client = await probe();
+    assert.equal(client.skillInstalled, true);
+    assert.equal(client.outdated, false);
+    assert.equal((await report()).components["skill:agy"], "current");
+    assert.equal(await receipts(), 1);
+
     await uninstallSkill(args);
+    assert.equal((await probe()).skillInstalled, false);
+    await assert.rejects(readFile(file(target)), { code: "ENOENT" });
+    assert.deepEqual(await readdir(join(home, "data", "skills")), []);
+  });
+}
+
+test("Empty legacy Antigravity homes never report a current shared install as outdated", async t => {
+  const { legacyDirs, shared, probe, report, receipts } = await fixture(t);
+  await installSkill(args);
+  // Surfaces such as the IDE or the CLI may already carry their own home without a Skill copy.
+  for (const dir of legacyDirs) await mkdir(join(dir, "skills"), { recursive: true });
+  assert.equal((await probe()).skillInstalled, true);
+  assert.equal((await probe()).outdated, false);
+  const updates = await report();
+  assert.equal(updates.components["skill:agy"], "current");
+  assert.deepEqual(updates.outdatedSkills, []);
+
+  await installSkill(args);
+  for (const dir of legacyDirs) {
+    await assert.rejects(readdir(join(dir, "skills", "qbase-vault")), { code: "ENOENT" }, dir);
+  }
+  assert.equal(await receipts(), 1);
+  assert.equal(await readFile(file(shared), "utf8"), "first");
+  assert.deepEqual((await detectInstalledSkills()).installedClients.filter(name => name === "agy"), ["agy"]);
+});
+
+for (const name of legacyNames) {
+  test(`A legacy ${name} copy migrates into the shared home and uninstalls together`, async t => {
+    const { home, shared, probe, report, receipts, upgrade } = await fixture(t);
+    const legacyHome = gemini(home, name);
+    await installSkill(["--dir", join(legacyHome, "skills")]);
+    assert.equal((await probe()).skillInstalled, true);
+    assert.equal((await probe()).outdated, true);
+    assert.equal((await report()).components["skill:agy"], "different");
+    assert.ok((await report()).outdatedSkills.includes("agy"));
+
+    upgrade();
+    await installSkill(args);
+    assert.equal(await readFile(file(shared), "utf8"), "second");
+    assert.equal(await readFile(file(legacyHome), "utf8"), "second");
+    const client = await probe();
+    assert.equal(client.outdated, false);
+    const updates = await report();
+    assert.equal(updates.components["skill:agy"], "current");
+    assert.deepEqual(updates.outdatedSkills, []);
+    assert.equal(await receipts(), 2);
+
+    // Local edits in either copy abort the whole uninstall before anything is removed.
+    await writeFile(file(legacyHome), "local");
+    await assert.rejects(uninstallSkill(args), SkillLocalChangesError);
+    assert.equal(await readFile(file(shared), "utf8"), "second");
+    await writeFile(file(legacyHome), "second");
+    await uninstallSkill(args);
+    await assert.rejects(readFile(file(shared)), { code: "ENOENT" });
+    await assert.rejects(readFile(file(legacyHome)), { code: "ENOENT" });
+    assert.deepEqual(await readdir(join(home, "data", "skills")), []);
     assert.equal((await probe()).skillInstalled, false);
   });
 }
 
-test("Antigravity repairs partial installs, checks both digests and verifies both receipts before uninstall", async t => {
-  const { home, ctx, desktop, cli, probe, upgrade } = await fixture(t);
-  await installSkill(args);
-  await mkdir(cli);
-  assert.equal((await probe()).skillInstalled, true);
-  assert.equal((await probe()).outdated, true);
-  await installSkillForTarget("agy", ctx);
-  assert.equal((await probe()).outdated, false);
-  assert.equal((await readdir(join(home, "data", "skills"))).length, 2);
-  assert.deepEqual((await detectInstalledSkills()).installedClients.filter(c => c === "agy"), ["agy"]);
-  upgrade();
-  await installSkill(["--dir", join(desktop, "skills")]);
-  assert.equal((await probe()).outdated, true);
-  await installSkill(args);
-  assert.equal(await readFile(file(cli), "utf8"), "second");
-  assert.equal((await probe()).outdated, false);
-  await writeFile(file(cli), "local");
-  await assert.rejects(uninstallSkill(args), SkillLocalChangesError);
-  assert.equal(await readFile(file(desktop), "utf8"), "second");
-  await writeFile(file(cli), "second");
-  const keep = join(cli, "skills", "qbase-vault", "custom");
-  await writeFile(keep, "keep");
-  await uninstallSkillForTarget("agy", ctx);
-  assert.equal(await readFile(keep, "utf8"), "keep");
+test("Uninstalling Antigravity without any copy stays idempotent on the shared home", async t => {
+  const { home, probe } = await fixture(t);
+  const sharedFile = file(gemini(home, "config"));
+  // An existing legacy home without a copy must not become an extra uninstall target.
+  await mkdir(gemini(home, "antigravity-ide"), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.equal(await uninstallSkill(args), `Not installed: ${sharedFile}`);
+  }
   assert.equal((await probe()).skillInstalled, false);
-  assert.deepEqual(await readdir(join(home, "data", "skills")), []);
+  await assert.rejects(readdir(join(home, ".gemini", "config")), { code: "ENOENT" });
 });
 
-test("linked Antigravity home or skills blocks both targets", async t => {
-  const { ctx, desktop, cli, probe } = await fixture(t);
+test("Linked Antigravity homes or Skill copies block both writes and probes", async t => {
+  const { home, ctx, shared, probe } = await fixture(t);
+  const external = join(home, "external-skills");
+  const cli = gemini(home, "antigravity-cli");
+  await mkdir(external, { recursive: true });
+  await mkdir(join(home, ".gemini"), { recursive: true });
+
+  // The shared home itself links elsewhere.
+  await symlink(external, shared, "dir");
+  assert.equal((await probe()).linkedExternal, true);
+  await assert.rejects(installSkill(args), SkillTargetLinkedError);
+  await assert.rejects(uninstallSkillForTarget("agy", ctx), SkillTargetLinkedError);
+  await rm(shared);
+
+  // A legacy home links elsewhere while the shared home is healthy.
   await installSkill(args);
-  for (const path of [cli, join(cli, "skills")]) {
-    if (path !== cli) await mkdir(cli);
-    await symlink(desktop, path, "dir");
-    assert.equal((await probe()).linkedExternal, true);
-    await assert.rejects(installSkill(args), SkillTargetLinkedError);
-    await assert.rejects(uninstallSkillForTarget("agy", ctx), SkillTargetLinkedError);
-    assert.equal(await readFile(file(desktop), "utf8"), "first");
-    await rm(path);
-  }
+  await symlink(external, cli, "dir");
+  assert.equal((await probe()).linkedExternal, true);
+  await assert.rejects(installSkill(args), SkillTargetLinkedError);
+  await assert.rejects(uninstallSkillForTarget("agy", ctx), SkillTargetLinkedError);
+  assert.equal(await readFile(file(shared), "utf8"), "first");
+  await rm(cli);
+
+  // A legacy Skill copy links elsewhere.
+  await mkdir(join(cli, "skills"), { recursive: true });
+  await symlink(join(shared, "skills", "qbase-vault"), join(cli, "skills", "qbase-vault"), "dir");
+  assert.equal((await probe()).linkedExternal, true);
+  await assert.rejects(installSkill(args), SkillTargetLinkedError);
+  await assert.rejects(uninstallSkillForTarget("agy", ctx), SkillTargetLinkedError);
+  assert.equal(await readFile(file(shared), "utf8"), "first");
+});
+
+test("An empty linked skills directory in a legacy Antigravity home fails closed", async t => {
+  const { home, ctx, shared, probe } = await fixture(t);
+  const cli = gemini(home, "antigravity-cli");
+  const external = join(home, "external-empty");
+  await mkdir(external, { recursive: true });
+  await installSkill(args);
+  await mkdir(cli, { recursive: true });
+  // The link points at an empty directory, so no copy exists behind it: the probe still reports
+  // a linked external path and every write must fail closed instead of silently skipping it.
+  await symlink(external, join(cli, "skills"), "dir");
+  assert.equal((await probe()).linkedExternal, true);
+  await assert.rejects(installSkill(args), SkillTargetLinkedError);
+  await assert.rejects(uninstallSkillForTarget("agy", ctx), SkillTargetLinkedError);
+  assert.equal(await readFile(file(shared), "utf8"), "first");
+  await assert.rejects(readFile(file(cli)), { code: "ENOENT" });
 });
 
 test("an inaccessible Antigravity path does not hide Codex during discovery or update checks", async t => {

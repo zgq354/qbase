@@ -481,7 +481,8 @@ body,
 .welcome-main,
 .ds-dialog-header-text,
 :is(.card, .card-head, .action-row, .kv-grid, .list-row, .setting-row,
-    .service-update, .update-action-row, .integration-row, .release-id-row) > :where(div, p, span) {
+    .service-update, .update-action-row, .integration-row, .integration-group-head,
+    .release-id-row) > :where(div, p, span) {
   min-width: 0;
 }
 
@@ -495,6 +496,7 @@ body,
 .service-update,
 .update-action-row,
 .integration-row,
+.integration-group-head,
 .release-id-row,
 .code-block {
   min-width: 0;
@@ -2805,6 +2807,24 @@ body.ds-dialog-open {
   margin-top: 16px;
   padding-top: 14px;
   border-top: 1px solid var(--line);
+}
+
+/* 分组标题行左侧是标签，右侧放「检查更新」，避免把按钮挤进卡片说明文案。 */
+.integration-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 28px;
+  overflow-x: hidden;
+}
+
+.integration-group-head .mini-btn {
+  flex-shrink: 0;
+}
+
+.integration-group-head .muted-copy {
+  margin: 0;
 }
 
 .integration-group-label {

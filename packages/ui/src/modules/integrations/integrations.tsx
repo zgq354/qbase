@@ -304,6 +304,19 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   const detectingObsidian = (status.isPending && !status.data) || (summary.isPending && !summary.data);
   const obsidianPill = obsidianStatusPillInfo(obsidianState, obsidianInstalled);
 
+  // The remote check lives on the detected group head so the section copy keeps the full width.
+  const checkSkillUpdatesButton = canCheckSkillUpdates && (
+    <button
+      type="button"
+      className="mini-btn"
+      aria-label={checkSkillUpdates.isPending ? "检查中…" : "检查更新"}
+      disabled={checkSkillUpdates.isPending || isDisconnected || installMutation.isPending || uninstallMutation.isPending}
+      onClick={() => void handleCheckSkillUpdates()}
+    >
+      <ActionLabel idle="检查更新" pending="检查中…" loading={checkSkillUpdates.isPending} />
+    </button>
+  );
+
   return (
     <div className="module-stack">
       {showHeader && (
@@ -333,21 +346,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
               安装 <code>qbase-vault</code> Skill 后，AI 助手进入你的知识库即可遵循统一约定整理笔记、存快照与管理素材。
             </p>
           </div>
-          <div className="action-row">
-            {canCheckSkillUpdates && (
-              <button
-                type="button"
-                className="mini-btn"
-                aria-label={checkSkillUpdates.isPending ? "检查中…" : "检查更新"}
-                disabled={checkSkillUpdates.isPending || isDisconnected || installMutation.isPending ||
-                  uninstallMutation.isPending}
-                onClick={() => void handleCheckSkillUpdates()}
-              >
-                <ActionLabel idle="检查更新" pending="检查中…" loading={checkSkillUpdates.isPending} />
-              </button>
-            )}
-            {!writable && <span className="status-pill status-pill-muted">只读模式</span>}
-          </div>
+          {!writable && <span className="status-pill status-pill-muted">只读模式</span>}
         </div>
 
         {host.desktop && (launcher === "disabled" || launcher === "conflict") && (
@@ -362,11 +361,19 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
           <>
             {detectedClients.length > 0 ? (
               <div className="integration-group">
-                <div className="integration-group-label">本机已检测到</div>
+                <div className="integration-group-head">
+                  <div className="integration-group-label">本机已检测到</div>
+                  {checkSkillUpdatesButton}
+                </div>
                 <div className="integration-list">{detectedClients.map(renderClientRow)}</div>
               </div>
             ) : (
-              <p className="muted-copy">暂未检测到本机已安装的 AI 助手，安装支持的客户端后刷新即可一键接入。</p>
+              <div className="integration-group">
+                <div className="integration-group-head">
+                  <p className="muted-copy">暂未检测到本机已安装的 AI 助手，安装支持的客户端后刷新即可一键接入。</p>
+                  {checkSkillUpdatesButton}
+                </div>
+              </div>
             )}
 
             {otherClients.length > 0 && (
@@ -385,7 +392,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
           <div>
             <h2>Obsidian 协作</h2>
             <p className="muted-copy">
-              qbase 知识库本身就是标准的本地 Markdown 目录，在 Obsidian 中无需安装任何专属插件即可双向编辑。
+              qbase 知识库本身就是标准的本地 Markdown 目录，目前无需安装任何插件即可直接在 Obsidian 中双向编辑；后续还将规划更深入的 Obsidian 插件集成。
             </p>
           </div>
           {!detectingObsidian && <span className={obsidianPill.className}>{obsidianPill.label}</span>}

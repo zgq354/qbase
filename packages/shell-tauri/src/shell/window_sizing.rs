@@ -13,6 +13,14 @@ pub(crate) fn titlebar_inset_logical(window: &tauri::WebviewWindow) -> f64 {
                     return None;
                 }
                 let ns_window: &objc2_app_kit::NSWindow = unsafe { &*raw.cast() };
+                // TitleBarStyle::Transparent turns FullSizeContentView off, and then inner_size()
+                // no longer contains the title bar: adding 28pt here would pad the window bottom.
+                if !ns_window
+                    .styleMask()
+                    .contains(objc2_app_kit::NSWindowStyleMask::FullSizeContentView)
+                {
+                    return Some(0.0);
+                }
                 let frame = ns_window.frame().size.height;
                 let content = ns_window.contentLayoutRect().size.height;
                 let inset = (frame - content).max(0.0);

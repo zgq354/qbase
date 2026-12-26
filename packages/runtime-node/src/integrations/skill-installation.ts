@@ -2,7 +2,7 @@ import { lstat, mkdir, rmdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
-  antigravityHomes, existingHomes, clients, detected, fetchRemoteSkillReference, MAX_SKILL_FILE_BYTES, readSkillFile,
+  antigravityTargetHomes, clients, detected, fetchRemoteSkillReference, MAX_SKILL_FILE_BYTES, readSkillFile,
   skillUrl, SkillInstallError, SkillLocalChangesError, SkillTargetLinkedError, type RemoteSkillReference,
 } from "../distribution/skill-files.js";
 export {
@@ -15,8 +15,9 @@ import { digest, download, replaceFile } from "../distribution/distribution-io.j
 async function uninstallTargets() {
   const available = await detected();
   const installed: typeof available = [];
-  for (const entry of available) {
-    for (const home of entry[1]) {
+  for (const [name, homes] of available) {
+    const holding: string[] = [];
+    for (const home of homes) {
       const file = resolve(home, "skills", "qbase-vault", "SKILL.md");
       try {
         await rejectLinks(file);
@@ -25,9 +26,9 @@ async function uninstallTargets() {
         if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
         if (!(err instanceof LinkedPathError)) throw err;
       }
-      installed.push(entry);
-      break;
+      holding.push(home);
     }
+    if (holding.length) installed.push([name, holding]);
   }
   return installed.length ? installed : available;
 }
@@ -36,8 +37,8 @@ async function selectDirectories(args: string[], uninstall = false): Promise<str
   if (args.length === 2 && args[1] && !args[1].startsWith("-")) {
     if (args[0] === "--dir") return [resolve(args[1])];
     if (args[0] === "--target" && Object.hasOwn(clients(), args[1])) {
-      const homes = args[1] === "agy" ? await existingHomes(antigravityHomes()) : [];
-      return (homes.length ? homes : [clients()[args[1]]!]).map(home => resolve(home, "skills"));
+      if (args[1] === "agy") return (await antigravityTargetHomes()).map(home => resolve(home, "skills"));
+      return [resolve(clients()[args[1]]!, "skills")];
     }
   }
   if (args.length) throw new Error(`Usage: qbase skill ${uninstall ? "uninstall" : "install"} [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>]${uninstall ? " [--force]" : ""}`);

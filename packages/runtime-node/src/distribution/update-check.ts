@@ -4,7 +4,9 @@ import { basename, dirname, join } from "node:path";
 import { checksum, fullUi, project, validateReceipt } from "./manifest-v2.js";
 import { parseChannel, type Channel, resolveInstallIdentity, version } from "./install-identity.js";
 import { digest, download, MissingManifest, distributionBase, readOptional } from "./distribution-io.js";
-import { detected, readSkillFile, skillDigest } from "./skill-files.js";
+import {
+  antigravitySkillStatus, detected, readSkillFile, skillDigest, type SkillCopyStatus,
+} from "./skill-files.js";
 
 export const parts = ["node", "git", "cli"] as const;
 
@@ -58,11 +60,10 @@ export async function planUpdate(installDir: string, routing: ReturnType<typeof 
     skillSha256 = await skillDigest();
     const groups = await detected(name => { components[`skill:${name}`] = "unavailable"; });
     for (const [name, directories] of groups) {
-      const copies = await Promise.all(directories.map(directory =>
-        readSkillFile(join(directory, "skills", "qbase-vault", "SKILL.md")).catch(() => null)));
-      const status = copies.includes(null) ? "unavailable"
-        : copies.every(bytes => !bytes) ? "not-installed"
-        : copies.every(bytes => bytes && digest(bytes) === skillSha256) ? "current" : "different";
+      // Antigravity spreads one Skill over several homes, so its status is resolved centrally.
+      const status = name === "agy"
+        ? await antigravitySkillStatus(skillSha256)
+        : await installedCopyStatus(directories, skillSha256);
       components[`skill:${name}`] = status;
       if (status === "different") outdatedSkills.push(name);
     }
@@ -72,6 +73,14 @@ export async function planUpdate(installDir: string, routing: ReturnType<typeof 
   return { v2, manifestBytes, hashes, outdatedSkills, report: { ...routing, needsUpdate, components, outdatedSkills, skillSha256,
     ...(v2?.releaseNotes && { releaseNotes: v2.releaseNotes }),
     version: installed?.version ?? version, available: manifest.version as string, channel: routing.targetChannel } };
+}
+
+async function installedCopyStatus(directories: string[], expected: string): Promise<SkillCopyStatus> {
+  const copies = await Promise.all(directories.map(directory =>
+    readSkillFile(join(directory, "skills", "qbase-vault", "SKILL.md")).catch(() => null)));
+  return copies.includes(null) ? "unavailable"
+    : copies.every(bytes => !bytes) ? "not-installed"
+    : copies.every(bytes => bytes && digest(bytes) === expected) ? "current" : "different";
 }
 
 export async function checkUpdates(options?: { installDir?: string; channel?: string }) {
