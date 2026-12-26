@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createLayerStore } from "../src/platform/layers/LayerStore.ts";
 import { createWindowStore } from "../src/platform/windows/WindowStore.ts";
+import { syncNativeWindowTheme } from "../src/platform/runtime.ts";
 
 test("layer order uses rank, explicit order and registration order, then compacts on cleanup", () => {
   const layers = createLayerStore();
@@ -119,4 +120,24 @@ test("Skill uninstall requires an affirmative destructive confirmation", () => {
   assert.match(ui, /if \(uninstall\) \{\s*const handle = confirm\([\s\S]*确认卸载[\s\S]*destructive: true/);
   const gate = ui.indexOf("if (!(await handle.result.catch(() => false))) return;");
   assert.ok(gate > 0 && gate < ui.indexOf("await uninstallMutation.mutateAsync(item.target)"));
+});
+
+test('native theme sync is fire-and-forget and ignores older shell rejection', async () => {
+  let called;
+  assert.doesNotThrow(() => syncNativeWindowTheme(true, (command, args) => {
+    called = [command, args];
+    return Promise.reject(new Error('older shell'));
+  }, 'dark'));
+  assert.deepEqual(called, ['set_window_theme', { theme: 'dark' }]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotThrow(() => syncNativeWindowTheme(false, () => Promise.reject(new Error('unused')), 'light'));
+});
+
+test('production host wires theme sync to the native command', () => {
+  const host = readFileSync(new URL('../src/platform/production-host.ts', import.meta.url), 'utf8');
+  const root = source('AppRoot.tsx');
+  assert.match(host, /syncWindowTheme:\s*\(theme: ThemeMode\)/);
+  assert.match(host, /syncNativeWindowTheme\(desktop, window\.__TAURI_INTERNALS__\?\.invoke, theme\)/);
+  assert.match(root, /runtime\?\.host\.syncWindowTheme\?\.\(theme\)/);
+  assert.match(root, /\[runtime, theme\]/);
 });

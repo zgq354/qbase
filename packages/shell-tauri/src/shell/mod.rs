@@ -38,7 +38,165 @@ use std::{
     time::{Duration, Instant},
 };
 #[cfg(feature = "desktop")]
-use tauri::{tray::TrayIconBuilder, WebviewWindow};
+use tauri::{tray::TrayIconBuilder, Manager, WebviewWindow};
+
+#[cfg(feature = "desktop")]
+fn preferred_theme(dark: Option<bool>) -> Option<tauri::Theme> {
+    dark.map(|value| {
+        if value {
+            tauri::Theme::Dark
+        } else {
+            tauri::Theme::Light
+        }
+    })
+}
+
+#[cfg(feature = "desktop")]
+fn parse_window_theme(body: &serde_json::Value) -> Option<&'static str> {
+    let args = body.as_object()?;
+    if args.len() != 1 {
+        return None;
+    }
+    match args.get("theme")?.as_str()? {
+        "system" => Some("system"),
+        "light" => Some("light"),
+        "dark" => Some("dark"),
+        _ => None,
+    }
+}
+
+#[cfg(all(test, feature = "desktop"))]
+#[test]
+fn window_theme_parser_requires_exact_enum_object() {
+    use serde_json::json;
+    for (value, expected) in [("system", "system"), ("light", "light"), ("dark", "dark")] {
+        assert_eq!(parse_window_theme(&json!({"theme": value})), Some(expected));
+    }
+    for value in [
+        json!({}),
+        json!({"theme":"auto"}),
+        json!({"theme":null}),
+        json!({"theme":"dark","extra":true}),
+        json!([]),
+    ] {
+        assert_eq!(parse_window_theme(&value), None);
+    }
+}
+
+#[cfg(all(test, feature = "desktop"))]
+#[test]
+fn window_theme_trust_is_limited_to_active_labels_and_origins() {
+    let main = MainTrust::default();
+    main.0
+        .lock()
+        .unwrap()
+        .authorize("main-7".into(), "http://127.0.0.1:3456".into());
+    let settings = SettingsTrust::default();
+    *settings.0.lock().unwrap() = Some((
+        "settings-8".into(),
+        "http://127.0.0.1:3456".into(),
+        "instance".into(),
+    ));
+    assert!(trusted_theme_window(
+        "main-7",
+        "http://127.0.0.1:3456/",
+        &main,
+        &settings
+    ));
+    assert!(trusted_theme_window(
+        "settings-8",
+        "http://127.0.0.1:3456/",
+        &main,
+        &settings
+    ));
+    assert!(trusted_theme_window(
+        "settings-8",
+        "http://127.0.0.1:3456/#/settings",
+        &main,
+        &settings
+    ));
+    assert!(!trusted_theme_window(
+        "main-9",
+        "http://127.0.0.1:3456/",
+        &main,
+        &settings
+    ));
+    assert!(!trusted_theme_window(
+        "settings-8",
+        "http://127.0.0.1:3456/evil",
+        &main,
+        &settings
+    ));
+    assert!(!trusted_theme_window(
+        "settings-8",
+        "http://127.0.0.1:3457/#/settings",
+        &main,
+        &settings
+    ));
+}
+
+#[cfg(feature = "desktop")]
+fn trusted_theme_window(
+    label: &str,
+    url: &str,
+    main: &MainTrust,
+    settings: &SettingsTrust,
+) -> bool {
+    if label.starts_with("main-") {
+        return main.0.lock().unwrap().check(label, url).is_some();
+    }
+    if label.starts_with("settings-") {
+        let active = settings.0.lock().unwrap();
+        return active
+            .as_ref()
+            .is_some_and(|(l, origin, _)| {
+                l == label && url.split('#').next().unwrap_or("") == format!("{origin}/")
+            });
+    }
+    false
+}
+
+#[cfg(feature = "desktop")]
+#[tauri::command]
+fn set_window_theme(
+    window: WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+    main: tauri::State<'_, MainTrust>,
+    settings: tauri::State<'_, SettingsTrust>,
+    theme: String,
+) -> Result<(), &'static str> {
+    let parsed = match request.body() {
+        tauri::ipc::InvokeBody::Json(body) => parse_window_theme(body),
+        _ => None,
+    }
+    .ok_or("invalid theme arguments")?;
+    if parsed != theme {
+        return Err("invalid theme arguments");
+    }
+    let url = window.url().map_err(|_| "invalid window")?;
+    if !trusted_theme_window(window.label(), url.as_str(), &main, &settings) {
+        return Err("untrusted window");
+    }
+    let native = match parsed {
+        "system" => None,
+        "light" => Some(tauri::Theme::Light),
+        _ => Some(tauri::Theme::Dark),
+    };
+    let app = window.app_handle();
+    app.set_theme(native);
+    for webview in app.webview_windows().values() {
+        webview
+            .set_theme(native)
+            .map_err(|_| "theme update failed")?;
+        let is_dark = native
+            .map(|t| t == tauri::Theme::Dark)
+            .unwrap_or_else(|| matches!(webview.theme(), Ok(tauri::Theme::Dark)));
+        webview
+            .set_background_color(Some(crate::shell::windows::window_background(is_dark)))
+            .map_err(|_| "theme update failed")?;
+    }
+    Ok(())
+}
 
 #[cfg(feature = "desktop")]
 const TRAY_MENU_REFRESH_INTERVAL: Duration = Duration::from_secs(15);
@@ -707,6 +865,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             bootstrap_managed_core,
             crate::shell::window_sizing::set_window_content_size,
+            set_window_theme,
             service::get_cli_launcher_status,
             service::ensure_cli_launcher,
             service::run_service_action,
@@ -723,6 +882,10 @@ pub fn run() {
             }
         }))
         .setup(move |app| {
+            let dark = paths::data_path()
+                .ok()
+                .and_then(|home| crate::platform::preferences::dark(&home));
+            app.set_theme(preferred_theme(dark));
             let background = std::env::args()
                 .any(|arg| arg == crate::platform::autostart::BACKGROUND_ARG)
                 || crate::platform::autostart::launched_as_login_item();

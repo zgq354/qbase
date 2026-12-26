@@ -6,6 +6,7 @@ on:
     paths:
       - "packages/shell-tauri/**"
       - "scripts/release/publish-shell.mjs"
+      - "scripts/release/build-macos-dmg.mjs"
       - ".github/workflows/release-macos-shell.yml"
   workflow_dispatch:
     inputs:
@@ -136,7 +137,7 @@ jobs:
           ditto -c -k --keepParent "$app" signed/qbase.app.zip
           echo "QBASE_GUI_SHA256=$(shasum -a 256 signed/qbase.app.zip | cut -d' ' -f1)" >> "$GITHUB_ENV"
           echo "QBASE_GUI_REVISION=$GITHUB_SHA" >> "$GITHUB_ENV"
-          hdiutil create -volname qbase -srcfolder image -format UDZO signed/qbase.dmg
+          node ../../scripts/release/build-macos-dmg.mjs --app image/qbase.app --output signed/qbase.dmg --volname qbase
           codesign --timestamp --sign "$IDENTITY" signed/qbase.dmg
           notarize signed/qbase.dmg signed/qbase.dmg
       - uses: actions/upload-artifact@v7

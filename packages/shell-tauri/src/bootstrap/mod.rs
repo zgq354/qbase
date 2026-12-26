@@ -137,14 +137,15 @@ fn compare_versions(remote: &str, current: &str) -> &'static str {
     }
 }
 
-fn canonical_release_notes_url(raw: &str) -> Option<tauri::Url> {
+fn canonical_release_notes_url(raw: &str) -> Option<String> {
     fn fits_limit(value: &str) -> bool {
         value.len() <= 512 && !value.bytes().any(|b| b.is_ascii_control())
     }
     if !fits_limit(raw) {
         return None;
     }
-    let url = tauri::Url::parse(raw).ok()?;
+    let parsed = ureq::get(raw).request_url().ok()?;
+    let url = parsed.as_url();
     let allowed = fits_limit(url.as_str())
         && url.scheme() == "https"
         && url.username().is_empty()
@@ -155,7 +156,7 @@ fn canonical_release_notes_url(raw: &str) -> Option<tauri::Url> {
             Some("github.com") => url.path().starts_with("/zgq354/qbase/"),
             _ => false,
         };
-    allowed.then_some(url)
+    allowed.then(|| url.as_str().to_owned())
 }
 
 pub fn is_allowed_release_notes_url(raw: &str) -> bool {

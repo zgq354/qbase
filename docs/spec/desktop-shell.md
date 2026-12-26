@@ -18,6 +18,7 @@
 | `settings-*` | `settings-lifecycle` + `SettingsTrust` | `get_cli_launcher_status`、`ensure_cli_launcher`、`run_service_action` | 仅限活跃设置窗的精确回环地址，入队与执行前均复核授权 |
 | `settings-*` | `settings-autostart` + Rust 活跃设置窗门禁 | `get_autostart_status`、`set_autostart_enabled` | 仅限 `http://127.0.0.1:*/*`，精确匹配活跃会话 origin 与请求体字段；会话过期或排空时立即撤销 |
 | `main-*` | `main-directory-picker` + `MainTrust` 代次门禁 | `pick_vault_directory` | 打开对话框前后双重校验活跃代次、标签、会话 origin 与空请求体 `{}`；仅返回规范化目录路径或取消，不执行仓库业务逻辑，经 `host_capabilities.directory_picker` 先扩后收暴露 |
+| `main-*`、`settings-*` | `window-theme` + 活跃窗口信任门禁 | `set_window_theme` | 仅接受 `{ "theme": "system" | "light" | "dark" }`，同步原生应用与所有窗口外观，不提供业务能力 |
 | `install` | `install-bootstrap`（仅本地安装页） | `bootstrap_managed_core` | 仅接受 `channel` 与可选的单次回调 `progress`，安装页按 GUI 版本名称展示，校验 v2 组件与 UI 后提交内部入口并自动配置命令行，外部冲突不阻断内部安装 |
 | `install`、`aux` | 独立本地 `aux-window-sizing` | `set_window_content_size` | 仅调整调用窗口自身的内容尺寸。安装页权限不向其他辅助页传递。 |
 
@@ -26,6 +27,7 @@
 - 唯一参数为 `request: { width?: number, height?: number }`，至少提供一个有限正数，拒绝未知字段。返回 `{ width, height, clamped }`，尺寸均为逻辑像素的窗口内尺寸。任一请求值受限或被忽略而与目标值不同，`clamped` 为真。调用方不能指定窗口、位置、路径或 URL。
 - `WindowSizingPolicy` 按标签和当前页面精确匹配。只认 `tauri://localhost` 与 `http://tauri.localhost`，拒绝查询及片段。`install` 只认 `/install.html`，`aux` 只认 `/wait.html`、`/retry.html`、`/upgrade.html`。标签复用时按独立实例序号过滤旧窗口事件。
 - 两项策略均只允许高度，范围为 200–760。当前逻辑内宽按窗口缩放因子从物理内宽换算，忽略请求宽度。外高不能超过当前显示器逻辑工作区高度的 85%，可获取窗口位置时还需限制在窗口顶边至工作区底边的剩余空间内。扣除窗框高度后得到内高上限，小屏上限优先。窗口管理器应用尺寸时保留原位置。
+- macOS `FullSizeContentView` 下，从主线程读取 `NSWindow.frame` 与 `contentLayoutRect` 的高度差作为标题栏 inset。策略按可见内容高度计算，原生窗口调整目标加回 inset；返回值仍是可见内容高度。其他平台 inset 为 0。
 - 新增宿主窗口须显式声明能力、精确页面信任条件、允许维度及上下限。主窗、设置页和生产 `HostBridge` 未接入此命令。
 
 ### 1.2 设置窗口维护
@@ -158,6 +160,6 @@
 
 ### 初始主题与卸载确认
 
-桌面端创建主窗口、设置窗和辅助窗时只读用户偏好，检查数据目录和文件无软链、普通文件不超过 64 KiB 且版本为 1。深色底为 RGB(16, 20, 25)，浅色底为 RGB(245, 247, 250)，跟随系统或读取异常时沿用系统主题。无需新增窗口命令。
+桌面端创建主窗口、设置窗和辅助窗时只读用户偏好，检查数据目录和文件无软链、普通文件不超过 64 KiB 且版本为 1。`system`、`light`、`dark` 映射到系统、浅色和深色原生窗口主题；主题变化经 `set_window_theme` 同步应用与全部现有 WebView 窗口。深色底为 RGB(16, 20, 25)，浅色底为 RGB(245, 247, 250)，跟随系统或读取异常时沿用系统主题。
 
 开机自启以系统登录项为唯一依据。仅在支持且已开启或待批准时，卸载本地服务的确认框提供默认不勾选的关闭选项。勾选后先关闭并更新状态。关闭失败或仍启用、待批准时提示并中止卸载。取消、按 Esc 或关闭自启失败后，焦点返回仍在窗口中的卸载按钮。
