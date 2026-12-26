@@ -38,6 +38,8 @@ use std::{
     time::{Duration, Instant},
 };
 #[cfg(feature = "desktop")]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+#[cfg(feature = "desktop")]
 use tauri::{tray::TrayIconBuilder, Manager, WebviewWindow};
 
 #[cfg(feature = "desktop")]
@@ -240,6 +242,116 @@ const TRAY_MENU_REFRESH_INTERVAL: Duration = Duration::from_secs(15);
 #[cfg(feature = "desktop")]
 fn tray_interaction_due(mode: MenuMode, user_stopped: bool, elapsed: Duration) -> bool {
     mode == MenuMode::Normal && !user_stopped && elapsed >= Duration::from_secs(1)
+}
+
+#[cfg(feature = "desktop")]
+fn tray_event_action(windows: bool, mode: MenuMode, event: &TrayIconEvent) -> Option<Event> {
+    match (windows, event) {
+        (
+            true,
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            },
+        ) => Some(if mode == MenuMode::UpgradeRequired {
+            Event::Guide
+        } else {
+            Event::Open(Surface::Main)
+        }),
+        (
+            true,
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Down,
+                ..
+            },
+        ) => None,
+        (true, TrayIconEvent::Enter { .. })
+        | (
+            true,
+            TrayIconEvent::Click {
+                button: MouseButton::Right,
+                ..
+            },
+        ) => Some(Event::RefreshTray),
+        (false, TrayIconEvent::Enter { .. } | TrayIconEvent::Click { .. }) => {
+            Some(Event::RefreshTray)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(all(test, feature = "desktop"))]
+#[test]
+fn tray_event_actions_follow_platform_interaction_contract() {
+    use tauri::PhysicalPosition;
+    let click = |button, button_state| TrayIconEvent::Click {
+        id: "main".into(),
+        position: PhysicalPosition::new(0.0, 0.0),
+        rect: tauri::Rect {
+            position: tauri::Position::Physical(PhysicalPosition::new(0, 0)),
+            size: tauri::Size::Physical(tauri::PhysicalSize::new(16, 16)),
+        },
+        button,
+        button_state,
+    };
+    let enter = TrayIconEvent::Enter {
+        id: "main".into(),
+        position: PhysicalPosition::new(0.0, 0.0),
+        rect: tauri::Rect {
+            position: tauri::Position::Physical(PhysicalPosition::new(0, 0)),
+            size: tauri::Size::Physical(tauri::PhysicalSize::new(16, 16)),
+        },
+    };
+    assert!(matches!(
+        tray_event_action(
+            true,
+            MenuMode::Normal,
+            &click(MouseButton::Left, MouseButtonState::Up)
+        ),
+        Some(Event::Open(Surface::Main))
+    ));
+    assert!(matches!(
+        tray_event_action(
+            true,
+            MenuMode::UpgradeRequired,
+            &click(MouseButton::Left, MouseButtonState::Up)
+        ),
+        Some(Event::Guide)
+    ));
+    assert!(tray_event_action(
+        true,
+        MenuMode::Normal,
+        &click(MouseButton::Left, MouseButtonState::Down)
+    )
+    .is_none());
+    assert!(matches!(
+        tray_event_action(
+            true,
+            MenuMode::Normal,
+            &click(MouseButton::Right, MouseButtonState::Up)
+        ),
+        Some(Event::RefreshTray)
+    ));
+    assert!(matches!(
+        tray_event_action(true, MenuMode::Normal, &enter),
+        Some(Event::RefreshTray)
+    ));
+    for event in [
+        click(MouseButton::Left, MouseButtonState::Up),
+        click(MouseButton::Left, MouseButtonState::Down),
+        click(MouseButton::Right, MouseButtonState::Up),
+    ] {
+        assert!(matches!(
+            tray_event_action(false, MenuMode::Normal, &event),
+            Some(Event::RefreshTray)
+        ));
+    }
+    assert!(matches!(
+        tray_event_action(false, MenuMode::Normal, &enter),
+        Some(Event::RefreshTray)
+    ));
 }
 
 #[cfg(feature = "desktop")]
@@ -951,6 +1063,10 @@ pub fn run() {
             let hover = control.clone();
             let clicks = control.clone();
             let mut tray = TrayIconBuilder::with_id("main");
+            #[cfg(target_os = "windows")]
+            {
+                tray = tray.show_menu_on_left_click(false);
+            }
             #[cfg(target_os = "macos")]
             {
                 tray = tray.icon_templated(tauri::include_image!("tray-icon.png"));
@@ -974,12 +1090,10 @@ pub fn run() {
             }
             tray.menu(&menu)
                 .on_tray_icon_event(move |_, event| {
-                    use tauri::tray::TrayIconEvent;
-                    if matches!(
-                        event,
-                        TrayIconEvent::Enter { .. } | TrayIconEvent::Click { .. }
-                    ) {
-                        hover.send(Event::RefreshTray);
+                    if let Some(action) =
+                        tray_event_action(cfg!(target_os = "windows"), hover.mode(), &event)
+                    {
+                        hover.send(action);
                     }
                 })
                 .on_menu_event(move |_, event| match event.id.as_ref() {

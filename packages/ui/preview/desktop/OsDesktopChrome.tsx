@@ -127,7 +127,12 @@ export function OsDesktopChrome({ config, store, windows, open, vaults, onActiva
         }}
         onClick={(e) => {
           e.currentTarget.focus();
-          showMenu(menu === "qbase" ? null : "qbase");
+          if (!mac) {
+            showMenu(null);
+            launch(config.scenario === "upgrade-required" ? "shell-upgrade" : "main");
+          } else {
+            showMenu(menu === "qbase" ? null : "qbase");
+          }
         }}
       >
         <Brand />
@@ -224,6 +229,9 @@ export function OsDesktopChrome({ config, store, windows, open, vaults, onActiva
             ) : (
               <>
                 <button onClick={() => launch("main")}>打开 qbase</button>
+                {config.scenario === "upgrade-required" && (
+                  <button onClick={() => launch("shell-upgrade")}>查看升级指引</button>
+                )}
                 {activeVault && (
                   <>
                     <hr />
