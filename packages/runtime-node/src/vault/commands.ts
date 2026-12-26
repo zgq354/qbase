@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { checkDerived, pinnedRoot, rejectLinks } from "./pinned-root.js";
-import { git, gitObjectsFingerprint, hasGitHead, validateGitRepository, resolveHeadCommit, registerGitCacheReset } from "./git.js";
+import { git, gitObjectsFingerprint, hasGitHead, hasHistoryShapingMetadata, validateGitRepository, resolveHeadCommit, registerGitCacheReset } from "./git.js";
 import { mkdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import {
@@ -752,8 +752,9 @@ export async function runSnapshotLog(cwd: string, options?: { limit?: number }):
   const gitDir = await validateGitRepository(repoRoot);
   const limit = Math.max(1, Math.min(options?.limit ?? 10, 100));
   const head = await resolveHeadCommit(repoRoot);
-  const objectsFingerprint = await gitObjectsFingerprint(gitDir);
-  const key = head && objectsFingerprint ? `${gitDir}\0${head}\0${objectsFingerprint}\0${limit}` : "";
+  const historyShaped = await hasHistoryShapingMetadata(gitDir);
+  const objectsFingerprint = head && !historyShaped ? await gitObjectsFingerprint(gitDir, head) : null;
+  const key = head && objectsFingerprint && !historyShaped ? `${gitDir}\0${head}\0${objectsFingerprint}\0${limit}` : "";
   const cached = key ? snapshotLogCache.get(key) : undefined;
   if (cached) {
     snapshotLogCache.delete(key);
@@ -777,8 +778,8 @@ export async function runSnapshotLog(cwd: string, options?: { limit?: number }):
       const [commit = "", date = "", ...msgParts] = line.split("\t");
       return { commit, date, message: msgParts.join("\t") };
     });
-  if (key && await resolveHeadCommit(repoRoot) === head &&
-      await gitObjectsFingerprint(gitDir) === objectsFingerprint) {
+  if (key && await resolveHeadCommit(repoRoot) === head && !await hasHistoryShapingMetadata(gitDir) &&
+      await gitObjectsFingerprint(gitDir, head!) === objectsFingerprint) {
     snapshotLogCache.set(key, result);
     if (snapshotLogCache.size > 64) snapshotLogCache.delete(snapshotLogCache.keys().next().value!);
   }

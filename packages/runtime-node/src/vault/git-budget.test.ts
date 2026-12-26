@@ -90,6 +90,58 @@ test("unchanged qbase HEAD uses one subprocess on the second full read round", a
   assert.equal(third.inspected.snapshotCount, first.inspected.snapshotCount + 1);
 });
 
+test("shallow and replacement refs bypass the DAG caches", async t => {
+  const base = await mkdtemp(join(tmpdir(), "qbase-git-history-shaping-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const root = join(base, "vault");
+  const mirror = join(base, "mirror.git");
+  await runInit(root, { name: "history-shaping-vault", layout: "minimal", skipBackup: true });
+  await writeFile(join(root, "one.md"), "first\n");
+  await runSnapshotSave(root, { message: "second commit", skipBackup: true });
+  await writeFile(join(root, "two.md"), "second\n");
+  await runSnapshotSave(root, { message: "third commit", skipBackup: true });
+  await mkdir(mirror);
+  await gitInitBare(mirror);
+  await pushMirror(root, mirror);
+  resetGitTestState();
+  assert.equal((await runVaultSummary(root, { skills: { clientHomes: {}, sharedSkillsDir: join(base, "no-skills") } })).snapshotCount, 3);
+  assert.equal((await runSnapshotLog(root)).length, 3);
+  assert.equal((await inspectBareRepo(mirror))?.snapshotCount, 3);
+
+  const head = await resolveHeadCommit(root);
+  assert.ok(head);
+  await writeFile(join(root, ".git", "shallow"), `${head}\n`);
+  await writeFile(join(mirror, "shallow"), `${head}\n`);
+  assert.equal((await runVaultSummary(root, { skills: { clientHomes: {}, sharedSkillsDir: join(base, "no-skills") } })).snapshotCount, 1);
+  assert.equal((await runSnapshotLog(root)).length, 1);
+  assert.equal((await inspectBareRepo(mirror))?.snapshotCount, 1);
+  await unlink(join(root, ".git", "shallow"));
+  await unlink(join(mirror, "shallow"));
+
+  const { stdout } = await execFile("git", ["-C", root, "rev-list", "--reverse", "HEAD"]);
+  const firstCommit = stdout.trim().split(/\r?\n/)[0]!;
+  await mkdir(join(root, ".git", "refs", "replace"));
+  await mkdir(join(mirror, "refs", "replace"));
+  await writeFile(join(root, ".git", "refs", "replace", head), `${firstCommit}\n`);
+  await writeFile(join(mirror, "refs", "replace", head), `${firstCommit}\n`);
+  assert.equal((await runVaultSummary(root, { skills: { clientHomes: {}, sharedSkillsDir: join(base, "no-skills") } })).snapshotCount, 1);
+  assert.equal((await runSnapshotLog(root)).length, 1);
+  assert.equal((await inspectBareRepo(mirror))?.snapshotCount, 1);
+  await unlink(join(root, ".git", "refs", "replace", head));
+  await unlink(join(mirror, "refs", "replace", head));
+  await execFile("git", ["-C", root, "pack-refs", "--all", "--prune"]);
+  await execFile("git", ["--git-dir", mirror, "pack-refs", "--all", "--prune"]);
+  for (const gitDir of [join(root, ".git"), mirror]) {
+    const packedPath = join(gitDir, "packed-refs");
+    const packed = await readFile(packedPath, "utf8").catch(() => "");
+    const withoutReplace = packed.split(/\r?\n/).filter(line => !line.endsWith(` refs/replace/${head}`)).join("\n");
+    await writeFile(packedPath, `${withoutReplace}${withoutReplace ? "\n" : ""}${firstCommit} refs/replace/${head}\n`);
+  }
+  assert.equal((await runVaultSummary(root, { skills: { clientHomes: {}, sharedSkillsDir: join(base, "no-skills") } })).snapshotCount, 1);
+  assert.equal((await runSnapshotLog(root)).length, 1);
+  assert.equal((await inspectBareRepo(mirror))?.snapshotCount, 1);
+});
+
 test("oversized packed refs fall back to Git for local history and mirror inspection", async t => {
   const base = await mkdtemp(join(tmpdir(), "qbase-git-fallback-"));
   t.after(() => rm(base, { recursive: true, force: true }));

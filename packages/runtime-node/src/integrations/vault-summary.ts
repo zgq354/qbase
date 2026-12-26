@@ -39,7 +39,7 @@ import type {
 import { antigravityHomes } from "../distribution/skill-files.js";
 import { rejectLinks } from "../vault/pinned-root.js";
 import { skillClientHomes } from "./skill-installation.js";
-import { git, gitObjectsFingerprint, hasGitHead, validateGitRepository, resolveHeadCommit, registerGitCacheReset } from "../vault/git.js";
+import { git, gitObjectsFingerprint, hasGitHead, hasHistoryShapingMetadata, validateGitRepository, resolveHeadCommit, registerGitCacheReset } from "../vault/git.js";
 import { checkDerived } from "../vault/pinned-root.js";
 import { findQbaseRoot, loadConfig } from "../vault/repo-fs.js";
 
@@ -335,8 +335,9 @@ async function readGitHistorySummary(
 ): Promise<{ firstSnapshotAt: string | null; snapshotCount: number }> {
   const gitDir = await validateGitRepository(repoRoot);
   const head = await resolveHeadCommit(repoRoot);
-  const objectsFingerprint = await gitObjectsFingerprint(gitDir);
-  const key = head && objectsFingerprint ? `${gitDir}\0${head}\0${objectsFingerprint}` : "";
+  const historyShaped = await hasHistoryShapingMetadata(gitDir);
+  const objectsFingerprint = head && !historyShaped ? await gitObjectsFingerprint(gitDir, head) : null;
+  const key = head && objectsFingerprint && !historyShaped ? `${gitDir}\0${head}\0${objectsFingerprint}` : "";
   const cached = key ? historyCache.get(key) : undefined;
   if (cached) { historyCache.delete(key); historyCache.set(key, cached); return { ...cached }; }
   let countRes;
@@ -367,8 +368,8 @@ async function readGitHistorySummary(
     }
   }
   const result = { firstSnapshotAt: earliestIso, snapshotCount };
-  if (key && await resolveHeadCommit(repoRoot) === head &&
-      await gitObjectsFingerprint(gitDir) === objectsFingerprint) {
+  if (key && await resolveHeadCommit(repoRoot) === head && !await hasHistoryShapingMetadata(gitDir) &&
+      await gitObjectsFingerprint(gitDir, head!) === objectsFingerprint) {
     historyCache.delete(key); historyCache.set(key, result);
     if (historyCache.size > 64) historyCache.delete(historyCache.keys().next().value!);
   }

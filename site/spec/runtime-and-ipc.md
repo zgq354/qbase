@@ -246,5 +246,5 @@ Windows 未签名桌面常驻进程若高频派生隐藏 `git.exe`，会放大 `
 - 所有 Git 子进程继续使用隐藏窗口启动；配置校验仍由真实 `git config --file ... --no-includes --null --name-only --list` 完成，不以手写解析器替代。
 - `.git/config` 先经 `lstat` 确认普通文件。不超过 64 KiB 时按原始字节 SHA-256 命中进程内有界白名单缓存；更大的合法普通文件跳过缓存并照常交给真实 Git 校验。未命中执行 Git 校验；仅当校验后再次读取的字节哈希未变且校验通过时缓存。仓库每次仍检查目录、存储树、禁用元数据文件及 config 文件类型。
 - HEAD、loose ref 与 `packed-refs` 可由只读 Node 解析器在有界读取及拒绝软链条件下解析。无法确定时回退 Git 命令；空仓、reftable、超限和不支持的布局不得复用陈旧结果。
-- Summary、快照列表和 bare mirror 统计按规范 Git 目录、当前 commit SHA 与 `objects/` 存储指纹复用只读 DAG 结果。指纹以排序后的相对路径、inode、大小、mtime 和 ctime 计算；对象删除、截断或覆写会使缓存失效。遍历拒绝软链及特殊文件并受条目数限制；超限时跳过缓存并运行真实 Git。查缓存前必须先完成仓库安全检查，缓存有界且结果不得由调用方修改。
+- Summary、快照列表和 bare mirror 统计按规范 Git 目录、当前 commit SHA 与 `objects/` 分桶存储指纹复用只读 DAG 结果。指纹记录 loose object 分桶目录 inode、mtime、ctime 与文件数，记录 `pack/`、`info/` 下有限数量文件的路径与 inode、大小、mtime、ctime，并单独记录 HEAD 对象元数据；这样避免逐个检查所有 loose object，同时让对象删除及 HEAD 对象覆写使缓存失效。遍历拒绝软链及特殊文件并受条目数限制；未知布局或超限时跳过缓存并运行真实 Git。存在 `.git/shallow`、`info/grafts`、非空或异常的 `refs/replace/`，或 `packed-refs` 含 replace ref / 超过读取上限时，也跳过 DAG 缓存。查缓存前必须先完成仓库安全检查，缓存有界且结果不得由调用方修改。
 - 首次 SSE `ready` 仍执行后台全量对账，以覆盖 bootstrap 到建连期间的外部变更；只读 DAG 按 commit SHA 复用后，HEAD 未变时该轮至多派生一次 `git status`。窗口 `focus` 全量刷新以四秒冷却窗合并，SSE 唤醒活跃度检查不受影响。
