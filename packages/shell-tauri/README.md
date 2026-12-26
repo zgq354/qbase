@@ -13,6 +13,6 @@ npx --yes @tauri-apps/cli@2 build
 ## 验证
 
 - 无桌面构建依赖时可在本目录运行 `cargo test --locked --no-default-features`。
-- 在仓库根执行 `pnpm build` 后，回到本目录运行 `node smoke.mjs` 或 `node smoke.mjs --no-default-features`。脚本在 `target/` 创建一次性受管安装，单独运行标记为 ignored 的联调测试，结束时清理。请勿直接对日常数据目录运行该用例。
+- 在仓库根执行 `pnpm build` 后，回到本目录运行 `node tests/smoke.mjs` 或 `node tests/smoke.mjs --no-default-features`。脚本在 `target/` 创建一次性受管安装，单独运行标记为 ignored 的联调测试，结束时清理。请勿直接对日常数据目录运行该用例。
 - CI 构建调试包。受保护的 macOS 工作流单独构建 arm64 发布包，签名、公证并装订票据后输出保留应用结构的 ZIP 和 DMG。
 - 真机验收按照 [D2b 场景](../../docs/spec/changes/shell-d2b-tauri-tray.md#verification-scenarios) 执行，重点检查 LaunchServices、WebView2、窗口回收、升级与关窗竞态。

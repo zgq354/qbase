@@ -614,7 +614,7 @@ mod tests {
         assert!(State::ConfirmedDead.startable());
     }
     #[test]
-    #[ignore = "invoked by smoke.mjs in a disposable installation"]
+    #[ignore = "invoked by tests/smoke.mjs in a disposable installation"]
     fn managed_cli() -> Result<()> {
         let root = std::env::var("QBASE_SMOKE")?;
         ensure!(paths::runtime()?.starts_with(dunce::canonicalize(root)?));

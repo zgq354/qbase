@@ -5,11 +5,11 @@
   "app": { "windows": [] },
   "bundle": {
     "active": true,
-    "icon": ["icon.png", "icon.icns", "icon.ico"],
+    "icon": ["assets/icons/icon.png", "assets/icons/icon.icns", "assets/icons/icon.ico"],
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "installerIcon": "icon.ico"
+        "installerIcon": "assets/icons/icon.ico"
       }
     }
   }

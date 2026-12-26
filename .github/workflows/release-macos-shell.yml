@@ -55,7 +55,7 @@ jobs:
           mkdir image
           mv target/release/bundle/macos/qbase.app image/
           mkdir -p image/qbase.app/Contents/Helpers
-          clang -arch arm64 -Os -Wall -Werror swap-helper.c -o image/qbase.app/Contents/Helpers/qbase-swap-helper
+          clang -arch arm64 -Os -Wall -Werror native/macos/swap-helper.c -o image/qbase.app/Contents/Helpers/qbase-swap-helper
           test -z "$(find image -type f \( -name node -o -name git \) -print)"
           dirty="$(git status --porcelain --untracked-files=no)"
           if [ -n "$dirty" ]; then
