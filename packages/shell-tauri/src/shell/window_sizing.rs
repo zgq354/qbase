@@ -1,6 +1,55 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use std::sync::{Arc, Mutex};
 
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+pub(crate) fn titlebar_inset_logical(window: &tauri::WebviewWindow) -> f64 {
+    use std::sync::mpsc;
+    fn read(window: &tauri::WebviewWindow) -> f64 {
+        window
+            .ns_window()
+            .ok()
+            .and_then(|raw| {
+                if raw.is_null() {
+                    return None;
+                }
+                let ns_window: &objc2_app_kit::NSWindow = unsafe { &*raw.cast() };
+                let frame = ns_window.frame().size.height;
+                let content = ns_window.contentLayoutRect().size.height;
+                let inset = (frame - content).max(0.0);
+                inset.is_finite().then_some(inset.clamp(0.0, 128.0))
+            })
+            .unwrap_or(0.0)
+    }
+
+    if objc2_foundation::MainThreadMarker::new().is_some() {
+        return read(window);
+    }
+
+    let (tx, rx) = mpsc::sync_channel(1);
+    let current = window.clone();
+    if window
+        .run_on_main_thread(move || {
+            let _ = tx.send(read(&current));
+        })
+        .is_err()
+    {
+        return 0.0;
+    }
+    rx.recv().unwrap_or(0.0)
+}
+
+#[cfg(all(feature = "desktop", not(target_os = "macos")))]
+pub(crate) fn titlebar_inset_logical(_: &tauri::WebviewWindow) -> f64 {
+    0.0
+}
+
+fn content_dimensions(inner_height: f64, outer_height: f64, inset: f64) -> (f64, f64) {
+    (
+        (inner_height - inset).max(0.0),
+        (outer_height - inner_height).max(0.0) + inset,
+    )
+}
+
 // Missing fields use Option::default. A present field must be a number,
 // including when a JS non-finite number would serialize as JSON null.
 fn dimension<'de, D: Deserializer<'de>>(input: D) -> Result<Option<f64>, D::Error> {
@@ -247,15 +296,18 @@ pub(crate) fn set_window_content_size(
             (f64::from(pos.y) - f64::from(monitor.work_area().position.y)) / monitor.scale_factor()
         })
         .unwrap_or(0.0);
+    let inset = titlebar_inset_logical(&window);
+    let (current_content_height, chrome_height) =
+        content_dimensions(inner.height, outer.height, inset);
     let result = sizing.resolve(
         request,
         inner.width,
-        inner.height,
+        current_content_height,
         work.height,
         top_offset,
-        (outer.height - inner.height).max(0.0),
+        chrome_height,
     )?;
-    let logical = tauri::LogicalSize::new(result.width, result.height);
+    let logical = tauri::LogicalSize::new(result.width, result.height + inset);
     let target = logical.to_physical::<u32>(scale);
     let pixels = (target.width, target.height);
     let blocked = suspended(&window);
@@ -267,7 +319,7 @@ pub(crate) fn set_window_content_size(
     if !apply {
         return Ok(WindowContentSizeResult {
             width: inner.width,
-            height: inner.height,
+            height: (inner.height - inset).max(0.0),
             clamped: result.clamped || target != physical,
         });
     }
@@ -286,6 +338,34 @@ pub(crate) fn set_window_content_size(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inset_math_recovers_visible_content_and_chrome() {
+        assert_eq!(content_dimensions(360.0, 360.0, 28.0), (332.0, 28.0));
+        let result = AUXILIARY
+            .resolve(
+                WindowContentSizeRequest {
+                    width: None,
+                    height: Some(600.0),
+                },
+                520.0,
+                332.0,
+                600.0,
+                0.0,
+                63.0,
+            )
+            .unwrap();
+        assert_eq!(result.height, 447.0);
+        let actual_native_target = result.height + 28.0;
+        assert_eq!(actual_native_target, 475.0);
+        assert_eq!(result.height + 28.0, actual_native_target);
+        let mut fit = AutoFit {
+            current: Some((520, 360)),
+            ..AutoFit::default()
+        };
+        assert!(fit.request((520, 360), (520, actual_native_target as u32), false));
+        assert_eq!(fit.pending.last(), Some(&(520, 475)));
+    }
 
     #[test]
     fn sizing_requires_exact_local_page_and_label() {

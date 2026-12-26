@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { basename, extname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { basename, dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import metadata from "./package.json" with { type: "json" };
 
@@ -244,5 +244,10 @@ export function runBundle({
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  runBundle({ verify: process.argv.includes("--verify") });
+  const packageDir = dirname(fileURLToPath(import.meta.url));
+  runBundle({
+    distDir: join(packageDir, "dist"),
+    srcDir: join(packageDir, "src"),
+    verify: process.argv.includes("--verify"),
+  });
 }

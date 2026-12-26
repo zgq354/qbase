@@ -13,7 +13,8 @@ import {
   pickVaultDirectory,
   setAutostartEnabled,
 } from "../client";
-import { detectHostPlatform, type HostBridge } from "./runtime";
+import { detectHostPlatform, syncNativeWindowTheme, type HostBridge } from "./runtime";
+import type { ThemeMode } from "../hooks";
 
 export function createProductionHost(): HostBridge {
   return {
@@ -24,6 +25,9 @@ export function createProductionHost(): HostBridge {
     ...(guiVersion && { guiVersion }),
     expiredMessage: expired,
     openSurface,
+    syncWindowTheme: (theme: ThemeMode) => {
+      syncNativeWindowTheme(desktop, window.__TAURI_INTERNALS__?.invoke, theme);
+    },
     cliLauncher: {
       supported: desktop && initialSurface === "settings" && Boolean(hostCapabilities.cli_launcher && window.__TAURI_INTERNALS__?.invoke),
       getStatus: () => cliLauncher(),

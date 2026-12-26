@@ -101,6 +101,10 @@ export function AppRoot({
   const router = useMemo(() => externalRouter ?? createAppRouter(), [externalRouter]);
 
   useEffect(() => {
+    runtime?.host.syncWindowTheme?.(theme);
+  }, [runtime, theme]);
+
+  useEffect(() => {
     if (sessionExpired || upgrade) {
       void queryClient.cancelQueries();
     }

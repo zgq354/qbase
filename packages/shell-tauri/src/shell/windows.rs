@@ -30,6 +30,16 @@ use super::{
     recovery::{auxiliary_url, recovery},
     session::*,
 };
+
+fn preferred_theme(dark: Option<bool>) -> Option<tauri::Theme> {
+    dark.map(|value| {
+        if value {
+            tauri::Theme::Dark
+        } else {
+            tauri::Theme::Light
+        }
+    })
+}
 #[derive(Default)]
 pub(super) struct WindowSlot {
     pub(super) window: Option<WebviewWindow>,
@@ -510,6 +520,7 @@ impl Shell {
         let builder = WebviewWindowBuilder::new(&self.app, label, WebviewUrl::App(page.into()))
             .title("qbase")
             .inner_size(width, height)
+            .theme(preferred_theme(dark))
             .prevent_overflow()
             .center()
             .background_color(window_background(dark.unwrap_or(false)))
@@ -530,6 +541,13 @@ impl Shell {
             }
             return None;
         };
+        let inset = super::window_sizing::titlebar_inset_logical(&w);
+        if inset > 0.0 {
+            let _ = w.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+                width,
+                height + inset,
+            )));
+        }
         if !self.active(id) {
             let _ = w.destroy();
             self.dispose_aux(old_aux);
@@ -615,6 +633,7 @@ impl Shell {
             .and_then(|home| crate::platform::preferences::dark(&home));
         let mut builder = WebviewWindowBuilder::new(&self.app, label.clone(), url)
             .title(surface.title())
+            .theme(preferred_theme(dark))
             .background_color(window_background(dark.unwrap_or(false)))
             .visible(false)
             .initialization_script(script(
@@ -956,7 +975,7 @@ impl Shell {
         }
     }
 }
-fn window_background(dark: bool) -> tauri::webview::Color {
+pub(crate) fn window_background(dark: bool) -> tauri::webview::Color {
     if dark {
         tauri::webview::Color(16, 20, 25, 255)
     } else {
