@@ -17,6 +17,7 @@ function loadTsx(path, require = createRequire(import.meta.url)) {
   return exports;
 }
 const brand = loadTsx("components/Brand.tsx");
+const uninstallHelpers = loadTsx("modules/settings/uninstall.ts");
 const { BootScreen, ModuleSkeleton, DelayedFallback, SkeletonRows } = loadTsx("components/ModuleSkeleton.tsx", (id) =>
   id === "./Brand" ? brand : createRequire(import.meta.url)(id),
 );
@@ -551,6 +552,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   let hint = {};
   const { default: Settings } = loadTsx("modules/settings/settings.tsx", id => ({
     "@qbase/core/daemon-protocol": protocol,
+    "./uninstall": uninstallHelpers,
     react: React,
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
     "../../platform/runtime": { useHostBridge: () => ({ guiVersion, serviceLifecycle: { supported: true } }) },
@@ -561,6 +563,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
       useVaultsQuery: () => ({ data: vaults, isPending: !vaults }),
       useDaemonHealthQuery: () => ({ data: health }),
       useUpdateCheckQuery: () => check,
+      useIntegrationsStatusQuery: () => ({ data: undefined }),
     },
     "../../components/ActionLabel": { ActionLabel: ({ idle }) => idle },
     "../../components/ModuleSkeleton": { SkeletonRows },
@@ -604,7 +607,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   const updates = render("available");
   assert.equal(updates.match(/>立即更新</g).length, 2);
   assert.equal(updates.match(/或使用命令行更新/g).length, 2);
-  assert.doesNotMatch(render("up_to_date", false), /立即更新|重启本地服务|<details/);
+  assert.doesNotMatch(render("up_to_date", false), /立即更新|重启服务|<details/);
   assert.match(updates, /1.0 → 1.1/);
   assert.match(updates, /版本 2.0/);
   assert.doesNotMatch(updates, /更新说明/);
@@ -625,7 +628,9 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   vaults = [];
   const browser = render("up_to_date", false, "read");
   assert.match(browser, /暂无正在跟踪的知识库/);
-  assert.match(browser, /运行状态<\/h2><span class="pill">只读<\/span>/);
+  assert.match(browser, /本地服务<\/h2><span class="pill">只读<\/span>/);
+  assert.match(browser, /<dt>运行状态<\/dt>/);
+  assert.doesNotMatch(browser, /<dt>服务进程<\/dt>/);
   assert.match(browser, /<dt>打开方式<\/dt><dd>浏览器<\/dd>/);
   assert.doesNotMatch(browser, /宿主模式|浏览器模式/);
   assert.match(render("up_to_date", false), /<dt>打开方式<\/dt><dd>浏览器<\/dd>/);
@@ -652,6 +657,7 @@ test("settings serializes same-render mutations and restart never queries /v1/up
   };
   const { default: Settings } = loadTsx("modules/settings/settings.tsx", id => ({
     "@qbase/core/daemon-protocol": protocol,
+    "./uninstall": uninstallHelpers,
     react: {
       useRef: current => ({ current }), useEffect() {},
       useState: v => [v === null ? { supported: true, enabled: false } : v?.supported === false ?
@@ -675,6 +681,7 @@ test("settings serializes same-render mutations and restart never queries /v1/up
       useUpdateCheckQuery: () => ({
         data: { needsUpdate: true, outdatedSkills: [] }, refetch: () => calls.push("/v1/update/check"),
       }),
+      useIntegrationsStatusQuery: () => ({ data: undefined, refetch: () => calls.push("integrations") }),
     },
   })[id] ?? {});
   const tree = Settings({ active: true, desktop: true, client: { isActive: () => true }, guiUpdate: {} });
@@ -688,13 +695,13 @@ test("settings serializes same-render mutations and restart never queries /v1/up
   visit(tree);
   const click = label => buttons.get(label)();
   click("开机自动启动");
-  for (const label of ["补齐命令行入口", "重启本地服务", "修复本地服务", "卸载本地服务…", "立即更新"]) click(label);
+  for (const label of ["补齐命令行入口", "重启服务", "修复服务", "卸载服务…", "立即更新"]) click(label);
   assert.deepEqual(calls, ["autostart"]);
   // Actions serialized behind the in-flight one never reach their confirmation dialog.
   assert.deepEqual(dialogs, []);
   release();
   await new Promise(setImmediate);
-  click("重启本地服务");
+  click("重启服务");
   await new Promise(setImmediate);
   assert.deepEqual(calls, ["autostart", "restart", "health"]);
   assert.equal(dialogs.length, 1);

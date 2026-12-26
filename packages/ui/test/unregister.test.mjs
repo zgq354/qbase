@@ -44,6 +44,8 @@ async function until(check) {
 }
 const buttonLabel = el => (el.querySelector(".action-label > span:not([aria-hidden])") ?? el).textContent.trim();
 const button = label => [...document.querySelectorAll("button")].find(b => buttonLabel(b) === label);
+const dialogOption = title => [...document.querySelectorAll('[role="dialog"] .confirm-option-card')]
+  .find(card => card.textContent.includes(title));
 const click = async label => (await until(() => button(label))).click();
 
 async function mount(t, host = "browser-rw", surface = "main", missing = false, configureClient, overrides = {}) {
@@ -349,11 +351,11 @@ for (const mode of ["disabled", "unchecked", "checked", "pending_approval", "fai
       return { supported: true };
     };
     await until(() => document.querySelector('[role="switch"]'));
-    const trigger = await until(() => button("卸载本地服务…"));
+    const trigger = await until(() => button("卸载服务…"));
     trigger.focus();
     trigger.click();
     await until(() => button("卸载本地服务"));
-    const box = document.querySelector('[role="dialog"] input[type="checkbox"]');
+    const box = dialogOption("同时关闭桌面端开机自动启动")?.querySelector('input[type="checkbox"]');
     assert.equal(!!box, mode !== "disabled");
     assert.ok(!box?.checked);
     if (mode === "cancel" || mode === "escape") {
@@ -379,6 +381,81 @@ for (const mode of ["disabled", "unchecked", "checked", "pending_approval", "fai
   });
 }
 
+test("uninstall removes installed Skills before the service stops", async t => {
+  const { client, bridge, queryClient } = await mount(t, "desktop", "settings");
+  const calls = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const uninstallSkill = client.uninstallIntegrationSkill.bind(client);
+  client.uninstallIntegrationSkill = async target => {
+    calls.push(target);
+    await gate;
+    return uninstallSkill(target);
+  };
+  bridge.autostart.setEnabled = async enabled => {
+    calls.push("autostart:" + enabled);
+    return { supported: true, enabled };
+  };
+  bridge.serviceLifecycle.run = async action => {
+    calls.push("run:" + action);
+    return { supported: true };
+  };
+  await until(() => queryClient.getQueryData(qbaseKeys.integrationsStatus));
+  const trigger = await until(() => button("卸载服务…"));
+  trigger.click();
+  const skillCard = await until(() => dialogOption("同时卸载已安装的 AI 助手 Skill"));
+  assert.match(skillCard.textContent, /Codex、WorkBuddy、Claude Code/);
+  const box = skillCard.querySelector('input[type="checkbox"]');
+  assert.equal(box.checked, false);
+  box.click();
+  dialogOption("同时关闭桌面端开机自动启动").querySelector('input[type="checkbox"]').click();
+  await click("卸载本地服务");
+  // The executing state lands before the first Skill call returns.
+  await until(() => document.querySelector('button[aria-label="卸载中…"]'));
+  assert.deepEqual(calls, ["codex"]);
+  release();
+  await until(() => calls.includes("run:uninstall"));
+  assert.deepEqual(calls, ["codex", "workbuddy", "claude", "autostart:false", "run:uninstall"]);
+});
+
+test("a failed Skill removal keeps the service running and returns focus", async t => {
+  const { client, bridge, queryClient } = await mount(t, "desktop", "settings");
+  const calls = [];
+  let statusReads = 0;
+  const readStatus = client.integrationsStatus.bind(client);
+  client.integrationsStatus = async (...args) => {
+    statusReads += 1;
+    return readStatus(...args);
+  };
+  bridge.autostart.setEnabled = async enabled => {
+    calls.push("autostart:" + enabled);
+    return { supported: true, enabled };
+  };
+  bridge.serviceLifecycle.run = async action => {
+    calls.push("run:" + action);
+    return { supported: true };
+  };
+  client.uninstallIntegrationSkill = async target => {
+    calls.push(target);
+    throw Error("Skill 目录存在本地改动");
+  };
+  await until(() => queryClient.getQueryData(qbaseKeys.integrationsStatus));
+  const trigger = await until(() => button("卸载服务…"));
+  trigger.focus();
+  trigger.click();
+  const skillCard = await until(() => dialogOption("同时卸载已安装的 AI 助手 Skill"));
+  skillCard.querySelector('input[type="checkbox"]').click();
+  const before = statusReads;
+  await click("卸载本地服务");
+  await until(() => document.body.textContent.includes("未能卸载 Codex Skill，已取消卸载。"));
+  await until(() => document.body.textContent.includes("Skill 目录存在本地改动"));
+  // Nothing after the failed Skill may run, and the uninstall button takes focus back.
+  await until(() => document.activeElement === trigger);
+  assert.deepEqual(calls, ["codex"]);
+  assert.ok(statusReads > before, "integrations status is refreshed after a partial removal");
+  assert.ok(button("卸载服务…"));
+});
+
 for (const mode of ["cancel", "confirm"]) {
   test("restart asks for confirmation before touching the local service: " + mode, async t => {
     const { bridge } = await mount(t, "desktop", "settings");
@@ -387,7 +464,7 @@ for (const mode of ["cancel", "confirm"]) {
       calls.push(action);
       return { supported: true };
     };
-    const trigger = await until(() => button("重启本地服务"));
+    const trigger = await until(() => button("重启服务"));
     trigger.focus();
     trigger.click();
     const dialog = await until(() => document.querySelector('[role="dialog"]'));
@@ -402,7 +479,7 @@ for (const mode of ["cancel", "confirm"]) {
       assert.deepEqual(calls, []);
       // Cancelling leaves the service untouched and the trigger idle.
       assert.equal(button("重启中…"), undefined);
-      assert.ok(button("重启本地服务"));
+      assert.ok(button("重启服务"));
       return;
     }
     confirm.click();
@@ -506,7 +583,7 @@ for (const host of ["browser-ro", "browser-rw", "desktop", "legacy"]) {
       await until(() => button("打开日志目录"));
       const actions = [...document.querySelectorAll(".service-actions button")].map(buttonLabel);
       assert.deepEqual(actions, host === "desktop"
-        ? ["重启本地服务", "修复本地服务", "卸载本地服务…", "打开日志目录"]
+        ? ["重启服务", "修复服务", "卸载服务…", "打开日志目录"]
         : ["打开日志目录"]);
       await click("打开日志目录");
       assert.equal(calls, 1);
