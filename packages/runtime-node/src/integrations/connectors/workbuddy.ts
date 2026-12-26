@@ -1,6 +1,6 @@
 import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, win32 } from "node:path";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type {
   ExternalAppConnectorCapability,
@@ -9,18 +9,17 @@ import type {
 } from "@qbase/core/daemon-protocol";
 import { rejectLinks } from "../../vault/pinned-root.js";
 import {
-  inspectMacOsAppBundle,
   isUnsafeRemoteOrRelativePath,
   normalizeComparePath,
   normalizePlatform,
-  resolveOptionalProgramFiles,
-  resolveSystemExecutable,
   reverifyVaultDirectory,
-  stripSafeWindowsExtendedPrefix,
   spawnDetachedFixed,
-  verifyMacOsCodesignMetadata,
   verifyOptionalSqliteSidecar,
 } from "./primitives.js";
+import { workbuddyDarwinDriver } from "./workbuddy-darwin.js";
+import { workbuddyWin32Driver } from "./workbuddy-win32.js";
+export { WORKBUDDY_MACOS_BUNDLE_IDS, defaultWorkBuddyMacOsCandidates } from "./workbuddy-darwin.js";
+export { defaultWorkBuddyWindowsCandidates, inspectWindowsWorkBuddyExe } from "./workbuddy-win32.js";
 import {
   installSkillForTarget,
   uninstallSkillForTarget,
@@ -37,9 +36,13 @@ import type {
   VerifiedVaultContext,
   WorkBuddyAppDetectionOptions,
   WorkBuddyAppDetectionResult,
+  WorkBuddyPlatformDriver,
 } from "./types.js";
 
-export const WORKBUDDY_MACOS_BUNDLE_IDS = ["com.tencent.workbuddy.mac"] as const;
+const WORKBUDDY_PLATFORM_DRIVERS: Partial<Record<ConnectorPlatform, WorkBuddyPlatformDriver>> = {
+  darwin: workbuddyDarwinDriver,
+  win32: workbuddyWin32Driver,
+};
 export const WORKBUDDY_SESSION_ID_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}$/;
 export const MAX_WORKBUDDY_URI_LENGTH = 4096;
 export const MAX_WORKBUDDY_DB_BYTES = 256 * 1024 * 1024; // 256 MiB
@@ -60,79 +63,15 @@ export class WorkBuddyAppNotInstalledError extends Error {
   }
 }
 
-export function defaultWorkBuddyMacOsCandidates(home: string): string[] {
-  return ["/Applications/WorkBuddy.app", join(home, "Applications", "WorkBuddy.app")];
-}
-
-export function defaultWorkBuddyWindowsCandidates(home: string, env: NodeJS.ProcessEnv = process.env): string[] {
-  const localAppData = env.LOCALAPPDATA?.trim() || win32.join(home, "AppData", "Local");
-  const candidates = [
-    win32.join(localAppData, "Programs", "WorkBuddy", "WorkBuddy.exe"),
-    win32.join(localAppData, "WorkBuddy", "WorkBuddy.exe"),
-  ];
-  const programFiles = resolveOptionalProgramFiles(env);
-  if (programFiles) candidates.push(win32.join(programFiles, "WorkBuddy", "WorkBuddy.exe"));
-  return [...new Set(candidates)];
-}
-
 export function defaultWorkBuddyDbPath(home: string, env: NodeJS.ProcessEnv = process.env): string {
   return join(env.WORKBUDDY_HOME?.trim() || join(home, ".workbuddy"), "workbuddy.db");
-}
-
-async function inspectWindowsWorkBuddyExe(candidate: string): Promise<string | null> {
-  if (isUnsafeRemoteOrRelativePath(candidate, "win32")) return null;
-  try {
-    await rejectLinks(candidate);
-    const info = await lstat(candidate);
-    if (info.isSymbolicLink() || !info.isFile()) return null;
-    return await realpath(candidate);
-  } catch {
-    return null;
-  }
 }
 
 export async function detectWorkBuddyApp(
   options?: WorkBuddyAppDetectionOptions,
 ): Promise<WorkBuddyAppDetectionResult> {
   const platform = options?.platform ?? normalizePlatform();
-  if (platform !== "darwin" && platform !== "win32") {
-    return { installed: false };
-  }
-  const home = options?.homeDir ?? homedir();
-  const env = options?.env ?? process.env;
-
-  if (platform === "darwin") {
-    const candidates = options?.appPaths ?? defaultWorkBuddyMacOsCandidates(home);
-    for (const candidate of candidates) {
-      if (!candidate || candidate.includes("\0") || isUnsafeRemoteOrRelativePath(candidate, "darwin")) {
-        continue;
-      }
-      const verified = await inspectMacOsAppBundle(candidate, WORKBUDDY_MACOS_BUNDLE_IDS, {
-        ...(options?.readPlistKey ? { readPlistKey: options.readPlistKey } : {}),
-      });
-      if (verified) {
-        return {
-          installed: true,
-          appPath: verified.bundlePath,
-          bundleId: verified.bundleId,
-        };
-      }
-    }
-    return { installed: false };
-  }
-
-  const candidates = options?.appPaths ?? defaultWorkBuddyWindowsCandidates(home, env);
-  for (const candidate of candidates) {
-    if (!candidate || candidate.includes("\0")) continue;
-    const verifiedExe = await inspectWindowsWorkBuddyExe(candidate);
-    if (verifiedExe) {
-      return {
-        installed: true,
-        appPath: verifiedExe,
-      };
-    }
-  }
-  return { installed: false };
+  return (await WORKBUDDY_PLATFORM_DRIVERS[platform]?.detect(options)) ?? { installed: false };
 }
 
 export interface FindWorkBuddySessionOptions {
@@ -201,13 +140,12 @@ export async function findLatestWorkBuddySessionForVault(
          WHERE (deleted_at IS NULL OR deleted_at <= 0)
            AND typeof(id) = 'text' AND length(id) <= 128
            AND typeof(cwd) = 'text' AND length(cwd) <= 4096
-           AND (cwd = ?${platform === "win32" ? " OR cwd = ?" : ""})
+           AND (cwd = ?${platform === "win32" ? " OR cwd = ? OR cwd = ?" : ""})
          ORDER BY updated_at DESC
          LIMIT 10`,
       );
-      const exactRows = (platform === "win32"
-        ? exactStmt.all(canonicalVaultRoot, `\\\\?\\${canonicalVaultRoot}`)
-        : exactStmt.all(canonicalVaultRoot)) as Array<{ id?: unknown }>;
+      const exactCwdValues = WORKBUDDY_PLATFORM_DRIVERS[platform]?.exactCwdValues?.(canonicalVaultRoot) ?? [canonicalVaultRoot];
+      const exactRows = exactStmt.all(...exactCwdValues) as Array<{ id?: unknown }>;
       for (const exactRow of exactRows) {
         if (typeof exactRow?.id === "string" && WORKBUDDY_SESSION_ID_PATTERN.test(exactRow.id)) {
           exactFallbackId = exactRow.id;
@@ -231,7 +169,7 @@ export async function findLatestWorkBuddySessionForVault(
     const cwd = row?.cwd;
     if (typeof id !== "string" || !WORKBUDDY_SESSION_ID_PATTERN.test(id)) continue;
     if (typeof cwd !== "string" || !cwd || cwd.includes("\0")) continue;
-    const normalizedCwd = stripSafeWindowsExtendedPrefix(cwd, platform);
+    const normalizedCwd = (WORKBUDDY_PLATFORM_DRIVERS[platform]?.normalizeStoredCwd ?? ((value) => value))(cwd);
     if (isUnsafeRemoteOrRelativePath(normalizedCwd, platform)) continue;
 
     // Exact byte-for-byte match fast path (zero lstat, preserves strict updated_at DESC order).
@@ -366,21 +304,9 @@ export async function launchWorkBuddyUri(
   spawnFn: SpawnDetachedFn = spawnDetachedFixed,
 ): Promise<void> {
   assertValidWorkBuddyUri(uri);
-  if (platform === "darwin") {
-    // Bind explicitly to the verified .app bundle so hijacked URL handlers cannot intercept workbuddy://.
-    await spawnFn(resolveSystemExecutable("open", env), ["-a", appPath, uri], { platform: "darwin" });
-    return;
-  }
-  if (platform === "win32") {
-    // Launch the verified WorkBuddy.exe directly with the workbuddy:// URI argument
-    // (WorkBuddy's Electron main process parses workbuddy:// from argv).
-    await spawnFn(appPath, [uri], {
-      platform: "win32",
-      ignoreExitCodeOnWin32: false,
-    });
-    return;
-  }
-  throw new WorkBuddyAppNotInstalledError("WorkBuddy desktop app launch is not supported on this platform");
+  const driver = WORKBUDDY_PLATFORM_DRIVERS[platform];
+  if (!driver) throw new WorkBuddyAppNotInstalledError("WorkBuddy desktop app launch is not supported on this platform");
+  await driver.launchUri(uri, { appPath }, { platform, env, spawnDetached: spawnFn });
 }
 
 async function probeWorkBuddyDetailed(ctx: ConnectorProbeContext): Promise<ConnectorProbeDetailedResult> {
@@ -496,14 +422,19 @@ export const workbuddyConnector: AppConnector = {
       throw new WorkBuddyAppNotInstalledError();
     }
 
-    // User-writable macOS locations outside /Applications/ require offline codesign metadata verification.
-    if (effectivePlatform === "darwin" && !detected.appPath.startsWith("/Applications/")) {
-      const verifyCodesign = workbuddyOpts.verifyCodesign ?? verifyMacOsCodesignMetadata;
-      const signedOk = await verifyCodesign(detected.appPath, detected.bundleId ?? WORKBUDDY_MACOS_BUNDLE_IDS[0]);
-      if (!signedOk) {
-        throw new WorkBuddyAppNotInstalledError("WorkBuddy bundle failed offline codesign metadata check");
+    const driver = WORKBUDDY_PLATFORM_DRIVERS[effectivePlatform];
+    if (!driver) throw new WorkBuddyAppNotInstalledError("WorkBuddy app is not supported on this platform");
+    const verifyAppForLaunch = async () => {
+      try {
+        const verified = await driver.verifyForLaunch(detected.appPath!, workbuddyOpts);
+        if (!verified) throw new WorkBuddyAppNotInstalledError("WorkBuddy app changed or became invalid before launch");
+        return verified;
+      } catch (error) {
+        if (error instanceof WorkBuddyAppNotInstalledError) throw error;
+        throw new WorkBuddyAppNotInstalledError(error instanceof Error ? error.message : undefined);
       }
-    }
+    };
+    await verifyAppForLaunch();
 
     const mode: VaultOpenMode = openOptions?.mode ?? "default";
     const sessionId =
@@ -524,29 +455,8 @@ export const workbuddyConnector: AppConnector = {
     // Reverify vault directory identity and app bundle/executable immediately before invoking
     // the launcher to eliminate TOCTOU windows during async SQLite session lookup.
     await reverifyVaultDirectory(vaultCtx);
-    let verifiedAppPath = detected.appPath;
-    if (effectivePlatform === "darwin") {
-      const reverifiedApp = await inspectMacOsAppBundle(detected.appPath, WORKBUDDY_MACOS_BUNDLE_IDS, {
-        ...(workbuddyOpts.readPlistKey ? { readPlistKey: workbuddyOpts.readPlistKey } : {}),
-      });
-      if (!reverifiedApp) {
-        throw new WorkBuddyAppNotInstalledError("WorkBuddy bundle changed or became invalid before launch");
-      }
-      if (!reverifiedApp.bundlePath.startsWith("/Applications/")) {
-        const verifyCodesign = workbuddyOpts.verifyCodesign ?? verifyMacOsCodesignMetadata;
-        const signedOk = await verifyCodesign(reverifiedApp.bundlePath, reverifiedApp.bundleId);
-        if (!signedOk) {
-          throw new WorkBuddyAppNotInstalledError("WorkBuddy bundle failed offline codesign metadata check");
-        }
-      }
-      verifiedAppPath = reverifiedApp.bundlePath;
-    } else if (effectivePlatform === "win32") {
-      const reverifiedExe = await inspectWindowsWorkBuddyExe(detected.appPath);
-      if (!reverifiedExe) {
-        throw new WorkBuddyAppNotInstalledError("WorkBuddy executable changed or became invalid before launch");
-      }
-      verifiedAppPath = reverifiedExe;
-    }
+    const verifiedApp = await verifyAppForLaunch();
+    const verifiedAppPath = verifiedApp.appPath;
 
     if (ctx.launchWorkBuddyUri) {
       await ctx.launchWorkBuddyUri(uri, verifiedAppPath);
@@ -556,13 +466,11 @@ export const workbuddyConnector: AppConnector = {
       await ctx.launchUri(uri);
       return;
     }
-    await launchWorkBuddyUri(
-      uri,
-      verifiedAppPath,
-      effectivePlatform,
-      workbuddyOpts.env ?? ctx.env,
-      ctx.spawnDetached,
-    );
+    await driver.launchUri(uri, verifiedApp, {
+      ...workbuddyOpts,
+      env: workbuddyOpts.env ?? ctx.env,
+      ...(ctx.spawnDetached ? { spawnDetached: ctx.spawnDetached } : {}),
+    });
   },
 
   async installSkill(ctx: ConnectorProbeContext): Promise<void> {

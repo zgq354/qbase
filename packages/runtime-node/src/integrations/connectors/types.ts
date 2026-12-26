@@ -86,6 +86,19 @@ export interface WorkBuddyAppDetectionResult {
   bundleId?: string;
 }
 
+export interface WorkBuddyVerifiedApp {
+  appPath: string;
+  bundleId?: string;
+}
+
+export interface WorkBuddyPlatformDriver {
+  detect(options?: WorkBuddyAppDetectionOptions): Promise<WorkBuddyAppDetectionResult>;
+  verifyForLaunch(appPath: string, options?: WorkBuddyAppDetectionOptions): Promise<WorkBuddyVerifiedApp | null>;
+  launchUri(uri: string, app: WorkBuddyVerifiedApp, options?: WorkBuddyAppDetectionOptions & { spawnDetached?: SpawnDetachedFn }): Promise<void>;
+  normalizeStoredCwd?(cwd: string): string;
+  exactCwdValues?(canonicalVaultRoot: string): readonly string[];
+}
+
 export interface VaultOpenExecutionOptions {
   mode?: VaultOpenMode;
 }
@@ -101,6 +114,25 @@ export interface ObsidianDetectionOptions {
 export interface ObsidianDetectionResult {
   state: ObsidianVaultState;
   vaultId?: string;
+}
+
+export interface ObsidianPlatformPaths {
+  configPath: string;
+  appPaths: string[];
+}
+
+export interface ObsidianLaunchOptions {
+  homeDir?: string;
+  appPaths?: string[] | undefined;
+  windowsLstat?: (path: string) => Promise<import("node:fs").Stats>;
+  windowsRealpath?: (path: string) => Promise<string>;
+  windowsRejectLinks?: (path: string) => Promise<void>;
+}
+
+export interface ObsidianPlatformDriver {
+  defaultPaths(home: string, env: NodeJS.ProcessEnv): ObsidianPlatformPaths;
+  isRunning(env: NodeJS.ProcessEnv): Promise<boolean>;
+  launchUri(uri: string, options?: ObsidianLaunchOptions & { env?: NodeJS.ProcessEnv; spawnDetached?: SpawnDetachedFn }): Promise<void>;
 }
 
 export interface ConnectorProbeContext {

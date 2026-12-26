@@ -34,6 +34,8 @@ import {
 import {
   defaultObsidianPaths,
   detectObsidianVault,
+  launchObsidianUri,
+  registerObsidianVault,
   listLocalObsidianVaults,
   MAX_OBSIDIAN_CONFIG_BYTES,
   obsidianConnector,
@@ -41,7 +43,6 @@ import {
 import {
   assertAbsoluteExecutablePath,
   inspectMacOsAppBundle,
-  launchObsidianUri,
   normalizeComparePath,
   resolveOptionalProgramFiles,
   readMacOsPlistKey,
@@ -72,6 +73,8 @@ import {
   WorkBuddyAppNotInstalledError,
   workbuddyConnector,
 } from "./connectors/workbuddy.js";
+import { workbuddyWin32Driver } from "./connectors/workbuddy-win32.js";
+import { inspectWindowsObsidianExe } from "./connectors/obsidian-win32.js";
 import type { AppConnector, ConnectorProbeContext, PlistReader } from "./connectors/types.js";
 import { getIntegrationsStatus, setIntegrationsHooksForTest } from "./integrations.js";
 import { resolveInstallIdentity } from "../distribution/install-identity.js";
@@ -684,6 +687,69 @@ test("obsidian connector enforces symlink/UNC/size safety, zero vaultId leak, an
       },
     );
     assert.equal(launched[1]!.cmd, join("C:\\Windows", "System32", "rundll32.exe"));
+
+    const fallbackLaunches: Array<{ cmd: string; args: string[]; options?: unknown }> = [];
+    await launchObsidianUri(
+      "obsidian://open?vault=abc123",
+      "win32",
+      { SystemRoot: "C:\\Windows" },
+      async (cmd, args, options) => { fallbackLaunches.push({ cmd, args, options }); },
+      { homeDir: "C:\\Users\\demo", appPaths: [] },
+    );
+    assert.equal(fallbackLaunches[0]!.cmd, join("C:\\Windows", "System32", "rundll32.exe"));
+    assert.deepEqual(fallbackLaunches[0]!.args, ["url.dll,FileProtocolHandler", "obsidian://open?vault=abc123"]);
+
+    const hookExePath = join(tmp, "hooked-Obsidian.exe");
+    await writeFile(hookExePath, "test executable");
+    const hookExeInfo = await lstat(hookExePath);
+    const windowsCandidate = "C:\\Program Files\\Obsidian\\Obsidian.exe";
+    const verifiedWindowsExe = "C:\\Program Files\\Obsidian\\verified.exe";
+    const windowsFsHooks = {
+      windowsLstat: async () => hookExeInfo,
+      windowsRealpath: async () => verifiedWindowsExe,
+      windowsRejectLinks: async () => {},
+    };
+    const hookedDirectLaunches: Array<{ cmd: string; args: string[]; options?: unknown }> = [];
+    await launchObsidianUri("obsidian://open?vault=abc123", "win32", { SystemRoot: "C:\\Windows" },
+      async (cmd, args, options) => { hookedDirectLaunches.push({ cmd, args, options }); },
+      { appPaths: [windowsCandidate], ...windowsFsHooks });
+    assert.equal(hookedDirectLaunches[0]!.cmd, verifiedWindowsExe);
+    assert.deepEqual(hookedDirectLaunches[0]!.args, ["obsidian://open?vault=abc123"]);
+    assert.deepEqual(hookedDirectLaunches[0]!.options, { platform: "win32", ignoreExitCodeOnWin32: false });
+
+    const hookSymlinkPath = join(tmp, "hooked-Obsidian-link.exe");
+    if (await trySymlink(hookExePath, hookSymlinkPath)) {
+      const hookSymlinkInfo = await lstat(hookSymlinkPath);
+      const symlinkHooks = { ...windowsFsHooks, windowsLstat: async () => hookSymlinkInfo };
+      assert.equal(await inspectWindowsObsidianExe(windowsCandidate, symlinkHooks), null);
+      const hookedFallbackLaunches: Array<{ cmd: string; args: string[] }> = [];
+      await launchObsidianUri("obsidian://open?vault=abc123", "win32", { SystemRoot: "C:\\Windows" },
+        async (cmd, args) => { hookedFallbackLaunches.push({ cmd, args }); },
+        { appPaths: [windowsCandidate], ...symlinkHooks });
+      assert.match(hookedFallbackLaunches[0]!.cmd, /rundll32\.exe$/i);
+      assert.deepEqual(hookedFallbackLaunches[0]!.args, ["url.dll,FileProtocolHandler", "obsidian://open?vault=abc123"]);
+    }
+
+    if (process.platform === "win32") {
+      const appExe = join(tmp, "Obsidian.exe");
+      await writeFile(appExe, "test executable");
+      const directLaunches: Array<{ cmd: string; args: string[]; options?: unknown }> = [];
+      await launchObsidianUri("obsidian://open?vault=abc123", "win32", process.env,
+        async (cmd, args, options) => { directLaunches.push({ cmd, args, options }); },
+        { homeDir: tmp, appPaths: [appExe] });
+      assert.equal(directLaunches[0]!.cmd, await realpath(appExe));
+      assert.deepEqual(directLaunches[0]!.args, ["obsidian://open?vault=abc123"]);
+      assert.deepEqual(directLaunches[0]!.options, { platform: "win32", ignoreExitCodeOnWin32: false });
+
+      const appLink = join(tmp, "LinkedObsidian.exe");
+      if (await trySymlink(appExe, appLink)) {
+        assert.equal(await inspectWindowsObsidianExe(appLink), null);
+        const linkedLaunches: string[] = [];
+        await launchObsidianUri("obsidian://open?vault=abc123", "win32", process.env,
+          async (cmd) => { linkedLaunches.push(cmd); }, { homeDir: tmp, appPaths: [appLink] });
+        assert.match(linkedLaunches[0]!, /rundll32\.exe$/i);
+      }
+    }
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -956,12 +1022,44 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
     assert.equal(normalizeComparePath("/tmp/vault\\", "linux"), "/tmp/vault\\");
     assert.equal(normalizeComparePath("/tmp/vault\\", "darwin"), "/tmp/vault\\");
     assert.equal(normalizeComparePath("C:\\vault\\", "win32"), "c:\\vault");
+    assert.equal(normalizeComparePath("C:/Users/demo/qbase/", "win32"), "c:\\users\\demo\\qbase");
+    assert.equal(normalizeComparePath("C:\\Users\\demo\\qbase/", "win32"), "c:\\users\\demo\\qbase");
+    assert.deepEqual(workbuddyWin32Driver.exactCwdValues?.("C:\\Users\\demo\\qbase"), [
+      "C:\\Users\\demo\\qbase",
+      "\\\\?\\C:\\Users\\demo\\qbase",
+      "C:/Users/demo/qbase",
+    ]);
 
     // 3. Real node:sqlite read-only session matching
     const vaultDir = join(tmp, "vault");
     await mkdir(vaultDir, { recursive: true });
     await runInit(vaultDir, { layout: "minimal", skipBackup: true });
     const canonicalVault = await realpath(vaultDir);
+
+    if (process.platform === "win32") {
+      const obsidianExe = join(tmp, "Obsidian.exe");
+      await writeFile(obsidianExe, "test executable");
+      const configPath = join(tmp, "obsidian-config", "obsidian.json");
+      const spawnCalls: Array<{ cmd: string; args: string[] }> = [];
+      const winCtx: ConnectorProbeContext = {
+        platform: "win32", homeDir: tmp, env: process.env,
+        obsidian: { platform: "win32", configPath, appPaths: [obsidianExe] },
+        isObsidianRunningFn: async () => false,
+        spawnDetached: async (cmd, args, options) => {
+          spawnCalls.push({ cmd, args });
+          assert.equal(cmd, await realpath(obsidianExe));
+          assert.equal(args.length, 1);
+          assert.match(args[0]!, /^obsidian:\/\/open\?vault=[A-Za-z0-9_-]{1,128}$/);
+          assert.deepEqual(options, { platform: "win32", ignoreExitCodeOnWin32: false });
+        },
+      };
+      const winVaultCtx = await verifyVaultDirectory(vaultDir, "win32");
+      const registration = await registerObsidianVault(winVaultCtx, winCtx, { open: true });
+      assert.deepEqual(registration, { status: "registered", opened: true });
+      assert.equal(spawnCalls.length, 1);
+      await obsidianConnector.openVault!(winVaultCtx, winCtx);
+      assert.equal(spawnCalls.length, 2);
+    }
 
     const dbDir = join(tmp, ".workbuddy");
     await mkdir(dbDir, { recursive: true });
@@ -993,6 +1091,28 @@ test("WorkBuddy connector: macOS/Windows detection, read-only SQLite session mat
     });
     assert.equal(matched, "sess-latest_002");
     if (process.platform === "win32") {
+      const exactFallbackDbPath = join(dbDir, "windows-forward-slash-fallback.db");
+      const exactFallbackDb = new DatabaseSync(exactFallbackDbPath);
+      try {
+        exactFallbackDb.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, updated_at INTEGER, deleted_at INTEGER);");
+        const insert = exactFallbackDb.prepare("INSERT INTO sessions (id, cwd, updated_at, deleted_at) VALUES (?, ?, ?, ?)");
+        insert.run("sess-forward-fallback", "C:/Users/demo/qbase/my-qbase", 1, 0);
+        for (let index = 0; index < 200; index++) insert.run(`sess-newer-${index}`, `C:\\missing\\${index}`, 1000 + index, 0);
+      } finally { exactFallbackDb.close(); }
+      assert.equal(
+        await findLatestWorkBuddySessionForVault("C:\\Users\\demo\\qbase\\my-qbase", { platform: "win32", dbPath: exactFallbackDbPath }),
+        "sess-forward-fallback",
+      );
+
+      const forwardCwdDbPath = join(dbDir, "windows-forward-slash-recent.db");
+      const forwardCwdDb = new DatabaseSync(forwardCwdDbPath);
+      try {
+        forwardCwdDb.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, updated_at INTEGER, deleted_at INTEGER);");
+        forwardCwdDb.prepare("INSERT INTO sessions (id, cwd, updated_at, deleted_at) VALUES (?, ?, ?, ?)")
+          .run("sess-forward-inode", canonicalVault.replace(/\\/g, "/"), 10, 0);
+      } finally { forwardCwdDb.close(); }
+      assert.equal(await findLatestWorkBuddySessionForVault(canonicalVault, { platform: "win32", dbPath: forwardCwdDbPath }), "sess-forward-inode");
+
       const prefixedDbPath = join(dbDir, "windows-prefixed-cwd.db");
       const prefixedDb = new DatabaseSync(prefixedDbPath);
       try {
