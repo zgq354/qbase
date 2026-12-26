@@ -32,12 +32,13 @@ function createMockStorage() {
   };
 }
 
-function setupBrowserEnv(t, { hash = "", desktopSession = undefined } = {}) {
+function setupBrowserEnv(t, { hash = "", desktopSession = undefined, tauriInvoke = undefined } = {}) {
   const storage = createMockStorage();
   const listeners = new Map();
   let replacedUrl = "";
   globalThis.window = {
     ...(desktopSession ? { qbaseSession: desktopSession } : {}),
+    ...(tauriInvoke ? { __TAURI_INTERNALS__: { invoke: tauriInvoke } } : {}),
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, new Set());
       listeners.get(type).add(fn);
@@ -981,4 +982,76 @@ test("open logs posts only an empty object to the authenticated endpoint", async
   const { connect } = await import("../src/client.ts?logs");
   await (await connect(() => {})).openLogs();
   assert.ok(opened);
+});
+
+test("external GUI requests yield foreground first in desktop sessions and gracefully degrade", async t => {
+  const order = [];
+  setupBrowserEnv(t, {
+    desktopSession: { token: VALID_TOKEN, scope: "read_write", surface: "main" },
+    tauriInvoke: async (command, args) => {
+      order.push(["invoke", command, args]);
+      throw Error("old shell command unavailable");
+    },
+  });
+  globalThis.fetch = async (url, init) => {
+    if (url === "/v1/health") return Response.json({ ok: true, exitCode: 0, data: { instance_id: "foreground" } });
+    order.push(["http", url]);
+    if (url.endsWith("/obsidian/register")) {
+      return Response.json({ ok: true, exitCode: 0, data: { status: "registered", opened: true } });
+    }
+    return Response.json({ ok: true, exitCode: 0, data: null });
+  };
+  const { connect } = await import("../src/client.ts?foreground-desktop=" + Date.now() + Math.random());
+  const client = await connect(() => {});
+  await client.openVault("v1");
+  await client.openBackupDir("v1", "backup");
+  await client.openLogs();
+  await client.registerObsidianVault("v1", { open: true });
+  await client.registerObsidianVault("v1");
+  await client.registerObsidianVault("v1", { open: false });
+
+  const expectedHttp = [
+    "/v1/vaults/v1/open",
+    "/v1/vaults/v1/backup/open",
+    "/v1/diagnostics/open-logs",
+    "/v1/vaults/v1/obsidian/register",
+    "/v1/vaults/v1/obsidian/register",
+    "/v1/vaults/v1/obsidian/register",
+  ];
+  assert.deepEqual(order.filter(([kind]) => kind === "http").map(([, url]) => url), expectedHttp);
+  const yields = order.filter(([kind]) => kind === "invoke");
+  assert.equal(yields.length, 5);
+  assert.ok(yields.every(([, command, args]) => command === "yield_foreground" && Object.keys(args).length === 0));
+  assert.deepEqual(order.slice(-11), [
+    ["invoke", "yield_foreground", {}], ["http", expectedHttp[0]],
+    ["invoke", "yield_foreground", {}], ["http", expectedHttp[1]],
+    ["invoke", "yield_foreground", {}], ["http", expectedHttp[2]],
+    ["invoke", "yield_foreground", {}], ["http", expectedHttp[3]],
+    ["invoke", "yield_foreground", {}], ["http", expectedHttp[4]],
+    ["http", expectedHttp[5]],
+  ]);
+
+  // Browser sessions do not have a native host command.
+  const browserCalls = [];
+  const browserEnv = setupBrowserEnv(t, { tauriInvoke: async (...args) => browserCalls.push(args) });
+  browserEnv.storage.store.set(STORAGE_KEY, JSON.stringify({
+    instanceId: "browser",
+    token: VALID_TOKEN,
+    scope: "read_write",
+    expiresAt: Date.now() + 60_000,
+  }));
+  globalThis.fetch = async url => {
+    if (url === "/v1/health") return Response.json({ ok: true, exitCode: 0, data: { instance_id: "browser" } });
+    if (url.endsWith("/obsidian/register")) {
+      return Response.json({ ok: true, exitCode: 0, data: { status: "registered", opened: true } });
+    }
+    return Response.json({ ok: true, exitCode: 0, data: null });
+  };
+  const browserMod = await import("../src/client.ts?foreground-browser=" + Date.now() + Math.random());
+  const browserClient = await browserMod.connect(() => {});
+  await browserClient.openVault("v1");
+  await browserClient.openBackupDir("v1", "backup");
+  await browserClient.openLogs();
+  await browserClient.registerObsidianVault("v1");
+  assert.deepEqual(browserCalls, []);
 });

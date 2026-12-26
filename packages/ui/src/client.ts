@@ -220,6 +220,10 @@ delete window.qbaseSession;
 const hint = typeof injected === "object" && injected?.surface === "main" ? injected.shell_hint : undefined;
 export const shellHint: ShellHint | undefined = hint === "welcome" || hint === "workspace" ? hint : undefined;
 export const desktop = !!injected;
+// Best-effort foreground handoff for external GUI launches (runtime-and-ipc.md §9.2).
+async function yieldNativeForeground(isDesktop = desktop, invoke = window.__TAURI_INTERNALS__?.invoke): Promise<void> {
+  if (isDesktop && invoke) await invoke("yield_foreground", {}).catch(() => {});
+}
 export const guiVersion = typeof injected === "object" && typeof injected?.gui_version === "string"
   ? injected.gui_version.trim() || undefined : undefined;
 export const guiUpdate: GuiUpdate =
@@ -649,11 +653,13 @@ export async function connect(
       return decodeUpdateCheck(data);
     },
     async openBackupDir(key: string, targetName: string): Promise<void> {
+      await yieldNativeForeground();
       const res = await request("vaults/" + key + "/backup/open", AbortSignal.timeout(10000), { targetName });
       const reply = decodeReply(await res.text());
       if (!reply.ok) throw Error(reply.code);
     },
     async registerObsidianVault(key: string, options: { open?: boolean } = {}): Promise<ObsidianRegistration> {
+      if (options.open !== false) await yieldNativeForeground();
       const res = await request("vaults/" + key + "/obsidian/register", AbortSignal.timeout(15000), options);
       const reply = await readSessionReply(res);
       if (!reply.ok) throw Error(reply.code);
@@ -669,6 +675,7 @@ export async function connect(
       target: VaultOpenTarget = "folder",
       options?: { mode?: VaultOpenMode },
     ): Promise<void> {
+      await yieldNativeForeground();
       const payload = options?.mode ? { target, mode: options.mode } : { target };
       const res = await request("vaults/" + key + "/open", AbortSignal.timeout(10000), payload);
       const reply = decodeReply(await res.text());
@@ -698,6 +705,7 @@ export async function connect(
       return decodeVaultCreate(reply.data);
     },
     async openLogs() {
+      await yieldNativeForeground();
       const reply = await readSessionReply(await request("diagnostics/open-logs", AbortSignal.timeout(10000), {}));
       if (!reply.ok) throw Error(reply.code);
     },

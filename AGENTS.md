@@ -46,7 +46,7 @@
 
 生产模块在层内也不得成环。历史安装路径仅允许出现在 `platform/legacy_preview.rs`。随 `pnpm verify` 运行的 `packages/runtime-node/src/tests/architecture-boundaries.test.ts` 检查布局与依赖方向。
 
-- **Windows 子进程 CUI / GUI 与常驻热路径红线**：在 `runtime-node` 或 `shell-tauri` 新增或修改任何 Windows 子进程派生前，须先按 [`docs/spec/runtime-and-ipc.md`](docs/spec/runtime-and-ipc.md) §9.1 归类（CUI 控制台子进程强制 `windowsHide: true` / `CREATE_NO_WINDOW`，GUI 图形应用启动器严禁传 `windowsHide: true` / `SW_HIDE`）并同步更新矩阵与 `architecture-boundaries.test.ts` 双向守卫；桌面壳常驻热路径严禁派生 `powershell.exe` 等脚本子进程（见 [`docs/spec/desktop-shell.md`](docs/spec/desktop-shell.md) §2.1）。
+- **Windows 子进程 CUI / GUI 与常驻热路径红线**：在 `runtime-node` 或 `shell-tauri` 新增或修改任何 Windows 子进程派生前，须先按 [`docs/spec/runtime-and-ipc.md`](docs/spec/runtime-and-ipc.md) §9.1 归类（CUI 控制台子进程强制 `windowsHide: true` / `CREATE_NO_WINDOW`，GUI 图形应用启动器严禁传 `windowsHide: true` / `SW_HIDE`）并同步更新矩阵与 `architecture-boundaries.test.ts` 双向守卫；通过后台本地服务新增外部 GUI 拉起入口时，前端须先按 [`docs/spec/runtime-and-ipc.md`](docs/spec/runtime-and-ipc.md#92-windows-外部-gui-拉起与前台锁交接) §9.2 执行前台锁交接；桌面壳常驻热路径严禁派生 `powershell.exe` 等脚本子进程（见 [`docs/spec/desktop-shell.md`](docs/spec/desktop-shell.md) §2.1）。
 
 ### `packages/ui` 源码组织约定
 

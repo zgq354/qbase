@@ -19,6 +19,7 @@
 | `settings-*` | `settings-autostart` + Rust 活跃设置窗门禁 | `get_autostart_status`、`set_autostart_enabled` | 仅限 `http://127.0.0.1:*/*`，精确匹配活跃会话 origin 与请求体字段；会话过期或排空时立即撤销 |
 | `main-*` | `main-directory-picker` + `MainTrust` 代次门禁 | `pick_vault_directory` | 打开对话框前后双重校验活跃代次、标签、会话 origin 与空请求体 `{}`；仅返回规范化目录路径或取消，不执行仓库业务逻辑，经 `host_capabilities.directory_picker` 先扩后收暴露 |
 | `main-*`、`settings-*` | `window-theme` + 活跃窗口信任门禁 | `set_window_theme` | 仅接受 `{ "theme": "system" | "light" | "dark" }`，同步原生应用与所有窗口外观，不提供业务能力 |
+| `main-*`、`settings-*` | `window-foreground` + 活跃窗口信任门禁 | `yield_foreground` | 仅接受空对象 `{}` 且仅在窗口处于焦点态时交出前台锁，不承载业务能力；兼容规范 owner：[runtime-and-ipc.md §9.2](runtime-and-ipc.md#92-windows-外部-gui-拉起与前台锁交接) |
 | `install` | `install-bootstrap`（仅本地安装页） | `bootstrap_managed_core` | 仅接受 `channel` 与可选的单次回调 `progress`，安装页按 GUI 版本名称展示，校验 v2 组件与 UI 后提交内部入口并自动配置命令行，外部冲突不阻断内部安装 |
 | `install`、`aux` | 独立本地 `aux-window-sizing` | `set_window_content_size` | 仅调整调用窗口自身的内容尺寸。安装页权限不向其他辅助页传递。 |
 

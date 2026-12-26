@@ -267,3 +267,12 @@ Windows 未签名桌面常驻进程若高频派生隐藏 `git.exe`，会放大 `
 | GUI（图形应用启动器） | 默认浏览器 | OS `ShellExecuteW`（`open::that_detached`） | `shell-tauri/src/shell/windows.rs` | 从桌面壳打开浏览器工作台 |
 
 新增任何 Windows 子进程，必须先按目标子系统归类为 CUI 或 GUI，并更新本矩阵与 `architecture-boundaries.test.ts` 双向守卫。
+
+### 9.2 Windows 外部 GUI 拉起与前台锁交接
+
+前台桌面壳通过 HTTP 或 IPC 请求后台本地服务拉起外部 GUI 时，Windows Foreground Lock 可能阻止后台进程启动的窗口取得前台焦点。窗口原语 `yield_foreground` 用于由受信任且当前聚焦的桌面窗口，将后续前台切换许可交给外部进程。
+
+- `yield_foreground` 只接收空对象 `{}`，经主窗口或设置窗口信任门禁及 `window.is_focused()` 校验。窗口未聚焦时返回成功且不调用系统 API。
+- Windows 上调用 Win32 `AllowSetForegroundWindow(ASFW_ANY)`；非 Windows 平台为空操作。
+- 托盘快捷动作 `tray.action` 在发往本地服务前，也须由桌面壳在 Windows 上交出前台锁。
+- UI 在以下外部 GUI HTTP 请求前以 best-effort 方式调用 `yield_foreground({})`：`openVault`、`openBackupDir`、`openLogs`，以及 `registerObsidianVault` 中 `options.open !== false` 的调用。旧版桌面壳不支持该命令或拒绝调用时静默降级，外部打开请求继续执行；`options.open === false` 时不调用。

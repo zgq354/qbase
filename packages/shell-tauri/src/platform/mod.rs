@@ -12,6 +12,20 @@ use anyhow::{ensure, Result};
 use sha2::{Digest, Sha256};
 use std::{fs, io, path::Path};
 
+/// Release the Windows foreground lock for external GUI launches (runtime-and-ipc.md §9.2).
+#[cfg(windows)]
+pub fn allow_external_foreground() {
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
+            windows_sys::Win32::UI::WindowsAndMessaging::ASFW_ANY,
+        );
+    }
+}
+
+/// No foreground lock handoff is needed outside Windows (runtime-and-ipc.md §9.2).
+#[cfg(not(windows))]
+pub fn allow_external_foreground() {}
+
 pub fn nonce() -> Result<String> {
     let mut buf = [0; 32];
     getrandom::fill(&mut buf).map_err(|_| anyhow::anyhow!("random unavailable"))?;
