@@ -1567,8 +1567,8 @@ test("client error reports stay authenticated, sanitized and rate limited", { ti
     /ERROR \[ui\.react_boundary\] error surface=browser module=overview name=TypeError location=index-DcBP4Odi\.js:12:34 message=/,
   );
   assert.match(lines[0]!, /\[path\]/);
-  // Both the ASCII path member and the bare Unicode note name are redacted before the write.
-  assert.match(lines[0]!, /\[path\] \[file\] 与 \[file\] 失败/);
+  // The spaced file name belongs to the path span; the bare Unicode name redacts on its own.
+  assert.match(lines[0]!, /\[path\] 与 \[file\] 失败/);
   assert.doesNotMatch(lines[0]!, /alice|secret|note\.md|私人日记|日记\.md|private|a{64}|v=1|frag/);
   assert.match(lines[0]!, /redacted|\[redacted\]/);
   // A background error report never refreshes the browser idle timer.
