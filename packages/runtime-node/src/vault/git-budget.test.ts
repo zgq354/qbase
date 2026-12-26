@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { mkdtemp, rm, appendFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inspectBareRepo, pushMirror, resetGitTestState, gitTestStats, validateGitRepository, resolveHeadCommit } from "./git.js";
+import { inspectBareRepo, pushMirror, resetGitTestState, gitTestStats, validateGitRepository, resolveHeadCommit, resolveRefCommit } from "./git.js";
 import { runInit, runSnapshotSave, runSnapshotStatus, runSnapshotLog } from "./commands.js";
 import { runVaultSummary } from "../integrations/vault-summary.js";
 
@@ -116,14 +116,29 @@ test("oversized packed refs fall back to Git for local history and mirror inspec
 });
 
 test("a committed repository with a missing commit object keeps Git errors", async t => {
-  const root = await mkdtemp(join(tmpdir(), "qbase-git-damaged-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const base = await mkdtemp(join(tmpdir(), "qbase-git-damaged-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const root = join(base, "vault");
+  const mirror = join(base, "mirror.git");
   await runInit(root, { name: "damaged-vault", layout: "minimal", skipBackup: true });
   await writeFile(join(root, "note.md"), "snapshot\n");
   await runSnapshotSave(root, { message: "to be damaged", skipBackup: true });
-  const { stdout } = await execFile("git", ["-C", root, "rev-parse", "HEAD"]);
-  const sha = stdout.trim();
-  await unlink(join(root, ".git", "objects", sha.slice(0, 2), sha.slice(2)));
+  await mkdir(mirror);
+  await gitInitBare(mirror);
+  await pushMirror(root, mirror);
+  resetGitTestState();
+  assert.equal((await runVaultSummary(root, { skills: { clientHomes: {}, sharedSkillsDir: join(base, "no-skills") } })).snapshotCount, 2);
+  assert.equal((await runSnapshotLog(root)).length, 2);
+  assert.equal((await inspectBareRepo(mirror))?.snapshotCount, 2);
+  const sha = await resolveHeadCommit(root);
+  assert.ok(sha);
+  assert.equal(await resolveRefCommit(mirror, "refs/heads/main"), sha);
+  await removeCommitObject(join(root, ".git"), sha);
+  await removeCommitObject(mirror, sha);
+  await assert.rejects(execFile("git", ["--git-dir", join(root, ".git"), "cat-file", "-e", sha]));
+  assert.equal(await resolveHeadCommit(root), sha);
+  assert.equal(await resolveRefCommit(mirror, "refs/heads/main"), sha);
+  assert.equal(await inspectBareRepo(mirror), null);
   await assert.rejects(runSnapshotLog(root), error => error instanceof Error && "code" in error &&
     (error as Error & { code?: number }).code === 128);
   await assert.rejects(
@@ -131,6 +146,19 @@ test("a committed repository with a missing commit object keeps Git errors", asy
     error => error instanceof Error && "code" in error && (error as Error & { code?: number }).code === 128,
   );
 });
+
+async function removeCommitObject(gitDir: string, sha: string): Promise<void> {
+  const looseObject = join(gitDir, "objects", sha.slice(0, 2), sha.slice(2));
+  await unlink(looseObject).catch(error => {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  });
+  const packDir = join(gitDir, "objects", "pack");
+  const packNames = await (await import("node:fs/promises")).readdir(packDir).catch(() => [] as string[]);
+  for (const name of packNames.filter(name => name.endsWith(".pack"))) {
+    await unlink(join(packDir, name));
+    await unlink(join(packDir, name.slice(0, -5) + ".idx")).catch(() => {});
+  }
+}
 
 async function gitInitBare(path: string): Promise<void> {
   await execFile("git", ["init", "--bare", "--template=", path]);

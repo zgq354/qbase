@@ -16,6 +16,7 @@ const configHashes = new Map<string, true>();
 const inspectCache = new Map<string, { snapshotCount: number; noteFileCount: number }>();
 const cacheResets = new Set<() => void>();
 const MAX_CACHE = 64;
+const MAX_OBJECT_FINGERPRINT_ENTRIES = 50_000;
 
 function remember<T>(cache: Map<string, T>, key: string, value: T): void {
   cache.delete(key); cache.set(key, value);
@@ -48,6 +49,43 @@ async function safeBytes(file: string, maxBytes: number): Promise<Buffer | null>
     return bytesRead <= maxBytes ? bytes.subarray(0, bytesRead) : null;
   } catch { return null; }
   finally { await handle?.close().catch(() => {}); }
+}
+
+export async function gitObjectsFingerprint(gitDir: string, maxEntries = MAX_OBJECT_FINGERPRINT_ENTRIES): Promise<string | null> {
+  const objectsDir = join(gitDir, "objects");
+  const objectsInfo = await lstat(objectsDir, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!objectsInfo) return null;
+  if (!objectsInfo.isDirectory()) throw new Error("Unsupported linked or special Git objects directory");
+  const hash = createHash("sha256");
+  let entriesSeen = 0;
+  async function walk(dir: string, relativeDir: string): Promise<boolean> {
+    const entries = await readdir(dir, { withFileTypes: true });
+    entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    for (const entry of entries) {
+      if (++entriesSeen > maxEntries) return false;
+      const filePath = join(dir, entry.name);
+      const relativePath = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
+      let info;
+      try { info = await lstat(filePath, { bigint: true }); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+        throw error;
+      }
+      if (info.isSymbolicLink()) throw new Error("Unsupported linked Git object storage");
+      if (info.isDirectory()) {
+        if (!(await walk(filePath, relativePath))) return false;
+      } else if (info.isFile()) {
+        hash.update(`${relativePath}\0${info.ino}\0${info.size}\0${info.mtimeNs}\0${info.ctimeNs}\n`);
+      } else {
+        throw new Error("Unsupported special Git object storage");
+      }
+    }
+    return true;
+  }
+  return await walk(objectsDir, "") ? hash.digest("hex") : null;
 }
 
 function environment(): NodeJS.ProcessEnv {
@@ -228,8 +266,9 @@ export async function inspectBareRepo(
     await checkRepository(mirror, env, "mirror", maxEntries);
     const mainSha = await resolveRefCommit(mirror, "refs/heads/main");
     const canonical = await realpath(mirror);
-    const cacheKey = mainSha ? `${canonical}\0${mainSha}` : "";
-    const cached = mainSha ? inspectCache.get(cacheKey) : undefined;
+    const objectsFingerprint = await gitObjectsFingerprint(mirror, maxEntries);
+    const cacheKey = mainSha && objectsFingerprint ? `${canonical}\0${mainSha}\0${objectsFingerprint}` : "";
+    const cached = cacheKey ? inspectCache.get(cacheKey) : undefined;
     if (cached) { remember(inspectCache, cacheKey, cached); return { ...cached }; }
     const countRes = await runFile(
       executable,
@@ -247,7 +286,8 @@ export async function inspectBareRepo(
       ? filesRes.stdout.split("\0").filter((p) => p && isDocumentPath(p)).length
       : 0;
     const result = { snapshotCount, noteFileCount };
-    if (mainSha && await resolveRefCommit(mirror, "refs/heads/main") === mainSha) remember(inspectCache, cacheKey, result);
+    if (cacheKey && await resolveRefCommit(mirror, "refs/heads/main") === mainSha &&
+        await gitObjectsFingerprint(mirror, maxEntries) === objectsFingerprint) remember(inspectCache, cacheKey, result);
     return result;
   } catch {
     return null;

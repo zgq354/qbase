@@ -6,7 +6,7 @@
   "version": "0.1.0-dev",
   "revision": "local",
   "build_id": "0.1.0-dev.local",
-  "updated_at": "2026-12-26T16:09:39.535Z",
+  "updated_at": "2026-12-26T16:28:38.572Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -50,7 +50,7 @@
       {
         "id": "runtime-and-ipc",
         "url": "https://qbase.zgq.me/spec/runtime-and-ipc.md",
-        "sha256": "e1a87cb1cb2b2304fc05c59d66a37fdbbe0c9f4171c01227c8d8c18d71eadf1a"
+        "sha256": "0957fe72b13981cb8e78af874052d9f9abca0cf8f81c6296adec1da1417f0d08"
       },
       {
         "id": "ui-principles",
