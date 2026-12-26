@@ -7,7 +7,9 @@ const namePattern = /^[A-Za-z0-9_.$:-]{1,64}$/;
 const locationPattern = /^[A-Za-z0-9._-]{1,80}\.(?:js|mjs|ts|tsx|css):\d{1,6}:\d{1,6}$/;
 const privatePathPattern = /(?:file:\/\/\S*|\b[A-Za-z]:[\\/]\S*|\/(?:Users|home|tmp|var|private|Volumes|mnt|opt|root|srv|etc|usr|bin|lib|dev|proc)\/\S*)/g;
 // Note and asset filenames never belong in a diagnostic record.
-const privateFilePattern = /\b[\w.-]+\.(?:md|markdown|canvas|txt|pdf|docx?|xlsx?|png|jpe?g|gif|webp|svg)\b/gi;
+// A run of non-whitespace, non-delimiter characters ending in a document or image extension.
+// Unicode-aware: bare CJK names such as "私人日记.md" must be redacted too, not only ASCII ones.
+const privateFilePattern = /[^\s"'`()<>[\]{}|,:;/\\]+\.(?:md|markdown|canvas|txt|pdf|docx?|xlsx?|png|jpe?g|gif|webp|svg)/giu;
 const queryOrFragmentPattern = /[?#]\S*/g;
 
 export const CLIENT_ERROR_MESSAGE_LIMIT = 240;

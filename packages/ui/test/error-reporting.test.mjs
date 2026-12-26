@@ -30,6 +30,13 @@ test("client error payloads keep only sanitized summary fields", () => {
       message: "读取 [路径] [文件] 失败 http://127.0.0.1:8080/assets/x.js",
     },
   );
+  // Bare Unicode note names (no path, no ASCII) must be redacted too.
+  const unicode = buildClientErrorPayload("main", {
+    kind: "window_error",
+    message: "无法读取 私人日记.md 与 年度总结.markdown",
+  });
+  assert.equal(unicode.message, "无法读取 [文件] 与 [文件]");
+  assert.doesNotMatch(unicode.message, /私人日记|年度总结|\.md/);
   // Windows paths, bare note names and oversized text never survive.
   const scrubbed = buildClientErrorPayload("main", {
     kind: "unhandled_rejection",

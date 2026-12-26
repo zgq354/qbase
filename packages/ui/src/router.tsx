@@ -6,7 +6,10 @@ import {
   createRouter,
   useRouter,
   useRouterState,
+  type ErrorComponentProps,
 } from "@tanstack/react-router";
+import { ErrorFallbackCard } from "./components/ErrorFallbackCard";
+import type { ClientErrorReporter } from "./platform/error-reporting";
 import type { ThemeMode } from "./hooks";
 import { useAppRuntime } from "./platform/runtime";
 import { MainWindowSurface, isNavKey, type NavKey } from "./surfaces/MainWindowSurface";
@@ -18,6 +21,37 @@ export type AppShellContextValue = {
 };
 
 export const AppShellContext = createContext<AppShellContextValue | null>(null);
+
+export type RouteErrorRecovery = { readonly onOpenLogs?: (() => void) | undefined };
+
+// 路由内层错误边界可用的恢复动作。Provider 位于 RouterProvider 之上，故内层兜底仍能读到它。
+export const RouteErrorRecoveryContext = createContext<RouteErrorRecovery>({});
+
+// 每个页面只有一个应用根：内层边界在首次渲染期间就可能触发，因此上报指针在 render 阶段幂等登记。
+let routeErrorReporter: ClientErrorReporter | undefined;
+
+export function setRouteErrorReporter(reporter: ClientErrorReporter | undefined) {
+  routeErrorReporter = reporter;
+}
+
+export function reportRouteError(error: unknown) {
+  try {
+    const value = error instanceof Error ? error : new Error(String(error));
+    routeErrorReporter?.report({
+      kind: "react_boundary",
+      name: value.name,
+      message: value.message,
+      stack: value.stack,
+    });
+  } catch {
+    // Reporting must never block the fallback.
+  }
+}
+
+function RouteErrorFallback({ reset }: ErrorComponentProps) {
+  const { onOpenLogs } = useContext(RouteErrorRecoveryContext);
+  return <ErrorFallbackCard onReload={reset} onOpenLogs={onOpenLogs} />;
+}
 
 function RootShell() {
   const props = useContext(AppShellContext);
@@ -100,6 +134,9 @@ function RootShell() {
 
 const rootRoute = createRootRoute({
   component: RootShell,
+  // 路由内层边界：主窗与设置窗的渲染错误先在这里收口。
+  errorComponent: RouteErrorFallback,
+  onCatch: reportRouteError,
   notFoundComponent: () => null,
 });
 

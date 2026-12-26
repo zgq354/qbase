@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { ErrorFallbackCard } from "./ErrorFallbackCard";
 import type { ClientErrorInput, ClientErrorSurface } from "../platform/error-reporting";
 
 export type ErrorBoundaryProps = {
@@ -10,6 +11,7 @@ export type ErrorBoundaryProps = {
 
 type ErrorBoundaryState = { failed: boolean };
 
+// 最外层兜底：路由内层边界之外（窗口槽位、通知层、Provider 装配）的渲染错误。
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   override state: ErrorBoundaryState = { failed: false };
 
@@ -36,22 +38,6 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
-    const { onOpenLogs } = this.props;
-    return (
-      <main className="error-screen">
-        <div className="card empty-card">
-          <h2>页面显示遇到异常</h2>
-          <p className="muted-copy">
-            你的本地知识库与笔记均不受影响。可以尝试重新加载，或打开日志目录查看排查信息。
-          </p>
-          <div className="action-row">
-            <button type="button" className="primary" onClick={this.reload}>重新加载</button>
-            {onOpenLogs && (
-              <button type="button" className="mini-btn" onClick={onOpenLogs}>打开日志目录</button>
-            )}
-          </div>
-        </div>
-      </main>
-    );
+    return <ErrorFallbackCard onReload={this.reload} onOpenLogs={this.props.onOpenLogs} />;
   }
 }

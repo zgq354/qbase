@@ -4,7 +4,7 @@ import { createClientErrorReporter, type ClientErrorSurface } from "./platform/e
 import { writePreferredAiLauncher } from "./data/launcher-cache";
 import { connectPreferences, supportsPreferences } from "./data/preferences";
 import { toast } from "./components/Toaster";
-import { useRef, useLayoutEffect, useEffect, useMemo, type ReactNode } from "react";
+import { useRef, useLayoutEffect, useEffect, useMemo, useCallback, type ReactNode } from "react";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { CAPABILITIES } from "@qbase/core/capabilities";
 import { hasDaemonCapability } from "@qbase/core/daemon-protocol";
@@ -17,7 +17,13 @@ import { useResolvedTheme, useTheme, type ThemeMode } from "./hooks";
 import { LayerProvider } from "./platform/layers/LayerProvider";
 import { WindowProvider, WindowSlot } from "./platform/windows/WindowProvider";
 import { AppRuntimeContext, type AppRuntime, type HostBridge } from "./platform/runtime";
-import { AppShellContext, createAppRouter } from "./router";
+import {
+  AppShellContext,
+  RouteErrorRecoveryContext,
+  createAppRouter,
+  setRouteErrorReporter,
+  type RouteErrorRecovery,
+} from "./router";
 import { useAppStore } from "./store/app-store";
 import "sonner/dist/styles.css";
 import "./style.css";
@@ -139,9 +145,19 @@ export function AppRoot({
     if (!reporter) return;
     return reporter.installGlobal();
   }, [reporter]);
+  // 路由内层错误边界可能在任何 effect 之前触发，登记必须发生在 render 阶段。
+  useMemo(() => setRouteErrorReporter(reporter), [reporter]);
+  useEffect(() => () => setRouteErrorReporter(undefined), []);
+  const openLogs = useCallback(() => {
+    void client?.openLogs().catch(() => undefined);
+  }, [client]);
   const canOpenLogs = Boolean(
     client && client.scope === "read_write" &&
       hasDaemonCapability(client.initialHealth, CAPABILITIES.DIAGNOSTICS_OPEN_LOGS),
+  );
+  const errorRecovery = useMemo<RouteErrorRecovery>(
+    () => ({ onOpenLogs: canOpenLogs ? openLogs : undefined }),
+    [canOpenLogs, openLogs],
   );
 
   if (upgrade) {
@@ -155,7 +171,7 @@ export function AppRoot({
           <ErrorBoundary
             surface={surface}
             onError={(input) => reporter?.report(input)}
-            onOpenLogs={canOpenLogs ? () => void client?.openLogs().catch(() => undefined) : undefined}
+            onOpenLogs={errorRecovery.onOpenLogs}
           >
             {runtime ? (
               <AppRuntimeContext.Provider value={runtime}>
@@ -166,8 +182,10 @@ export function AppRoot({
                       onThemeChange,
                     }}
                   >
-                    <RouterProvider router={router} />
-                    {children}
+                    <RouteErrorRecoveryContext.Provider value={errorRecovery}>
+                      <RouterProvider router={router} />
+                      {children}
+                    </RouteErrorRecoveryContext.Provider>
                   </AppShellContext.Provider>
                 </QueryClientProvider>
               </AppRuntimeContext.Provider>

@@ -1555,7 +1555,8 @@ test("client error reports stay authenticated, sanitized and rate limited", { ti
     module: "overview",
     name: "TypeError",
     message:
-      "读取 /Users/alice/Vault/secret note.md 失败 fetch http://127.0.0.1:8080/assets/app.js?v=1#frag token=private " + secret,
+      "读取 /Users/alice/Vault/secret note.md 与 私人日记.md 失败 fetch http://127.0.0.1:8080/assets/app.js?v=1#frag token=private " +
+      secret,
     location: "index-DcBP4Odi.js:12:34",
   });
   assert.deepEqual((await accepted.json()).data, { accepted: true });
@@ -1566,8 +1567,9 @@ test("client error reports stay authenticated, sanitized and rate limited", { ti
     /ERROR \[ui\.react_boundary\] error surface=browser module=overview name=TypeError location=index-DcBP4Odi\.js:12:34 message=/,
   );
   assert.match(lines[0]!, /\[path\]/);
-  assert.match(lines[0]!, /\[file\]/);
-  assert.doesNotMatch(lines[0]!, /alice|secret|note\.md|private|a{64}|v=1|frag/);
+  // Both the ASCII path member and the bare Unicode note name are redacted before the write.
+  assert.match(lines[0]!, /\[path\] \[file\] 与 \[file\] 失败/);
+  assert.doesNotMatch(lines[0]!, /alice|secret|note\.md|私人日记|日记\.md|private|a{64}|v=1|frag/);
   assert.match(lines[0]!, /redacted|\[redacted\]/);
   // A background error report never refreshes the browser idle timer.
   now = 120;
