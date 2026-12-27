@@ -12,9 +12,8 @@ const cargoVersion = readFileSync("packages/shell-tauri/Cargo.toml", "utf8").mat
 if (channel === "canary") {
   assertFullGitHistory(execFileSync("git", ["rev-parse", "--is-shallow-repository"], { encoding: "utf8" }).trim());
 }
-const canaryCount = channel === "canary" ? execFileSync("git", ["rev-list", "--count", "HEAD"], { encoding: "utf8" }).trim() : undefined;
-const canarySha = channel === "canary" ? execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { encoding: "utf8" }).trim() : undefined;
-const expectedVersion = resolveShellVersion({ cargoVersion, channel, commitCount: canaryCount, shortSha: canarySha, explicitVersion });
+const commitCount = channel === "canary" ? execFileSync("git", ["rev-list", "--count", "HEAD"], { encoding: "utf8" }).trim() : undefined;
+const expectedVersion = resolveShellVersion({ cargoVersion, channel, commitCount, explicitVersion });
 const { QBASE_TEAM_ID: team, QBASE_GUI_REVISION: revision, QBASE_GUI_SHA256: digest, GITHUB_SHA } = process.env;
 if (
   process.platform !== "darwin" ||

@@ -5,6 +5,8 @@ on:
       - main
     paths:
       - "packages/shell-tauri/**"
+      - "scripts/release/resolve-shell-version.mjs"
+      - "scripts/release/release.mjs"
       - "scripts/release/publish-shell.mjs"
       - "scripts/release/build-macos-dmg.mjs"
       - ".github/workflows/release-macos-shell.yml"

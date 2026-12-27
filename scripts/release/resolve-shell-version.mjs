@@ -16,13 +16,12 @@ for (let i = 0; i < args.length; i++) {
 if (!channel) throw new Error("Missing --channel");
 const cargoVersion = readFileSync(resolve(root, "packages/shell-tauri/Cargo.toml"), "utf8").match(/^version = "([^"]+)"$/m)?.[1];
 if (!cargoVersion) throw new Error("Missing shell Cargo.toml version");
-let commitCount, shortSha;
+let commitCount;
 if (channel === "canary") {
   const shallow = execFileSync("git", ["rev-parse", "--is-shallow-repository"], { cwd: root, encoding: "utf8" }).trim();
   assertFullGitHistory(shallow);
   commitCount = execFileSync("git", ["rev-list", "--count", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-  shortSha = execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 }
-const version = resolveShellVersion({ cargoVersion, channel, commitCount, shortSha, explicitVersion });
+const version = resolveShellVersion({ cargoVersion, channel, commitCount, explicitVersion });
 if (config) writeFileSync(config, JSON.stringify({ version }) + "\n");
 process.stdout.write(version + "\n");

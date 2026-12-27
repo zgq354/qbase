@@ -149,8 +149,8 @@ jobs:
       - name: Build injected desktop shell version
         shell: bash
         run: |
-          printf '{"version":"0.1.0-canary.42.gabcdef0"}\n' > "$RUNNER_TEMP/tauri-version.json"
-          export QBASE_GUI_VERSION=0.1.0-canary.42.gabcdef0
+          printf '{"version":"0.1.0-canary.42"}\n' > "$RUNNER_TEMP/tauri-version.json"
+          export QBASE_GUI_VERSION=0.1.0-canary.42
           npx --yes @tauri-apps/cli@2 build --debug --bundles ${{ matrix.bundle }} --config "$RUNNER_TEMP/tauri-version.json"
           if [ "$RUNNER_OS" = macOS ]; then
             test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" target/debug/bundle/macos/qbase.app/Contents/Info.plist)" = "$QBASE_GUI_VERSION"
@@ -158,7 +158,7 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          if ((Get-Item "target/debug/qbase-tray.exe").VersionInfo.ProductVersion -ne "0.1.0-canary.42.gabcdef0") { throw "Unexpected shell ProductVersion" }
+          if ((Get-Item "target/debug/qbase-tray.exe").VersionInfo.ProductVersion -ne "0.1.0-canary.42") { throw "Unexpected shell ProductVersion" }
 
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4

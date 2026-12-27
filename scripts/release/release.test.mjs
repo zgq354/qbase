@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import { legacyStore } from "./fixtures/release-store.mjs";
-import { publisher, readReleaseNotesFile, validateReleaseNotes, authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest, resolveShellVersion, assertFullGitHistory, readShellBaseVersion } from "./release.mjs";
+import { publisher, readReleaseNotesFile, validateReleaseNotes, authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest, resolveShellVersion, resolveCanaryVersion, assertFullGitHistory, readShellBaseVersion } from "./release.mjs";
 import manifest from "./fixtures/e608a4c.json" with { type: "json" };
 
 test("channel flags and bootstrap never default a missing track to preview", async t => {
@@ -49,14 +49,14 @@ test("channel flags and bootstrap never default a missing track to preview", asy
 
 test("desktop shell resolver enforces channel versions and workflow build injection", () => {
   assert.equal(readShellBaseVersion("0.1.0-rc-1.2"), "0.1.0");
-  assert.equal(resolveShellVersion({ cargoVersion: "0.1.0", channel: "canary", commitCount: "42", shortSha: "abcdef0" }), "0.1.0-canary.42.gabcdef0");
+  assert.equal(resolveCanaryVersion("0.1.0", "191"), "0.1.0-canary.191");
+  assert.equal(resolveShellVersion({ cargoVersion: "0.1.0", channel: "canary", commitCount: "12" }), "0.1.0-canary.12");
   assert.equal(resolveShellVersion({ cargoVersion: "0.1.0-beta.1", channel: "preview" }), "0.1.0-beta.1");
   assert.equal(resolveShellVersion({ cargoVersion: "0.1.0", channel: "preview", explicitVersion: "0.1.0-beta.2" }), "0.1.0-beta.2");
   assert.equal(resolveShellVersion({ cargoVersion: "0.1.0", channel: "stable" }), "0.1.0");
   for (const input of [
-    { cargoVersion: "0.1.0", channel: "canary", commitCount: "0", shortSha: "abcdef0" },
-    { cargoVersion: "0.1.0", channel: "canary", commitCount: "2", shortSha: "ABCDEF0" },
-    { cargoVersion: "0.1.0", channel: "canary", commitCount: "2", shortSha: "abcdef0", explicitVersion: "0.1.0-canary.2.gabcdef0" },
+    ...["0", "", "2x", " 2", "2 ", "+build"].map(commitCount => ({ cargoVersion: "0.1.0", channel: "canary", commitCount })),
+    { cargoVersion: "0.1.0", channel: "canary", commitCount: "2", explicitVersion: "0.1.0-canary.2" },
     { cargoVersion: "0.1.0", channel: "preview" },
     { cargoVersion: "0.1.0", channel: "preview", explicitVersion: "0.1.0-beta.0" },
     { cargoVersion: "0.1.0", channel: "preview", explicitVersion: "0.2.0-beta.1" },
@@ -83,6 +83,11 @@ test("desktop shell resolver enforces channel versions and workflow build inject
   assert.match(publish, /resolveShellVersion/);
   assert.match(publish, /gui_version !== expectedVersion/);
   assert.match(publish, /assertFullGitHistory\(execFileSync\("git", \["rev-parse", "--is-shallow-repository"\]/);
+  const publishCli = readFileSync("scripts/release/publish-cli.mjs", "utf8");
+  assert.match(publishCli, /assertFullGitHistory/);
+  assert.match(publishCli, /resolveCanaryVersion/);
+  assert.match(readFileSync(".github/workflows/release-canary.yml", "utf8"), /deploy-canary-cli:[\s\S]*?uses: actions\/checkout@v7\s+with:\s+fetch-depth: 0/);
+  assert.match(readFileSync(".github/workflows/ci.yml", "utf8"), /0\.1\.0-canary\.42/);
 });
 
 test("workflows isolate preview (manual) and canary (main push) and reject unauthorized publish sources", t => {

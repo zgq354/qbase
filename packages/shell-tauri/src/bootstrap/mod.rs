@@ -996,15 +996,17 @@ mod tests {
         assert_eq!(compare_versions_for_channel("0.0.1", "0.1.0", "preview"), "up_to_date");
         assert_eq!(compare_versions_for_channel("1.2", "0.1.0", "preview"), "unavailable");
         for (remote, current, channel, expected) in [
-            ("0.1.0-canary.463.g1513836", "0.1.0-canary.462.g1513836", "canary", "available"),
-            ("0.1.0-canary.462.g1513836", "0.1.0-canary.463.g1513836", "canary", "up_to_date"),
+            ("0.1.0-canary.191", "0.1.0-canary.190", "canary", "available"),
+            ("0.1.0-canary.190", "0.1.0-canary.191", "canary", "up_to_date"),
+            ("0.1.0-canary.191", "0.1.0-canary.190.gc93eb47", "canary", "available"),
+            ("0.1.0-canary.190.gc93eb47", "0.1.0-canary.191", "canary", "up_to_date"),
             ("0.1.0-beta.10", "0.1.0-beta.2", "preview", "available"),
             ("0.1.0-beta.1", "0.1.0-beta.2", "preview", "up_to_date"),
             ("0.1.0", "0.2.0", "stable", "up_to_date"),
-            ("0.1.0-beta.1", "0.1.0-canary.462.g1513836", "preview", "available"),
-            ("0.1.0-canary.462.g1513836", "0.1.0-beta.1", "canary", "available"),
+            ("0.1.0-beta.1", "0.1.0-canary.190", "preview", "available"),
+            ("0.1.0-canary.190", "0.1.0-beta.1", "canary", "available"),
             ("0.1.0-beta.1", "0.1.0", "preview", "available"),
-            ("0.1.0-canary.462.g1513836", "0.1.0", "canary", "available"),
+            ("0.1.0-canary.190", "0.1.0", "canary", "available"),
             ("0.1.0-canary.462+meta", "0.1.0", "canary", "unavailable"),
         ] { assert_eq!(compare_versions_for_channel(remote, current, channel), expected); }
 
