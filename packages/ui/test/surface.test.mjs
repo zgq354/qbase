@@ -234,7 +234,8 @@ test("platform scrollbars stay narrow off macOS and preserve native macOS behavi
   assert.match(css, /:root\[data-platform="other"\][\s\S]*::-webkit-scrollbar/);
   assert.match(css, /::-webkit-scrollbar-button\s*\{\s*display:\s*none/);
   assert.match(css, /::-webkit-scrollbar-track[\s\S]*background:\s*transparent/);
-  assert.match(css, /::-webkit-scrollbar-thumb\s*\{[^}]*border-radius:\s*999px;[^}]*border:\s*2px solid transparent;[^}]*background-clip:\s*content-box/s);
+  assert.match(css, /::-webkit-scrollbar-thumb\s*\{[^}]*border-radius:\s*999px;[^}]*border:\s*4px solid transparent;[^}]*background-clip:\s*content-box/s);
+  assert.match(css, /::-webkit-scrollbar-thumb:hover\s*\{[^}]*background-color:\s*var\(--scrollbar-thumb-hover\);[^}]*border:\s*3px solid transparent;/s);
   assert.match(css, /width:\s*12px;\s*height:\s*12px;/);
   assert.match(css, /@supports not selector\(::-webkit-scrollbar\)[\s\S]*scrollbar-width:\s*thin;[\s\S]*scrollbar-color:\s*var\(--scrollbar-thumb\) transparent/);
   assert.doesNotMatch(css, /data-platform="mac"[^{}]*::-webkit-scrollbar/);
@@ -330,4 +331,22 @@ test("workspace header shares the cards' column without a fixed strip or a Windo
   assert.match(narrow, /\.brand-row-drawer-only\s*\{[^}]*display:\s*flex/);
   assert.match(narrow, /\.sidebar\s*\{[^}]*visibility:\s*hidden/);
   assert.match(narrow, /\.sidebar\.open\s*\{[^}]*visibility:\s*visible/);
+});
+
+test("desktop titlebar seams align across main, welcome, and settings surfaces", () => {
+  const css = readFileSync(resolve(uiRoot, "src/style.css"), "utf8");
+  const main = readFileSync(resolve(uiRoot, "src/surfaces/MainWindowSurface.tsx"), "utf8");
+  const settings = readFileSync(resolve(uiRoot, "src/surfaces/SettingsWindowSurface.tsx"), "utf8");
+  assert.match(main, /const hideSidebarBrand = host\.desktop && host\.platform === "windows";/);
+  assert.match(main, /host\.desktop \? "desk desk-desktop" : "desk"/);
+  assert.match(main, /host\.desktop \? "welcome-shell surface-desktop" : "welcome-shell"/);
+  assert.match(settings, /desktop \? "settings-shell surface-desktop" : "settings-shell"/);
+  assert.match(css, /\.desk\.desk-desktop\s*\{[^}]*border-top:\s*1px solid var\(--line\);/);
+  assert.match(css, /\.workspace-pane\s*\{[^}]*height:\s*100%;[^}]*min-height:\s*0;/);
+  assert.match(css, /\.settings-shell\s*\{[^}]*height:\s*100vh;/);
+  assert.match(css, /:root\[data-platform="windows"\] \.settings-shell\.surface-desktop,\s*:root\[data-platform="windows"\] \.welcome-shell\.surface-desktop\s*\{[^}]*border-top:\s*1px solid var\(--line\);/);
+  assert.doesNotMatch(css, /:root\[data-platform="macos"\] \.settings-shell\.surface-desktop[^{}]*\{[^}]*border-top:/);
+  assert.doesNotMatch(css, /:root\[data-platform="macos"\] \.welcome-shell\.surface-desktop[^{}]*\{[^}]*border-top:/);
+  assert.match(css.split("@media (max-width: 720px)")[1], /\.desk\.desk-desktop \.sidebar\s*\{[^}]*top:\s*1px;/);
+  assert.match(css, /:root\[data-platform="windows"\] \.desk\.desk-desktop \.sidebar-inner\s*\{[^}]*padding-top:\s*17px;/);
 });

@@ -370,7 +370,7 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
   assert.equal(await browserRo.host.directoryPicker.pick(), null);
   assert.deepEqual(await browserRo.host.autostart.getStatus(), { supported: false, enabled: false });
 
-  // Host platform detection and Windows desktop sidebar brand suppression
+  // Host platform detection and desktop sidebar brand suppression
   assert.equal(detectHostPlatform({ userAgentData: { platform: "Windows" } }), "windows");
   assert.equal(detectHostPlatform({ platform: "MacIntel" }), "macos");
   assert.equal(detectHostPlatform({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }), "linux");
@@ -378,8 +378,13 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
 
   const mainSurfaceSrc = readFileSync(new URL("../src/surfaces/MainWindowSurface.tsx", import.meta.url), "utf8");
   assert.match(mainSurfaceSrc, /const hideSidebarBrand = host\.desktop && host\.platform === "windows";/);
+  assert.match(mainSurfaceSrc, /host\.desktop \? "desk desk-desktop" : "desk"/);
+  assert.match(mainSurfaceSrc, /host\.desktop \? "welcome-shell surface-desktop" : "welcome-shell"/);
   assert.match(mainSurfaceSrc, /brand-row-drawer-only/);
   assert.match(mainSurfaceSrc, /sidebar-switcher-slot/);
+
+  const previewCss = readFileSync(new URL("../preview/shell/preview.css", import.meta.url), "utf8");
+  assert.match(previewCss, /\.os-window:not\(\.browser-window\) \.os-title\s*\{\s*border-bottom:\s*0;/);
 });
 
 test("production dist contains zero preview/mock contamination and preview copy obeys public guardrails", () => {

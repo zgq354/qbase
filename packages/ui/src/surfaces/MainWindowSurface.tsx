@@ -505,7 +505,7 @@ export function MainWindowSurface({
 
   if (isZeroVaultWelcome) {
     return (
-      <div className="welcome-shell">
+      <div className={host.desktop ? "welcome-shell surface-desktop" : "welcome-shell"}>
         <main className="welcome-main">
           <div className="topbar-actions welcome-actions">
             {connectionStatus}
@@ -593,7 +593,7 @@ export function MainWindowSurface({
   );
 
   return (
-    <div className="desk">
+    <div className={host.desktop ? "desk desk-desktop" : "desk"}>
       {drawerOpen && (
         <div
           className="drawer-backdrop"
