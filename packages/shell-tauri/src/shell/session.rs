@@ -171,17 +171,20 @@ pub(super) fn maintenance_surfaces(live: &[Surface], closing: &[Surface]) -> Vec
         .collect()
 }
 
-pub(super) fn allow_external_release_notes(surface: Surface, url: &str) -> bool {
-    surface == Surface::Settings && crate::bootstrap::is_allowed_release_notes_url(url)
+pub(super) fn allow_external_settings_url(surface: Surface, url: &str) -> bool {
+    surface == Surface::Settings && (crate::bootstrap::is_allowed_release_notes_url(url) || crate::bootstrap::is_allowed_gui_download_url(url))
 }
 
 #[test]
-fn only_settings_can_open_official_release_notes() {
+fn only_settings_can_open_official_release_notes_or_gui_downloads() {
     let official = "https://qbase.zgq.me/changelog.md";
-    assert!(allow_external_release_notes(Surface::Settings, official));
-    assert!(!allow_external_release_notes(Surface::Main, official));
+    assert!(allow_external_settings_url(Surface::Settings, official));
+    assert!(!allow_external_settings_url(Surface::Main, official));
+    let installer = format!("https://dl-qbase.zgq.me/installers/{}/win32-x64/qbase-setup-1.exe", "preview");
+    assert!(allow_external_settings_url(Surface::Settings, &installer));
+    assert!(!allow_external_settings_url(Surface::Main, &installer));
     for surface in [Surface::Main, Surface::Settings] {
-        assert!(!allow_external_release_notes(
+        assert!(!allow_external_settings_url(
             surface,
             "https://example.org/"
         ));

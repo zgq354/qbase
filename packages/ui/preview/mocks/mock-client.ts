@@ -1150,6 +1150,14 @@ export function createMockClient({
       await delayRead(signal, config.slow ? undefined : 400);
       requireActive();
       const outdatedSkills = integrations.clients.filter((c) => c.skillInstalled && c.outdated).map((c) => c.target);
+      if (config.scenario === "manual-gui-update") {
+        return decodeUpdateCheck({
+          version: "0.2.0-preview.5", available: "0.2.0-preview.6", channel: "preview", needsUpdate: true, outdatedSkills,
+          gui: { published: true, version: "0.2.0-preview.6", delivery: "manual",
+            downloadUrl: "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-0.2.0-preview.6.exe",
+            releaseNotes: { summary: "更新桌面端启动体验。" } },
+        });
+      }
       if (config.scenario === "channel-skew") {
         return decodeUpdateCheck({
           version: "0.2.0-preview.3",

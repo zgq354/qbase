@@ -1,4 +1,4 @@
-import { parseReleaseNotes } from "@qbase/core/daemon-protocol";
+import { isAllowedGuiDownloadUrl, parseReleaseNotes } from "@qbase/core/daemon-protocol";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -52,6 +52,8 @@ export function project(manifest: any, channel: string, platform: string) {
     v1Receipt[platform + "-" + part] = receipt[part] = refs[part].sha256;
   }
   let hasGui = false;
+  let hasAutoGui = false;
+  let gui: { version: string; delivery?: "auto" | "manual"; downloadUrl?: string; releaseNotes?: ReturnType<typeof parseReleaseNotes> } | undefined;
   if (target.gui !== undefined && target.gui !== null) {
     if (typeof target.gui !== "object" || Array.isArray(target.gui)) {
       throw Error("Invalid GUI component reference");
@@ -59,11 +61,25 @@ export function project(manifest: any, channel: string, platform: string) {
     label(target.gui.gui_version);
     component("gui", target.gui, "zip");
     hasGui = true;
+    hasAutoGui = true;
+    const guiReleaseNotes = parseReleaseNotes(target.gui.release_notes);
+    gui = { version: target.gui.gui_version, ...(guiReleaseNotes && { releaseNotes: guiReleaseNotes }) };
+  } else if (target.gui_installer !== undefined && target.gui_installer !== null) {
+    const installer = target.gui_installer;
+    if (platform !== "win32-x64" || typeof installer !== "object" || Array.isArray(installer)) throw Error("Invalid GUI installer reference");
+    label(installer.gui_version);
+    checksum(installer.sha256);
+    if (installer.format !== "exe" || !Number.isSafeInteger(installer.size) || installer.size <= 0 || installer.size > 96 * 1024 ** 2 ||
+        typeof installer.path !== "string" || !installer.path.startsWith(`installers/${channel}/`) || installer.path.includes("..") ||
+        !/^installers\/(?:canary|preview|stable)\/win32-x64\/qbase-setup-[A-Za-z0-9._-]+\.exe$/.test(installer.path) ||
+        installer.url !== `${origin}/${installer.path}` || !isAllowedGuiDownloadUrl(installer.url)) throw Error("Invalid GUI installer reference");
+    hasGui = true;
+    const guiReleaseNotes = parseReleaseNotes(installer.release_notes);
+    gui = { version: installer.gui_version, delivery: "manual", downloadUrl: installer.url, ...(guiReleaseNotes && { releaseNotes: guiReleaseNotes }) };
   }
   const releaseNotes = parseReleaseNotes(manifest.release_notes);
-  const guiReleaseNotes = hasGui ? parseReleaseNotes(target.gui.release_notes) : undefined;
-  return { v1Receipt, receipt, refs, archive, hasGui,
-    ...(hasGui && { gui: { version: target.gui.gui_version, ...(guiReleaseNotes && { releaseNotes: guiReleaseNotes }) } }),
+  return { v1Receipt, receipt, refs, archive, hasGui, hasAutoGui,
+    ...(gui && { gui }),
     ...(releaseNotes && { releaseNotes }) };
 }
 export function validateReceipt(receipt: any, installed: any, platform: string) {

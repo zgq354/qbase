@@ -117,7 +117,9 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
   assert.match(macosShell, /format\('dl-qbase-\{0\}-channel', inputs\.channel\)/);
   assert.match(macosShell, /publish-shell\.mjs "\$\{PUBLISH_ARGS\[@\]\}"/);
   assert.match(macosShell, /if \[ -n "\$EXPLICIT_VERSION" \]/);
-  assert.match(workflow("release-windows-shell"), /TARGET_CHANNEL: \$\{\{ inputs\.channel \}\}/);
+  assert.match(workflow("release-windows-shell"), /TARGET_CHANNEL: \$\{\{ github\.event_name == 'push' && 'canary' \|\| inputs\.channel \}\}/);
+  assert.match(workflow("release-windows-shell"), /format\('dl-qbase-\{0\}-channel', inputs\.channel\)/);
+  assert.match(workflow("release-windows-shell"), /publish-windows-installer\.mjs/);
   assert.match(workflow("release-windows-shell"), /\$channel = \$env:TARGET_CHANNEL/);
   const publishShell = readFileSync("scripts/release/publish-shell.mjs", "utf8");
   assert.match(publishShell, /'=anchor apple generic and certificate leaf\[subject\.OU\] = "/);
@@ -165,10 +167,15 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
   authorizePublish("shell", "canary", baseEnv("release-macos-shell", "push"));
   authorizePublish("shell", "canary", baseEnv("release-macos-shell", "workflow_dispatch"));
   authorizePublish("shell", "preview", baseEnv("release-macos-shell", "workflow_dispatch"));
+  authorizePublish("windows-installer", "canary", baseEnv("release-windows-shell", "push"));
+  authorizePublish("windows-installer", "canary", baseEnv("release-windows-shell", "workflow_dispatch"));
+  authorizePublish("windows-installer", "preview", baseEnv("release-windows-shell", "workflow_dispatch"));
   assert.throws(() => authorizePublish("cli", "preview", baseEnv("release-preview", "push")), /Unauthorized/);
   assert.throws(() => authorizePublish("cli", "canary", baseEnv("release-preview", "workflow_dispatch")), /Unauthorized/);
   assert.throws(() => authorizePublish("cli", "preview", baseEnv("release-canary", "push")), /Unauthorized/);
   assert.throws(() => authorizePublish("shell", "preview", baseEnv("release-macos-shell", "push")), /Unauthorized.*event=push/);
+  assert.throws(() => authorizePublish("windows-installer", "preview", baseEnv("release-windows-shell", "push")), /Unauthorized.*event=push/);
+  assert.throws(() => authorizePublish("windows-installer", "canary", baseEnv("release-canary", "push")), /Unauthorized.*workflow_ref=/);
   assert.throws(() => authorizePublish("shell", "canary", baseEnv("release-canary", "push")), /Unauthorized.*workflow_ref=/);
   assert.throws(() => authorizePublish("shell", "stable", baseEnv("release-macos-shell", "workflow_dispatch")), /Unauthorized.*channel=shell:stable/);
   assert.throws(() => authorizePublish("cli", "stable", baseEnv("release-preview", "workflow_dispatch")), /Unauthorized/);
@@ -300,6 +307,63 @@ test("git-only preserves notes, normal publication clears them and rollback rest
   first.v2.release_notes = { url: "https://example.org" };
   objects.set("channels/history/preview/" + rollback + ".json", Buffer.from(JSON.stringify(first)));
   await assert.rejects((await open()).commit(null, new Map(), { rollback }), /Invalid release notes/);
+});
+
+test("windows gui_installer publishes independent shell versions, survives CLI updates, and rolls back cleanly", async () => {
+  const { objects, v1 } = legacyStore();
+  const open = () => publisher({
+    read: key => objects.get(key) ?? null,
+    write: (key, bytes) => objects.set(key, bytes),
+  }, "preview");
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const saved = {
+    GITHUB_ACTIONS: process.env.GITHUB_ACTIONS,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+    GITHUB_REF: process.env.GITHUB_REF,
+    GITHUB_WORKFLOW_REF: process.env.GITHUB_WORKFLOW_REF,
+    GITHUB_EVENT_NAME: process.env.GITHUB_EVENT_NAME,
+    GITHUB_SHA: process.env.GITHUB_SHA,
+  };
+  try {
+    await (await open()).commit(v1);
+    Object.assign(process.env, {
+      GITHUB_ACTIONS: "true",
+      GITHUB_REPOSITORY: "zgq354/qbase",
+      GITHUB_REF: "refs/heads/main",
+      GITHUB_WORKFLOW_REF: "zgq354/qbase/.github/workflows/release-windows-shell.yml@refs/heads/main",
+      GITHUB_EVENT_NAME: "workflow_dispatch",
+      GITHUB_SHA: head,
+    });
+    const installerBytes = Buffer.from("MZ-fake-nsis-installer");
+    const installerHash = sha256(installerBytes);
+    const guiVersion = "0.1.0-beta.2";
+    const path = `installers/preview/win32-x64/qbase-setup-${guiVersion}.exe`;
+    const ref = {
+      gui_version: guiVersion,
+      format: "exe",
+      sha256: installerHash,
+      size: installerBytes.length,
+      path,
+      url: `https://dl-qbase.zgq.me/${path}`,
+      release_notes: { summary: "Windows 桌面端更新" },
+    };
+    await assert.rejects(
+      (await open()).commit(v1, new Map(), { gitOnly: true, guiInstaller: { ref, bytes: Buffer.from("tampered") } }),
+      /GUI installer metadata/,
+    );
+    const published = await (await open()).commit(v1, new Map(), { gitOnly: true, guiInstaller: { ref, bytes: installerBytes } });
+    assert.deepEqual(published.v2.components.platforms["win32-x64"].gui_installer, ref);
+    assert.equal(published.v2.components.platforms["win32-x64"].gui, undefined);
+    const afterCli = await (await open()).commit(v1);
+    assert.deepEqual(afterCli.v2.components.platforms["win32-x64"].gui_installer, ref);
+    const rolledBack = await (await open()).commit(null, new Map(), { rollback: published.release_plan_id });
+    assert.deepEqual(rolledBack.v2.components.platforms["win32-x64"].gui_installer, ref);
+  } finally {
+    for (const [k, val] of Object.entries(saved)) {
+      if (val === undefined) delete process.env[k];
+      else process.env[k] = val;
+    }
+  }
 });
 
 test("published notes contain only Unicode scalar values and round-trippable URLs", () => {

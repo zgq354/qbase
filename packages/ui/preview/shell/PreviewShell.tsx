@@ -39,6 +39,7 @@ const SCENARIO_OPTIONS: Array<{ value: PreviewScenario; label: string; shortLabe
   { value: "zero-vault", label: "0 仓冷启动欢迎页", shortLabel: "0 仓冷启动" },
   { value: "onboarding-edge", label: "接入边角态与目录选择", shortLabel: "接入边角态" },
   { value: "channel-skew", label: "跨通道兼容态", shortLabel: "跨通道兼容" },
+  { value: "manual-gui-update", label: "Windows 桌面安装包下载", shortLabel: "手动桌面更新" },
   { value: "upgrade-required", label: "升级拉平屏", shortLabel: "需要升级" },
   { value: "disconnected", label: "会话断开 / SSE 429", shortLabel: "会话断开" },
 ];

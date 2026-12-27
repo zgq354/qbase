@@ -715,6 +715,15 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   assert.equal(unified.match(/更新说明/g).length, 2);
   assert.match(unified, /1\.0 → 1\.1/);
   assert.match(unified, /2\.0\.0 → 2\.1\.0/);
+  report.gui = { published: true, version: "2.2.0", delivery: "manual", downloadUrl: "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-2.2.0.exe", releaseNotes: report.releaseNotes };
+  const manualGui = render("up_to_date");
+  assert.match(manualGui, /下载新版安装包/);
+  assert.match(manualGui, /下载后双击安装包即可覆盖更新，不影响本地知识库。/);
+  assert.doesNotMatch(manualGui, /全部更新/);
+  assert.equal(manualGui.match(/或使用命令行更新/g).length, 1);
+  assert.equal(manualGui.match(/aria-label="立即更新"/g).length, 1);
+  assert.match(manualGui, /更新说明/);
+  report.gui = { published: true, version: "2.1.0", releaseNotes: report.releaseNotes };
   supportsUpdateAll = false;
   assert.equal(render("up_to_date").match(/>立即更新</g).length, 2);
   supportsUpdateAll = true;

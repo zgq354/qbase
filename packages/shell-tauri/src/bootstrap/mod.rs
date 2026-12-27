@@ -209,6 +209,39 @@ pub fn is_allowed_release_notes_url(raw: &str) -> bool {
     canonical_release_notes_url(raw).is_some()
 }
 
+fn canonical_gui_download_url(raw: &str) -> Option<String> {
+    if raw.len() > 512 || raw.bytes().any(|b| b.is_ascii_control()) || raw.contains(['?', '#']) { return None; }
+    let parsed = ureq::get(raw).request_url().ok()?;
+    let url = parsed.as_url();
+    if url.as_str() != raw || url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() || url.port().is_some() ||
+        url.path().split('/').any(|part| part == "..") || {
+            let path = url.path().to_ascii_lowercase();
+            path.contains("%2e") || path.contains("%2f") || path.contains("%5c")
+        } { return None; }
+    let allowed = match url.host_str() {
+        Some("dl-qbase.zgq.me") => {
+            let path = url.path();
+            ["canary", "preview", "stable"].iter().any(|channel| {
+                path.strip_prefix(&format!("/installers/{channel}/win32-x64/"))
+                    .is_some_and(|name| {
+                        !name.contains('/')
+                            && name.strip_suffix(".exe").is_some_and(|stem| {
+                                !stem.is_empty()
+                                    && stem
+                                        .bytes()
+                                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                            })
+                    })
+            })
+        }
+        Some("github.com") => url.path().starts_with("/zgq354/qbase/releases/") && url.path().len() > "/zgq354/qbase/releases/".len(),
+        _ => false,
+    };
+    allowed.then(|| raw.to_owned())
+}
+
+pub fn is_allowed_gui_download_url(raw: &str) -> bool { canonical_gui_download_url(raw).is_some() }
+
 fn parse_release_notes(raw: &Value) -> Option<Value> {
     fn text(value: &Value, limit: usize) -> Option<&str> {
         let raw = value.as_str()?;
@@ -261,10 +294,38 @@ pub fn evaluate_gui_hint(
         return json!({"state": "unavailable"});
     };
     match plat.get("gui") {
-        None | Some(Value::Null) => json!({
-            "state": "not_published_on_channel",
-            "channel": channel,
-        }),
+        None | Some(Value::Null) => {
+            let installer = match plat.get("gui_installer") {
+                None | Some(Value::Null) => {
+                    return json!({
+                        "state": "not_published_on_channel",
+                        "channel": channel,
+                    });
+                }
+                Some(installer) => installer,
+            };
+            if platform != "win32-x64" || !installer.is_object() || installer["format"] != "exe" ||
+                !installer["sha256"].as_str().is_some_and(is_valid_sha256) ||
+                !installer["size"].as_u64().is_some_and(|size| size > 0 && size <= 96 * 1024 * 1024) { return json!({"state":"unavailable"}); }
+            let Some(version) = installer["gui_version"].as_str().filter(|v| !v.trim().is_empty()) else { return json!({"state":"unavailable"}); };
+            let Some(path) = installer["path"].as_str() else { return json!({"state":"unavailable"}); };
+            let expected_url = format!("https://dl-qbase.zgq.me/{path}");
+            let installer_prefix = format!("installers/{channel}/win32-x64/qbase-setup-");
+            let valid_file = path.strip_prefix(&installer_prefix).is_some_and(|rest| {
+                !rest.contains('/')
+                    && rest.strip_suffix(".exe").is_some_and(|stem| {
+                        !stem.is_empty() && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                    })
+            });
+            if path.contains("..") || !valid_file || installer["url"].as_str() != Some(expected_url.as_str()) { return json!({"state":"unavailable"}); }
+            let Some(url) = installer["url"].as_str().and_then(canonical_gui_download_url) else { return json!({"state":"unavailable"}); };
+            let state = compare_versions_for_channel(version, current_version, channel);
+            if state == "available" {
+                let mut hint = json!({"state":state,"channel":channel,"available":version,"delivery":"manual","download_url":url});
+                if let Some(notes) = installer.get("release_notes").and_then(parse_release_notes) { hint["release_notes"] = notes; }
+                hint
+            } else if state == "up_to_date" { json!({"state":state,"channel":channel}) } else { json!({"state":"unavailable"}) }
+        },
         Some(gui) => {
             if !is_valid_component_ref("gui", gui, "zip") {
                 return json!({"state": "unavailable"});
@@ -935,6 +996,25 @@ mod tests {
     }
 
     #[test]
+    fn gui_download_url_allowlist_is_strict() {
+        let installer = format!("https://dl-qbase.zgq.me/installers/{}/win32-x64/qbase-setup-1.exe", "preview");
+        assert!(is_allowed_gui_download_url(&installer));
+        for url in [
+            "https://github.com/zgq354/qbase/releases/download/v1/qbase-setup.exe",
+        ] { assert!(is_allowed_gui_download_url(url), "{url}"); }
+        for url in [
+            "https://dl-qbase.zgq.me/installers/stable/win32-x64/setup.zip",
+            "https://dl-qbase.zgq.me/installers/canary/win32-x64/nested/qbase-setup-1.exe",
+            "https://dl-qbase.zgq.me:443/installers/canary/win32-x64/setup.exe",
+            "https://user@github.com/zgq354/qbase/releases/download/v1/setup.exe",
+            "https://github.com/zgq354/qbase/releases/download/v1/setup.exe?x=1",
+            "https://github.com/zgq354/qbase/releases/download/v1/setup.exe#x",
+            "https://github.com/zgq354/qbase/releases/../private.exe",
+            "https://example.org/installers/stable/win32-x64/setup.exe",
+        ] { assert!(!is_allowed_gui_download_url(url), "{url}"); }
+    }
+
+    #[test]
     fn rejection_exposes_only_the_final_snapshot() {
         let mut events = Vec::new();
         for channel in ["preview", "canary", "stable"] {
@@ -1310,6 +1390,22 @@ mod tests {
             evaluate_gui_hint(&available, "canary", "darwin-arm64", "0.2.0"),
             json!({"state": "up_to_date", "channel": "canary"})
         );
+
+        let mut windows = make_manifest("preview", None);
+        let mut win_platform = serde_json::Map::new();
+        win_platform.insert("node".into(), comp("node", "zip"));
+        win_platform.insert("git".into(), comp("git", "zip"));
+        win_platform.insert("cli".into(), comp("cli", "zip"));
+        let path = format!("installers/{}/win32-x64/qbase-setup-0.3.0.exe", "preview");
+        win_platform.insert("gui_installer".into(), json!({
+            "gui_version":"0.3.0", "format":"exe", "sha256":sha, "size":1024,
+            "path":path, "url":format!("https://dl-qbase.zgq.me/{path}"), "release_notes":{"summary":"Windows 更新"}
+        }));
+        windows["components"]["platforms"]["win32-x64"] = Value::Object(win_platform);
+        assert_eq!(evaluate_gui_hint(&windows, "preview", "win32-x64", "0.2.0"), json!({
+            "state":"available", "channel":"preview", "available":"0.3.0", "delivery":"manual",
+            "download_url":format!("https://dl-qbase.zgq.me/{path}"), "release_notes":{"summary":"Windows 更新"}
+        }));
 
         // SemVer prerelease numeric comparison parity
         let mut gui_beta10 = comp("gui", "zip");

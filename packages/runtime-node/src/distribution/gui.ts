@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, dirname, basename } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import { parseStrictSemver, compareStrictSemver, compareGuiVersionForChannel, type GuiUpdate } from "@qbase/core/daemon-protocol";
+import { parseStrictSemver, compareStrictSemver, compareGuiVersionForChannel, resolveGuiUpdateFromManifest, type GuiUpdate } from "@qbase/core/daemon-protocol";
 export { parseStrictSemver, compareStrictSemver, compareGuiVersionForChannel } from "@qbase/core/daemon-protocol";
 import type { ShellHost } from "./update-host.js";
 import type { InstallIdentity } from "./install-identity.js";
@@ -26,6 +26,14 @@ export class GuiNotPublishedOnChannelError extends Error {
   }
 }
 
+export function requireAutoGui(projected: ReturnType<typeof project>, channel: string, platform: string) {
+  if (!projected.hasGui) throw new GuiNotPublishedOnChannelError(channel, platform);
+  if (!projected.hasAutoGui || projected.gui?.delivery === "manual") {
+    throw new Error(`This desktop version requires manual installation. Download the installer: ${projected.gui?.downloadUrl ?? "URL unavailable"}`);
+  }
+  return projected.gui;
+}
+
 export function classifyGuiManifestAvailability(
   manifest: unknown,
   channel: string,
@@ -41,17 +49,9 @@ export function classifyGuiManifestAvailability(
   if (!projected.hasGui) {
     return { state: "not_published_on_channel", channel };
   }
-  const gui = (manifest as { components: { platforms: Record<string, { gui: { gui_version: string } }> } })
-    .components.platforms[platform]!.gui;
-  if (!parseStrictSemver(gui.gui_version)) {
-    return { state: "unavailable" };
-  }
-  if (!currentVersion) {
-    return { state: "available", channel };
-  }
-  const state = compareGuiVersionForChannel(gui.gui_version, currentVersion, channel);
-  if (state === "unavailable") return { state: "unavailable" };
-  return { state, channel };
+  const gui = projected.gui!;
+  return resolveGuiUpdateFromManifest({ published: true, version: gui.version, ...(gui.delivery && { delivery: gui.delivery }),
+    ...(gui.downloadUrl && { downloadUrl: gui.downloadUrl }), ...(gui.releaseNotes && { releaseNotes: gui.releaseNotes }) }, channel, currentVersion);
 }
 
 export function guiExitCode(result: unknown): number {
@@ -129,7 +129,7 @@ export interface GuiStatusView {
   pid?: number;
   channel?: string;
   inspect_error?: string;
-  gui_update?: { state?: string; channel?: string };
+  gui_update?: GuiUpdate;
 }
 
 export function formatGuiStatusLines(status: GuiStatusView): string[] {
@@ -149,8 +149,12 @@ export function formatGuiStatusLines(status: GuiStatusView): string[] {
       `Desktop shell update status: not_published_on_channel (the "${status.gui_update?.channel ?? status.channel ?? "current"}" channel does not publish a desktop shell build for this platform; existing desktop shell continues in compatibility mode).`,
     );
   } else if (updateState === "available") {
-    const cmd = status.installed || status.running ? "qbase gui update" : "qbase gui install";
-    lines.push(`Desktop shell update status: available (run \`${cmd}\`).`);
+    if (status.gui_update?.delivery === "manual" && status.gui_update.downloadUrl) {
+      lines.push(`Desktop shell update status: available (${status.gui_update.available ?? "new version"}; download installer: ${status.gui_update.downloadUrl}).`);
+    } else {
+      const cmd = status.installed || status.running ? "qbase gui update" : "qbase gui install";
+      lines.push(`Desktop shell update status: available (run \`${cmd}\`).`);
+    }
   } else if (updateState === "up_to_date") {
     lines.push("Desktop shell update status: up_to_date.");
   } else {
@@ -344,7 +348,7 @@ export async function guiOperation(host: ShellHost, id: InstallIdentity, service
     (await services.download(origin + "/channels/v2/" + id.channel + ".json", 1048576)).toString(),
   );
   const projected = project(manifest, id.channel, platform);
-  if (!projected.hasGui) throw new GuiNotPublishedOnChannelError(id.channel, platform);
+  requireAutoGui(projected, id.channel, platform);
   const gui = manifest.components.platforms[platform].gui;
   const target = await guiTarget();
   guard(signer, "No trusted GUI publisher configured");

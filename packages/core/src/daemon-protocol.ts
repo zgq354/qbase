@@ -98,18 +98,22 @@ export function encode(message: DaemonEvent | Reply): string {
 }
 
 export const fingerprintPattern = /^vfp1_[a-f0-9]{64}$/;
-export { isAllowedReleaseNotesUrl, isValidReleaseNotes, parseReleaseNotes, type ReleaseNotes } from "./release-notes.js";
-import { isValidReleaseNotes, type ReleaseNotes } from "./release-notes.js";
+export { isAllowedGuiDownloadUrl, isAllowedReleaseNotesUrl, isValidReleaseNotes, parseReleaseNotes, type ReleaseNotes } from "./release-notes.js";
+import { isAllowedGuiDownloadUrl, isValidReleaseNotes, type ReleaseNotes } from "./release-notes.js";
+
+export type GuiDelivery = "auto" | "manual";
 
 export type GuiUpdate = {
   available?: string;
   releaseNotes?: ReleaseNotes;
   state: "unavailable" | "up_to_date" | "available" | "not_published_on_channel";
   channel?: string;
+  delivery?: GuiDelivery;
+  downloadUrl?: string;
 };
 export type UpdateCheckGuiInfo =
   | { published: false }
-  | { published: true; version: string; releaseNotes?: ReleaseNotes };
+  | { published: true; version: string; delivery?: GuiDelivery; downloadUrl?: string; releaseNotes?: ReleaseNotes };
 
 interface ParsedSemver { major: bigint; minor: bigint; patch: bigint; prerelease: Array<bigint | string> }
 const NUMERIC_IDENT = /^(?:0|[1-9]\d*)$/;
@@ -165,8 +169,13 @@ export function compareGuiVersionForChannel(remote: string, current: string, cha
 }
 export function resolveGuiUpdateFromManifest(gui: UpdateCheckGuiInfo, channel: string, currentVersion?: string | null): GuiUpdate {
   if (!gui.published) return { state: "not_published_on_channel", channel };
+  if (gui.delivery !== undefined && gui.delivery !== "auto" && gui.delivery !== "manual") return { state: "unavailable" };
+  if (gui.delivery === "manual" && !isAllowedGuiDownloadUrl(gui.downloadUrl)) return { state: "unavailable" };
+  if (gui.downloadUrl !== undefined && !isAllowedGuiDownloadUrl(gui.downloadUrl)) return { state: "unavailable" };
   if (!gui.version || !parseStrictSemver(gui.version)) return { state: "unavailable" };
-  const available = { state: "available" as const, channel, available: gui.version, ...(gui.releaseNotes && { releaseNotes: gui.releaseNotes }) };
+  const available = { state: "available" as const, channel, available: gui.version,
+    ...(gui.delivery && { delivery: gui.delivery }), ...(gui.downloadUrl && { downloadUrl: gui.downloadUrl }),
+    ...(gui.releaseNotes && { releaseNotes: gui.releaseNotes }) };
   if (!currentVersion) return available;
   const state = compareGuiVersionForChannel(gui.version, currentVersion, channel);
   if (state === "available") return available;
@@ -534,7 +543,11 @@ export function decodeUpdateCheck(x: any) {
     string(x?.version) &&
       string(x?.available) &&
       (x.releaseNotes === undefined || isValidReleaseNotes(x.releaseNotes)) &&
-      (x.gui === undefined || (x.gui?.published === false || (x.gui?.published === true && string(x.gui.version) && !!x.gui.version && (x.gui.releaseNotes === undefined || isValidReleaseNotes(x.gui.releaseNotes))))) &&
+      (x.gui === undefined || (x.gui?.published === false || (x.gui?.published === true && string(x.gui.version) && !!x.gui.version &&
+        (x.gui.delivery === undefined || x.gui.delivery === "auto" || x.gui.delivery === "manual") &&
+        (x.gui.downloadUrl === undefined || isAllowedGuiDownloadUrl(x.gui.downloadUrl)) &&
+        (x.gui.delivery !== "manual" || isAllowedGuiDownloadUrl(x.gui.downloadUrl)) &&
+        (x.gui.releaseNotes === undefined || isValidReleaseNotes(x.gui.releaseNotes))))) &&
       string(x?.channel) &&
       bool(x?.needsUpdate) &&
       list(x?.outdatedSkills, string),

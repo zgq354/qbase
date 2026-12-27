@@ -307,6 +307,16 @@ export default function SettingsModule({ client, active, showHeader = true, them
         <StableCopyLabel copied={copiedKey === key} idleLabel="复制命令" />
       </button>
     </div>;
+    if (key === "gui" && isManualGuiUpdate && effectiveGuiUpdate.downloadUrl) return <div className="service-update" role="group" aria-label={title}>
+      <div className="update-action-row">
+        <div><div className="list-title">{title}</div><p className="muted-copy">{note}</p></div>
+        <div className="action-row">
+          {notes && <button type="button" className="mini-btn" onClick={event => { trigger.current = event.currentTarget; setNotesFor("gui"); }}>更新说明</button>}
+          <a className="mini-btn" href={effectiveGuiUpdate.downloadUrl} target="_blank" rel="noopener noreferrer">下载新版安装包</a>
+        </div>
+      </div>
+      <p className="muted-copy">下载后双击安装包即可覆盖更新，不影响本地知识库。</p>
+    </div>;
     return <div className="service-update" role="group" aria-label={title}>
       <div className="update-action-row">
         <div>
@@ -417,7 +427,9 @@ export default function SettingsModule({ client, active, showHeader = true, them
   // The shell hint is available at startup. Reveal it only with the manual check.
   const checked = Boolean(updateReport) || updateCheck.isError;
   const hasGuiUpdate = checked && effectiveGuiUpdate.state === "available";
-  const canUpdateAll = Boolean(desktop && lifecycle && host.serviceLifecycle.supportsUpdateAll && hasCoreUpdate && hasGuiUpdate);
+  const isManualGuiUpdate = hasGuiUpdate && effectiveGuiUpdate.delivery === "manual" && Boolean(effectiveGuiUpdate.downloadUrl);
+  const canAutoUpdateGui = hasGuiUpdate && !isManualGuiUpdate;
+  const canUpdateAll = Boolean(desktop && lifecycle && host.serviceLifecycle.supportsUpdateAll && hasCoreUpdate && canAutoUpdateGui);
   const guiStatus = {
     not_published_on_channel: "当前版本暂未提供",
     unavailable: "暂无法检查",

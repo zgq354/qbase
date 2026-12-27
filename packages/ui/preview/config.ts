@@ -24,6 +24,7 @@ export type PreviewScenario =
   | "zero-vault"
   | "onboarding-edge"
   | "channel-skew"
+  | "manual-gui-update"
   | "upgrade-required"
   | "disconnected";
 export type PreviewAutostartMode = "enabled" | "disabled" | "pending_approval";

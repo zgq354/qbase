@@ -9,10 +9,11 @@ import {
   formatGuiStatusLines,
   guiLaunchEnvironment,
   GuiNotPublishedOnChannelError,
+  requireAutoGui,
   type GuiTransaction,
 } from "./gui.js";
 import { codesignRequirement, hasArm64MachO, mac } from "./gui-native.js";
-import { component } from "./manifest-v2.js";
+import { component, project } from "./manifest-v2.js";
 import { resolveGuiUpdateFromManifest } from "@qbase/core/daemon-protocol";
 
 test("live GUI manifest metadata resolves availability, notes and channel alignment", () => {
@@ -20,6 +21,10 @@ test("live GUI manifest metadata resolves availability, notes and channel alignm
   assert.deepEqual(resolveGuiUpdateFromManifest({ published: true, version: "0.1.0-canary.191", releaseNotes: { summary: "桌面更新" } }, "canary", "0.1.0-canary.190.gc93eb47"), { state: "available", channel: "canary", available: "0.1.0-canary.191", releaseNotes: { summary: "桌面更新" } });
   assert.deepEqual(resolveGuiUpdateFromManifest({ published: true, version: "1.0.0" }, "stable", "1.0.0"), { state: "up_to_date", channel: "stable" });
   assert.deepEqual(resolveGuiUpdateFromManifest({ published: true, version: "bad" }, "preview", "1.0.0"), { state: "unavailable" });
+  const installer = "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-1.2.0.exe";
+  assert.deepEqual(resolveGuiUpdateFromManifest({ published: true, version: "1.2.0", delivery: "manual", downloadUrl: installer }, "preview", "1.0.0"),
+    { state: "available", channel: "preview", available: "1.2.0", delivery: "manual", downloadUrl: installer });
+  assert.deepEqual(resolveGuiUpdateFromManifest({ published: true, version: "1.2.0", delivery: "manual", downloadUrl: "https://bad.test/a.exe" }, "preview", "1.0.0"), { state: "unavailable" });
   assert.deepEqual(resolveGuiUpdateFromManifest({ published: true, version: "1.2.0-canary.2" }, "canary", "1.2.0-preview.9"), { state: "available", channel: "canary", available: "1.2.0-canary.2" });
 });
 
@@ -161,7 +166,7 @@ test("classifyGuiManifestAvailability validates v2 structure, distinguishes all 
   const validGui = { ...ref("gui", "zip"), gui_version: "0.2.0" };
   assert.deepEqual(
     classifyGuiManifestAvailability(makeV2("canary", validGui), "canary", "darwin-arm64", "0.1.0"),
-    { state: "available", channel: "canary" },
+    { state: "available", channel: "canary", available: "0.2.0" },
   );
   assert.deepEqual(
     classifyGuiManifestAvailability(makeV2("canary", validGui), "canary", "darwin-arm64", "0.2.0"),
@@ -169,7 +174,7 @@ test("classifyGuiManifestAvailability validates v2 structure, distinguishes all 
   );
   assert.deepEqual(
     classifyGuiManifestAvailability(makeV2("canary", validGui), "canary", "darwin-arm64", null),
-    { state: "available", channel: "canary" },
+    { state: "available", channel: "canary", available: "0.2.0" },
   );
 
   for (const [remote, current, channel, expected] of [
@@ -200,7 +205,7 @@ test("classifyGuiManifestAvailability validates v2 structure, distinguishes all 
       "darwin-arm64",
       "1.0.0-beta.2",
     ),
-    { state: "available", channel: "canary" },
+    { state: "available", channel: "canary", available: "1.0.0-beta.10" },
   );
   assert.deepEqual(
     classifyGuiManifestAvailability(makeV2("canary", validGui), "canary", "darwin-arm64", "0.1.0+bad"),
@@ -287,4 +292,23 @@ test("formatGuiStatusLines recommends install vs update and formats all states",
   }).join("\n");
   assert.match(withInspectErr, /codesign failed/);
   assert.match(withInspectErr, /unavailable/);
+});
+
+test("manual GUI status prints the verified installer URL", () => {
+  const url = "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-1.exe";
+  assert.match(formatGuiStatusLines({ installed: true, gui_update: { state: "available", delivery: "manual", available: "1.1.0", downloadUrl: url } }).join("\n"), new RegExp(url.replaceAll(".", "\\.")));
+});
+
+test("Windows GUI installer is projected as manual metadata and never as an auto GUI archive", () => {
+  const sha = "a".repeat(64);
+  const archive = (module: string) => ({ sha256: sha, path: `blobs/${module}/aa/${sha}.zip`, format: "zip", size: 1024 });
+  const path = "installers/preview/win32-x64/qbase-setup-1.0.1.exe";
+  const result = project({ schema_version: 2, channel: "preview", version: "1.0.1", release_plan_id: "plan",
+    published_at: "2026-12-22T00:00:00Z", components: { ui: { ...archive("ui"), format: "tar.gz", path: `blobs/ui/aa/${sha}.tar.gz`, ui_version: "1.0.1", ui_manifest_sha256: sha },
+      platforms: { "win32-x64": { node: archive("node"), git: archive("git"), cli: archive("cli"),
+        gui_installer: { gui_version: "1.0.1", format: "exe", sha256: sha, size: 1024, path, url: `https://dl-qbase.zgq.me/${path}` } } } } }, "preview", "win32-x64");
+  assert.equal(result.hasGui, true);
+  assert.equal(result.hasAutoGui, false);
+  assert.deepEqual(result.gui, { version: "1.0.1", delivery: "manual", downloadUrl: `https://dl-qbase.zgq.me/${path}` });
+  assert.throws(() => requireAutoGui(result, "preview", "win32-x64"), /requires manual installation.*https:\/\/dl-qbase\.zgq\.me/);
 });

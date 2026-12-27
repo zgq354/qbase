@@ -41,6 +41,7 @@
 - **双清单结构**：
   - 平铺 v1 `channels/<channel>.json` 保留 `objects/` 引用；
   - v2 `channels/v2/<channel>.json` 按平台列出 Node、Git、CLI、可选 GUI 与 Windows portable，共享静态 UI；v2 组件存放于 `blobs/<module>/<aa>/<sha256>.<ext>`。
+  - Windows 未签名过渡期桌面安装包使用独立 `platforms["win32-x64"].gui_installer` 元数据，包含版本、EXE 格式、SHA-256、大小、路径、官方直链及可选更新说明；不改变签名 ZIP `gui` 字段。
 - **原子发布与回滚**：
   - 发布器核验旧对象，上传并回读组件及不可变计划 `channels/history/<channel>/<release_plan_id>.json`，再依次切换 v2 与 v1 清单；两份清单共享计划 ID；
   - 回滚复用已校验历史组件生成新计划；首次切换前的纯 v1 摘要不能用作计划 ID。
@@ -82,6 +83,7 @@
   - `qbase gui install` / `qbase gui update`（含 `--json`）返回错误 `code: "not_published_on_channel"` 并以退出码 **1** 退出。
 - **CLI 与桌面壳版本及通道**：`canary` 两类产物统一使用 `<base>-canary.<commitCount>`，计数来自完整 Git 历史；发布前拒绝浅克隆。历史桌面壳版本可能带 `.g<shortSha>`，OTA 按严格 SemVer 比较保持平滑升级。`preview` 使用 `<base>-beta.<N>`，`stable` 使用 `<base>`。桌面壳构建通过 `QBASE_GUI_VERSION` 与 Tauri 外置 `--config` 注入同一版本，不修改受跟踪文件；发布端校验产物版本与目标通道一致。
 - **桌面壳 OTA 比较**：同轨更新仅接受严格 SemVer 升级，避免降级；跨轨时优先提供与当前通道匹配的目标版本，允许用户将壳对齐到所选通道。非法 SemVer 或 build metadata 视为不可用。
+- Windows `gui_installer` 只产生应用内手动下载提示；`qbase gui install/update` 不下载或替换该包。链接仅允许 `https://dl-qbase.zgq.me/installers/.../*.exe` 或 `https://github.com/zgq354/qbase/releases/...`，不得含凭据、端口、控制字符、查询、片段或路径穿越，最长 512 字节。
 - `GET /v1/update/check` 从已读取的 v2 清单返回当前平台的 `gui` 版本元数据。统一活跃期感知由主窗在打开、获焦或恢复可见时触发，Core 与 GUI 共用 Daemon 内存缓存，成功检查后 2 小时内不再外联；失败后退避 15 分钟。
 - 被动请求离线失败静默返回，手动检查强制绕过缓存与失败退避并与在途检查合并。`autoCheckUpdates` 默认开启；关闭后，本地服务被动检查与桌面壳 bootstrap 后台自动检查均零网络请求，并清除桌面端缓存提示。主窗将任一组件更新统一提示为「有新版本可用 · 前往更新」，并打开或前置定位到设置页 `#settings-about`。
 - **切轨保留桌面壳**：`qbase update` 切换或更新至不含本平台 `gui` 组件的通道且本机已装桌面壳时，绝不卸载或改动桌面壳，而是明确提示本地服务与界面已切换、现有桌面壳继续以兼容模式运行。
