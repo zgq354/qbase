@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { diagnostic, failureCode, logsPath, readDiagnosticLogs } from "./vault/diagnostics-log.js";
 import { spawn } from "node:child_process";
 import { runSelfUpdate } from "./runtime/updates.js";
@@ -164,9 +166,31 @@ async function main(): Promise<void> {
   if (cmd === "--version") return console.log(`qbase ${version}`);
   if (cmd === "skill" && argv[1] === "uninstall") return console.log(await uninstallSkill(argv.slice(2)));
   if (cmd === "skill" && argv[1] === "install") return console.log(await installSkill(argv.slice(2)));
-  if (cmd === "--distribution-capabilities") return console.log(JSON.stringify({
-    schema_version: 1, manifest_versions: [1,2], ui_bundle: true, internal_launcher: true, managed_layout: true, gui_swap: true,
-  }));
+  const DISTRIBUTION_CAPABILITIES = {
+    schema_version: 1, manifest_versions: [1, 2], ui_bundle: true, internal_launcher: true, managed_layout: true, gui_swap: true,
+  } as const;
+  if (cmd === "--distribution-capabilities") return console.log(JSON.stringify(DISTRIBUTION_CAPABILITIES));
+  if (cmd === "--self-test") {
+    const validArgs = argv.length === 1 ||
+      (argv.length === 3 && argv[1] === "--probe-vault" && !!argv[2] && !argv[2].startsWith("-"));
+    if (!validArgs) throw Error("Usage: qbase --self-test [--probe-vault <dir>]");
+    const { StaticUi } = await import("./http/static-ui.js");
+    const { resolveInstallIdentity } = await import("./distribution/install-identity.js");
+    const identity = resolveInstallIdentity();
+    const payload: Record<string, unknown> = {
+      schema_version: 1,
+      version: `qbase ${version}`,
+      update_capabilities: channels,
+      distribution_capabilities: DISTRIBUTION_CAPABILITIES,
+    };
+    if (existsSync(join(identity.installDir, "release-v2.json"))) payload.ui = new StaticUi(identity).capability;
+    if (argv.length === 3) {
+      const initResult = await runInit(argv[2]!, {});
+      await tryTouchVaultRegistry(initResult.root);
+      payload.init_ok = true;
+    }
+    return console.log(JSON.stringify(payload));
+  }
   if (cmd === "--verify-ui") {
     const { StaticUi } = await import("./http/static-ui.js");
     const { resolveInstallIdentity } = await import("./distribution/install-identity.js");
