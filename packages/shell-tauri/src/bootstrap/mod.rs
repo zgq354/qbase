@@ -562,8 +562,8 @@ pub fn install(
         })
 }
 
-fn probe_target(dir: &Path, flag: &str) -> Result<Value> {
-    let mut cmd = Command::new(dir.join(if cfg!(windows) { "node.exe" } else { "bin/node" }));
+fn probe_target(node_bin: &Path, dir: &Path, flag: &str) -> Result<Value> {
+    let mut cmd = Command::new(node_bin);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -613,6 +613,7 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
             ("cli", &platform_parts["cli"]),
             ("ui", ui),
         ];
+        let mut shared_runtime = None;
         // All sizes are positive and bounded by validate_v2_manifest_structure.
         progress.start_download(parts.iter().map(|(_, r)| r["size"].as_u64().unwrap()).sum());
         let mut archives = Vec::new();
@@ -657,14 +658,36 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
         #[cfg(windows)]
         let cli = None;
         verify_then_retire(&root, || {
-            let capabilities = probe_target(&stage, "--distribution-capabilities")?;
+            let capabilities = probe_target(
+                &stage.join(if cfg!(windows) { "node.exe" } else { "bin/node" }),
+                &stage,
+                "--distribution-capabilities",
+            )?;
             ensure!(capabilities["schema_version"] == 1
                 && capabilities["internal_launcher"] == true
                 && capabilities["manifest_versions"].as_array().is_some_and(|v| v.contains(&json!(2))));
             legacy_preview::write_receipt(&stage, &v1_receipt, capabilities["managed_layout"] == true)?;
             fs::write(stage.join("release-v2.json"), receipt.to_string())?;
             fs::write(stage.join("install.json"),json!({"schema_version":1,"install_kind":"managed","channel":channel,"install_root":root}).to_string())?;
-            let check = probe_target(&stage, "--verify-ui")?;
+            let node_sha = platform_parts["node"]["sha256"].as_str().context("node hash")?;
+            let git_sha = platform_parts["git"]["sha256"].as_str().context("git hash")?;
+            if capabilities["shared_runtime_v1"] == true && capabilities["managed_layout"] == true {
+                let runtime = temp.join("runtime");
+                fs::create_dir_all(&runtime)?;
+                let node_dir = runtime.join(format!("node.{node_sha}"));
+                let git_dir = runtime.join(format!("git.{git_sha}"));
+                fs::create_dir(&node_dir)?;
+                fs::create_dir(&git_dir)?;
+                fs::rename(stage.join("node.LICENSE"), node_dir.join("node.LICENSE"))?;
+                let node_payload = if cfg!(windows) { "node.exe" } else { "bin" };
+                fs::rename(stage.join(node_payload), node_dir.join(node_payload))?;
+                fs::rename(stage.join("git"), git_dir.join("git"))?;
+                shared_runtime = Some((node_sha.to_owned(), git_sha.to_owned(), node_dir, git_dir));
+            }
+            let node_bin = shared_runtime.as_ref()
+                .map(|(_, _, node_dir, _)| node_dir.join(if cfg!(windows) { "node.exe" } else { "bin/node" }))
+                .unwrap_or_else(|| stage.join(if cfg!(windows) { "node.exe" } else { "bin/node" }));
+            let check = probe_target(&node_bin, &stage, "--verify-ui")?;
             ensure!(check["ui_mode"] == "full" && check["ui_version"] == ui["ui_version"]);
             Ok(())
         })?;
@@ -673,6 +696,9 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
             &stage,
             &name,
             &m["release_plan_id"],
+            shared_runtime.as_ref().map(|(node, git, node_dir, git_dir)| RuntimeStage {
+                node_hash: node.clone(), git_hash: git.clone(), node_dir: node_dir.clone(), git_dir: git_dir.clone(),
+            }),
             cli,
             |_| {
                 progress.stage(Stage::Publish);
@@ -709,11 +735,19 @@ impl std::fmt::Display for RollbackFailed {
 }
 
 // Caller holds the installation and update locks until rollback completes.
+struct RuntimeStage {
+    node_hash: String,
+    git_hash: String,
+    node_dir: std::path::PathBuf,
+    git_dir: std::path::PathBuf,
+}
+
 fn commit_release(
     root: &Path,
     stage: &Path,
     name: &str,
     plan: &Value,
+    runtime: Option<RuntimeStage>,
     cli: Option<(&Path, bool)>,
     verify: impl FnOnce(&Path) -> Result<()>,
     finish: impl FnOnce() -> Result<()>,
@@ -723,6 +757,7 @@ fn commit_release(
     let marker = root.join("v2-migrated.json");
     let target = bin.join(if cfg!(windows) { "qbase.cmd" } else { "qbase" });
     let temp = stage.parent().context("missing staging parent")?;
+    let runtime_root = root.join("runtime");
     let old_launcher = temp.join("launcher.old");
     let old_marker = temp.join("marker.old");
     let prior = repair::inspect(root, &target, cli)?;
@@ -734,10 +769,33 @@ fn commit_release(
     let mut created_bin = false;
     let mut created_marker = false;
     let mut created_launcher = false;
+    let mut created_runtimes = Vec::new();
+    let mut created_runtime_root = false;
     ensure!(!dir.is_symlink() && !dir.try_exists()?);
     fs::rename(stage, &dir)?;
     let result = (|| -> Result<()> {
         verify(&dir)?;
+        if let Some(runtime) = &runtime {
+            if !runtime_root.try_exists()? {
+                fs::create_dir(&runtime_root)?;
+                created_runtime_root = true;
+            }
+            paths::plain(&runtime_root, true)?;
+            for (part, hash, staged) in [
+                ("node", &runtime.node_hash, &runtime.node_dir),
+                ("git", &runtime.git_hash, &runtime.git_dir),
+            ] {
+                uninstall::verify_runtime_part(staged, part)?;
+                let target = runtime_root.join(format!("{part}.{hash}"));
+                if target.try_exists()? || target.is_symlink() {
+                    uninstall::verify_runtime_part(&target, part)?;
+                    fs::remove_dir_all(staged)?;
+                } else {
+                    fs::rename(staged, &target)?;
+                    created_runtimes.push(target);
+                }
+            }
+        }
         if !bin.try_exists()? {
             fs::create_dir(&bin)?;
             created_bin = true;
@@ -758,7 +816,7 @@ fn commit_release(
         created_marker = true;
         replace_launcher(
             &target,
-            &legacy_preview::target_launcher(&dir, name)?,
+            &legacy_preview::target_launcher(&dir, name, runtime.as_ref().map(|r| r.node_hash.as_str()))?,
             &old_launcher,
             prior.internal.as_deref(),
         )?;
@@ -796,6 +854,12 @@ fn commit_release(
         }
         if created_bin {
             rollback(fs::remove_dir(bin));
+        }
+        for path in created_runtimes.into_iter().rev() {
+            rollback(fs::remove_dir_all(path));
+        }
+        if created_runtime_root {
+            rollback(fs::remove_dir(runtime_root));
         }
         // An entry that could not be restored may still point to this release.
         if failures.is_empty() {
@@ -973,6 +1037,7 @@ mod tests {
                 "release.test",
                 &json!("plan"),
                 None,
+                None,
                 |dir| {
                     assert!(dir.join("payload").exists());
                     ensure!(failure != "rename");
@@ -999,12 +1064,103 @@ mod tests {
                 "release.test",
                 &json!("plan"),
                 None,
+                None,
                 |_| Ok(()),
                 || Ok(()),
             )?;
             assert!(marker.exists());
             fs::remove_dir_all(temp)?;
         }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_runtime_commit_publishes_slim_release_and_shared_launcher() -> Result<()> {
+        let temp = std::env::temp_dir().join(nonce()?);
+        let root = temp.join("managed");
+        let stage = temp.join("release-stage");
+        let node_dir = temp.join("runtime/node-stage");
+        let git_dir = temp.join("runtime/git-stage");
+        fs::create_dir_all(&root)?;
+        fs::create_dir_all(&stage)?;
+        fs::create_dir_all(node_dir.join("bin"))?;
+        fs::write(node_dir.join("bin/node"), b"node")?;
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(node_dir.join("bin/node"), fs::Permissions::from_mode(0o755))?;
+        }
+        fs::write(node_dir.join("node.LICENSE"), b"license")?;
+        fs::create_dir_all(git_dir.join("git/bin"))?;
+        fs::write(git_dir.join("git/bin/git"), b"git")?;
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(git_dir.join("git/bin/git"), fs::Permissions::from_mode(0o755))?;
+        }
+        fs::write(git_dir.join("git/COPYING"), b"license")?;
+        std::os::unix::fs::symlink("git", git_dir.join("git/bin/git-upload-pack"))?;
+        std::os::unix::fs::symlink("git", git_dir.join("git/bin/git-receive-pack"))?;
+        let node_hash = "a".repeat(64);
+        let git_hash = "b".repeat(64);
+        let target_platform = platform(std::env::consts::OS, std::env::consts::ARCH)?;
+        fs::write(stage.join("release.json"), json!({
+            "schema_version": 1, "version": "1.0.0", "channel": "preview",
+            (format!("{target_platform}-node")): node_hash,
+            (format!("{target_platform}-git")): git_hash,
+            (format!("{target_platform}-cli")): "c".repeat(64),
+        }).to_string())?;
+        commit_release(
+            &root,
+            &stage,
+            "release.shared",
+            &json!("plan"),
+            Some(RuntimeStage {
+                node_hash: node_hash.clone(), git_hash: git_hash.clone(), node_dir: node_dir.clone(), git_dir: git_dir.clone(),
+            }),
+            None,
+            |_| Ok(()),
+            || Ok(()),
+        ).context("shared runtime commit")?;
+        let release = root.join("release.shared");
+        assert!(!release.join("bin/node").exists());
+        assert!(!release.join("git").exists());
+        assert!(root.join(format!("runtime/node.{node_hash}/bin/node")).is_file());
+        assert!(root.join(format!("runtime/git.{git_hash}/git/bin/git")).is_file());
+        assert_eq!(fs::read_to_string(uninstall::internal(&root))?, legacy_preview::target_launcher(&release, "release.shared", Some(&node_hash))?);
+        let retry = temp.join("release-retry");
+        fs::create_dir(&retry)?;
+        fs::write(retry.join("release.json"), fs::read(release.join("release.json"))?)?;
+        let staged_node = temp.join("runtime/node-retry");
+        let staged_git = temp.join("runtime/git-retry");
+        fs::create_dir_all(staged_node.join("bin"))?;
+        fs::write(staged_node.join("bin/node"), b"replacement")?;
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(staged_node.join("bin/node"), fs::Permissions::from_mode(0o755))?;
+        }
+        fs::write(staged_node.join("node.LICENSE"), b"license")?;
+        fs::create_dir_all(staged_git.join("git/bin"))?;
+        fs::write(staged_git.join("git/bin/git"), b"replacement")?;
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(staged_git.join("git/bin/git"), fs::Permissions::from_mode(0o755))?;
+        }
+        fs::write(staged_git.join("git/COPYING"), b"license")?;
+        std::os::unix::fs::symlink("git", staged_git.join("git/bin/git-upload-pack"))?;
+        std::os::unix::fs::symlink("git", staged_git.join("git/bin/git-receive-pack"))?;
+        assert!(commit_release(
+            &root,
+            &retry,
+            "release.retry",
+            &json!("retry"),
+            Some(RuntimeStage { node_hash: node_hash.clone(), git_hash: git_hash.clone(), node_dir: staged_node, git_dir: staged_git }),
+            None,
+            |_| Ok(()),
+            || anyhow::bail!("forced rollback"),
+        ).is_err());
+        assert_eq!(fs::read(root.join(format!("runtime/node.{node_hash}/bin/node")))?, b"node");
+        assert_eq!(fs::read(root.join(format!("runtime/git.{git_hash}/git/bin/git")))?, b"git");
+        fs::remove_dir_all(temp)?;
         Ok(())
     }
 
@@ -1027,6 +1183,7 @@ mod tests {
                 &stage,
                 &format!("release.{id}"),
                 &json!(id),
+                None,
                 None,
                 |_| Ok(()),
                 || {

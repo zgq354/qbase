@@ -16,6 +16,9 @@
 - **安装模式区分**：`install.json`（schema 1）区分 `managed` 与 `portable`，`portable` 模式禁止原地自更新。
 - **通道声明一致性**：受管版保留每版 `release.json` 作为组件收据。可选 `install.json.channel` 必须与收据一致；旧版缺字段时读取收据，两者均未声明时沿用 `preview`；非法值或冲突立即中止更新。
 - **v2 收据与持久迁移标记**：v2 更新每版写入 `release-v2.json` 并投影兼容的 `release.json`；受管根保留持久迁移标记 `v2-migrated.json`，即便回滚至桥接版也不得清除。
+- **不可变共享运行时**：声明 `shared_runtime_v1: true` 且 `managed_layout: true` 的 CLI 可使用 `runtime/node.<sha256>` 与 `runtime/git.<sha256>`。运行时先在同级 staging 解压并核验，再原子重命名；已核验目录直接复用。共享布局的 release 只含 CLI、收据、安装元数据与 UI。
+- **双布局兼容**：共享与历史内嵌启动器均须可读取、校验、升级、回滚。切轨至不支持共享运行时的旧版时，更新器补齐内嵌 Node 与 Git 并写入历史模板；启动与恢复根据 release 收据选择 Node。
+- 旧内嵌受管布局只由可删除适配器 `legacy-embedded-runtime-compat.ts` / `legacy_embedded_runtime.rs` 承载，待 `stable` 覆盖旧版安装后移除；Windows Portable 的单目录内嵌布局永久保留。
 
 ---
 
@@ -57,6 +60,7 @@
 ## 5. 内部受管入口与跨安装器锁
 
 - **能力探测与转发入口**：Unix 首装探测目标 CLI 的 `--distribution-capabilities`，仅当返回 `internal_launcher: true` 时写入 `<managedRoot>/bin/qbase` 与外部 `~/.local/bin/qbase` 转发脚本（`# qbase-managed-forwarder`）；不支持内部入口的历史 CLI 使用带 `# qbase-preview` 标记的绝对路径直接入口。
+- `shared_runtime_v1` 独立协商运行时布局；缺失或为 false 时沿用内嵌布局。回收按活动、回滚及运行中 release 的收据引用保留运行时；活动收据未能给出有效 Node、Git 哈希时跳过运行时回收。
 - **离线发布自检**：新版 CLI 提供单进程 `--self-test [--probe-vault <dir>]`，一次返回版本、更新通道、分发能力及可用时的 UI 能力；指定目录时还执行与 `qbase init <dir> --json` 相同的初始化并报告 `init_ok`。更新器优先调用该命令，严格校验每个字段与初始化产物；命令成功但任一结果不符时立即失败，不得降级掩盖不匹配。仅当目标 CLI 不支持或执行该命令失败时，回退到旧版 `--version`、`--update-capabilities`、`--distribution-capabilities`、收据写入、`--verify-ui` 与初始化验证步骤。独立探针参数继续保留以兼容历史更新器、安装脚本与桌面壳。
 - **桥接切换与 Windows 入口**：桥接更新器在锁内先创建内部入口再替换外部入口，中断后可安全重试；Windows 沿用内部 `bin/qbase.cmd`。
 - **跨安装器锁顺序**：安装脚本、更新器与桌面引导共用稳定父目录的 `<managedRoot>/../managed.install.lock`（Unix 依赖 Perl）。锁序固定为先取安装锁、再取更新锁；卸载持锁直至清理结束。历史更新器未参与安装锁，首跳迁移前建议先停服，避免并发安装、卸载与更新。
@@ -131,19 +135,21 @@
 | 用户资产 | `<DATA_HOME>/backups/`、`<DATA_HOME>/runtime/registry.yaml`、用户配置与 Skill | 永不自动清理，显式卸载时完整保留 |
 | 本地诊断 | `<DATA_HOME>/runtime/logs/{shell,daemon,cli}.log` 及各自的 `.1` | 卸载可保留，不进备份。轮转、权限与软链边界见 [diagnostics.md](diagnostics.md) |
 | 运行态与锁 | `<DATA_HOME>/runtime/daemon.{json,sock,lock.sqlite}`、启动门锁、`<DATA_HOME>/runtime/shell.{json,sock}` 与各类锁/事务文件 | 进程级或事务级生命周期，按规程核验清理 |
-| 受管程序与缓存 | 单一固定受管根 `<managedRoot>` 下的 `release.*` 与 `cache/` | 所有通道共享该安装根原地切轨，有界 GC 清理历史残留，设置窗卸载按受管清单逐项移除 |
+| 受管程序与缓存 | 单一固定受管根 `<managedRoot>` 下的 `release.*`、`cache/` 与 `runtime/{node,git}.<sha256>` | 所有通道共享该安装根原地切轨，有界 GC 清理历史残留，设置窗卸载按受管清单逐项移除 |
 
 ### 8.2 受管目录有界 GC
 
 - 由更新器在同时持有安装锁、更新锁与启动门锁的状态下执行，仅在事务已达终态（`update-state.json` 缺失、`committed` 或已闭环 `rolled_back`）且本地服务探测非 `unknown` 时生效。
 - 保留集合始终包含：当前生效 release、上一可用回滚 release（若存在）以及当前存活本地服务的 release（常规至多保留 **2** 版）。
 - 同步修剪 `cache/` 中未被保留 release 的 `release.json` / `release-v2.json` 引用的悬空归档。
+- 仅当活动收据成功解析出有效 Node、Git 哈希时修剪 `runtime/`；保留集合来自所有存活 release 的两类收据。仅删除未引用的合法哈希目录和命名合法的 staging 残留。
 - 主触发点为更新提交完成后，过渡期在检查无新版本时同步执行一次以收敛历史堆积；单条删除容错，遇文件占用不阻断更新。
 
 ### 8.3 首装守卫与显式卸载
 
 - **桌面安装、修复与设置窗补齐命令行**仅管理固定位置。Unix 核验当前用户、普通文件、精确 `0755` 和完整模板，兼容绝对路径与 `$HOME` 转发器及旧直接入口。自动以不覆盖方式发布新文件，迁移前复核原入口。外部文件或软链冲突时保留原状，继续安装内部入口。仅卸载时清理已确认归属的入口。Windows 核验内部 `qbase.cmd` 后仅在安装、补齐时添加或卸载时移除用户 PATH 中对应的目录项。设置与安装共用注册表原值读写，保留字符串类型和其他项的变量引用，写前复核、写后校验并广播环境变更。
 - **设置窗卸载**先取得 `managed.install.lock` 和 `update.lock.sqlite` 的立即事务，再复用安装修复的终态检查。拒绝更新进行中、记录损坏、回滚缺少恢复证据、数据根位于安装根内或进程归属不明。停服前逐层核对入口、发布收据、组件路径、界面清单、缓存摘要和事务文件。发现未知条目、异常链接或遗留 SQLite 辅助文件时拒绝操作。仅允许打包约定的两个 Git 辅助链接，核对相对链接值后只删除链接本身。停服后复核清单，保留外部冲突文件。双锁下按清单逐项删除，关闭 SQLite 后仍持安装锁删除锁文件和空目录。卸载后进入安装页，可重新初始化或退出并移除应用。
+- `runtime/` 仅允许合法 SHA-256 命名的 Node / Git 普通目录，并逐文件核验平台白名单；Git 的两个 helper 软链必须精确指向同目录 `git`。未知条目、`.tmp-*`、软链或目录替换一律拒绝，禁止递归盲删。
 
 - **首装守卫**：受管入口丢失时，若 `managed/` 下仍存在 `release.*` 目录或 `update-state.json`，首装必须拒绝并提示先执行卸载；仅残留 `cache/` 时允许重试。
 - 脚本卸载先锁 `managed.install.lock`，再锁 `preview.install.lock`。用本地 Node 核对两根的数据目录、目录和文件类型、收据、缓存摘要与终态事务。已有 SQLite 更新锁须取得立即写事务。两根预检均通过后才停服，复扫一致后逐项删除，最后移除空目录。Windows 保留用户 PATH 的注册表类型与其他项原始变量引用。

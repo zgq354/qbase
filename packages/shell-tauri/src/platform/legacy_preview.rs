@@ -1,5 +1,5 @@
 // Remove with the last installations that predate the channel-independent layout.
-use super::{plain, regular_if_present, shell_path, template};
+use super::{plain, regular_if_present, shared_template, shell_path, template};
 use anyhow::{ensure, Result};
 use std::{collections::BTreeMap, path::Path};
 
@@ -25,7 +25,16 @@ pub(crate) fn write_receipt(dir: &Path, receipt: &serde_json::Value, current: bo
     Ok(())
 }
 
-pub(crate) fn target_launcher(dir: &Path, name: &str) -> Result<String> {
+pub(crate) fn target_launcher(dir: &Path, name: &str, node_sha: Option<&str>) -> Result<String> {
+    if let Some(sha) = node_sha.filter(|_| receipt_name(dir).ok() == Some("release.json")) {
+        ensure!(super::is_valid_sha256(sha));
+        return Ok(shared_template(
+            name,
+            "$HOME/.local/share/qbase/managed",
+            sha,
+            cfg!(windows),
+        ));
+    }
     if cfg!(unix) && receipt_name(dir)? == "preview.json" {
         let absolute = shell_path(&dunce::canonicalize(dir)?);
         return Ok(template(name, &absolute, false).replacen(
@@ -229,7 +238,7 @@ mod tests {
             write_receipt(&dir, &json!({}), current)?;
             assert_eq!(dir.join("release.json").exists(), current);
             assert_eq!(dir.join("preview.json").exists(), !current);
-            let text = target_launcher(&dir, name)?;
+            let text = target_launcher(&dir, name, None)?;
             assert_eq!(text.contains("# qbase-managed"), current);
             assert!(paths::matches_launcher(&root, name, &text));
         }

@@ -256,6 +256,7 @@ Windows 未签名桌面常驻进程若高频派生隐藏 `git.exe`，会放大 `
 - Summary、快照列表和 bare mirror 统计按规范 Git 目录、当前 commit SHA 与 `objects/` 分桶存储指纹复用只读 DAG 结果。指纹记录 loose object 分桶目录 inode、mtime、ctime 与文件数，记录 `pack/`、`info/` 下有限数量文件的路径与 inode、大小、mtime、ctime，并单独记录 HEAD 对象元数据；这样避免逐个检查所有 loose object，同时让对象删除及 HEAD 对象覆写使缓存失效。遍历拒绝软链及特殊文件并受条目数限制；未知布局或超限时跳过缓存并运行真实 Git。存在 `.git/shallow`、`info/grafts`、非空或异常的 `refs/replace/`，或 `packed-refs` 含 replace ref / 超过读取上限时，也跳过 DAG 缓存。查缓存前必须先完成仓库安全检查，缓存有界且结果不得由调用方修改。
 - 首次 SSE `ready` 仍执行后台全量对账，以覆盖 bootstrap 到建连期间的外部变更；只读 DAG 按 commit SHA 复用后，HEAD 未变时该轮至多派生一次 `git status`。窗口 `focus` 全量刷新以四秒冷却窗合并，SSE 唤醒活跃度检查不受影响。
 - 受管更新离线自检优先通过单进程 `--self-test --probe-vault <dir>` 执行，将 Windows 增量更新中 `testRelease()` 串行派生的 `node.exe` 从 5 次收敛为 1 次；旧版 CLI 保留原 5 步探针回退，单项探针参数继续兼容。
+- 受管 Node 与 Git 按 SHA-256 存入不可变共享运行时，跨 release 复用已核验目录，避免 Windows 更新反复解压和 Defender 重扫大体积归档。运行时目录通过原子 staging 发布，生命周期由 release 收据引用约束。
 
 ### 9.1 Windows 子进程 CUI / GUI 兼容矩阵
 

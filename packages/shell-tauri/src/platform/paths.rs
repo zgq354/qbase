@@ -1,4 +1,6 @@
-pub(crate) use super::{plain, shell_path, template};
+pub(crate) use super::{plain, shell_path};
+#[cfg(test)]
+pub(crate) use super::template;
 use anyhow::{ensure, Result};
 use sha2::{Digest, Sha256};
 use std::{
@@ -192,9 +194,32 @@ pub(crate) fn matches_launcher(root: &Path, name: &str, text: &str) -> bool {
     if !release(name) {
         return false;
     }
-    let escaped = shell_path(&root.join(name));
-    text == template(name, &escaped, cfg!(windows))
+    super::legacy_embedded_runtime::matches_embedded(root, name, text)
         || crate::platform::legacy_preview::matches_unix(root, name, text)
+        || parse_shared_launcher(root, name, text).is_some()
+}
+
+pub(crate) fn parse_shared_launcher(root: &Path, name: &str, text: &str) -> Option<String> {
+    if !release(name) {
+        return None;
+    }
+    if cfg!(windows) {
+        let prefix = "@\"%~dp0..\\runtime\\node.";
+        let suffix = format!("\\node.exe\" \"%~dp0..\\{name}\\cli.mjs\" %*\r\n");
+        let hash = text.strip_prefix(prefix)?.strip_suffix(&suffix)?;
+        return super::is_valid_sha256(hash).then(|| hash.to_owned());
+    }
+    let prefix = "#!/bin/sh\n# qbase-managed\nroot=\"";
+    let rest = text.strip_prefix(prefix)?;
+    let (root_text, rest) = rest.split_once("\"\nexec \"$root/runtime/node.")?;
+    let (hash, rest) = rest.split_once("/bin/node\" \"$root/")?;
+    let (release_name, suffix) = rest.split_once("/cli.mjs\" \"$@\"\n")?;
+    if !suffix.is_empty() || release_name != name || !super::is_valid_sha256(hash) {
+        return None;
+    }
+    let escaped = shell_path(root);
+    let expected = root_text == escaped || root_text == "$HOME/.local/share/qbase/managed";
+    expected.then(|| hash.to_owned())
 }
 
 pub fn launcher() -> Result<Launcher> {
@@ -214,9 +239,7 @@ pub(crate) fn launcher_at(root: &Path) -> Result<Launcher> {
     } else {
         let internal = root.join("bin/qbase");
         match fs::symlink_metadata(&internal) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                home()?.join(".local/bin/qbase")
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => home()?.join(".local/bin/qbase"),
             result => {
                 result?;
                 internal
@@ -235,6 +258,27 @@ pub(crate) fn launcher_at(root: &Path) -> Result<Launcher> {
             let dir = dunce::canonicalize(entry.path())?;
             ensure!(dir.parent() == Some(root.as_path()));
             let receipt = metadata(&dir, crate::platform::legacy_preview::receipt_name(&dir)?)?;
+            if let Some(node_sha) = parse_shared_launcher(&root, &name, &text) {
+                let key = format!(
+                    "{}-node",
+                    crate::platform::platform_key(std::env::consts::OS, std::env::consts::ARCH)?
+                );
+                ensure!(receipt
+                    .as_ref()
+                    .is_some_and(|v| v[&key].as_str() == Some(&node_sha)));
+                let runtime = root.join("runtime");
+                let node = runtime.join(format!("node.{node_sha}"));
+                plain(&runtime, true)?;
+                plain(&node, true)?;
+                plain(
+                    &node.join(if cfg!(windows) {
+                        "node.exe"
+                    } else {
+                        "bin/node"
+                    }),
+                    false,
+                )?;
+            }
             let install = metadata(&dir, "install.json")?;
             if let Some(v) = &receipt {
                 ensure!(v["version"].is_string());
@@ -343,9 +387,37 @@ mod tests {
         assert!(!release("release..."));
         assert!(release("release.a-1"));
         assert_eq!(
-            template("release.a", "", true),
+            crate::platform::template("release.a", "", true),
             "@\"%~dp0..\\release.a\\node.exe\" \"%~dp0..\\release.a\\cli.mjs\" %*\r\n"
         );
-        assert_eq!(template("release.a","$HOME/x",false),"#!/bin/sh\n# qbase-managed\ndir=\"$HOME/x\"\nexec \"$dir/bin/node\" \"$dir/cli.mjs\" \"$@\"\n");
+        assert_eq!(crate::platform::template("release.a","$HOME/x",false),"#!/bin/sh\n# qbase-managed\ndir=\"$HOME/x\"\nexec \"$dir/bin/node\" \"$dir/cli.mjs\" \"$@\"\n");
+    }
+    #[test]
+    fn shared_launcher_is_exact_and_hash_bound() {
+        let root = Path::new("/tmp/qbase-managed");
+        let hash = "a".repeat(64);
+        let text = super::super::shared_template(
+            "release.test",
+            "$HOME/.local/share/qbase/managed",
+            &hash,
+            cfg!(windows),
+        );
+        assert_eq!(
+            parse_shared_launcher(root, "release.test", &text),
+            Some(hash.clone())
+        );
+        assert!(matches_launcher(root, "release.test", &text));
+        assert!(
+            parse_shared_launcher(root, "release.test", &text.replace(&hash, &"A".repeat(64)))
+                .is_none()
+        );
+        assert!(parse_shared_launcher(root, "release.other", &text).is_none());
+        if !cfg!(windows) {
+            let absolute = super::super::shared_template("release.test", "/tmp/qbase-managed", &hash, false);
+            assert_eq!(parse_shared_launcher(root, "release.test", &absolute), Some(hash.clone()));
+        }
+        if cfg!(windows) {
+            assert!(text.ends_with("\r\n"));
+        }
     }
 }

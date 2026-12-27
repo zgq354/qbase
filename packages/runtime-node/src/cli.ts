@@ -167,7 +167,7 @@ async function main(): Promise<void> {
   if (cmd === "skill" && argv[1] === "uninstall") return console.log(await uninstallSkill(argv.slice(2)));
   if (cmd === "skill" && argv[1] === "install") return console.log(await installSkill(argv.slice(2)));
   const DISTRIBUTION_CAPABILITIES = {
-    schema_version: 1, manifest_versions: [1, 2], ui_bundle: true, internal_launcher: true, managed_layout: true, gui_swap: true,
+    schema_version: 1, manifest_versions: [1, 2], ui_bundle: true, internal_launcher: true, managed_layout: true, shared_runtime_v1: true, gui_swap: true,
   } as const;
   if (cmd === "--distribution-capabilities") return console.log(JSON.stringify(DISTRIBUTION_CAPABILITIES));
   if (cmd === "--self-test") {

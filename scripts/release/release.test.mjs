@@ -333,8 +333,10 @@ test("standalone uninstallers embed the shell payload lists and raw Windows PATH
   const shared = readFileSync("scripts/release/uninstall.cjs", "utf8").trim();
   for (const script of scripts) assert.ok(script.includes(shared));
   for (const [index, target] of ["unix", "windows"].entries()) {
-    const parts = rust.split("#[cfg(" + target + ")]\nconst PLATFORM_PARTS")[1].split("];")[0];
-    for (const [, name] of parts.matchAll(/"([^"]+)"/g)) assert.ok(scripts[index].includes(JSON.stringify(name)), name);
+    for (const part of ["NODE_PARTS", "GIT_PARTS"]) {
+      const parts = rust.split("#[cfg(" + target + ")]\nconst " + part)[1].split("];")[0];
+      for (const [, name] of parts.matchAll(/"([^"]+)"/g)) assert.ok(scripts[index].includes(JSON.stringify(name)), name);
+    }
   }
   assert.ok(scripts[1].includes(readFileSync("packages/shell-tauri/src/bootstrap/user-path.ps1", "utf8").trim()));
 });

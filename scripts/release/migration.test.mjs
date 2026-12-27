@@ -262,11 +262,27 @@ async function migrate(t, root) {
     const active = () => join(managed, readFileSync(existsSync(join(managed, "bin/qbase")) ? join(managed, "bin/qbase") : launcher, "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0]);
     const assertWindowsLauncher = () => {
       if (!win) return;
-      const release = basename(active());
-      assert.equal(readFileSync(launcher, "utf8"), `@"%~dp0..\\${release}\\node.exe" "%~dp0..\\${release}\\cli.mjs" %*\r\n`);
+      const dir = active();
+      const release = basename(dir);
+      const receipt = existsSync(join(dir, "release.json")) ? join(dir, "release.json") : join(dir, "preview.json");
+      const nodeHash = read(receipt)[platform + "-node"];
+      const text = readFileSync(launcher, "utf8");
+      assert.ok([
+        `@"%~dp0..\\${release}\\node.exe" "%~dp0..\\${release}\\cli.mjs" %*\r\n`,
+        `@"%~dp0..\\runtime\\node.${nodeHash}\\node.exe" "%~dp0..\\${release}\\cli.mjs" %*\r\n`,
+      ].includes(text));
     };
-    const invoke = (dir, ...command) => execFileSync(join(dir, win ? "node.exe" : "bin/node"),
-      ["--import", pathToFileURL(mock).href, join(dir, "cli.mjs"), ...command], { env, encoding: "utf8", stdio: "pipe", timeout: 90000 });
+    const invoke = (dir, ...command) => {
+      let node = join(dir, win ? "node.exe" : "bin/node");
+      if (!existsSync(node)) {
+        const receipt = existsSync(join(dir, "release.json")) ? join(dir, "release.json") : join(dir, "preview.json");
+        const hash = read(receipt)[platform + "-node"];
+        if (/^[a-f0-9]{64}$/.test(hash)) node = join(dirname(dir), "runtime", `node.${hash}`, win ? "node.exe" : "bin/node");
+      }
+      return execFileSync(node, ["--import", pathToFileURL(mock).href, join(dir, "cli.mjs"), ...command], {
+        env, encoding: "utf8", stdio: "pipe", timeout: 90000,
+      });
+    };
     const cli = (...command) => invoke(active(), ...command);
     const startBackground = () => {
       registerShutdown(scope, env);

@@ -298,6 +298,42 @@ test("historical installation names stay in removable adapters", () => {
   }
 });
 
+test("legacy embedded managed launcher templates stay in removable adapters", () => {
+  const forbidden = /exec\s+["']?\$dir\/bin\/node|%~dp0\.\.(?:\\){1,2}\$\{name\}(?:\\){1,2}node\.exe|%~dp0\.\.(?:\\){1,2}\{name\}(?:\\){1,2}node\.exe/;
+  for (const example of [
+    'exec "$dir/bin/node" "$dir/cli.mjs"',
+    '`@"%~dp0..\\${name}\\node.exe"`',
+    'format!("%~dp0..\\\\{name}\\\\node.exe")',
+  ]) assert.match(example, forbidden);
+
+  const shellWithoutTests = (raw: string) => {
+    let code = raw;
+    const structural = rustCode(raw);
+    for (let i = 0; (i = structural.indexOf("#[cfg(test)]", i)) !== -1;) {
+      const open = structural.indexOf("{", i);
+      if (open < 0) break;
+      const end = closing(structural, open);
+      code = code.slice(0, i) + code.slice(i, end + 1).replace(/[^\n]/g, " ") + code.slice(end + 1);
+      i = end;
+    }
+    return code;
+  };
+
+  for (const [root, adapter] of [
+    [source, "distribution/legacy-embedded-runtime-compat.ts"],
+    [shellSource, "platform/legacy_embedded_runtime.rs"],
+  ] as const) {
+    for (const entry of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+      const file = entry.split(sep).join("/");
+      if (file === adapter || file.startsWith("tests/") || file.endsWith(".test.ts") || file.endsWith("_tests.rs")) continue;
+      if (!/\.(?:ts|rs)$/.test(file)) continue;
+      const raw = readFileSync(join(root, entry), "utf8");
+      const code = root === shellSource ? shellWithoutTests(raw) : raw;
+      assert.doesNotMatch(code, forbidden, file);
+    }
+  }
+});
+
 // Windows child processes without windowsHide / CREATE_NO_WINDOW open a console
 // window. GUI platform drivers route through primitives.ts, where the raw spawn
 // is exempted; CUI calls such as Obsidian's tasklist stay positively guarded.

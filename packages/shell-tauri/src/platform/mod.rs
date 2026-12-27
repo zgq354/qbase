@@ -1,6 +1,7 @@
 pub mod autostart;
 pub mod diagnostics;
 pub mod legacy_preview;
+pub(crate) mod legacy_embedded_runtime;
 pub mod paths;
 pub mod picker;
 pub mod preferences;
@@ -41,11 +42,36 @@ pub(crate) fn plain(path: &Path, dir: bool) -> Result<fs::Metadata> {
     }
     Ok(m)
 }
-pub fn template(name: &str, path: &str, windows: bool) -> String {
-    if windows {
-        return format!("@\"%~dp0..\\{name}\\node.exe\" \"%~dp0..\\{name}\\cli.mjs\" %*\r\n");
+pub use legacy_embedded_runtime::template;
+pub fn shared_template(name: &str, root_or_path: &str, node_sha: &str, windows: bool) -> String {
+    if !is_valid_sha256(node_sha) {
+        return String::new();
     }
-    format!("#!/bin/sh\n# qbase-managed\ndir=\"{path}\"\nexec \"$dir/bin/node\" \"$dir/cli.mjs\" \"$@\"\n")
+    if windows {
+        return format!(
+            "@\"%~dp0..\\runtime\\node.{node_sha}\\node.exe\" \"%~dp0..\\{name}\\cli.mjs\" %*\r\n"
+        );
+    }
+    let root =
+        if root_or_path == "$HOME/.local/share/qbase/managed" || root_or_path.starts_with('/') {
+            root_or_path
+        } else {
+            return String::new();
+        };
+    format!("#!/bin/sh\n# qbase-managed\nroot=\"{root}\"\nexec \"$root/runtime/node.{node_sha}/bin/node\" \"$root/{name}/cli.mjs\" \"$@\"\n")
+}
+pub(crate) fn is_valid_sha256(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+pub(crate) fn platform_key(os: &str, arch: &str) -> Result<&'static str> {
+    match (os, arch) {
+        ("windows", "x86_64") => Ok("win32-x64"),
+        ("macos", "aarch64") => Ok("darwin-arm64"),
+        ("linux", "x86_64") => Ok("linux-x64"),
+        _ => anyhow::bail!("unsupported platform"),
+    }
 }
 pub(crate) fn shell_path(path: &Path) -> String {
     path.to_string_lossy()

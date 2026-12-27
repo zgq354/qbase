@@ -1,7 +1,8 @@
-import { isLegacyManagedLauncher, isLegacyForwarder, targetLauncher } from "./legacy-preview-compat.js";
+import { isLegacyManagedLauncher, isLegacyForwarder } from "./legacy-preview-compat.js";
+import { embeddedManagedLauncher, isEmbeddedManagedLauncher } from "./legacy-embedded-runtime-compat.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { lstatSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -49,22 +50,69 @@ export async function acquireUpdateLock(installRoot: string): Promise<{ release:
 }
 
 export const windowsHost = process.platform === "win32";
-export function launcherFor(dir: string, managedLayout = true) {
+export function launcherFor(dir: string, managedLayout = true, nodeHash?: string) {
   const name = basename(dir);
-  if (windowsHost) return `@"%~dp0..\\${name}\\node.exe" "%~dp0..\\${name}\\cli.mjs" %*\r\n`;
-  const quoted = dir.startsWith("$HOME/") ? dir : dir.replace(/["$`\\]/g, "\\$&");
-  return targetLauncher(`#!/bin/sh\n# qbase-managed\ndir="${quoted}"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n`, managedLayout);
+  if (nodeHash && (!managedLayout || !/^[a-f0-9]{64}$/.test(nodeHash))) throw Error("Invalid shared runtime hash");
+  if (windowsHost && nodeHash) return `@"%~dp0..\\runtime\\node.${nodeHash}\\node.exe" "%~dp0..\\${name}\\cli.mjs" %*\r\n`;
+  if (nodeHash) {
+    const managedRoot = join(homedir(), ".local/share/qbase/managed");
+    const managedDir = dir.startsWith("$HOME/.local/share/qbase/managed/") ||
+      canonicalPath(dirname(dir)) === canonicalPath(managedRoot);
+    const root = managedDir ? "$HOME/.local/share/qbase/managed" : dirname(dir).replace(/["$`\\]/g, "\\$&");
+    return `#!/bin/sh\n# qbase-managed\nroot="${root}"\nexec "$root/runtime/node.${nodeHash}/bin/node" "$root/${name}/cli.mjs" "$@"\n`;
+  }
+  return embeddedManagedLauncher(dir, managedLayout);
 }
 
-export function assertLauncher(text: string, dir: string) {
+export function parseSharedLauncher(text: string, dir: string): string | undefined {
+  const name = basename(dir);
+  const match = windowsHost
+    ? /^@"%~dp0\.\.\\runtime\\node\.([a-f0-9]{64})\\node\.exe" "%~dp0\.\.\\release\.[\w-]+\\cli\.mjs" %\*\r\n$/.exec(text)
+    : /^#!\/bin\/sh\n# qbase-managed\nroot="([^"]+)"\nexec "\$root\/runtime\/node\.([a-f0-9]{64})\/bin\/node" "\$root\/(release\.[\w-]+)\/cli\.mjs" "\$@"\n$/.exec(text);
+  if (!match) return undefined;
+  if (windowsHost) return text.includes(`\\${name}\\cli.mjs`) ? match[1] : undefined;
+  const root = match[1]!;
+  if (match[3] !== name) return undefined;
+  const expectedRoot = dirname(dir).replace(/["$`\\]/g, "\\$&");
+  const homeRoot = "$HOME/.local/share/qbase/managed";
+  const homeRootAllowed = dir.startsWith("$HOME/.local/share/qbase/managed/") ||
+    canonicalPath(dirname(dir)) === canonicalPath(join(homedir(), ".local/share/qbase/managed"));
+  if (root === homeRoot && !homeRootAllowed) return undefined;
+  if (root !== expectedRoot && root !== homeRoot) return undefined;
+  return match[2];
+}
+
+function receiptNodeHash(dir: string): string | undefined {
+  try {
+    const path = join(dir, "release.json");
+    const info = lstatSync(path);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 65536) return undefined;
+    const receipt = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
+    const hash = receipt[`${process.platform}-${process.arch}-node`];
+    return typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash) ? hash : undefined;
+  } catch { return undefined; }
+}
+
+export function assertLauncher(text: string, dir: string, options?: { expectedNodeHash?: string; allowMissingRelease?: boolean }) {
+  const shared = parseSharedLauncher(text, dir);
+  if (shared && (!options?.expectedNodeHash || options.expectedNodeHash === shared)) {
+    if (options?.expectedNodeHash) return;
+    if (options?.allowMissingRelease && !lstatSync(dir, { throwIfNoEntry: false })) return;
+    if (receiptNodeHash(dir) === shared) return;
+  }
   const expected = launcherFor(dir);
   const homeDir = join(homedir(), ".local/share/qbase/managed", basename(dir));
-  if (text === expected || isLegacyManagedLauncher(dir, text, expected) || (!windowsHost && canonicalPath(homeDir) === canonicalPath(dir) &&
+  if (isEmbeddedManagedLauncher(text, dir) || text === expected || isLegacyManagedLauncher(dir, text, expected) || (!windowsHost && canonicalPath(homeDir) === canonicalPath(dir) &&
       text === launcherFor(`$HOME/.local/share/qbase/managed/${basename(dir)}`))) return;
   throw new Error("Unmanaged or superseded launcher. Run update from the active qbase launcher.");
 }
 
-export function matchesLauncher(text: string, dir: string) {
+export function matchesLauncher(text: string, dir: string, expectedNodeHash?: string) {
+  const shared = parseSharedLauncher(text, dir);
+  if (shared) {
+    if (expectedNodeHash) return shared === expectedNodeHash;
+    return receiptNodeHash(dir) === shared;
+  }
   return text === launcherFor(dir) || text === launcherFor(dir, false);
 }
 
@@ -157,7 +205,7 @@ export async function probeCliLauncher(identity?: InstallIdentity, home = homedi
       const absolute = forwarder.replace("$HOME/.local/share/qbase/managed",
         () => id.installRoot.replace(/["$`\\]/g, "\\$&"));
       if (text !== forwarder && text !== absolute && !isLegacyForwarder(id.installRoot, text, forwarder)) {
-        const release = /release\.[\w-]+(?="\nexec )/.exec(text)?.[0];
+        const release = /release\.[\w-]+(?="\nexec |\/cli\.mjs")/.exec(text)?.[0];
         if (!release) throw Error("Unknown launcher");
         assertLauncher(text, join(id.installRoot, release));
       }
