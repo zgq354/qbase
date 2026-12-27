@@ -18,11 +18,12 @@
 1. 新增 HTTP 能力 `update.passive_check` 与精确 `GET /v1/update/check?mode=passive`。
 2. 活跃期检查使用 Daemon 内存 2 小时成功缓存、15 分钟失败退避和单一在途请求；手动检查绕过缓存与退避。
 3. `UserPreferences.autoCheckUpdates` 默认开启并持久化于 `<DATA_HOME>/preferences.json`。主窗把 Core 与 GUI 更新统一呈现为「有新版本可用 · 前往更新」，设置页提供自动检查开关。
+4. 桌面壳 bootstrap 读取同一偏好；关闭后不主动拉取 GUI 清单并清除缓存提示。
 
 ## MODIFIED
 
 1. 偏好读写和 SSE 跨窗同步覆盖 `autoCheckUpdates`；旧文件或旧 Daemon 缺字段时默认为 `true`，无效字段单独修复。
-2. 被动检查不刷新浏览器会话空闲 TTL；关闭自动检查时不产生远端请求，离线错误静默返回。
+2. 被动检查不刷新浏览器会话空闲 TTL；关闭自动检查时本地服务与桌面壳均不产生远端请求，离线错误静默返回。
 3. 主窗打开、获焦或恢复可见时才触发被动检查，并跳转到设置页 `#settings-about`。
 
 ## REMOVED

@@ -1,6 +1,6 @@
 use std::{fs::OpenOptions, io::Read, path::Path};
 
-pub(crate) fn dark(home: &Path) -> Option<bool> {
+fn read_v1(home: &Path) -> Option<serde_json::Value> {
     const LIMIT: u64 = 64 * 1024;
     crate::platform::paths::plain(home, true).ok()?;
     let path = home.join("preferences.json");
@@ -45,14 +45,22 @@ pub(crate) fn dark(home: &Path) -> Option<bool> {
         return None;
     }
     let data: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    if data["schema_version"].as_u64()? != 1 {
-        return None;
-    }
+    (data["schema_version"].as_u64()? == 1).then_some(data)
+}
+
+pub(crate) fn dark(home: &Path) -> Option<bool> {
+    let data = read_v1(home)?;
     match data["theme"].as_str()? {
         "dark" => Some(true),
         "light" => Some(false),
         _ => None,
     }
+}
+
+pub(crate) fn auto_check_updates(home: &Path) -> bool {
+    read_v1(home)
+        .and_then(|data| data["autoCheckUpdates"].as_bool())
+        .unwrap_or(true)
 }
 
 #[test]
@@ -86,5 +94,39 @@ fn reads_only_explicit_current_themes() {
     }
     fs::write(&path, vec![0; 65537]).unwrap();
     assert_eq!(dark(&home), None);
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn auto_check_updates_defaults_on_except_explicit_v1_false() {
+    use std::fs;
+    let home = std::env::temp_dir().join(crate::platform::nonce().unwrap());
+    fs::create_dir(&home).unwrap();
+    let path = home.join("preferences.json");
+    assert!(auto_check_updates(&home));
+    for content in [
+        r#"{"schema_version":1}"#,
+        r#"{"schema_version":1,"autoCheckUpdates":null}"#,
+        r#"{"schema_version":1,"autoCheckUpdates":"false"}"#,
+        r#"{"schema_version":2,"autoCheckUpdates":false}"#,
+    ] {
+        fs::write(&path, content).unwrap();
+        assert!(auto_check_updates(&home));
+    }
+    fs::write(&path, r#"{"schema_version":1,"autoCheckUpdates":true}"#).unwrap();
+    assert!(auto_check_updates(&home));
+    fs::write(&path, r#"{"schema_version":1,"autoCheckUpdates":false}"#).unwrap();
+    assert!(!auto_check_updates(&home));
+    #[cfg(unix)]
+    {
+        let target = home.join("target");
+        fs::write(&target, r#"{"schema_version":1,"autoCheckUpdates":false}"#).unwrap();
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(target, &path).unwrap();
+        assert!(auto_check_updates(&home));
+        fs::remove_file(&path).unwrap();
+    }
+    fs::write(&path, vec![0; 65537]).unwrap();
+    assert!(auto_check_updates(&home));
     fs::remove_dir_all(home).unwrap();
 }
