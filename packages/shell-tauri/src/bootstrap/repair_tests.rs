@@ -1,5 +1,5 @@
-use super::*;
 use super::maintenance::publish;
+use super::*;
 use std::path::PathBuf;
 
 struct Installation {
@@ -67,6 +67,7 @@ impl Installation {
             &stage,
             name,
             &json!(name),
+            None,
             cfg!(unix).then_some((self.external.as_path(), enable)),
             |_| Ok(()),
             finish,
@@ -116,6 +117,40 @@ fn terminal_state_is_retired_and_restored_on_late_failure() -> Result<()> {
         f.install("release.new", true, || Ok(()))?;
         assert!(!f.state.exists());
         assert!(f.root.join("release.active").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn shared_runtime_uninstall_scans_only_whitelisted_hashed_directories() -> Result<()> {
+    let fixture = Installation::new()?;
+    let root = fixture.home.join("runtime-only-root");
+    fs::create_dir(&root)?;
+    let hash = "a".repeat(64);
+    let node = root.join("runtime").join(format!("node.{hash}"));
+    let executable = if cfg!(windows) { node.join("node.exe") } else { node.join("bin/node") };
+    fs::create_dir_all(executable.parent().context("node parent")?)?;
+    fs::write(&executable, b"node")?;
+    #[cfg(unix)] {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
+    }
+    fs::write(node.join("node.LICENSE"), b"license")?;
+    assert!(uninstall::verify_runtime_part(&node, "node").is_ok());
+    assert!(uninstall::Plan::scan(&root).is_ok());
+    fs::write(node.join("unexpected.bin"), b"unknown")?;
+    assert!(uninstall::verify_runtime_part(&node, "node").is_err());
+    assert!(uninstall::Plan::scan(&root).is_err());
+    fs::remove_file(node.join("unexpected.bin"))?;
+    fs::create_dir(root.join("runtime/.tmp-node.invalid"))?;
+    assert!(uninstall::Plan::scan(&root).is_err());
+    fs::remove_dir(root.join("runtime/.tmp-node.invalid"))?;
+    fs::write(root.join("runtime/unknown"), b"unknown")?;
+    assert!(uninstall::Plan::scan(&root).is_err());
+    fs::remove_file(root.join("runtime/unknown"))?;
+    #[cfg(unix)] {
+        std::os::unix::fs::symlink("missing", root.join("runtime/link"))?;
+        assert!(uninstall::Plan::scan(&root).is_err());
     }
     Ok(())
 }
@@ -272,6 +307,20 @@ fn windows_transaction_paths_handle_mixed_separators_case_and_verbatim_prefixes(
         f.install("release.new", false, || Ok(()))?;
         assert!(!f.state.exists());
     }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn repair_identifies_short_shared_windows_launcher_without_payload() -> Result<()> {
+    let f = Installation::new()?;
+    let hash = "a".repeat(64);
+    let launcher = crate::platform::shared_template("release.shared", "", &hash, true);
+    assert_eq!(
+        launcher,
+        "@\"%~dp0..\\release.shared\\run.cmd\" %*\r\n"
+    );
+    assert_eq!(repair::direct_release(&f.root, &launcher)?, "release.shared");
     Ok(())
 }
 

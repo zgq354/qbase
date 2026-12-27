@@ -12,18 +12,26 @@ use std::{
 };
 
 const DB: &str = "update.lock.sqlite";
-const PARTS: &[&str] = &[
+const RELEASE_COMMON_PARTS: &[&str] = &[
     "install.json",
     "release.json",
     "release-v2.json",
     "cli.mjs",
     "LICENSE",
     "yaml.LICENSE",
-    "node.LICENSE",
 ];
 #[cfg(unix)]
-const PLATFORM_PARTS: &[&str] = &[
+const NODE_PARTS: &[&str] = &[
+    "node.LICENSE",
     "bin/node",
+];
+#[cfg(windows)]
+const NODE_PARTS: &[&str] = &[
+    "node.LICENSE",
+    "node.exe",
+];
+#[cfg(unix)]
+const GIT_PARTS: &[&str] = &[
     "git/COPYING",
     "git/bin/git",
     "git/bin/git-upload-pack",
@@ -37,9 +45,10 @@ const LINUX_PARTS: &[&str] = &[
     "git/lib/libpcre2-8.so.0",
     "git/lib/libz.so.1",
 ];
+#[cfg(not(target_os = "linux"))]
+const LINUX_PARTS: &[&str] = &[];
 #[cfg(windows)]
-const PLATFORM_PARTS: &[&str] = &[
-    "node.exe",
+const GIT_PARTS: &[&str] = &[
     "git/LICENSE.txt",
     "git/bin/git.exe",
     "git/bin/git-receive-pack.exe",
@@ -119,13 +128,16 @@ impl Plan {
 
     fn release(&mut self, root: &Path, dir: &Path) -> Result<()> {
         self.directory(dir)?;
-        let mut allowed: BTreeMap<String, Option<String>> = PARTS
+        let mut allowed: BTreeMap<String, Option<String>> = RELEASE_COMMON_PARTS
             .iter()
-            .chain(PLATFORM_PARTS)
             .map(|name| (name.to_string(), None))
             .collect();
-        #[cfg(target_os = "linux")]
-        allowed.extend(LINUX_PARTS.iter().map(|name| (name.to_string(), None)));
+        crate::platform::legacy_embedded_runtime::extend_legacy_embedded_release_parts(
+            &mut allowed,
+            NODE_PARTS,
+            GIT_PARTS,
+            LINUX_PARTS,
+        );
         let install = dir.join("install.json");
         let receipt_name = legacy_preview::receipt_name(dir)?;
         allowed.insert(receipt_name.into(), None);
@@ -159,6 +171,19 @@ impl Plan {
                     .is_some_and(is_valid_sha256),
                 "missing component receipt"
             );
+        }
+        #[cfg(windows)]
+        if regular_if_present(&dir.join("run.cmd"))? {
+            let run = dir.join("run.cmd");
+            ensure!(paths::plain(&run, false)?.len() <= 4096);
+            let node_hash = installed[format!("{platform}-node")]
+                .as_str()
+                .context("node receipt")?;
+            ensure!(
+                fs::read_to_string(&run)? == crate::platform::windows_run_script(node_hash),
+                "invalid shared runtime script"
+            );
+            allowed.insert("run.cmd".into(), None);
         }
         #[cfg(windows)]
         if regular_if_present(&dir.join("previous.cmd"))? {
@@ -218,6 +243,38 @@ impl Plan {
             }
         }
         Ok(())
+    }
+
+    fn runtime_part(&mut self, dir: &Path, part: &str) -> Result<()> {
+        let mut allowed = BTreeMap::new();
+        let runtime_parts = if part == "node" { NODE_PARTS } else { GIT_PARTS };
+        allowed.extend(runtime_parts.iter().map(|name| (name.to_string(), None)));
+        #[cfg(target_os = "linux")]
+        if part == "git" { allowed.extend(LINUX_PARTS.iter().map(|name| (name.to_string(), None))); }
+        self.directory(dir)?;
+        self.parts(dir, "", &allowed)?;
+        let required: &[&str] = if part == "node" {
+            #[cfg(unix)] { &["bin/node", "node.LICENSE"] }
+            #[cfg(windows)] { &["node.exe", "node.LICENSE"] }
+        } else {
+            #[cfg(unix)] { &["git/COPYING", "git/bin/git", "git/bin/git-upload-pack", "git/bin/git-receive-pack"] }
+            #[cfg(windows)] { &["git/LICENSE.txt", "git/bin/git.exe", "git/bin/libiconv-2.dll", "git/bin/libintl-8.dll", "git/bin/libpcre2-8-0.dll", "git/bin/libz-1.dll"] }
+        };
+        for name in required {
+            ensure!(self.0.contains_key(&dir.join(name)), "missing runtime component");
+        }
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            let executable = dir.join(if part == "node" { "bin/node" } else { "git/bin/git" });
+            ensure!(fs::metadata(executable)?.permissions().mode() & 0o111 != 0);
+        }
+        Ok(())
+    }
+
+    pub fn verify_runtime_part(dir: &Path, part: &str) -> Result<()> {
+        ensure!(matches!(part, "node" | "git"));
+        let mut plan = Self::default();
+        plan.runtime_part(dir, part)
     }
 
     fn parts(
@@ -296,6 +353,23 @@ impl Plan {
                     }
                 }
                 name if paths::release(name) => plan.release(root, &path)?,
+                "runtime" => {
+                    plan.directory(&path)?;
+                    for entry in fs::read_dir(&path)? {
+                        let entry = entry?;
+                        let name = entry.file_name();
+                        let name = name.to_str().context("runtime name")?;
+                        let (part, hash) = if let Some(hash) = name.strip_prefix("node.") {
+                            ("node", hash)
+                        } else if let Some(hash) = name.strip_prefix("git.") {
+                            ("git", hash)
+                        } else {
+                            anyhow::bail!("unknown runtime content")
+                        };
+                        ensure!(is_valid_sha256(hash));
+                        plan.runtime_part(&entry.path(), part)?;
+                    }
+                }
                 "v2-migrated.json" => {
                     let v = json(&path)?;
                     ensure!(
@@ -369,6 +443,10 @@ impl Plan {
     }
 }
 
+pub(crate) fn verify_runtime_part(dir: &Path, part: &str) -> Result<()> {
+    Plan::verify_runtime_part(dir, part)
+}
+
 pub fn internal(root: &Path) -> PathBuf {
     root.join(if cfg!(windows) {
         "bin/qbase.cmd"
@@ -378,15 +456,9 @@ pub fn internal(root: &Path) -> PathBuf {
 }
 
 pub(crate) fn platform(os: &str, arch: &str) -> Result<&'static str> {
-    match (os, arch) {
-        ("windows", "x86_64") => Ok("win32-x64"),
-        ("macos", "aarch64") => Ok("darwin-arm64"),
-        ("linux", "x86_64") => Ok("linux-x64"),
-        _ => anyhow::bail!("暂不支持在 {os} ({arch}) 上安装本地服务"),
-    }
+    crate::platform::platform_key(os, arch)
+        .map_err(|_| anyhow::anyhow!("暂不支持在 {os} ({arch}) 上安装本地服务"))
 }
 pub(super) fn is_valid_sha256(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    crate::platform::is_valid_sha256(s)
 }

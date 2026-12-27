@@ -28,7 +28,7 @@ fn read_entry(path: &Path) -> Result<Option<String>> {
 pub(super) fn direct_release(root: &Path, text: &str) -> Result<String> {
     // Missing payloads are repairable, but only a full template identifies an entry.
     let (_, suffix) = text.rsplit_once("release.").context("unknown launcher")?;
-    let id = suffix.split(['"', '\\']).next().unwrap_or_default();
+    let id = suffix.split(['"', '\\', '/']).next().unwrap_or_default();
     let name = format!("release.{id}");
     ensure!(paths::matches_launcher(root, &name, text));
     Ok(name)

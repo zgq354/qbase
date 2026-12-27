@@ -2,14 +2,42 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile as execFileCallback } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, rm, appendFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, appendFile, mkdir, readFile, unlink, writeFile, symlink, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inspectBareRepo, pushMirror, resetGitTestState, gitTestStats, validateGitRepository, resolveHeadCommit, resolveRefCommit } from "./git.js";
+import { inspectBareRepo, pushMirror, resetGitTestState, gitTestStats, validateGitRepository, resolveHeadCommit, resolveRefCommit, resolveBundledGitBin } from "./git.js";
 import { runInit, runSnapshotSave, runSnapshotStatus, runSnapshotLog } from "./commands.js";
 import { runVaultSummary } from "../integrations/vault-summary.js";
 
 const execFile = promisify(execFileCallback);
+
+test("bundled Git prefers a plain embedded runtime and rejects a linked runtime root", async t => {
+  const root = await mkdtemp(join(tmpdir(), "qbase-git-runtime-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const release = join(root, "release.test");
+  const bin = join(release, "git", "bin");
+  await mkdir(bin, { recursive: true });
+  const executable = join(bin, process.platform === "win32" ? "git.exe" : "git");
+  await writeFile(executable, "git");
+  if (process.platform !== "win32") await chmod(executable, 0o755);
+  assert.equal(resolveBundledGitBin(release).bin, bin);
+  await rm(join(release, "git"), { recursive: true });
+  const runtime = join(root, "runtime");
+  const hash = "a".repeat(64);
+  const shared = join(runtime, `git.${hash}`, "git", "bin");
+  await mkdir(shared, { recursive: true });
+  const sharedExe = join(shared, process.platform === "win32" ? "git.exe" : "git");
+  await writeFile(sharedExe, "git");
+  if (process.platform !== "win32") await chmod(sharedExe, 0o755);
+  await writeFile(join(release, "release.json"), JSON.stringify({ [`${process.platform}-${process.arch}-git`]: hash }));
+  assert.equal(resolveBundledGitBin(release).bin, shared);
+  await writeFile(join(release, "release-v2.json"), JSON.stringify({ git: "b".repeat(64) }));
+  assert.throws(() => resolveBundledGitBin(release), /hash mismatch/);
+  await rm(join(release, "release-v2.json"));
+  await rm(runtime, { recursive: true });
+  await symlink(join(root, "elsewhere"), runtime, "junction");
+  assert.throws(() => resolveBundledGitBin(release));
+});
 
 test("config validation caches only exact approved bytes and rejects a changed unsafe config", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "qbase-git-budget-"));

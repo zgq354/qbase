@@ -3,13 +3,52 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, opendir, readdir, realpath } from "node:fs/promises";
+import { lstatSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 
 declare const QBASE_BUNDLED: boolean;
 const bundled = typeof QBASE_BUNDLED !== "undefined" && QBASE_BUNDLED;
-const bin = join(import.meta.dirname, "git", "bin");
-const executable = bundled ? join(bin, process.platform === "win32" ? "git.exe" : "git") : "git";
+type BundledGit = { bin: string; executable: string };
+let bundledGit: BundledGit | undefined;
+const regular = (path: string) => { const info = lstatSync(path, { throwIfNoEntry: false }); return !!info?.isFile() && !info.isSymbolicLink(); };
+const directory = (path: string) => { const info = lstatSync(path, { throwIfNoEntry: false }); return !!info?.isDirectory() && !info.isSymbolicLink(); };
+
+export function resolveBundledGitBin(releaseDir: string, platform = process.platform, arch = process.arch): BundledGit {
+  if (!directory(releaseDir)) throw Error("Bundled Git is unavailable");
+  const gitExe = platform === "win32" ? "git.exe" : "git";
+  const embedded = join(releaseDir, "git");
+  const embeddedBin = join(embedded, "bin");
+  if (directory(embedded) && directory(embeddedBin) && regular(join(embeddedBin, gitExe)))
+    return { bin: embeddedBin, executable: join(embeddedBin, gitExe) };
+  if (!/^release\.[\w-]+$/.test(releaseDir.split(/[\\/]/).at(-1) ?? "")) throw Error("Bundled Git is unavailable");
+  const receiptPath = join(releaseDir, "release.json");
+  if (!regular(receiptPath) || lstatSync(receiptPath).size > 65536) throw Error("Bundled Git receipt is invalid");
+  let receipt: Record<string, unknown>;
+  try { receipt = JSON.parse(readFileSync(receiptPath, "utf8").replace(/^\uFEFF/, "")); } catch { throw Error("Bundled Git receipt is invalid"); }
+  const hash = receipt[`${platform === "win32" ? "win32" : platform}-${arch}-git`];
+  if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) throw Error("Bundled Git hash is invalid");
+  const v2Path = join(releaseDir, "release-v2.json");
+  const v2stat = lstatSync(v2Path, { throwIfNoEntry: false });
+  if (v2stat) {
+    if (!v2stat.isFile() || v2stat.isSymbolicLink() || v2stat.size > 65536) throw Error("Bundled Git receipt is invalid");
+    let v2: Record<string, unknown>;
+    try { v2 = JSON.parse(readFileSync(v2Path, "utf8").replace(/^\uFEFF/, "")); } catch { throw Error("Bundled Git receipt is invalid"); }
+    if (v2.git !== hash) throw Error("Bundled Git hash mismatch");
+  }
+  const runtime = join(releaseDir, "..", "runtime");
+  const dir = join(runtime, `git.${hash}`);
+  const git = join(dir, "git");
+  const bin = join(git, "bin");
+  if (![runtime, dir, git, bin].every(directory) || !regular(join(bin, gitExe))) throw Error("Bundled Git is unavailable");
+  return { bin, executable: join(bin, gitExe) };
+}
+function getBundledGit(): BundledGit {
+  if (!bundledGit) bundledGit = resolveBundledGitBin(import.meta.dirname);
+  return bundledGit;
+}
+const gitBin = () => bundled ? getBundledGit().bin : "";
+const gitExecutable = () => bundled ? getBundledGit().executable : "git";
 const execute = promisify(execFile);
 let subprocessCount = 0;
 const configHashes = new Map<string, true>();
@@ -29,7 +68,7 @@ async function runFile(file: string, args: string[], options: Parameters<typeof 
 export function registerGitCacheReset(fn: () => void): void { cacheResets.add(fn); }
 export function gitTestStats(): { subprocessCount: number } { return { subprocessCount }; }
 export function resetGitTestState(): void {
-  subprocessCount = 0; configHashes.clear(); inspectCache.clear();
+  bundledGit = undefined; subprocessCount = 0; configHashes.clear(); inspectCache.clear();
   for (const reset of cacheResets) reset();
 }
 
@@ -158,7 +197,7 @@ export async function gitObjectsFingerprint(
 
 function environment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
-    PATH: bundled ? bin : process.env.PATH,
+    PATH: bundled ? gitBin() : process.env.PATH,
     GIT_OPTIONAL_LOCKS: "0",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
@@ -180,8 +219,8 @@ function environment(): NodeJS.ProcessEnv {
     LC_ALL: "C",
   };
   if (bundled) {
-    env.GIT_EXEC_PATH = bin;
-    if (process.platform === "linux") env.LD_LIBRARY_PATH = join(bin, "..", "lib");
+    env.GIT_EXEC_PATH = gitBin();
+    if (process.platform === "linux") env.LD_LIBRARY_PATH = join(gitBin(), "..", "lib");
   }
   if (process.platform === "win32") {
     env.SystemRoot = process.env.SystemRoot;
@@ -219,8 +258,8 @@ async function checkRepository(dir: string, env: NodeJS.ProcessEnv, kind: "local
   const bytes = await safeBytes(config, 64 * 1024);
   const hash = bytes ? createHash("sha256").update(bytes).digest("hex") : null;
   if (hash && configHashes.has(hash)) { remember(configHashes, hash, true); return; }
-  const { stdout } = await runFile(executable, ["config", "--file", config, "--no-includes", "--null", "--name-only", "--list"], {
-    cwd: bundled ? bin : dirname(import.meta.dirname), env: { ...env, GIT_DIR: "/dev/null" }, windowsHide: true,
+  const { stdout } = await runFile(gitExecutable(), ["config", "--file", config, "--no-includes", "--null", "--name-only", "--list"], {
+    cwd: bundled ? gitBin() : dirname(import.meta.dirname), env: { ...env, GIT_DIR: "/dev/null" }, windowsHide: true,
   });
   if (stdout.split("\0").some(key => key && !allowedKey.test(key))) {
     throw new Error("Unsupported local Git config; use a plain repository without includes, filters or URL rewrites");
@@ -292,10 +331,10 @@ export async function git(cwd: string, args: string[], envOverrides?: NodeJS.Pro
     if (existing && (!bare || !existing.isDirectory() || (await readdir(dir)).length)) {
       throw new Error("Refusing to reinitialize an existing Git repository");
     }
-    return runFile(executable, [...args, "--template="], { cwd, env, windowsHide: true });
+    return runFile(gitExecutable(), [...args, "--template="], { cwd, env, windowsHide: true });
   }
   await checkRepository(dir, env, "local");
-  return runFile(executable, [`--git-dir=${dir}`, `--work-tree=${cwd}`, ...args],
+  return runFile(gitExecutable(), [`--git-dir=${dir}`, `--work-tree=${cwd}`, ...args],
     { cwd, env, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
 }
 
@@ -344,14 +383,14 @@ export async function inspectBareRepo(
     const cached = cacheKey ? inspectCache.get(cacheKey) : undefined;
     if (cached) { remember(inspectCache, cacheKey, cached); return { ...cached }; }
     const countRes = await runFile(
-      executable,
+      gitExecutable(),
       [`--git-dir=${mirror}`, "rev-list", "--count", "refs/heads/main"],
       { cwd: mirror, env, timeout: 4000, windowsHide: true },
     );
     const snapshotCount = Number.parseInt(countRes.stdout.trim(), 10);
     if (!Number.isInteger(snapshotCount) || snapshotCount < 0) return null;
     const filesRes = await runFile(
-      executable,
+      gitExecutable(),
       [`--git-dir=${mirror}`, "ls-tree", "-r", "--name-only", "-z", "refs/heads/main"],
       { cwd: mirror, env, timeout: 4000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
     );

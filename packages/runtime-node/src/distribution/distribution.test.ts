@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, lstat, readlink, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -107,7 +107,7 @@ test("CLI single-process self-test reports capabilities and initializes a probe 
   assert.match(payload.version, /^qbase /);
   assert.deepEqual(payload.update_capabilities, ["stable", "preview", "canary"]);
   assert.deepEqual(payload.distribution_capabilities, {
-    schema_version: 1, manifest_versions: [1, 2], ui_bundle: true, internal_launcher: true, managed_layout: true, gui_swap: true,
+    schema_version: 1, manifest_versions: [1, 2], ui_bundle: true, internal_launcher: true, managed_layout: true, shared_runtime_v1: true, gui_swap: true,
   });
   assert.equal(payload.init_ok, true);
   assert.ok(existsSync(join(vault, ".qbase")));
@@ -405,6 +405,186 @@ exit 1
     else assert.equal(await readFile(external, "utf8"), content);
     await rm(external);
   }
+});
+
+test("managed updates stage CLI before Node, reuse shared runtimes, collect old hashes, and downgrade safely", async context => {
+  if (process.platform === "win32") return context.skip("The synthetic archives use POSIX launchers");
+  const home = await mkdtemp(join(tmpdir(), "qbase-shared-update-"));
+  const previousNode = process.env.QBASE_TEST_NODE;
+  process.env.QBASE_TEST_NODE = process.execPath;
+  context.after(async () => {
+    if (previousNode === undefined) delete process.env.QBASE_TEST_NODE;
+    else process.env.QBASE_TEST_NODE = previousNode;
+    await rm(home, { recursive: true, force: true });
+  });
+
+  const platform = `${process.platform}-${process.arch}`;
+  const managedRoot = join(home, "managed");
+  const oldRelease = join(managedRoot, "release.old");
+  const cache = join(managedRoot, "cache");
+  const launcherPath = join(managedRoot, "bin/qbase");
+  await mkdir(oldRelease, { recursive: true });
+  await mkdir(cache, { recursive: true });
+  await mkdir(join(managedRoot, "bin"), { recursive: true });
+
+  const archive = async (files: Record<string, string>, links: Record<string, string> = {}) => {
+    const source = await mkdtemp(join(home, "archive-src-"));
+    for (const [path, content] of Object.entries(files)) {
+      const target = join(source, path);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, content);
+      if (path === "bin/node" || path === "git/bin/git") await chmod(target, 0o755);
+    }
+    for (const [path, target] of Object.entries(links)) {
+      const link = join(source, path);
+      await mkdir(dirname(link), { recursive: true });
+      await symlink(target, link);
+    }
+    const file = join(home, `archive-${Math.random().toString(16).slice(2)}.tar.gz`);
+    execFileSync("tar", ["-czf", file, "."], { cwd: source });
+    const bytes = await readFile(file);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    await rm(source, { recursive: true, force: true });
+    return { bytes, sha };
+  };
+  const nodeArchive = async (revision: string) => archive({
+    "bin/node": `#!/bin/sh\n# ${revision}\nexec "$QBASE_TEST_NODE" "$@"\n`,
+    "node.LICENSE": "node license\n",
+  });
+  const realArchive = async (files: Record<string, string>, links: Record<string, string> = {}) => archive(files, links);
+  const capability = (shared: boolean) => ({
+    schema_version: 1, manifest_versions: [1, 2], ui_bundle: true, internal_launcher: true,
+    managed_layout: shared, shared_runtime_v1: shared, gui_swap: true,
+  });
+  const cliArchive = async (version: string, shared: boolean) => realArchive({
+    "cli.mjs": `import { mkdirSync } from "node:fs";\nconst [cmd, , vault] = process.argv.slice(2);\n` +
+      `const dist = ${JSON.stringify(capability(shared))};\n` +
+      `if (cmd === "--distribution-capabilities") console.log(JSON.stringify(dist));\n` +
+      `else if (cmd === "--self-test") { mkdirSync(vault + "/.qbase", { recursive: true }); console.log(JSON.stringify({ schema_version: 1, version: ${JSON.stringify(`qbase ${version}`)}, update_capabilities: ["stable", "preview", "canary"], distribution_capabilities: dist, init_ok: true })); }\n` +
+      `else if (cmd === "--version") console.log(${JSON.stringify(`qbase ${version}`)});\n` +
+      `else if (cmd === "--update-capabilities") console.log('["stable","preview","canary"]');\n` +
+      `else if (cmd === "init") console.log('{}');\n` +
+      `else process.exit(1);\n`,
+  });
+  const legacyCliArchive = async (version: string) => realArchive({
+    "cli.mjs": `const cmd = process.argv[2];\nif (cmd === "--version") console.log(${JSON.stringify(`qbase ${version}`)});\n` +
+      `else if (cmd === "--update-capabilities") console.log('["stable","preview","canary"]');\n` +
+      `else if (cmd === "--distribution-capabilities" || cmd === "--self-test") process.exit(1);\n` +
+      `else if (cmd === "init") console.log('{}');\nelse process.exit(1);\n`,
+  });
+  const git = await realArchive({
+    "git/COPYING": "GPL\n",
+    "git/bin/git": "#!/bin/sh\nexit 0\n",
+  }, { "git/bin/git-upload-pack": "git", "git/bin/git-receive-pack": "git" });
+  const node1 = await nodeArchive("node-one");
+  let cli = await cliArchive("0.1.0-preview.shared01", true);
+  const archives = new Map<string, Buffer>([[git.sha, git.bytes], [node1.sha, node1.bytes], [cli.sha, cli.bytes]]);
+  const oldReceipt = {
+    schema_version: 1, channel: "preview", version: "0.1.0-preview.old0001",
+    [`${platform}-node`]: "1".repeat(64), [`${platform}-git`]: "2".repeat(64), [`${platform}-cli`]: "3".repeat(64),
+  };
+  await writeFile(join(oldRelease, "release.json"), JSON.stringify(oldReceipt));
+  await writeFile(join(oldRelease, "install.json"), formatInstallMetadata("managed", managedRoot, "preview"));
+  await writeFile(launcherPath, launcherFor(oldRelease), { mode: 0o755 });
+  let manifest = {
+    schema_version: 1, channel: "preview", version: "0.1.0-preview.shared01",
+    [`${platform}-node`]: node1.sha, [`${platform}-git`]: git.sha, [`${platform}-cli`]: cli.sha,
+  };
+  context.mock.method(globalThis, "fetch", async (input: string | URL) => {
+    const url = String(input);
+    if (url.includes("/channels/v2/")) return new Response(null, { status: 404 });
+    if (url === "https://dl-qbase.zgq.me/channels/preview.json") return Response.json(manifest);
+    const match = /\/objects\/([a-f0-9]{64})\.tar\.gz$/.exec(url);
+    if (match) return new Response(new Uint8Array(archives.get(match[1]!) ?? new Uint8Array()), { status: archives.has(match[1]!) ? 200 : 404 });
+    if (url === "https://qbase.zgq.me/manifest.json") return Response.json({ schema_version: 1, skill: { name: "qbase-vault", url: "https://qbase.zgq.me/skills/qbase-vault/SKILL.md", sha256: "a".repeat(64) } });
+    return new Response("not found", { status: 404 });
+  });
+
+  const first = await runSelfUpdate({ installDir: oldRelease, launcherPath });
+  let state = JSON.parse(await readFile(join(managedRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
+  let active = state.to_release;
+  assert.equal(first.updated, true);
+  assert.equal(existsSync(join(active, "bin/node")), false);
+  assert.equal(existsSync(join(active, "git")), false);
+  assert.ok(existsSync(join(managedRoot, `runtime/node.${node1.sha}/bin/node`)));
+  assert.ok(existsSync(join(managedRoot, `runtime/git.${git.sha}/git/bin/git`)));
+  assert.equal(await readFile(launcherPath, "utf8"), launcherFor(active, true, node1.sha));
+
+  const oldIdentity = resolveInstallIdentity(active);
+  let runningInfo: DaemonInfo | undefined = {
+    pid: 99999, instance_id: "shared-rollback-instance", install_id: oldIdentity.installId,
+    release_id: oldIdentity.releaseId, channel: oldIdentity.channel, daemon_version: "0.1.0-preview.shared01",
+    ipc_protocol_version: 1, capabilities: [], ipc_path: "/tmp/fake.sock", token: "tok", started_at: new Date().toISOString(),
+  };
+  cli = await cliArchive("0.1.0-preview.shared-fail", true);
+  archives.set(cli.sha, cli.bytes);
+  manifest = { ...manifest, version: "0.1.0-preview.shared-fail", [`${platform}-cli`]: cli.sha };
+  await assert.rejects(runSelfUpdate({
+    installDir: active,
+    launcherPath,
+    getDaemonStatus: async () => runningInfo
+      ? { state: "running", running: true, info: runningInfo }
+      : { state: "absent", running: false },
+    stopDaemon: async () => {
+      runningInfo = undefined;
+      return { stopped: true, wasRunning: true, drained: true };
+    },
+    startDaemon: async options => {
+      if (options.cliEntryPath !== join(active, "cli.mjs")) throw Error("new shared daemon failed startup");
+      runningInfo = {
+        pid: 99999, instance_id: "shared-rollback-instance", install_id: oldIdentity.installId,
+        release_id: oldIdentity.releaseId, channel: oldIdentity.channel, daemon_version: "0.1.0-preview.shared01",
+        ipc_protocol_version: 1, capabilities: [], ipc_path: "/tmp/fake.sock", token: "tok", started_at: new Date().toISOString(),
+      };
+      return runningInfo;
+    },
+  }), (error: unknown) => error instanceof SelfUpdateRollbackError);
+  assert.equal(await readFile(launcherPath, "utf8"), launcherFor(active, true, node1.sha));
+  state = JSON.parse(await readFile(join(managedRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
+  assert.equal(state.state, "rolled_back");
+
+  await rm(join(cache, `${node1.sha}.tar.gz`));
+  await rm(join(cache, `${git.sha}.tar.gz`));
+  cli = await cliArchive("0.1.0-preview.shared02", true);
+  archives.set(cli.sha, cli.bytes);
+  manifest = { ...manifest, version: "0.1.0-preview.shared02", [`${platform}-cli`]: cli.sha };
+  const reused = await runSelfUpdate({ installDir: active, launcherPath });
+  assert.deepEqual(reused.downloaded, ["cli"]);
+  assert.ok(reused.cached.includes("node") && reused.cached.includes("git"));
+
+  state = JSON.parse(await readFile(join(managedRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
+  active = state.to_release;
+  const node2 = await nodeArchive("node-two");
+  cli = await cliArchive("0.1.0-preview.shared03", true);
+  archives.set(node2.sha, node2.bytes);
+  archives.set(cli.sha, cli.bytes);
+  manifest = { ...manifest, version: "0.1.0-preview.shared03", [`${platform}-node`]: node2.sha, [`${platform}-cli`]: cli.sha };
+  await runSelfUpdate({ installDir: active, launcherPath });
+  assert.ok(existsSync(join(managedRoot, `runtime/node.${node1.sha}`)), "rollback release keeps the old Node runtime");
+  state = JSON.parse(await readFile(join(managedRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
+  active = state.to_release;
+  const staleTemp = join(managedRoot, "runtime", `.tmp-node.${node1.sha}.deadbeef`);
+  await mkdir(staleTemp);
+  cli = await cliArchive("0.1.0-preview.shared04", true);
+  archives.set(cli.sha, cli.bytes);
+  manifest = { ...manifest, version: "0.1.0-preview.shared04", [`${platform}-cli`]: cli.sha };
+  await runSelfUpdate({ installDir: active, launcherPath });
+  assert.equal(existsSync(join(managedRoot, `runtime/node.${node1.sha}`)), false);
+  assert.equal(existsSync(staleTemp), false);
+
+  state = JSON.parse(await readFile(join(managedRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
+  active = state.to_release;
+  await writeFile(join(cache, `${git.sha}.tar.gz`), git.bytes);
+  cli = await legacyCliArchive("0.1.0-preview.legacy05");
+  archives.set(cli.sha, cli.bytes);
+  manifest = { ...manifest, version: "0.1.0-preview.legacy05", [`${platform}-cli`]: cli.sha };
+  await runSelfUpdate({ installDir: active, launcherPath });
+  state = JSON.parse(await readFile(join(managedRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
+  active = state.to_release;
+  assert.equal(state.previous_launcher, undefined);
+  assert.ok(existsSync(join(active, "bin/node")));
+  assert.ok(existsSync(join(active, "git/COPYING")));
+  assert.equal(await readFile(launcherPath, "utf8"), launcherFor(active, false));
 });
 
 test("D1c install identity distinguishes managed, portable (explicit & legacy), and source installs", async context => {

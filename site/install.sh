@@ -57,6 +57,23 @@ if [ "$source_dir" = --uninstall ]; then
           break 2
         fi
       done
+      if [ -z "$node" ]; then
+        runtime_root="$dir/runtime"
+        [ ! -L "$runtime_root" ] || exit 1
+        for runtime in "$runtime_root"/node.*; do
+          [ -e "$runtime" ] || continue
+          [ ! -L "$runtime" ] && [ -d "$runtime" ] || exit 1
+          hash=${runtime##*/node.}
+          case "$hash" in *[!0-9a-f]*|'') continue;; esac
+          [ "${#hash}" -eq 64 ] || continue
+          [ ! -L "$runtime/bin" ] && [ ! -L "$runtime/bin/node" ] || exit 1
+          if [ -f "$runtime/bin/node" ] && [ -x "$runtime/bin/node" ]; then
+            node="$runtime/bin/node"
+            break
+          fi
+        done
+      fi
+      [ -n "$node" ] && break
     done
   fi
   if [ -z "$node" ]; then
@@ -115,6 +132,10 @@ function fileText(path, max = 1048576) {
 function json(path) {
   return JSON.parse(fileText(path));
 }
+function windowsRunScript(nodeHash) {
+  check(typeof nodeHash === "string" && sha.test(nodeHash), "invalid node hash");
+  return '@"%~dp0..\\runtime\\node.' + nodeHash + '\\node.exe" "%~dp0cli.mjs" %*\r\n';
+}
 function digest(path) {
   check(stat(path)?.isFile(), path);
   const hash = createHash("sha256");
@@ -127,9 +148,12 @@ function digest(path) {
   } finally { fs.closeSync(fd); }
 }
 function launcher(root, text, forward = false) {
-  const name = /release\.[\w-]+(?="\nexec |\\node\.exe")/.exec(text)?.[0];
+  const name = /release\.[\w-]+(?="\nexec |\\node\.exe"|\\cli\.mjs"|\\run\.cmd"|\/cli\.mjs")/.exec(text)?.[0];
   if (windows) {
-    return name && text === '@"%~dp0..\\' + name + '\\node.exe" "%~dp0..\\' + name + '\\cli.mjs" %*\r\n' ? name : null;
+    if (name && text === '@"%~dp0..\\' + name + '\\node.exe" "%~dp0..\\' + name + '\\cli.mjs" %*\r\n') return name;
+    if (name && text === '@"%~dp0..\\' + name + '\\run.cmd" %*\r\n') return name;
+    const shared = /^@"%~dp0\.\.\\runtime\\node\.([a-f0-9]{64})\\node\.exe" "%~dp0\.\.\\(release\.[\w-]+)\\cli\.mjs" %\*\r\n$/.exec(text);
+    return shared && name === shared[2] ? shared[2] : null;
   }
   const quote = path => path.replace(/["$`\\]/g, "\\$&");
   const marker = root === old ? oldMarker : "qbase-managed";
@@ -137,6 +161,8 @@ function launcher(root, text, forward = false) {
     if (forward && text === '#!/bin/sh\n# ' + marker + '-forwarder\nexec "' + base + '/bin/qbase" "$@"\n') return "forward";
     for (const tag of [oldMarker, "qbase-managed"]) {
       if (name && text === '#!/bin/sh\n# ' + tag + '\ndir="' + base + '/' + name + '"\nexec "$dir/bin/node" "$dir/cli.mjs" "$@"\n') return name;
+      const shared = /^#!\/bin\/sh\n# qbase-managed\nroot="([^"]+)"\nexec "\$root\/runtime\/node\.([a-f0-9]{64})\/bin\/node" "\$root\/(release\.[\w-]+)\/cli\.mjs" "\$@"\n$/.exec(text);
+      if (shared && shared[1] === base && shared[3] === name) return name;
     }
   }
   return null;
@@ -196,6 +222,12 @@ function scan(root, locked) {
       const value = v[platform + "-" + key];
       check(label(value) && sha.test(value), dir);
     }
+    if (windows && stat(join(dir, "run.cmd"))) {
+      const run = join(dir, "run.cmd");
+      const info = stat(run);
+      check(info.isFile() && info.size <= 4096 && fileText(run, 4096) === windowsRunScript(v[platform + "-node"]), run);
+      allowed.add("run.cmd");
+    }
     const install = join(dir, "install.json");
     if (stat(install)) {
       const id = json(install);
@@ -244,6 +276,16 @@ function scan(root, locked) {
     if (locked && name === dbName + "-journal" && stat(path).isFile()) continue;
     if (release.test(name)) inspectRelease(path, name);
     else if (name === "bin") tree(path, new Set([basename(internal)]));
+    else if (name === "runtime") {
+      record(path, "dir");
+      for (const part of fs.readdirSync(path).sort()) {
+        const runtime = join(path, part);
+        const node = /^node\.([a-f0-9]{64})$/.test(part);
+        const git = /^git\.([a-f0-9]{64})$/.test(part);
+        check(node || git, runtime);
+        tree(runtime, new Set(node ? nodeParts : gitParts));
+      }
+    }
     else if (name === "cache") {
       record(path, "dir");
       for (const file of fs.readdirSync(path).sort()) {
@@ -312,7 +354,19 @@ function stop(plans) {
     check(isDeepStrictEqual(record, json(info)), info);
     const { root, active } = installation;
     const dir = join(root, active);
-    const node = join(dir, windows ? "node.exe" : "bin/node");
+    let node = join(dir, windows ? "node.exe" : "bin/node");
+    if (!stat(node)?.isFile()) {
+      const receiptPath = stat(join(dir, "release.json")) ? join(dir, "release.json") : join(dir, oldReceipt);
+      const hash = json(receiptPath)[platform + "-node"];
+      if (sha.test(hash)) {
+        const runtimeDir = join(root, "runtime");
+        const sharedDir = join(runtimeDir, "node." + hash);
+        const sharedNode = join(sharedDir, windows ? "node.exe" : "bin/node");
+        if (stat(runtimeDir)?.isDirectory() && !stat(runtimeDir).isSymbolicLink() &&
+            stat(sharedDir)?.isDirectory() && !stat(sharedDir).isSymbolicLink() &&
+            stat(sharedNode)?.isFile() && !stat(sharedNode).isSymbolicLink()) node = sharedNode;
+      }
+    }
     const cli = join(dir, "cli.mjs");
     if (stat(node)?.isFile() && stat(cli)?.isFile())
       spawnSync(node, [cli, "daemon", "stop"], { timeout: 8000, killSignal: "SIGKILL", stdio: "ignore" });
@@ -378,27 +432,31 @@ function uninstall() {
   }
 }
 
-const payload = [
-  "install.json",
-  "release.json",
-  "release-v2.json",
-  "cli.mjs",
-  "LICENSE",
-  "yaml.LICENSE",
+const nodeParts = [
   "node.LICENSE",
-  "bin/node",
+  "bin/node"
+];
+const gitParts = [
   "git/COPYING",
   "git/bin/git",
   "git/bin/git-upload-pack",
   "git/bin/git-receive-pack"
 ];
-if (process.platform === "linux") payload.push(...[
+if (process.platform === "linux") gitParts.push(...[
   "git/git.copyright",
   "git/libpcre2-8-0.copyright",
   "git/zlib1g.copyright",
   "git/lib/libpcre2-8.so.0",
   "git/lib/libz.so.1"
 ]);
+const payload = [
+  "install.json",
+  "release.json",
+  "release-v2.json",
+  "cli.mjs",
+  "LICENSE",
+  "yaml.LICENSE"
+].concat(nodeParts, gitParts);
 uninstall();
 // END generated uninstall
 NODE

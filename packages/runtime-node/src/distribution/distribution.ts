@@ -12,7 +12,7 @@ import { rejectLinks } from "../vault/pinned-root.js";
 import { forwarder as forward, legacyDirectLauncher, ownedFile } from "./managed-launcher.js";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { chmod, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -25,15 +25,40 @@ import {
   version,
 } from "./install-identity.js";
 
-import { acquireUpdateLock, assertLauncher, launcherFor, matchesLauncher, launcherPathFor, windowsHost } from "./managed-launcher.js";
+import { acquireUpdateLock, assertLauncher, launcherFor, matchesLauncher, parseSharedLauncher, launcherPathFor, windowsHost, windowsRunScriptFor } from "./managed-launcher.js";
 export { acquireUpdateLock, UpdateLockBusyError } from "./managed-launcher.js";
 export { version } from "./install-identity.js";
 
 import { digest, download, distributionBase, readOptional, replaceFile, site } from "./distribution-io.js";
 import { parts, planUpdate, route, supportedManagedPlatform } from "./update-check.js";
+import { ensureSharedRuntime, publishSharedRuntime, verifyRuntimePart } from "./shared-runtime.js";
+import {
+  embeddedManagedLauncher,
+  embeddedManagedNodePath,
+  hasEmbeddedManagedNode,
+  moveStagedNodeToEmbeddedRelease,
+  prepareEmbeddedRollback,
+  shouldOmitPreviousLauncher,
+} from "./legacy-embedded-runtime-compat.js";
 export { checkUpdates } from "./update-check.js";
 const execFileAsync = promisify(execFile);
 const RETRYABLE_RENAME_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
+
+function releaseReceiptSync(dir: string): Record<string, unknown> {
+  const releaseInfo = lstatSync(dir, { throwIfNoEntry: false });
+  if (!releaseInfo?.isDirectory() || releaseInfo.isSymbolicLink()) throw Error("Invalid release directory");
+  const path = readReleaseReceiptPath(dir);
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (!info?.isFile() || info.isSymbolicLink() || info.size > 65536) throw Error("Invalid release receipt");
+  return JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
+}
+async function lstatOptional(path: string) {
+  try { return await lstat(path); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
 
 export class PortableInstallUnsupportedError extends Error {
   readonly code = "PORTABLE_INSTALL_UNSUPPORTED";
@@ -202,16 +227,36 @@ async function writeUpdateState(managedRoot: string, state: UpdateTransactionSta
   await replaceFile(join(managedRoot, "update-state.json"), `${JSON.stringify(state, null, 2)}\n`);
 }
 
-function runtime(dir: string) {
+function runtime(dir: string, nodeHash?: string) {
   const env = { ...process.env };
   delete env.NODE_OPTIONS;
   delete env.NODE_PATH;
   delete env.QBASE_UPDATE_CHILD;
-  return { env, cliEntryPath: join(dir, "cli.mjs"), nodePath: join(dir, windowsHost ? "node.exe" : "bin/node") };
+  let nodePath = embeddedManagedNodePath(dir);
+  if (nodeHash) nodePath = join(dirname(dir), "runtime", `node.${nodeHash}`, windowsHost ? "node.exe" : "bin/node");
+  else if (!existsSync(nodePath)) {
+    try {
+      const receipt = releaseReceiptSync(dir);
+      const hash = receipt[`${process.platform}-${process.arch}-node`];
+      if (typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash)) nodePath = join(dirname(dir), "runtime", `node.${hash}`, windowsHost ? "node.exe" : "bin/node");
+    } catch { /* report the missing runtime through the normal launch error */ }
+  }
+  return { env, cliEntryPath: join(dir, "cli.mjs"), nodePath };
 }
 
-export async function testRelease(dir: string, expected: string, receipt?: Uint8Array) {
-  const { nodePath, cliEntryPath, env } = runtime(dir);
+function launcherForRelease(dir: string, managedLayout = true): string {
+  const embedded = embeddedManagedNodePath(dir);
+  if (existsSync(embedded)) return launcherFor(dir, managedLayout);
+  try {
+    const receipt = releaseReceiptSync(dir);
+    const hash = receipt[`${process.platform}-${process.arch}-node`];
+    if (typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash)) return launcherFor(dir, managedLayout, hash);
+  } catch { /* preserve the historical template when metadata is incomplete */ }
+  return launcherFor(dir, managedLayout);
+}
+
+export async function testRelease(dir: string, expected: string, receipt?: Uint8Array, options?: { nodeHash?: string }) {
+  const { nodePath, cliEntryPath, env } = runtime(dir, options?.nodeHash);
   const probe = join(dir, `probe-${randomUUID()}`);
   const run = (...args: string[]) => execFileAsync(nodePath, [cliEntryPath, ...args], {
     timeout: 30000, windowsHide: true, env: { ...env, QBASE_DATA_HOME: join(probe, "data") },
@@ -240,6 +285,8 @@ export async function testRelease(dir: string, expected: string, receipt?: Uint8
       if (needsV2 && !(dist?.schema_version === 1 && Array.isArray(dist.manifest_versions) &&
           dist.manifest_versions.includes(2) && dist.internal_launcher === true))
         throw Error("Release cannot read the current installation");
+      if (options?.nodeHash && !(dist?.shared_runtime_v1 === true && dist?.managed_layout === true))
+        throw Error("Shared runtime capability changed during staging");
       const managedLayout = dist?.schema_version === 1 && dist.managed_layout === true;
       if (hasV2Receipt && payload.ui?.ui_mode !== "full") throw Error("UI verification failed");
       if (payload.init_ok !== true || !existsSync(join(probe, "vault", ".qbase")))
@@ -258,6 +305,8 @@ export async function testRelease(dir: string, expected: string, receipt?: Uint8
     const dist = result && JSON.parse(result.stdout);
     if (needsV2 && (dist.schema_version !== 1 || !dist.manifest_versions?.includes(2) || dist.internal_launcher !== true))
       throw Error("Release cannot read the current installation");
+    if (options?.nodeHash && !(dist?.shared_runtime_v1 === true && dist?.managed_layout === true))
+      throw Error("Shared runtime capability changed during staging");
     const managedLayout = dist?.schema_version === 1 && dist.managed_layout === true;
     if (receipt) await writeReleaseReceipt(dir, receipt, managedLayout);
     if (existsSync(join(dir,"release-v2.json"))) {
@@ -306,7 +355,9 @@ function decodeUpdateState(raw: Buffer, root: string, launcher: string, active: 
         (tx.error !== undefined && typeof tx.error !== "string") ||
         (tx.state === "committed" && (!tx.finished_at || tx.to_release !== active)) ||
         (tx.state === "rolled_back" && tx.from_release !== active)) throw Error();
-    if (tx.previous_launcher !== undefined) assertLauncher(tx.previous_launcher, tx.from_release);
+    if (tx.previous_launcher !== undefined) {
+      assertLauncher(tx.previous_launcher, tx.from_release, { allowMissingRelease: isTerminalUpdate(tx) });
+    }
     return tx;
   } catch {
     throw Error("Invalid update-state.json. Preserve both releases and inspect the launcher for manual recovery.");
@@ -366,6 +417,16 @@ function updateTransaction(host: UpdateHost, root: string, launcher: string, opt
       throw new Error("Invalid recovery release metadata");
     }
     for (const part of parts) checksum(receipt[`${supportedManagedPlatform()}-${part}`]);
+    if (windowsHost && !existsSync(join(dir, "node.exe"))) {
+      const nodeHash = receipt["win32-x64-node"];
+      if (typeof nodeHash !== "string" || !/^[a-f0-9]{64}$/.test(nodeHash)) throw Error("Invalid shared runtime receipt");
+      const runPath = join(dir, "run.cmd");
+      const runInfo = await lstat(runPath).catch(() => undefined);
+      if (!runInfo?.isFile() || runInfo.isSymbolicLink() || runInfo.size > 4096 ||
+          !(await readFile(runPath)).equals(Buffer.from(windowsRunScriptFor(nodeHash)))) {
+        throw Error("Invalid shared runtime launcher script");
+      }
+    }
     const local=await readOptional(join(dir,"release-v2.json"));
     if(local){
       const v2=JSON.parse(local.toString());
@@ -391,7 +452,7 @@ function updateTransaction(host: UpdateHost, root: string, launcher: string, opt
       if(current) await markMigrated(root,active,JSON.parse(current.toString()).release_plan_id);
     } else if (tx.daemon_was_running) {
       const layout = await validateRelease(tx.from_release, tx.from_version);
-      const previous = tx.previous_launcher ?? launcherFor(tx.from_release, layout);
+      const previous = tx.previous_launcher ?? launcherForRelease(tx.from_release, layout);
       assertLauncher(previous, tx.from_release);
       tx.previous_launcher = previous;
       if (swapped) {
@@ -515,6 +576,53 @@ async function pruneManagedRoot(
       // Best-effort: retain busy/locked release (e.g. Windows EBUSY) and its cache refs for next update.
       survivingReleases.push(fullPath);
     }
+  }
+
+  const runtimePlatform = `${process.platform}-${process.arch}`;
+  const releaseHashes = async (dir: string): Promise<{ node: string; git: string } | undefined> => {
+    try {
+      const receiptPath = readReleaseReceiptPath(dir);
+      const receiptInfo = await lstatOptional(receiptPath);
+      if (!receiptInfo?.isFile() || receiptInfo.isSymbolicLink() || receiptInfo.size > 65536) return undefined;
+      const raw = await readOptional(receiptPath);
+      if (!raw) return undefined;
+      const receipt = JSON.parse(raw.toString("utf8").replace(/^\uFEFF/, ""));
+      const node = receipt[`${runtimePlatform}-node`];
+      const git = receipt[`${runtimePlatform}-git`];
+      if (typeof node !== "string" || !/^[a-f0-9]{64}$/.test(node) || typeof git !== "string" || !/^[a-f0-9]{64}$/.test(git)) return undefined;
+      const v2Path = join(dir, "release-v2.json");
+      const v2Info = await lstatOptional(v2Path);
+      if (v2Info && (!v2Info.isFile() || v2Info.isSymbolicLink() || v2Info.size > 65536)) return undefined;
+      const v2Raw = await readOptional(v2Path);
+      if (v2Raw) {
+        const v2 = JSON.parse(v2Raw.toString("utf8").replace(/^\uFEFF/, ""));
+        if (![v2.node, v2.git].every(value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value)) || v2.node !== node || v2.git !== git) return undefined;
+      }
+      return { node, git };
+    } catch { return undefined; }
+  };
+  const activeHashes = await releaseHashes(activeRelease);
+  if (activeHashes) {
+    const keepRuntimes = new Set<string>();
+    let safeToPrune = true;
+    for (const release of survivingReleases) {
+      const hashes = await releaseHashes(release);
+      if (!hashes) { safeToPrune = false; break; }
+      keepRuntimes.add(`node.${hashes.node}`);
+      keepRuntimes.add(`git.${hashes.git}`);
+    }
+    const runtimeDir = join(managedRoot, "runtime");
+    try { if (safeToPrune) {
+      await rejectLinks(runtimeDir);
+      const info = await lstatOptional(runtimeDir);
+      if (info?.isDirectory()) for (const entry of await readdir(runtimeDir, { withFileTypes: true })) {
+        const shared = /^(?:node|git)\.[a-f0-9]{64}$/.test(entry.name);
+        const staleTemp = /^\.tmp-(?:node|git)\.[a-f0-9]{64}\.[a-f0-9-]+$/.test(entry.name);
+        if (!entry.isDirectory() || (!staleTemp && (!shared || keepRuntimes.has(entry.name)))) continue;
+        try { await rm(join(runtimeDir, entry.name), { recursive: true, force: true }); }
+        catch { /* retain a locked runtime for a later update */ }
+      }
+    } } catch { /* leave an unsafe runtime root untouched */ }
   }
 
   const keepArchives = new Set<string>();
@@ -689,7 +797,8 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
         });
       }
 
-      for (const item of stageParts) {
+      const getPart = (name: StagePart["name"]) => stageParts.find(item => item.name === name);
+      const acquireArchive = async (item: StagePart) => {
         const shortHash = item.hash.slice(0, 12);
         await checkArchive(item.archivePath);
         const existingArchive = await readOptional(item.archivePath);
@@ -712,17 +821,89 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
           downloaded.push(item.name);
         }
         await checkArchive(item.archivePath);
-        if (item.format === "tar.gz") await extractTar(item.archivePath, item.targetDir, item.name);
-        else await unzip(item.archivePath, item.targetDir, item.name);
+      };
+      const extract = async (item: StagePart, targetDir: string) => {
+        if (item.format === "tar.gz") await extractTar(item.archivePath, targetDir, item.name);
+        else await unzip(item.archivePath, targetDir, item.name);
+      };
+      const probeSharedCapability = async (nodePath: string): Promise<boolean> => {
+        try {
+          const result = await execFileAsync(nodePath, [join(stageDir, "cli.mjs"), "--distribution-capabilities"], {
+            timeout: 30000, windowsHide: true,
+          });
+          const capability: unknown = JSON.parse(result.stdout);
+          return !!capability && typeof capability === "object" &&
+            (capability as Record<string, unknown>).schema_version === 1 &&
+            (capability as Record<string, unknown>).shared_runtime_v1 === true &&
+            (capability as Record<string, unknown>).managed_layout === true;
+        } catch { return false; }
+      };
+
+      const cliPart = getPart("cli");
+      if (!cliPart) throw Error("Missing staged CLI archive");
+      await acquireArchive(cliPart);
+      await extract(cliPart, stageDir);
+
+      const nodePart = getPart("node");
+      if (!nodePart) throw Error("Missing staged Node archive");
+      const shortNodeHash = nodePart.hash.slice(0, 12);
+      let sharedRuntime = false;
+      let nodeCapabilityProbed = false;
+      if (await verifyRuntimePart(managedRoot, "node", nodePart.hash)) {
+        sharedRuntime = await probeSharedCapability(runtime(stageDir, nodePart.hash).nodePath);
+        nodeCapabilityProbed = true;
+        if (sharedRuntime) {
+          step(`2/7 复用共享运行时 node (${shortNodeHash})...`);
+          cached.push("node");
+        }
+      }
+      if (!sharedRuntime) {
+        await acquireArchive(nodePart);
+        const runtimeRoot = join(managedRoot, "runtime");
+        await rejectLinks(runtimeRoot);
+        await mkdir(runtimeRoot, { recursive: true });
+        const nodeTmpDir = join(runtimeRoot, `.tmp-node.${nodePart.hash}.${randomUUID().slice(0, 8)}`);
+        await mkdir(nodeTmpDir);
+        try {
+          await extract(nodePart, nodeTmpDir);
+          if (!nodeCapabilityProbed) sharedRuntime = await probeSharedCapability(join(nodeTmpDir, windows ? "node.exe" : "bin/node"));
+          if (sharedRuntime) {
+            await publishSharedRuntime(managedRoot, "node", nodePart.hash, nodeTmpDir);
+          } else {
+            await moveStagedNodeToEmbeddedRelease(nodeTmpDir, stageDir);
+          }
+        } finally { await rm(nodeTmpDir, { recursive: true, force: true }).catch(() => {}); }
+      }
+
+      const gitPart = getPart("git");
+      if (!gitPart) throw Error("Missing staged Git archive");
+      const shortGitHash = gitPart.hash.slice(0, 12);
+      if (sharedRuntime && await verifyRuntimePart(managedRoot, "git", gitPart.hash)) {
+        step(`2/7 复用共享运行时 git (${shortGitHash})...`);
+        cached.push("git");
+      } else {
+        await acquireArchive(gitPart);
+        if (sharedRuntime) {
+          await ensureSharedRuntime(managedRoot, "git", gitPart.hash, tmpDir => extract(gitPart, tmpDir));
+        } else await extract(gitPart, stageDir);
+      }
+
+      const uiPart = getPart("ui");
+      if (uiPart) {
+        await acquireArchive(uiPart);
+        await extract(uiPart, uiPart.targetDir);
       }
       if (v2) {
         await writeFile(join(stageDir, "release-v2.json"), JSON.stringify(v2.receipt));
       }
 
       await writeFile(join(stageDir, "install.json"), formatInstallMetadata("managed", managedRoot, routing.targetChannel), "utf8");
+      if (sharedRuntime && windowsHost) {
+        await writeFile(join(stageDir, "run.cmd"), windowsRunScriptFor(hashes.node!));
+      }
 
       step("3/7 校验新版本与离线初始化自检...");
-      const managedLayout = await testRelease(stageDir, toVersion, manifestBytes);
+      const managedLayout = await testRelease(stageDir, toVersion, manifestBytes, sharedRuntime ? { nodeHash: hashes.node! } : undefined);
       if (v2 && !await fullUi(stageDir, v2.receipt)) throw Error("Invalid UI bundle");
       const status = await transaction.discover();
       const daemonRestarted = status.running;
@@ -735,8 +916,21 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
       };
       // Keep the exact bytes for in-process rollback, but persist a template both
       // versions can decode even if the process dies immediately after rename.
+      if (parseSharedLauncher(existingLauncher, installDir) !== undefined &&
+          !sharedRuntime && !hasEmbeddedManagedNode(installDir)) {
+        const fromReceipt = releaseReceiptSync(installDir);
+        const fromNodeHash = fromReceipt[`${process.platform}-${process.arch}-node`];
+        const fromGitHash = fromReceipt[`${process.platform}-${process.arch}-git`];
+        if (typeof fromNodeHash !== "string" || !/^[a-f0-9]{64}$/.test(fromNodeHash) ||
+            typeof fromGitHash !== "string" || !/^[a-f0-9]{64}$/.test(fromGitHash)) {
+          throw Error("Invalid rollback runtime hashes");
+        }
+        await prepareEmbeddedRollback(installDir, managedRoot, fromNodeHash, fromGitHash);
+      }
       if (!managedLayout) await prepareRollbackReceipt(installDir);
-      const recovery = managedLayout ? tx : { ...tx, previous_launcher: launcherFor(installDir, false) };
+      const recovery = managedLayout && sharedRuntime
+        ? tx
+        : { ...tx, previous_launcher: embeddedManagedLauncher(installDir, managedLayout) };
       await writeUpdateState(managedRoot, recovery);
       keepStageDir = true;
       if (status.running) {
@@ -750,7 +944,7 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
       step("5/7 原子切换启动器...");
       try {
         assertLauncher(await readFile(launcherPath, "utf8"), installDir);
-        await atomicWriteAndSwapLauncher(launcherPath, launcherFor(stageDir, managedLayout), windows, renameOptions);
+        await atomicWriteAndSwapLauncher(launcherPath, launcherFor(stageDir, managedLayout, sharedRuntime ? hashes.node : undefined), windows, renameOptions);
         if (daemonRestarted) {
           step("6/7 启动新版 Daemon 并校验 IPC 身份...");
           await writeUpdateState(managedRoot, { ...recovery, state: "verifying" });
@@ -765,16 +959,18 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
       if (v2) await markMigrated(managedRoot,stageDir,v2.receipt.release_plan_id);
       // Old readers validate even terminal launcher snapshots against their own template.
       // The rollback snapshot is only required until the target has been verified.
-      if (!managedLayout) delete tx.previous_launcher;
+      if (shouldOmitPreviousLauncher(managedLayout, sharedRuntime)) delete tx.previous_launcher;
       await writeUpdateState(managedRoot, { ...tx, state: "committed", finished_at: new Date().toISOString() });
       await pruneManagedRoot(managedRoot, stageDir, launcherPath, transaction.discover);
+      const componentOrder = ["node", "git", "cli", "ui"];
+      const orderComponents = (items: string[]) => items.sort((left, right) => componentOrder.indexOf(left) - componentOrder.indexOf(right));
       return {
         ...routing,
         updated: true,
         fromVersion,
         toVersion,
-        downloaded,
-        cached,
+        downloaded: orderComponents(downloaded),
+        cached: orderComponents(cached),
         launcherPath,
         outdatedSkills,
         ...(daemonRestarted ? { daemonRestarted: true } : {}),

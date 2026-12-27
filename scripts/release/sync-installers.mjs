@@ -11,11 +11,15 @@ export function syncInstallers(root) {
     if (!block || !/^    "[^"]+",$/m.test(block)) throw Error("Missing uninstall list: " + header);
     return [...block.matchAll(/^    "([^"]+)",$/gm)].map(match => match[1]);
   }
-  const common = parts("const PARTS");
+  const common = parts("const RELEASE_COMMON_PARTS");
   for (const win of [true, false]) {
-    const platform = parts('#[cfg(' + (win ? "windows" : "unix") + ')]\nconst PLATFORM_PARTS');
-    const payload = JSON.stringify([...common, ...platform], null, 2);
-    const linux = win ? "" : '\nif (process.platform === "linux") payload.push(...' + JSON.stringify(parts("const LINUX_PARTS"), null, 2) + ');';
+    const cfg = '#[cfg(' + (win ? "windows" : "unix") + ')]\n';
+    const nodeParts = parts(cfg + "const NODE_PARTS");
+    const gitParts = parts(cfg + "const GIT_PARTS");
+    const nodePayload = "const nodeParts = " + JSON.stringify(nodeParts, null, 2) + ";";
+    const gitPayload = "const gitParts = " + JSON.stringify(gitParts, null, 2) + ";";
+    const payload = "const payload = " + JSON.stringify(common, null, 2) + ".concat(nodeParts, gitParts);";
+    const linux = win ? "" : '\nif (process.platform === "linux") gitParts.push(...' + JSON.stringify(parts("const LINUX_PARTS"), null, 2) + ');';
     const path = win ? "site/install.ps1" : "site/install.sh";
     let script = read(path);
     function embed(start, end, body) {
@@ -25,7 +29,7 @@ export function syncInstallers(root) {
       script = script.slice(0, a + start.length) + "\n" + body.trimEnd() + script.slice(b);
     }
     embed("// BEGIN generated uninstall", "// END generated uninstall",
-      read("scripts/release/uninstall.cjs") + "\nconst payload = " + payload + ";" + linux + "\nuninstall();");
+      read("scripts/release/uninstall.cjs") + "\n" + nodePayload + "\n" + gitPayload + linux + "\n" + payload + "\nuninstall();");
     if (win) embed("# BEGIN generated user PATH", "# END generated user PATH", read(bootstrap + "user-path.ps1"));
     writeFileSync(join(root, path), script);
   }
