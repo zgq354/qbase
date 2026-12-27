@@ -103,11 +103,13 @@ export function AppRoot({
     let applying = false;
     const connection = connectPreferences(client, queryClient, {
       theme: current.current.theme, preferredAiLauncher: useAppStore.getState().preferredAiLauncher,
+      autoCheckUpdates: useAppStore.getState().autoCheckUpdates,
     }, data => {
       applying = true;
       current.current.setTheme(data.theme);
       writePreferredAiLauncher(data.preferredAiLauncher);
       useAppStore.getState().setPreferredAiLauncher(data.preferredAiLauncher);
+      useAppStore.getState().setAutoCheckUpdates(data.autoCheckUpdates);
       applying = false;
     }, () => toast.error("界面偏好保存失败，已恢复之前的设置。"));
     sync.current = connection;

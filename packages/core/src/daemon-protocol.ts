@@ -365,6 +365,11 @@ export type UpdateCheckReport = {
   needsUpdate: boolean;
   outdatedSkills: string[];
 };
+export type PassiveUpdateCheckResponse = {
+  status: "checked" | "cached" | "disabled" | "backoff" | "error";
+  checkedAt: number | null;
+  report: UpdateCheckReport | null;
+};
 export type BackupTargetSyncResult = {
   name: string;
   status: "synced" | "offline" | "no-commits" | "failed";
@@ -534,6 +539,17 @@ export function decodeUpdateCheck(x: any) {
       bool(x?.needsUpdate) &&
       list(x?.outdatedSkills, string),
   );
+}
+export function decodePassiveUpdateCheck(x: unknown): PassiveUpdateCheckResponse {
+  const raw = checked<Record<string, unknown>>(x, !!x && typeof x === "object" && !Array.isArray(x));
+  const status = raw.status;
+  const checkedAt = raw.checkedAt;
+  const report = raw.report;
+  return checked<PassiveUpdateCheckResponse>(raw,
+    Object.keys(raw).length === 3 && Object.hasOwn(raw, "status") && Object.hasOwn(raw, "checkedAt") && Object.hasOwn(raw, "report") &&
+    ["checked", "cached", "disabled", "backoff", "error"].includes(String(status)) &&
+    (checkedAt === null || typeof checkedAt === "number" && Number.isSafeInteger(checkedAt) && checkedAt >= 0) &&
+    (report === null || (() => { try { decodeUpdateCheck(report); return true; } catch { return false; } })()));
 }
 export function decodeOnboardingContext(x: any) {
   return checked<OnboardingContext>(
@@ -754,18 +770,21 @@ export type BootstrapActiveVault = {
 };
 
 export type ThemePreference = "system" | "light" | "dark";
-export type UserPreferences = { theme: ThemePreference; preferredAiLauncher: string | null };
+export type UserPreferences = { theme: ThemePreference; preferredAiLauncher: string | null; autoCheckUpdates: boolean };
 export type UserPreferencesPatch = Partial<UserPreferences>;
 
 export function decodePreferencesPatch(x: unknown): UserPreferencesPatch {
   const input = checked<Record<string, unknown>>(x, !!x && typeof x === "object" && !Array.isArray(x));
   const keys = Object.keys(input);
-  if (!keys.length || keys.some(key => key !== "theme" && key !== "preferredAiLauncher"))
+  if (!keys.length || keys.some(key => key !== "theme" && key !== "preferredAiLauncher" && key !== "autoCheckUpdates"))
+    throw Error("Invalid preference fields");
+  if (keys.includes("autoCheckUpdates") && typeof input.autoCheckUpdates !== "boolean")
     throw Error("Invalid preference fields");
   const value = decodePreferences({ theme: "system", preferredAiLauncher: null, ...input });
   return {
     ...(keys.includes("theme") && { theme: value.theme }),
     ...(keys.includes("preferredAiLauncher") && { preferredAiLauncher: value.preferredAiLauncher }),
+    ...(keys.includes("autoCheckUpdates") && { autoCheckUpdates: value.autoCheckUpdates }),
   };
 }
 
@@ -776,6 +795,7 @@ export function decodePreferences(x: unknown): UserPreferences {
     theme: checked<ThemePreference>(theme, theme === "system" || theme === "light" || theme === "dark"),
     preferredAiLauncher: checked<string | null>(id, id === null ||
       typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)),
+    autoCheckUpdates: typeof raw.autoCheckUpdates === "boolean" ? raw.autoCheckUpdates : true,
   };
 }
 

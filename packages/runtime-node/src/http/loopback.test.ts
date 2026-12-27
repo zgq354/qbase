@@ -25,10 +25,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { decodeUpdateCheck, decodeBootstrap, decodeEvent, decodeReply } from "@qbase/core/daemon-protocol";
+import { decodeUpdateCheck, decodeBootstrap, decodeEvent, decodeReply, type UpdateCheckReport } from "@qbase/core/daemon-protocol";
 import { tryForwardToDaemon, sendIpcRequest, getDaemonStatus, stopDaemon, requestHttp, startDaemonServer } from "../runtime/daemon.js";
 import { application, Loopback } from "./loopback-http.js";
 import { readDiagnosticLogs } from "../vault/diagnostics-log.js";
+import { readPreferences, writePreferences } from "../vault/preferences.js";
 
 const home = await mkdtemp(join(tmpdir(), "qbase-http-"));
 process.env.QBASE_DATA_HOME = home;
@@ -1416,6 +1417,64 @@ test("read-only update check tolerates missing and untrusted release notes", asy
   assert.equal(decodeUpdateCheck({ version: "1", available: "1", channel: "preview", needsUpdate: false, outdatedSkills: [] }).gui, undefined);
 });
 
+test("passive update checks cache, back off, respect preference, deduplicate and do not touch browser idle TTL", async t => {
+  let now = 10_000;
+  let calls = 0;
+  let failNext = false;
+  const report: UpdateCheckReport = { version: "1.0.0", available: "1.1.0", channel: "preview", needsUpdate: true, outdatedSkills: [] };
+  const http = new Loopback(new VaultEvents(), {
+    health: () => ({ capabilities: ["update.passive_check"] }),
+    outcome: () => null,
+    async execute() { throw Error("unexpected exec"); },
+  }, () => {}, undefined, {
+    now: () => now,
+    checkUpdates: async () => { calls++; await new Promise(resolve => setTimeout(resolve, 15)); if (failNext) throw Error("offline"); return report; },
+  });
+  t.after(async () => { http.drain(); await http.finish(); await writePreferences({ autoCheckUpdates: true }); });
+  await writePreferences({ autoCheckUpdates: true });
+  const ticket = await http.issue("http.issue_ticket", "read", true);
+  assert.ok("ticket" in ticket);
+  const exchanged = await fetch(ticket.origin + "/v1/auth/exchange", {
+    method: "POST", headers: { Origin: ticket.origin, "Content-Type": "application/json" }, body: JSON.stringify({ ticket: ticket.ticket }),
+  });
+  const sessionToken = (await exchanged.json() as any).data.session_token as string;
+  const get = (mode = "passive") => fetch(ticket.origin + "/v1/update/check?mode=" + mode, { headers: { Authorization: "Bearer " + sessionToken } });
+  const session = http["credentials"].sessions.get(sessionToken)!;
+  const touched = session.lastActiveAt;
+  const first = await Promise.all([get(), get()]);
+  assert.equal(calls, 1);
+  assert.deepEqual(await Promise.all(first.map(async response => (await response.json() as any).data.status)), ["checked", "checked"]);
+  assert.equal(session.lastActiveAt, touched);
+  now += 7_199_999;
+  assert.equal((await (await get()).json() as any).data.status, "cached");
+  assert.equal(calls, 1);
+  now += 2;
+  assert.equal((await (await get()).json() as any).data.status, "checked");
+  assert.equal(calls, 2);
+  failNext = true;
+  now += 7_200_000;
+  const offlinePassive = (await (await get()).json() as any).data;
+  assert.equal(offlinePassive.status, "error");
+  assert.deepEqual(offlinePassive.report, report);
+  assert.equal(calls, 3);
+  const failedManual = await fetch(ticket.origin + "/v1/update/check", { headers: { Authorization: "Bearer " + sessionToken } });
+  assert.equal(failedManual.status, 500);
+  assert.deepEqual(await failedManual.json(), { ok: false, code: "EXEC_FAILED", error: "EXEC_FAILED" });
+  assert.equal(calls, 4);
+  now += 899_999;
+  assert.equal((await (await get()).json() as any).data.status, "backoff");
+  assert.equal(calls, 4);
+  await writePreferences({ autoCheckUpdates: false });
+  assert.equal((await (await get()).json() as any).data.status, "disabled");
+  assert.equal(calls, 4);
+  failNext = false;
+  const forced = await fetch(ticket.origin + "/v1/update/check", { headers: { Authorization: "Bearer " + sessionToken } });
+  assert.equal((await forced.json() as any).data.needsUpdate, true);
+  assert.equal(calls, 5);
+  assert.equal((await (await fetch(ticket.origin + "/v1/update/check?mode=passive&x=1", { headers: { Authorization: "Bearer " + sessionToken } })).json() as any).code, "BAD_REQUEST");
+  assert.equal((await readPreferences()).autoCheckUpdates, false);
+});
+
 test("authenticated preferences are global, scoped and broadcast after commit", { timeout: 15000 }, async t => {
   const daemon = await startDaemonServer({ uiReleaseDir: await stageUi(home) });
   t.after(() => daemon.close());
@@ -1434,7 +1493,7 @@ test("authenticated preferences are global, scoped and broadcast after commit", 
   t.after(() => controller.abort());
   const next = frames(await read("/v1/events", undefined, {}, controller.signal));
   await next("ready");
-  const value = { theme: "dark", preferredAiLauncher: "codex" };
+  const value = { theme: "dark", preferredAiLauncher: "codex", autoCheckUpdates: true };
   assert.deepEqual((await (await write(path, value)).json()).data, value);
   const event = await next("preferences.changed");
   assert.ok(event && !("vaultKey" in event));

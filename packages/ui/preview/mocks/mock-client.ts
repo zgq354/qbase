@@ -25,6 +25,7 @@ import {
   type Snapshot,
   type Status,
   type UpdateCheckReport,
+  type PassiveUpdateCheckResponse,
   type Vault,
   type VaultAttachResult,
   type VaultCreateLayout,
@@ -1020,6 +1021,7 @@ export function createMockClient({
       "vaults", "snapshots", "backups", "onboarding", "integrations",
       CAPABILITIES.DIAGNOSTICS_OPEN_LOGS, CAPABILITIES.DIAGNOSTICS_CLIENT_ERROR,
       CAPABILITIES.HTTP_PREFERENCES_V1, CAPABILITIES.HTTP_BOOTSTRAP_V1, CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
+      CAPABILITIES.UPDATE_PASSIVE_CHECK,
       CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.INTEGRATIONS_SKILL_UPDATE_CHECK,
       CAPABILITIES.VAULTS_UNREGISTER, CAPABILITIES.OBSIDIAN_REGISTER,
     ],
@@ -1169,6 +1171,10 @@ export function createMockClient({
         needsUpdate: false,
         outdatedSkills,
       });
+    },
+    async checkUpdatesPassive(signal: AbortSignal): Promise<PassiveUpdateCheckResponse> {
+      if (!preferences.read().autoCheckUpdates) return { status: "disabled", checkedAt: Date.now(), report: null };
+      return { status: "checked", checkedAt: Date.now(), report: await client.checkUpdates(signal) };
     },
     // Preview keeps reports in memory instead of writing a local ui.log.
     reportClientError(payload) {

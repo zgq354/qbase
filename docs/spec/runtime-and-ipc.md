@@ -116,12 +116,12 @@
 | `GET /v1/bootstrap[?vaultKey=<vk>]` | `http.bootstrap.v1` | `read` / `read_write` | 否 | 否 | 否 | 首屏预注，要求 Bearer 会话并执行最低修订检查 |
 | `POST /v1/diagnostics/open-logs` | `diagnostics.open_logs` | `read_write` | 否 | 是 | 否 | 仅接收 `{}`，只读返回 403，多余字段返回 400。校验或创建固定日志目录后用系统文件管理器打开，成功返回 `data: null` |
 | `POST /v1/diagnostics/client-error` | `diagnostics.client_error` | `read` / `read_write` | 否 | 否 | 否 | 仅接受 `kind`、`surface`、`module`、`name`、`location`、`message` 六个字段，未知字段或越界取值返 400；写入前剥离路径、URL 查询与片段及笔记文件名；单实例每 60 秒最多接受 30 条；不刷新浏览器会话空闲计时 |
-| `GET /v1/preferences` | `http.preferences.v1` | `read` / `read_write` | 否 | 否 | 否 | Bearer 会话与最低修订检查，返回主题和首选助手 |
+| `GET /v1/preferences` | `http.preferences.v1` | `read` / `read_write` | 否 | 否 | 否 | Bearer 会话与最低修订检查，返回主题、首选助手和 `autoCheckUpdates` |
 | `POST /v1/preferences` | `http.preferences.v1` | `read_write` | 否 | 是 | 否 | 同上，仅接收非空局部修改，返回完整偏好 |
 | `GET /v1/health` | — | 匿名最小 / Bearer 完整 | 否 | 否 | 否 | 匿名数据仅含 `instance_id`，认证数据另含 `api_rev` 与 `min_ui_rev` |
 | `POST /v1/auth/exchange` | — | 一次性 `ticket` + 必填同源 `Origin` | 否 | 否 | 否 | 原子核销票据，返回 `{ session_token, scope, expires_at }` |
 | `POST /v1/auth/logout` | — | 任意有效 Bearer | 否 | 否 | 否 | 注销当前会话并立即关闭其全部 SSE 流 |
-| `GET /v1/update/check` | — | `read` / `read_write` | 否 | 否 | 否 | 只读检查更新与 `outdatedSkills`，不执行写操作 |
+| `GET /v1/update/check` | 被动模式需 `update.passive_check` | `read` / `read_write` | 否 | 否 | 否 | 无 query 强制实时手动检查；精确 `?mode=passive` 使用统一活跃期缓存，不刷新浏览器闲置 TTL |
 | `GET /v1/events[?vaultKey=<vk>]` | — | `read` / `read_write` | 否 | 否 | 否 | 薄失效 SSE 流，以 `ready` 起始，受单会话与全局并发上限约束 |
 | `GET /v1/vaults` | — | `read` / `read_write` | 否 | 否 | 否 | 返回已登记仓库列表 |
 | `GET /v1/vaults/:vk/summary` | `vault.summary` | `read` / `read_write` | 否 | 否 | 否 | 返回 `VaultSummary`（有界扫描、Obsidian 三态、Skill 摘要） |
@@ -164,7 +164,9 @@
 ## 6. 响应契约、薄失效 SSE 与监听预算
 
 - **协议层与错误收敛**：`@qbase/core/daemon-protocol` 定义 v1 响应、错误码与事件（保持零宿主依赖）。成功响应保留 `exitCode: 0 | 1`；业务异常仅返回白名单错误码，底层安装失败诊断信息应持续收敛，避免向前端透传本机绝对路径或原始堆栈。
-- **界面偏好**：认证健康检查声明 `http.preferences.v1` 时，首屏并行读取可选 `preferences`，失败独立省略。缺项回退 GET。POST 仅接受 `theme`（system、light、dark）与 `preferredAiLauncher`（匹配 `^[a-z0-9][a-z0-9_-]{0,31}$` 或 null 清除），非法输入返回 400，权限不足返回 403。串行合并并落盘后广播全局 `preferences.changed`，无 vaultKey，payload 为空对象。各窗口重新读取并更新同源缓存，写入失败回滚。旧服务使用同源缓存并通过存储事件同步主题。支持偏好的窗口在聚焦时补读，即使事件流已达连接上限。写入队列清空前，读取结果不得覆盖乐观修改。
+- **界面偏好**：认证健康检查声明 `http.preferences.v1` 时，首屏并行读取可选 `preferences`，失败独立省略。缺项回退 GET。POST 仅接受 `theme`（system、light、dark）、`preferredAiLauncher`（匹配 `^[a-z0-9][a-z0-9_-]{0,31}$` 或 null 清除）与布尔值 `autoCheckUpdates`（默认 true），非法输入返回 400，权限不足返回 403。
+- 串行合并并落盘后广播全局 `preferences.changed`，无 vaultKey，payload 为空对象。各窗口重新读取并更新同源缓存，写入失败回滚。旧服务使用同源缓存并通过存储事件同步主题。支持偏好的窗口在聚焦时补读，即使事件流已达连接上限。写入队列清空前，读取结果不得覆盖乐观修改。
+- **被动更新检查**：健康响应声明 `update.passive_check` 时支持精确 `GET /v1/update/check?mode=passive`。该请求不触碰浏览器会话空闲计时；自动检查关闭时零外联，成功缓存 TTL 为 7,200,000 ms，失败退避为 900,000 ms，在途检查合并。响应为 `{ status, checkedAt, report }`，网络失败以 `status: error` 静默返回。手动无 query 检查忽略 TTL 与退避，成功回填缓存。
 - **首屏预注**：仅在认证健康检查声明 `http.bootstrap.v1` 后请求。仅接受一个可选的 `vaultKey`（`^vk_[a-f0-9]{16}$`），非法、重复或未知参数返回 `400 BAD_REQUEST`。返回 `bootstrap_version: 1` 及按会话权限生成的 `vaults`。并行读取 `integrations`，空列表另读 `onboardingContext`。非空时选请求命中的仓库或列表首项，仅就绪时返回 `activeVaultKey` 与 `activeVault`，其 `summary`、`status`、`snapshots`（最近 10 条）、`backups` 沿用逐项接口的身份校验和固定根目录执行。可选项失败时独立省略。客户端只填充已验证的缓存项，缺项、旧服务或未知版本回退逐项读取，升级拒绝仍立即终止。首页和静态资源始终与用户数据无关，匿名健康响应只返回实例标识。
 - **唤醒与重连**：服务每 15 秒发送一次心跳注释。收到任意字节即刷新连接活跃时间。窗口聚焦或页面恢复可见时，立即结束重试等待，仅在流静默超过 35 秒时主动断开并立即重连。后台静默超过 45 秒也触发重连。连接上限响应 429 保持停止自动重试，重连收到 `ready` 后补读权威数据。
 - **薄失效事件流**：`GET /v1/events[?vaultKey=<vk>]` 以 `ready` 事件起始并靠心跳保活，仅发送失效与生命周期通知，不提供历史重放。客户端重连前须匿名核对 `instance_id`，首次连接可复用同次启动的首屏预注，未预注时及重连、窗口聚焦、关键写操作前须重新查询权威状态；实例变化后须重新认证。

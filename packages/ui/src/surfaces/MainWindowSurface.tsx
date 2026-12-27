@@ -1,4 +1,4 @@
-import { supportsPreferences } from "../data/preferences";
+import { supportsPassiveUpdateCheck, supportsPreferences } from "../data/preferences";
 import { useUnregisterVault } from "../data/useUnregisterVault";
 import { Brand } from "../components/Brand";
 import { BootScreen, DEFAULT_SKELETON_REVEAL_DELAY_MS, ModuleSkeleton } from "../components/ModuleSkeleton";
@@ -26,6 +26,7 @@ import {
 import { classifySucceededToast, describe } from "../result";
 import { useAppStore } from "../store/app-store";
 import { loadSettingsModule } from "./SettingsWindowSurface";
+import { hasAnyUpdateNotice } from "../data/update-notice";
 
 const loaders = {
   overview: () => import("../modules/overview/overview"),
@@ -140,6 +141,8 @@ export function MainWindowSurface({
   const host = useHostBridge();
   const hideSidebarBrand = host.desktop && host.platform === "windows";
   const queryClient = useQueryClient();
+  const [passiveReport, setPassiveReport] = useState(() => queryClient.getQueryData?.<{ report?: import("@qbase/core/daemon-protocol").UpdateCheckReport | null }>(qbaseKeys.passiveUpdateCheck)?.report ?? null);
+  const autoCheckUpdates = useAppStore((s) => s.autoCheckUpdates);
   const sessionExpired = useAppStore((s) => s.sessionExpired);
   const connection = useAppStore((s) => s.connection);
   const degraded = useAppStore((s) => s.degraded);
@@ -156,6 +159,33 @@ export function MainWindowSurface({
   const [pendingVault, setPendingVault] = useState<{ key: string; fromWelcome: boolean } | null>(null);
 
   const activeSession = !sessionExpired && client.isActive();
+  const passiveSupported = supportsPassiveUpdateCheck(client);
+  useEffect(() => {
+    if (!activeSession || !passiveSupported || !autoCheckUpdates) return;
+    let cancelled = false;
+    let lastTriggeredAt: number | undefined;
+    const run = () => {
+      if (document.visibilityState !== "visible" || !client.isActive() || useAppStore.getState().sessionExpired) return;
+      const now = Date.now();
+      if (lastTriggeredAt !== undefined && now - lastTriggeredAt < 1500) return;
+      lastTriggeredAt = now;
+      void queryClient.fetchQuery({
+        queryKey: qbaseKeys.passiveUpdateCheck,
+        queryFn: ({ signal }) => client.checkUpdatesPassive(signal),
+        staleTime: 1500,
+      }).then(result => {
+        if (!cancelled) setPassiveReport(result.report);
+      }).catch(() => {});
+    };
+    run();
+    window.addEventListener("focus", run);
+    document.addEventListener("visibilitychange", run);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", run);
+      document.removeEventListener("visibilitychange", run);
+    };
+  }, [activeSession, passiveSupported, autoCheckUpdates, client, queryClient]);
   const list = useVaultsQuery(client, activeSession);
   const writeMutation = useVaultWriteMutation(client);
 
@@ -518,14 +548,17 @@ export function MainWindowSurface({
           </button>
           <h1>{activeTitle}</h1>
         </div>
-        {(connectionStatus || guiUpdate.state === "available") && (
+        {(() => {
+          const hasAnyUpdate = hasAnyUpdateNotice(passiveReport, guiUpdate, host.guiVersion, autoCheckUpdates, passiveSupported, desktop);
+          return (connectionStatus || hasAnyUpdate) && (
           <div className="topbar-actions">
-            {guiUpdate.state === "available" && (
-              <button type="button" className="update-hint update-hint-btn" onClick={() => onOpenSettings("about")}>桌面端有新版本 · 前往更新</button>
+            {hasAnyUpdate && (
+              <button type="button" className="update-hint update-hint-btn" onClick={() => onOpenSettings("about")}>有新版本可用 · 前往更新</button>
             )}
             {connectionStatus}
           </div>
-        )}
+          );
+        })()}
       </header>
 
       {sessionExpired && (

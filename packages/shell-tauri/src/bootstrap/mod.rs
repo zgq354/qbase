@@ -70,7 +70,27 @@ fn is_hint_fresh(cached_channel: &str, cached_release_id: &str, age: Duration, c
 
 static HINT: Mutex<Option<CachedHint>> = Mutex::new(None);
 
+fn auto_check_updates_enabled() -> bool {
+    paths::data_path()
+        .ok()
+        .map(|home| crate::platform::preferences::auto_check_updates(&home))
+        .unwrap_or(true)
+}
+
+fn with_auto_check<T>(enabled: bool, disabled: T, action: impl FnOnce() -> T) -> T {
+    if enabled {
+        action()
+    } else {
+        *HINT.lock().unwrap() = None;
+        disabled
+    }
+}
+
 pub fn hint() -> Value {
+    with_auto_check(auto_check_updates_enabled(), json!({"state": "unavailable"}), hint_enabled)
+}
+
+fn hint_enabled() -> Value {
     let Ok(file) = paths::launcher() else {
         return json!({"state": "unavailable"});
     };
@@ -269,6 +289,10 @@ pub fn evaluate_gui_hint(
 }
 
 fn refresh_once() -> bool {
+    with_auto_check(auto_check_updates_enabled(), true, refresh_once_enabled)
+}
+
+fn refresh_once_enabled() -> bool {
     let Ok(platform) = platform(std::env::consts::OS, std::env::consts::ARCH) else {
         return false;
     };
@@ -292,7 +316,8 @@ fn refresh_once() -> bool {
 
 #[cfg(test)]
 mod hint_tests {
-    use super::{is_hint_fresh, HINT_TTL};
+    use super::{is_hint_fresh, with_auto_check, CachedHint, HINT, HINT_TTL};
+    use serde_json::json;
     use std::time::Duration;
 
     #[test]
@@ -301,6 +326,39 @@ mod hint_tests {
         assert!(!is_hint_fresh("canary", "r1", HINT_TTL, "canary", "r1"));
         assert!(!is_hint_fresh("canary", "r1", Duration::ZERO, "preview", "r1"));
         assert!(!is_hint_fresh("canary", "r1", Duration::ZERO, "canary", "r2"));
+    }
+
+    #[test]
+    fn disabled_auto_check_clears_hint_and_skips_refresh_action() {
+        *HINT.lock().unwrap() = Some(CachedHint {
+            channel: "preview".into(),
+            release_id: "r1".into(),
+            value: json!({"state": "available"}),
+            fetched_at: std::time::Instant::now(),
+        });
+        let mut hint_action_called = false;
+        let hint = with_auto_check(false, json!({"state": "unavailable"}), || {
+            hint_action_called = true;
+            json!({"state": "available"})
+        });
+        assert_eq!(hint, json!({"state": "unavailable"}));
+        assert!(!hint_action_called);
+        assert!(HINT.lock().unwrap().is_none());
+
+        *HINT.lock().unwrap() = Some(CachedHint {
+            channel: "preview".into(),
+            release_id: "r1".into(),
+            value: json!({"state": "available"}),
+            fetched_at: std::time::Instant::now(),
+        });
+        let mut refresh_action_called = false;
+        let refresh_success = with_auto_check(false, true, || {
+            refresh_action_called = true;
+            false
+        });
+        assert!(refresh_success);
+        assert!(!refresh_action_called);
+        assert!(HINT.lock().unwrap().is_none());
     }
 }
 

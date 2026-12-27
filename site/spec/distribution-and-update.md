@@ -73,7 +73,8 @@
   - `qbase gui install` / `qbase gui update`（含 `--json`）返回错误 `code: "not_published_on_channel"` 并以退出码 **1** 退出。
 - **CLI 与桌面壳版本及通道**：`canary` 两类产物统一使用 `<base>-canary.<commitCount>`，计数来自完整 Git 历史；发布前拒绝浅克隆。历史桌面壳版本可能带 `.g<shortSha>`，OTA 按严格 SemVer 比较保持平滑升级。`preview` 使用 `<base>-beta.<N>`，`stable` 使用 `<base>`。桌面壳构建通过 `QBASE_GUI_VERSION` 与 Tauri 外置 `--config` 注入同一版本，不修改受跟踪文件；发布端校验产物版本与目标通道一致。
 - **桌面壳 OTA 比较**：同轨更新仅接受严格 SemVer 升级，避免降级；跨轨时优先提供与当前通道匹配的目标版本，允许用户将壳对齐到所选通道。非法 SemVer 或 build metadata 视为不可用。
-- `GET /v1/update/check` 从已读取的 v2 清单返回当前平台的 `gui` 版本元数据；桌面壳启动提示缓存设有 10 分钟 TTL，并在过期后后台刷新。
+- `GET /v1/update/check` 从已读取的 v2 清单返回当前平台的 `gui` 版本元数据。统一活跃期感知由主窗在打开、获焦或恢复可见时触发，Core 与 GUI 共用 Daemon 内存缓存，成功检查后 2 小时内不再外联；失败后退避 15 分钟。
+- 被动请求离线失败静默返回，手动检查强制绕过缓存与失败退避并与在途检查合并。`autoCheckUpdates` 默认开启；关闭后，本地服务被动检查与桌面壳 bootstrap 后台自动检查均零网络请求，并清除桌面端缓存提示。主窗将任一组件更新统一提示为「有新版本可用 · 前往更新」，并打开或前置定位到设置页 `#settings-about`。
 - **切轨保留桌面壳**：`qbase update` 切换或更新至不含本平台 `gui` 组件的通道且本机已装桌面壳时，绝不卸载或改动桌面壳，而是明确提示本地服务与界面已切换、现有桌面壳继续以兼容模式运行。
 
 ---
@@ -153,8 +154,8 @@
 
 ### 界面偏好的保留范围
 
-`<DATA_HOME>/preferences.json` 属于用户资产，切换端口、升级、修复、卸载和重装本地服务均保留。版本字段为 `schema_version: 1`，仅存主题和首选助手，默认分别为 `system` 和 `null`。拒绝软链、非常规文件和超过 64 KiB 的文件。严格解码 UTF-8，文件缺失、无法解码、JSON 损坏或版本未知时按默认值读取。已知版本逐字段校验，单个字段无效时保留其余有效字段。
+`<DATA_HOME>/preferences.json` 属于用户资产，切换端口、升级、修复、卸载和重装本地服务均保留。`schema_version: 1` 的闭合字段集是 `theme`、`preferredAiLauncher` 和 `autoCheckUpdates`，默认分别为 `system`、`null` 和 `true`。`autoCheckUpdates` 缺省或损坏时单独回退为 `true`。拒绝软链、非常规文件和超过 64 KiB 的文件。严格解码 UTF-8，文件缺失、无法解码、JSON 损坏或版本未知时按默认值读取。已知版本逐字段校验，单个字段无效时保留其余有效字段。
 
-每个版本采用闭合字段集。新增持久化字段或改变字段语义须递增 `schema_version`，同版本重写仅保留已知字段。所有写入方必须在 `<DATA_HOME>/runtime/preferences.lock.sqlite` 上取得独立的 SQLite 立即事务锁，再读取、校验和合并。使用同目录独占创建的 0600 临时文件，刷盘后复核目标，再原子替换并释放锁。两次检查发现未来版本均拒写。
+只有后续新增持久化字段或改变字段语义时才递增 `schema_version`；同版本重写仅保留上述已知字段。所有写入方必须在 `<DATA_HOME>/runtime/preferences.lock.sqlite` 上取得独立的 SQLite 立即事务锁，再读取、校验和合并。使用同目录独占创建的 0600 临时文件，刷盘后复核目标，再原子替换并释放锁。两次检查发现未来版本均拒写。
 
 `<DATA_HOME>`、其父路径及运行目录由当前用户控制。拒绝数据目录和偏好文件本身为软链，打开后复核普通文件和大小。Unix 核对设备号和 inode，本地服务在可用时禁止跟随末级软链。Windows 桌面端拒绝重解析点，本地服务用 Node 文件系统接口检查链接与文件身份，无法识别所有重解析点类型。锁只协调遵循协议的写入方，无法防止其他进程在最终检查与替换之间恶意调换路径。

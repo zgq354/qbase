@@ -5,6 +5,7 @@ import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
 import type { CliLauncherStatus, ServiceAction, SettingsSection } from "../../platform/runtime";
 import { DelayedFallback, SkeletonRows } from "../../components/ModuleSkeleton";
 import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { CAPABILITIES, hasDaemonCapability, resolveGuiUpdateFromManifest, type GuiUpdate } from "@qbase/core/daemon-protocol";
 import { ReleaseNotesDialog } from "./ReleaseNotesDialog";
 import { useHostBridge, type AutostartStatus, type Client } from "../../platform/runtime";
@@ -12,11 +13,14 @@ import { StableCopyLabel } from "../../components/StableCopyLabel";
 import { toast } from "../../components/Toaster";
 import { Tooltip } from "../../components/Tooltip";
 import { useUnregisterVault } from "../../data/useUnregisterVault";
+import { supportsPassiveUpdateCheck, supportsPreferences } from "../../data/preferences";
+import { useAppStore } from "../../store/app-store";
 import {
   useVaultsQuery,
   useDaemonHealthQuery,
   useUpdateCheckQuery,
   useIntegrationsStatusQuery,
+  qbaseKeys,
 } from "../../data/queries";
 import type { ThemeMode } from "../../hooks";
 
@@ -56,6 +60,7 @@ function truncateId(value: string): string {
 
 export default function SettingsModule({ client, active, showHeader = true, theme, onThemeChange, guiUpdate, desktop, sectionRequest, onClearSection }: SettingsProps) {
   const host = useHostBridge();
+  const queryClient = useQueryClient();
   type Mutation = ServiceAction | "cli" | "autostart";
   const [busy, setBusy] = useState<Mutation | null>(null);
   const pending = useRef(false);
@@ -64,6 +69,9 @@ export default function SettingsModule({ client, active, showHeader = true, them
   const health = useDaemonHealthQuery(client, active);
   const unregister = useUnregisterVault(client, active, vaults.data, health.data);
   const updateCheck = useUpdateCheckQuery(client);
+  const showAutoCheckRow = supportsPreferences(client) && supportsPassiveUpdateCheck(client);
+  const autoCheckUpdates = useAppStore(s => s.autoCheckUpdates);
+  const [savingAutoCheck, setSavingAutoCheck] = useState(false);
   const [releaseExpanded, setReleaseExpanded] = useState(false);
   const [highlightedSection, setHighlightedSection] = useState<SettingsSection>();
   const handledSectionNonce = useRef(0);
@@ -439,6 +447,21 @@ export default function SettingsModule({ client, active, showHeader = true, them
     },
   };
   const showAutostartRow = desktop && Boolean(autostart?.supported);
+  async function toggleAutoCheckUpdates() {
+    if (!active || client.scope !== "read_write" || !client.isActive() || savingAutoCheck) return;
+    const previous = autoCheckUpdates;
+    const next = !previous;
+    setSavingAutoCheck(true);
+    try {
+      const saved = await client.preferences(AbortSignal.timeout(10000), { autoCheckUpdates: next });
+      queryClient.setQueryData(qbaseKeys.preferences, saved);
+      useAppStore.getState().setAutoCheckUpdates(saved.autoCheckUpdates);
+      toast.success(next ? "已开启自动检查更新" : "已关闭自动检查更新");
+    } catch {
+      useAppStore.getState().setAutoCheckUpdates(previous);
+      toast.error("自动检查更新设置保存失败，已恢复之前的设置。");
+    } finally { setSavingAutoCheck(false); }
+  }
 
   return (
     <div className="module-stack">
@@ -482,7 +505,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
         ))}
       </section>
 
-      {(showAutostartRow || cli.supported || sectionRequest?.section === "cli") && (
+      {(showAutostartRow || cli.supported || showAutoCheckRow || sectionRequest?.section === "cli") && (
         <section className="card">
           <div className="card-head">
             <h2>通用</h2>
@@ -520,6 +543,18 @@ export default function SettingsModule({ client, active, showHeader = true, them
                 <span className="switch-thumb" aria-hidden="true" />
               </button>
             </Tooltip>
+          </div>}
+          {showAutoCheckRow && <div className="setting-row">
+            <div>
+              <div className="list-title">自动检查更新</div>
+              <p className="muted-copy">活跃使用时每 2 小时静默检查本地服务与桌面端更新，离线时自动跳过。</p>
+            </div>
+            <button type="button" role="switch" aria-checked={autoCheckUpdates}
+              aria-label="自动检查更新" className={autoCheckUpdates ? "switch-btn checked" : "switch-btn"}
+              disabled={!active || client.scope !== "read_write" || !client.isActive() || savingAutoCheck}
+              onClick={() => void toggleAutoCheckUpdates()}>
+              <span className="switch-thumb" aria-hidden="true" />
+            </button>
           </div>}
           {(cli.supported || sectionRequest?.section === "cli" || highlightedSection === "cli") && <div id="settings-cli" className={`cli-setting${highlightedSection === "cli" ? " settings-anchor-highlight" : ""}`}>
             <div className="setting-row">

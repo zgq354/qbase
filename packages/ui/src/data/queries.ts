@@ -42,6 +42,7 @@ export const qbaseKeys = {
   check: (vaultKey: string) => ["vault", vaultKey, "check"] as const,
   health: ["health"] as const,
   updateCheck: ["update-check"] as const,
+  passiveUpdateCheck: ["passive-update-check"] as const,
   onboardingContext: ["onboarding-context"] as const,
   integrationsStatus: ["integrations-status"] as const,
 };

@@ -41,7 +41,7 @@ for (const scenario of ["active-workspace", "zero-vault"]) {
     const key = result.activeVaultKey;
     await prefetchSectionQueries(cache, client, key ?? "", empty ? "onboarding" : "overview");
     assert.equal(calls, 1);
-    assert.deepEqual(cache.getQueryData(qbaseKeys.preferences), { theme: "light", preferredAiLauncher: null });
+  assert.deepEqual(cache.getQueryData(qbaseKeys.preferences), { theme: "light", preferredAiLauncher: null, autoCheckUpdates: true });
     assert.deepEqual(cache.getQueryData(qbaseKeys.vaults), result.vaults);
     assert.ok(cache.getQueryData(qbaseKeys.integrationsStatus));
     if (empty) assert.ok(cache.getQueryData(qbaseKeys.onboardingContext));
