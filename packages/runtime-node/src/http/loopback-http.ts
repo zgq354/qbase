@@ -301,6 +301,7 @@ export async function application(
         version: report.version,
         available: report.available,
         ...(report.releaseNotes && { releaseNotes: report.releaseNotes }),
+        ...(report.gui && { gui: report.gui }),
         channel: report.channel,
         needsUpdate: report.needsUpdate,
         outdatedSkills: report.outdatedSkills,

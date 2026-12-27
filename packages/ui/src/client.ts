@@ -645,12 +645,16 @@ export async function connect(
       );
       if (!reply.ok) throw Error(reply.code);
       const data = reply.data;
-      if (data && typeof data === "object" && "releaseNotes" in data) {
-        const { releaseNotes, ...report } = data;
-        const notes = parseReleaseNotes(releaseNotes);
-        return decodeUpdateCheck(notes ? { ...report, releaseNotes: notes } : report);
+      if (!data || typeof data !== "object") return decodeUpdateCheck(data);
+      const { releaseNotes, gui, ...report } = data as Record<string, any>;
+      const notes = parseReleaseNotes(releaseNotes);
+      let cleanGui = gui;
+      if (gui && typeof gui === "object" && gui.published === true) {
+        const guiNotes = parseReleaseNotes(gui.releaseNotes);
+        const { releaseNotes: _discarded, ...guiWithoutNotes } = gui;
+        cleanGui = guiNotes ? { ...guiWithoutNotes, releaseNotes: guiNotes } : guiWithoutNotes;
       }
-      return decodeUpdateCheck(data);
+      return decodeUpdateCheck({ ...report, ...(notes && { releaseNotes: notes }), ...(gui !== undefined && { gui: cleanGui }) });
     },
     async openBackupDir(key: string, targetName: string): Promise<void> {
       await yieldNativeForeground();

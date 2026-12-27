@@ -3,7 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, dirname, basename } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import type { GuiUpdate } from "@qbase/core/daemon-protocol";
+import { parseStrictSemver, compareStrictSemver, compareGuiVersionForChannel, type GuiUpdate } from "@qbase/core/daemon-protocol";
+export { parseStrictSemver, compareStrictSemver, compareGuiVersionForChannel } from "@qbase/core/daemon-protocol";
 import type { ShellHost } from "./update-host.js";
 import type { InstallIdentity } from "./install-identity.js";
 import { component, origin, project, checksum, label } from "./manifest-v2.js";
@@ -23,93 +24,6 @@ export class GuiNotPublishedOnChannelError extends Error {
     this.channel = channel;
     this.platform = platform;
   }
-}
-
-interface ParsedSemver {
-  major: bigint;
-  minor: bigint;
-  patch: bigint;
-  prerelease: Array<bigint | string>;
-}
-
-const NUMERIC_IDENT = /^(?:0|[1-9]\d*)$/;
-const PRERELEASE_IDENT = /^[0-9A-Za-z-]+$/;
-
-export function parseStrictSemver(raw: string): ParsedSemver | null {
-  if (typeof raw !== "string" || !raw || raw !== raw.trim()) return null;
-  // Reject build metadata to match Rust bootstrap::compare_versions policy.
-  if (raw.includes("+")) return null;
-  const dashIdx = raw.indexOf("-");
-  const core = dashIdx === -1 ? raw : raw.slice(0, dashIdx);
-  const preRaw = dashIdx === -1 ? "" : raw.slice(dashIdx + 1);
-  const coreParts = core.split(".");
-  if (coreParts.length !== 3 || !coreParts.every((p) => NUMERIC_IDENT.test(p))) return null;
-  const prerelease: Array<bigint | string> = [];
-  if (dashIdx !== -1) {
-    if (!preRaw) return null;
-    for (const part of preRaw.split(".")) {
-      if (!part || !PRERELEASE_IDENT.test(part)) return null;
-      if (/^\d+$/.test(part)) {
-        if (!NUMERIC_IDENT.test(part)) return null; // Reject leading zeros on numeric prerelease idents
-        prerelease.push(BigInt(part));
-      } else {
-        prerelease.push(part);
-      }
-    }
-  }
-  return {
-    major: BigInt(coreParts[0]!),
-    minor: BigInt(coreParts[1]!),
-    patch: BigInt(coreParts[2]!),
-    prerelease,
-  };
-}
-
-export function compareStrictSemver(a: string, b: string): number | null {
-  const pa = parseStrictSemver(a);
-  const pb = parseStrictSemver(b);
-  if (!pa || !pb) return null;
-  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
-  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
-  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
-  const aLen = pa.prerelease.length;
-  const bLen = pb.prerelease.length;
-  if (aLen === 0 && bLen === 0) return 0;
-  if (aLen === 0) return 1;
-  if (bLen === 0) return -1;
-  const minLen = Math.min(aLen, bLen);
-  for (let i = 0; i < minLen; i++) {
-    const ai = pa.prerelease[i]!;
-    const bi = pb.prerelease[i]!;
-    if (ai === bi) continue;
-    const aNum = typeof ai === "bigint";
-    const bNum = typeof bi === "bigint";
-    if (aNum && bNum) return ai > bi ? 1 : -1;
-    if (aNum) return -1;
-    if (bNum) return 1;
-    return ai > bi ? 1 : -1;
-  }
-  if (aLen === bLen) return 0;
-  return aLen > bLen ? 1 : -1;
-}
-
-export function compareGuiVersionForChannel(remote: string, current: string, channel: string): "available" | "up_to_date" | "unavailable" {
-  const remoteVersion = parseStrictSemver(remote);
-  const currentVersion = parseStrictSemver(current);
-  if (!remoteVersion || !currentVersion) return "unavailable";
-  const track = (version: ParsedSemver): string | null => {
-    const first = version.prerelease[0];
-    if (first === undefined) return "stable";
-    if (first === "canary") return "canary";
-    if (first === "beta" || first === "preview") return "preview";
-    return null;
-  };
-  const cmp = compareStrictSemver(remote, current)!;
-  if (cmp === 0) return "up_to_date";
-  const remoteTrack = track(remoteVersion);
-  if (remoteTrack === track(currentVersion)) return cmp > 0 ? "available" : "up_to_date";
-  if (remoteTrack === channel) return "available";
-  return cmp > 0 ? "available" : "up_to_date";
 }
 
 export function classifyGuiManifestAvailability(

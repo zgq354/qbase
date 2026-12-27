@@ -107,6 +107,72 @@ export type GuiUpdate = {
   state: "unavailable" | "up_to_date" | "available" | "not_published_on_channel";
   channel?: string;
 };
+export type UpdateCheckGuiInfo =
+  | { published: false }
+  | { published: true; version: string; releaseNotes?: ReleaseNotes };
+
+interface ParsedSemver { major: bigint; minor: bigint; patch: bigint; prerelease: Array<bigint | string> }
+const NUMERIC_IDENT = /^(?:0|[1-9]\d*)$/;
+const PRERELEASE_IDENT = /^[0-9A-Za-z-]+$/;
+export function parseStrictSemver(raw: string): ParsedSemver | null {
+  if (typeof raw !== "string" || !raw || raw !== raw.trim() || raw.includes("+")) return null;
+  const dashIdx = raw.indexOf("-");
+  const coreParts = (dashIdx < 0 ? raw : raw.slice(0, dashIdx)).split(".");
+  if (coreParts.length !== 3 || !coreParts.every(p => NUMERIC_IDENT.test(p))) return null;
+  const prerelease: Array<bigint | string> = [];
+  if (dashIdx >= 0) {
+    const preRaw = raw.slice(dashIdx + 1);
+    if (!preRaw) return null;
+    for (const part of preRaw.split(".")) {
+      if (!part || !PRERELEASE_IDENT.test(part)) return null;
+      if (/^\d+$/.test(part)) { if (!NUMERIC_IDENT.test(part)) return null; prerelease.push(BigInt(part)); }
+      else prerelease.push(part);
+    }
+  }
+  return { major: BigInt(coreParts[0]!), minor: BigInt(coreParts[1]!), patch: BigInt(coreParts[2]!), prerelease };
+}
+export function compareStrictSemver(a: string, b: string): number | null {
+  const pa = parseStrictSemver(a), pb = parseStrictSemver(b);
+  if (!pa || !pb) return null;
+  for (const key of ["major", "minor", "patch"] as const) if (pa[key] !== pb[key]) return pa[key] > pb[key] ? 1 : -1;
+  if (!pa.prerelease.length || !pb.prerelease.length) return pa.prerelease.length === pb.prerelease.length ? 0 : pa.prerelease.length ? -1 : 1;
+  for (let i = 0; i < Math.min(pa.prerelease.length, pb.prerelease.length); i++) {
+    const ai = pa.prerelease[i]!, bi = pb.prerelease[i]!;
+    if (ai === bi) continue;
+    if (typeof ai === "bigint" && typeof bi === "bigint") return ai > bi ? 1 : -1;
+    if (typeof ai === "bigint") return -1;
+    if (typeof bi === "bigint") return 1;
+    return ai > bi ? 1 : -1;
+  }
+  return pa.prerelease.length === pb.prerelease.length ? 0 : pa.prerelease.length > pb.prerelease.length ? 1 : -1;
+}
+export function compareGuiVersionForChannel(remote: string, current: string, channel: string): "available" | "up_to_date" | "unavailable" {
+  const remoteVersion = parseStrictSemver(remote), currentVersion = parseStrictSemver(current);
+  if (!remoteVersion || !currentVersion) return "unavailable";
+  const track = (version: ParsedSemver): string | null => {
+    const first = version.prerelease[0];
+    if (first === undefined) return "stable";
+    if (first === "canary") return "canary";
+    if (first === "beta" || first === "preview") return "preview";
+    return null;
+  };
+  const cmp = compareStrictSemver(remote, current)!;
+  if (cmp === 0) return "up_to_date";
+  const remoteTrack = track(remoteVersion);
+  if (remoteTrack === track(currentVersion)) return cmp > 0 ? "available" : "up_to_date";
+  if (remoteTrack === channel) return "available";
+  return cmp > 0 ? "available" : "up_to_date";
+}
+export function resolveGuiUpdateFromManifest(gui: UpdateCheckGuiInfo, channel: string, currentVersion?: string | null): GuiUpdate {
+  if (!gui.published) return { state: "not_published_on_channel", channel };
+  if (!gui.version || !parseStrictSemver(gui.version)) return { state: "unavailable" };
+  const available = { state: "available" as const, channel, available: gui.version, ...(gui.releaseNotes && { releaseNotes: gui.releaseNotes }) };
+  if (!currentVersion) return available;
+  const state = compareGuiVersionForChannel(gui.version, currentVersion, channel);
+  if (state === "available") return available;
+  if (state === "up_to_date") return { state, channel };
+  return { state: "unavailable" };
+}
 export const UI_API_REV = 1;
 export const MIN_DAEMON_API_REV = 1;
 
@@ -291,6 +357,7 @@ export type BackupTarget = {
   stats?: BackupTargetStats;
 };
 export type UpdateCheckReport = {
+  gui?: UpdateCheckGuiInfo;
   releaseNotes?: ReleaseNotes;
   version: string;
   available: string;
@@ -462,6 +529,7 @@ export function decodeUpdateCheck(x: any) {
     string(x?.version) &&
       string(x?.available) &&
       (x.releaseNotes === undefined || isValidReleaseNotes(x.releaseNotes)) &&
+      (x.gui === undefined || (x.gui?.published === false || (x.gui?.published === true && string(x.gui.version) && !!x.gui.version && (x.gui.releaseNotes === undefined || isValidReleaseNotes(x.gui.releaseNotes))))) &&
       string(x?.channel) &&
       bool(x?.needsUpdate) &&
       list(x?.outdatedSkills, string),

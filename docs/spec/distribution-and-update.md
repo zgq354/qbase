@@ -73,6 +73,7 @@
   - `qbase gui install` / `qbase gui update`（含 `--json`）返回错误 `code: "not_published_on_channel"` 并以退出码 **1** 退出。
 - **CLI 与桌面壳版本及通道**：`canary` 两类产物统一使用 `<base>-canary.<commitCount>`，计数来自完整 Git 历史；发布前拒绝浅克隆。历史桌面壳版本可能带 `.g<shortSha>`，OTA 按严格 SemVer 比较保持平滑升级。`preview` 使用 `<base>-beta.<N>`，`stable` 使用 `<base>`。桌面壳构建通过 `QBASE_GUI_VERSION` 与 Tauri 外置 `--config` 注入同一版本，不修改受跟踪文件；发布端校验产物版本与目标通道一致。
 - **桌面壳 OTA 比较**：同轨更新仅接受严格 SemVer 升级，避免降级；跨轨时优先提供与当前通道匹配的目标版本，允许用户将壳对齐到所选通道。非法 SemVer 或 build metadata 视为不可用。
+- `GET /v1/update/check` 从已读取的 v2 清单返回当前平台的 `gui` 版本元数据；桌面壳启动提示缓存设有 10 分钟 TTL，并在过期后后台刷新。
 - **切轨保留桌面壳**：`qbase update` 切换或更新至不含本平台 `gui` 组件的通道且本机已装桌面壳时，绝不卸载或改动桌面壳，而是明确提示本地服务与界面已切换、现有桌面壳继续以兼容模式运行。
 
 ---
