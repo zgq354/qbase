@@ -149,6 +149,52 @@ async function migrate(t, root) {
     return pointer;
   }
   const historicalArgs = args.map(arg => arg.endsWith("install.sh") || arg.endsWith("install.ps1") ? historical : arg);
+  await t.test("current first install negotiates and removes a pure shared runtime layout", async scope => {
+    const home = join(root, "shared-first-install");
+    const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
+    const managed = join(home, win ? "qbase/managed" : ".local/share/qbase/managed");
+    const launcher = win ? join(managed, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
+    const internal = join(managed, "bin/qbase");
+    publish("current");
+    execFileSync(installer, args, { env });
+    const activeName = readFileSync(win ? launcher : internal, "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0];
+    const active = join(managed, activeName);
+    const receipt = read(join(active, "release.json"));
+    const nodeHash = receipt[platform + "-node"];
+    const gitHash = receipt[platform + "-git"];
+    assert.ok(existsSync(join(managed, "runtime", `node.${nodeHash}`)));
+    assert.ok(existsSync(join(managed, "runtime", `git.${gitHash}`)));
+    for (const path of [join(active, "bin/node"), join(active, "node.exe"), join(active, "git")]) assert.ok(!existsSync(path), path);
+    if (win) {
+      assert.ok(readFileSync(launcher).byteLength < 85);
+      assert.equal(readFileSync(launcher, "utf8"), `@"%~dp0..\\${activeName}\\run.cmd" %*\r\n`);
+      assert.equal(readFileSync(join(active, "run.cmd"), "utf8"),
+        `@"%~dp0..\\runtime\\node.${nodeHash}\\node.exe" "%~dp0cli.mjs" %*\r\n`);
+    } else {
+      assert.equal(readFileSync(internal, "utf8"), `#!/bin/sh\n# qbase-managed\nroot="$HOME/.local/share/qbase/managed"\nexec "$root/runtime/node.${nodeHash}/bin/node" "$root/${activeName}/cli.mjs" "$@"\n`);
+      assert.equal(readFileSync(launcher, "utf8"), '#!/bin/sh\n# qbase-managed-forwarder\nexec "$HOME/.local/share/qbase/managed/bin/qbase" "$@"\n');
+    }
+    const removeArgs = win ? ["-NoProfile", "-File", resolve("site/install.ps1"), "-Uninstall"] : [resolve("site/install.sh"), "--uninstall"];
+    let uninstallEnv = env;
+    let uninstallInstaller = installer;
+    if (win) {
+      const systemRoot = process.env.SystemRoot || "C:\\Windows";
+      uninstallEnv = { ...env, Path: join(systemRoot, "System32"), PATH: join(systemRoot, "System32") };
+      uninstallInstaller = join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    } else {
+      const tools = join(home, "no-path-node");
+      mkdirSync(tools);
+      for (const command of ["uname", "perl", "dirname", "mkdir", "rm"]) {
+        const source = process.env.PATH.split(":").map(path => join(path, command)).find(path => existsSync(path));
+        assert.ok(source, `missing uninstall helper ${command}`);
+        symlinkSync(source, join(tools, command));
+      }
+      uninstallEnv = { ...env, PATH: tools };
+      uninstallInstaller = "/bin/sh";
+    }
+    execFileSync(uninstallInstaller, removeArgs, { env: uninstallEnv, timeout: 30000 });
+    assert.ok(!existsSync(managed));
+  });
   for (const currentInstaller of [false, true]) {
     await t.test(`48c5b86 via ${currentInstaller ? "current" : "historical"} installer upgrades twice with v2 online`, async scope => {
       const home = join(root, currentInstaller ? "pages" : "legacy");

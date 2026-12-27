@@ -480,6 +480,7 @@ owned() {
         exit 0 if $s =~ /dir=".*\/(release\.[a-zA-Z0-9_-]+)"/ &&
           $s eq "#!/bin/sh\n# $tag\ndir=\"$base/$1\"\nexec \"\$dir/bin/node\" \"\$dir/cli.mjs\" \"\$\@\"\n";
       }
+      exit 0 if $s =~ /\A#!\/bin\/sh\n# qbase-managed\nroot="\Q$base\E"\nexec "\$root\/runtime\/node\.[a-f0-9]{64}\/bin\/node" "\$root\/(release\.[a-zA-Z0-9_-]+)\/cli\.mjs" "\$\@"\n\z/;
     }
     exit 1;
   ' "$1" "$root" "$2" "$marker" "$legacy_marker"
@@ -505,8 +506,19 @@ if [ -e "$bin/qbase" ]; then
     exit 1
   fi
 else
+  runtime_root="$root/runtime"
+  runtime_has_entries=0
+  if [ -d "$runtime_root" ]; then
+    for entry in "$runtime_root"/* "$runtime_root"/.[!.]* "$runtime_root"/..?*; do
+      if [ -e "$entry" ] || [ -L "$entry" ]; then runtime_has_entries=1; break; fi
+    done
+  fi
+  if [ -L "$runtime_root" ] || { [ -e "$runtime_root" ] && { [ ! -d "$runtime_root" ] || [ "$runtime_has_entries" = 1 ]; }; }; then
+    echo '检测到残留受管安装，请先运行 --uninstall 清理后再重装。' >&2
+    exit 1
+  fi
   for item in "$root"/release.*; do
-    if [ -d "$item" ] || [ -e "$root/update-state.json" ]; then
+    if [ -e "$item" ] || [ -L "$item" ] || [ -e "$root/update-state.json" ] || [ -L "$root/update-state.json" ]; then
       echo '检测到残留受管安装，请先运行 --uninstall 清理后再重装。' >&2
       exit 1
     fi
@@ -515,7 +527,12 @@ fi
 mkdir -p "$root/bin" "$root/cache" "$bin"
 stage=$(mktemp -d "$root/release.XXXXXXXX")
 launcher=''
-trap 'rm -f "$launcher"; if [ -n "$stage" ]; then rm -rf "$stage"; fi' EXIT
+runtime_temps=''
+created_runtimes=''
+created_runtime_root=''
+created_internal=0
+activated=0
+trap 'rm -f "$launcher"; printf "%s\n" "$runtime_temps" | while IFS= read -r item; do [ -z "$item" ] || rm -rf "$item"; done; if [ "$activated" -ne 1 ]; then [ "$created_internal" -ne 1 ] || rm -f "$internal"; printf "%s\n" "$created_runtimes" | while IFS= read -r item; do [ -z "$item" ] || rm -rf "$item"; done; [ -z "$created_runtime_root" ] || rmdir "$created_runtime_root" 2>/dev/null || true; fi; if [ -n "$stage" ]; then rm -rf "$stage"; fi' EXIT
 trap 'exit 1' HUP INT TERM
 
 fetch() {
@@ -549,6 +566,7 @@ for part in node git cli; do
   hash=$(sed -n "s/^  \"$platform-$part\": \"\([0-9a-f]*\)\",\{0,1\}$/\1/p" "$manifest")
   case "$hash" in *[!0-9a-f]*) echo "Ambiguous preview digest: $part" >&2; exit 1 ;; esac
   [ "${#hash}" = 64 ] || { echo "Invalid preview digest: $part" >&2; exit 1; }
+  case "$part" in node) node_hash=$hash ;; git) git_hash=$hash ;; esac
   short_hash=$(printf '%s' "$hash" | cut -c 1-12)
   archive="$root/cache/$hash.tar.gz"
   if [ ! -f "$archive" ] || [ "$(sha "$archive")" != "$hash" ]; then
@@ -572,23 +590,65 @@ rm -rf "$stage/probe"
 "$stage/bin/node" -e 'process.stdout.write(JSON.stringify({schema_version:1,install_kind:"managed",channel:"preview",install_root:process.argv[1]},null,2)+"\n")' "$root" > "$stage/install.json"
 dir=$stage
 target=$bin
-if capabilities=$("$dir/bin/node" "$dir/cli.mjs" --distribution-capabilities 2>/dev/null) &&
-   "$dir/bin/node" -e 'process.exit(JSON.parse(process.argv[1])?.internal_launcher === true ? 0 : 1)' "$capabilities" 2>/dev/null; then
-  target="$root/bin"
+capabilities=''
+if capabilities=$("$dir/bin/node" "$dir/cli.mjs" --distribution-capabilities 2>/dev/null); then :; fi
+internal_launcher=0
+shared_runtime=0
+if [ -n "$capabilities" ]; then
+  "$dir/bin/node" -e 'process.exit(JSON.parse(process.argv[1])?.internal_launcher === true ? 0 : 1)' "$capabilities" 2>/dev/null && internal_launcher=1 || true
+  "$dir/bin/node" -e 'const c=JSON.parse(process.argv[1]);process.exit(c?.shared_runtime_v1 === true && c?.managed_layout === true ? 0 : 1)' "$capabilities" 2>/dev/null && shared_runtime=1 || true
 fi
-destination="\$HOME/.local/share/qbase/managed/${stage##*/}"
-prepare_launcher
-launcher=$(mktemp "$target/.qbase.XXXXXXXX")
-cat > "$launcher" <<EOF
+if [ "$internal_launcher" = 1 ]; then target="$root/bin"; fi
+if [ "$shared_runtime" = 1 ]; then
+  [ ! -L "$root/runtime" ] || { echo 'Unsafe runtime directory' >&2; exit 1; }
+  if [ ! -e "$root/runtime" ]; then mkdir "$root/runtime"; created_runtime_root="$root/runtime"; fi
+  install_runtime() {
+    part=$1; hash=$2; file=$3
+    tmp="$root/runtime/.tmp-$part.$hash.$$"
+    mkdir "$tmp"
+    runtime_temps="${runtime_temps}${runtime_temps:+
+}$tmp"
+    if [ "$part" = node ]; then mv "$stage/bin" "$tmp/bin"; mv "$stage/node.LICENSE" "$tmp/node.LICENSE"; expected_file="$tmp/bin/node"; else mv "$stage/git" "$tmp/git"; expected_file="$tmp/git/bin/git"; fi
+    [ -x "$expected_file" ] || { echo "Invalid $part runtime" >&2; exit 1; }
+    destination="$root/runtime/$part.$hash"
+    if [ -e "$destination" ] || [ -L "$destination" ]; then
+      [ ! -L "$destination" ] && [ -d "$destination" ] && [ ! -L "$destination/${file%/*}" ] && [ ! -L "$destination/$file" ] && [ -f "$destination/$file" ] && [ -x "$destination/$file" ] || { echo "Invalid existing $part runtime" >&2; exit 1; }
+      rm -rf "$tmp"
+    else
+      created_runtimes="${created_runtimes}${created_runtimes:+
+}$destination"
+      mv "$tmp" "$destination"
+    fi
+  }
+  install_runtime node "$node_hash" bin/node
+  install_runtime git "$git_hash" git/bin/git
+  [ ! -e "$stage/bin/node" ] && [ ! -e "$stage/git" ] || { echo 'Shared runtime staging was not slimmed' >&2; exit 1; }
+  actual_shared=$("$root/runtime/node.$node_hash/bin/node" "$stage/cli.mjs" --version)
+  [ "$actual_shared" = "$actual" ] || { echo 'Shared runtime smoke test failed' >&2; exit 1; }
+  launcher=$(mktemp "$target/.qbase.XXXXXXXX")
+  cat > "$launcher" <<EOF
+#!/bin/sh
+# qbase-managed
+root="\$HOME/.local/share/qbase/managed"
+exec "\$root/runtime/node.$node_hash/bin/node" "\$root/${stage##*/}/cli.mjs" "\$@"
+EOF
+else
+  # --- legacy embedded-runtime compat (removable) ---
+  destination="\$HOME/.local/share/qbase/managed/${stage##*/}"
+  prepare_launcher
+  launcher=$(mktemp "$target/.qbase.XXXXXXXX")
+  cat > "$launcher" <<EOF
 #!/bin/sh
 # $marker
 dir="$destination"
 exec "\$dir/bin/node" "\$dir/cli.mjs" "\$@"
 EOF
+  # --- end embedded compat ---
+fi
 chmod 755 "$launcher"
-stage=''
 if [ "$target" = "$root/bin" ]; then
   mv -f "$launcher" "$internal"
+  created_internal=1
   launcher=$(mktemp "$bin/.qbase.XXXXXXXX")
   cat > "$launcher" <<'EOF'
 #!/bin/sh
@@ -598,5 +658,8 @@ EOF
   chmod 755 "$launcher"
 fi
 mv -f "$launcher" "$bin/qbase"
+activated=1
+stage=''
+launcher=''
 echo "$actual installed: $bin/qbase"
 case ":$PATH:" in *":$bin:"*) ;; *) echo 'Add to PATH: export PATH="$HOME/.local/bin:$PATH"' ;; esac
