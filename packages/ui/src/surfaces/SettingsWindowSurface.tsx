@@ -42,6 +42,7 @@ export function SettingsWindowSurface({
   const host = useHostBridge();
   const active = !sessionExpired && client.isActive();
   const sectionNonce = useRef(0);
+  const suppressedInitialSection = useRef<SettingsSection | undefined>(undefined);
   const [requestedSection, setRequestedSection] = useState<{ section: SettingsSection; nonce: number }>();
   useEffect(() => {
     const applySection = (value: unknown) => {
@@ -56,14 +57,22 @@ export function SettingsWindowSurface({
     window.addEventListener("qbase:settings-section", receive);
     const pending = (window as any).__qbasePendingSettingsSection;
     delete (window as any).__qbasePendingSettingsSection;
-    applySection(pending);
+    if (pending === "about" || pending === "cli") {
+      suppressedInitialSection.current = section;
+      applySection(pending);
+    }
     if (window.parent !== window) {
       window.parent.postMessage({ type: "qbase:settings-surface-ready" }, window.location.origin);
     }
     return () => window.removeEventListener("qbase:settings-section", receive);
   }, []);
   useEffect(() => {
-    if (section !== "about" && section !== "cli") return;
+    if (section !== "about" && section !== "cli") {
+      suppressedInitialSection.current = undefined;
+      return;
+    }
+    if (suppressedInitialSection.current === section) return;
+    suppressedInitialSection.current = undefined;
     setRequestedSection({ section, nonce: ++sectionNonce.current });
   }, [section]);
   useEffect(() => {

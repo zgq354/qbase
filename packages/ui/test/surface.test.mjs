@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const uiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -81,6 +83,60 @@ test("settings surface retains section events before its lazy module mounts", ()
   assert.match(surface, /delete \(window as any\).__qbasePendingSettingsSection/);
   assert.match(settings, /sectionRequest\.nonce === handledSectionNonce\.current/);
   assert.match(settings, /focusSettingsSection\(sectionRequest\.section\)/);
+});
+
+test("a retained CLI request wins over an initial About prop under StrictMode effects", () => {
+  const surfaceSource = readFileSync(resolve(uiRoot, "src/surfaces/SettingsWindowSurface.tsx"), "utf8");
+  const { outputText } = ts.transpileModule(surfaceSource, {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
+  });
+  const consumed = [];
+  const eventListeners = new Map();
+  const fakeWindow = {
+    parent: null,
+    location: { origin: "http://localhost" },
+    addEventListener(type, listener) { eventListeners.set(type, listener); },
+    removeEventListener(type) { eventListeners.delete(type); },
+  };
+  fakeWindow.parent = fakeWindow;
+  fakeWindow.__qbasePendingSettingsSection = "cli";
+  globalThis.window = fakeWindow;
+  const react = {
+    Suspense: "suspense",
+    lazy: () => function LazySettings() {},
+    useRef: current => ({ current }),
+    useState: initial => [initial, request => consumed.push(request)],
+    useEffect: effect => { effect()?.(); effect(); },
+  };
+  const mocks = {
+    "../data/preferences": { supportsPreferences: () => false },
+    "../components/ModuleSkeleton": { ModuleSkeleton: "skeleton" },
+    "@tanstack/react-query": { useQueryClient: () => ({ invalidateQueries: async () => {} }) },
+    "../data/queries": { prefetchSectionQueries() {}, qbaseKeys: { vaults: [] }, refreshPreferences() {} },
+    "../platform/module-loader": { loadLazyModule: async () => ({}), startLazyModule() {} },
+    react,
+    "../client": {},
+    "@qbase/core/daemon-protocol": {},
+    "../platform/runtime": { useHostBridge: () => ({ autostart: { supported: false } }) },
+    "../components/CopyCommandButton": { CopyCommandButton: "copy" },
+    "../store/app-store": { useAppStore: selector => selector({ sessionExpired: false }) },
+    "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
+  };
+  const exports = {};
+  new Function("require", "exports", outputText)(id => mocks[id] ?? {}, exports);
+  exports.SettingsWindowSurface({
+    client: { isActive: () => true, events: async () => {} },
+    theme: "system",
+    onThemeChange() {},
+    guiUpdate: { state: "unavailable" },
+    section: "about",
+    desktop: true,
+    expiredMessage: "expired",
+  });
+  assert.deepEqual(consumed, [{ section: "cli", nonce: 1 }]);
+  assert.equal(fakeWindow.__qbasePendingSettingsSection, undefined);
+  assert.equal(eventListeners.has("qbase:settings-section"), true);
+  delete globalThis.window;
 });
 
 test("browser mode preserves hash route path when no one-time ticket is present", async (t) => {
