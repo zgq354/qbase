@@ -97,11 +97,21 @@ export default function SettingsModule({ client, active, showHeader = true, them
 
   // A new service gets a new origin and a fresh settings window.
   const result = host.serviceLifecycle.result;
+  const handledResult = useRef<string | undefined>(undefined);
   useEffect(() => {
+    if (!result || handledResult.current === result) return;
+    handledResult.current = result;
     if (result === "failed") toast.error("操作未完成，已重新连接本地服务。");
     if (result === "restart") toast.success("本地服务已重启");
-    if (result === "update_core") toast.success("本地服务已更新");
-  }, [result]);
+    if (result === "update_core") {
+      toast.success("本地服务已更新");
+      void updateCheck.refetch();
+    }
+    if (result === "update_all_gui_failed") {
+      toast.error("本地服务已更新，桌面端更新失败，请稍后重试。");
+      void updateCheck.refetch();
+    }
+  }, [result, updateCheck.refetch]);
 
   useEffect(() => {
     if (!desktop || !host.cliLauncher.supported || busy) return;
@@ -138,6 +148,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
         repair: ["修复本地服务", "将关闭当前窗口，重新下载并校验运行环境与界面。知识库、笔记、备份与 Skill 都会完整保留。"],
         uninstall: ["卸载本地服务", "将停止并移除本地服务及其命令行入口。你的知识库、笔记、历史版本、备份、已跟踪的知识库列表、界面偏好与 AI 助手 Skill 都会完整保留，重装本地服务后会自动恢复。"],
         update_gui: ["更新桌面端", "应用将短暂退出并自动重启，本地文件不受影响。"],
+        update_all: ["全部更新", "将依次更新本地服务与桌面端，应用将短暂退出并自动重启，你的知识库、笔记与备份均不受影响。"],
       } as const;
       const uninstall = action === "uninstall";
       const offerDisable = uninstall && offerDisableAutostart(autostart);
@@ -224,9 +235,11 @@ export default function SettingsModule({ client, active, showHeader = true, them
       // fresh health and reports completion via the one-shot result.
       if (action === "restart" && result.started) return;
       toast.success(action === "restart" ? "本地服务已重启" :
-        action === "update_core" ? "本地服务已更新" : result.started ? "已启动桌面端更新" : "桌面端已更新");
+        action === "update_core" ? "本地服务已更新" :
+        action === "update_all" ? result.started ? "已启动全部更新" : "已全部更新" :
+        result.started ? "已启动桌面端更新" : "桌面端已更新");
       void health.refetch();
-      if (action === "update_core") void updateCheck.refetch();
+      if (action === "update_core" || action === "update_all") void updateCheck.refetch();
     } catch (error) {
       toast.error(typeof error === "string" ? error : "操作未完成，请稍后重试。");
     } finally {
@@ -244,7 +257,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
     </button>;
   }
 
-  function componentRow(key: "gui" | "core", title: string, note: string, available: boolean, status: string) {
+  function componentRow(key: "gui" | "core", title: string, note: string, available: boolean, status: string, suppressUpdate = false) {
     const report = key === "gui" ? effectiveGuiUpdate : updateReport;
     const notes = report?.releaseNotes;
     const command = key === "gui" ? "qbase gui update" : "qbase update";
@@ -265,7 +278,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
             trigger.current = event.currentTarget;
             setNotesFor(key);
           }}>更新说明</button>}
-          {lifecycle ? actionButton(key === "gui" ? "update_gui" : "update_core", "立即更新", "更新中…") : copy}
+          {!suppressUpdate && (lifecycle ? actionButton(key === "gui" ? "update_gui" : "update_core", "立即更新", "更新中…") : copy)}
         </div> : status && <span className="muted-copy">{status}</span>}
       </div>
       {available && lifecycle && <details><summary>或使用命令行更新</summary>{copy}</details>}
@@ -364,6 +377,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
   // The shell hint is available at startup. Reveal it only with the manual check.
   const checked = Boolean(updateReport) || updateCheck.isError;
   const hasGuiUpdate = checked && effectiveGuiUpdate.state === "available";
+  const canUpdateAll = Boolean(desktop && lifecycle && host.serviceLifecycle.supportsUpdateAll && hasCoreUpdate && hasGuiUpdate);
   const guiStatus = {
     not_published_on_channel: "当前版本暂未提供",
     unavailable: "暂无法检查",
@@ -372,7 +386,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
   }[effectiveGuiUpdate.state];
   const progress = executing && ({
     restart: "正在重启…", repair: "正在修复…", uninstall: "正在卸载…",
-    update_core: "正在更新…", update_gui: "",
+    update_core: "正在更新…", update_gui: "", update_all: "正在更新…",
   })[executing];
   const channel = info?.channel ?? updateReport?.channel ?? effectiveGuiUpdate.channel;
   const version = info?.daemon_version ?? updateReport?.version ?? "—";
@@ -598,9 +612,12 @@ export default function SettingsModule({ client, active, showHeader = true, them
             <h2>关于</h2>
             {channel && <span className="pill">{formatChannelLabel(channel)}</span>}
           </div>
-          <button ref={checkButtonRef} type="button" className="mini-btn" disabled={!active || !!busy || updateCheck.isFetching} onClick={handleCheckUpdates}>
-            <ActionLabel idle="检查更新" pending="检查中…" loading={updateCheck.isFetching} />
-          </button>
+          <div className="action-row">
+            {canUpdateAll && actionButton("update_all", "全部更新", "更新中…")}
+            <button ref={checkButtonRef} type="button" className="mini-btn" disabled={!active || !!busy || updateCheck.isFetching} onClick={handleCheckUpdates}>
+              <ActionLabel idle="检查更新" pending="检查中…" loading={updateCheck.isFetching} />
+            </button>
+          </div>
         </div>
 
         {updateCheck.isError && (
@@ -614,11 +631,11 @@ export default function SettingsModule({ client, active, showHeader = true, them
 
         {componentRow("core", "本地服务",
           hasCoreUpdate ? `${version} → ${updateReport?.available}` : `版本 ${version}`,
-          hasCoreUpdate, updateCheck.isError ? "暂无法检查" : updateReport ? "已是最新" : "")}
+          hasCoreUpdate, updateCheck.isError ? "暂无法检查" : updateReport ? "已是最新" : "", canUpdateAll)}
         {desktop && componentRow("gui", "桌面端",
           hasGuiUpdate && host.guiVersion && effectiveGuiUpdate.available
             ? `${host.guiVersion} → ${effectiveGuiUpdate.available}`
-            : host.guiVersion ? `版本 ${host.guiVersion}` : "桌面应用", hasGuiUpdate, checked ? guiStatus : "")}
+            : host.guiVersion ? `版本 ${host.guiVersion}` : "桌面应用", hasGuiUpdate, checked ? guiStatus : "", canUpdateAll)}
 
         <p className="muted-copy about-footnote">
           即使关闭或卸载桌面端，所有笔记与版本历史仍完整留在本地文件夹中，随时可用其他工具打开。

@@ -191,7 +191,7 @@ fn read_request(stream: &mut Client, timeout: Duration) -> Result<Value> {
 fn serve(
     mut stream: Client,
     record: &Value,
-    request: &impl Fn(bool, Reply),
+    request: &impl Fn(bool, String, Reply),
     exit: &impl Fn(),
 ) -> Result<()> {
     let req = read_request(&mut stream, IO_TIMEOUT)?;
@@ -206,8 +206,13 @@ fn serve(
                 && p["transaction_id"].as_str().is_some_and(|s| !s.is_empty())
         );
     }
+    let transaction_id = if quit {
+        req["payload"]["transaction_id"].as_str().unwrap().to_owned()
+    } else {
+        String::new()
+    };
     let (tx, rx) = std::sync::mpsc::channel();
-    request(quit, tx);
+    request(quit, transaction_id, tx);
     let Response {
         window,
         revoked,
@@ -249,7 +254,7 @@ fn write_reply(stream: &mut Client, reply: &Value) -> Result<()> {
     Ok(())
 }
 pub fn start(
-    request: impl Fn(bool, Reply) + Send + 'static,
+    request: impl Fn(bool, String, Reply) + Send + 'static,
     exit: impl Fn() + Send + 'static,
 ) -> Result<()> {
     let dir = paths::runtime()?;
@@ -444,7 +449,7 @@ fn status_uses_cached_identity_without_discovery() -> Result<()> {
         serve(
             server,
             &record,
-            &|quit, reply| {
+            &|quit, _, reply| {
                 assert!(!quit);
                 reply
                     .send(Response {
@@ -523,8 +528,9 @@ fn accepted_quit_exits_even_if_client_disconnects_before_reply() -> Result<()> {
     let result = serve(
         server,
         &record,
-        &|quit, reply| {
+        &|quit, transaction_id, reply| {
             assert!(quit);
+            assert_eq!(transaction_id, "update");
             drop(client.borrow_mut().take());
             reply
                 .send(Response {
@@ -577,7 +583,7 @@ fn stalled_and_disconnected_clients_do_not_block_status() -> Result<()> {
     serve(
         server,
         &json!({"token":"test"}),
-        &|quit, reply| {
+        &|quit, _, reply| {
             assert!(!quit);
             reply
                 .send(Response {

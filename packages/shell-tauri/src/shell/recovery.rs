@@ -310,7 +310,7 @@ mod recovery_tests {
     fn update_receipt(control: &Control) -> bool {
         let (tx, rx) = mpsc::channel();
         let mut closed = false;
-        let exit = control.quit_for_update(tx, &mut [], || closed = true);
+        let exit = control.quit_for_update(tx, &mut [], false, || closed = true);
         let receipt = rx.try_recv().unwrap();
         assert_eq!(exit, receipt.revoked);
         assert_eq!(closed, receipt.revoked);
@@ -345,7 +345,7 @@ mod recovery_tests {
             })
             .is_err());
             let (tx, rx) = mpsc::channel();
-            assert_eq!(control.quit_for_update(tx, &mut [], || {}), expected);
+            assert_eq!(control.quit_for_update(tx, &mut [], false, || {}), expected);
             assert_eq!(rx.recv().unwrap().revoked, expected);
         }
     }
@@ -430,11 +430,11 @@ mod recovery_tests {
         live.instance = "new".into();
         let mut active = [Some(test_session()), Some(live)];
         let (tx, rx) = mpsc::channel();
-        assert!(!control.quit_for_update(tx.clone(), &mut active, || panic!("still live")));
+        assert!(!control.quit_for_update(tx.clone(), &mut active, false, || panic!("still live")));
         assert!(!rx.recv().unwrap().revoked);
         assert!(active[0].is_none() && active[1].is_some());
         control.revoke_session = Arc::new(|_| true);
-        assert!(control.quit_for_update(tx, &mut active, || {}));
+        assert!(control.quit_for_update(tx, &mut active, false, || {}));
         assert!(rx.recv().unwrap().revoked);
     }
 
@@ -503,7 +503,7 @@ mod recovery_tests {
         let (control, _) = Control::channel();
         let (tx, rx) = mpsc::channel();
         drop(rx);
-        assert!(!control.quit_for_update(tx, &mut [], || {}));
+        assert!(!control.quit_for_update(tx, &mut [], false, || {}));
     }
 
     #[test]
@@ -513,16 +513,17 @@ mod recovery_tests {
         shell.control = control.clone();
         shell.require_upgrade(false, false);
         let (tx, replies) = mpsc::channel();
-        control.remote(false, tx.clone());
+        control.remote(false, String::new(), tx.clone());
         assert!(replies.try_recv().unwrap().upgrading);
         let attempt = control.gate.generation();
-        control.remote(true, tx);
+        control.remote(true, "update".into(), tx);
         assert_ne!(control.gate.generation(), attempt);
-        let (_, Event::QuitForUpdate(reply)) = rx.try_recv().unwrap() else {
+        let (_, Event::QuitForUpdate(transaction_id, reply)) = rx.try_recv().unwrap() else {
             panic!("quit must be delivered immediately");
         };
+        assert_eq!(transaction_id, "update");
         let mut closed = false;
-        assert!(control.quit_for_update(reply, &mut [], || closed = true));
+        assert!(control.quit_for_update(reply, &mut [], false, || closed = true));
         assert!(closed && replies.try_recv().unwrap().revoked);
     }
 }

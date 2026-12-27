@@ -145,6 +145,7 @@ fn host_capabilities(surface: &str, picker: bool, autostart: bool) -> serde_json
     serde_json::json!({
         (crate::capabilities::HOST_CLI_LAUNCHER.trim_start_matches("host.")): surface == "settings",
         (crate::capabilities::HOST_SERVICE_LIFECYCLE.trim_start_matches("host.")): surface == "settings",
+        "service_update_all": surface == "settings",
         (crate::capabilities::HOST_AUTOSTART.trim_start_matches("host.")): surface == "settings" && autostart,
         (crate::capabilities::HOST_DIRECTORY_PICKER.trim_start_matches("host.")): surface == "main" && picker
     })
@@ -176,7 +177,9 @@ pub fn script(
         serde_json::json!(token)
     };
     if modern && surface == "settings" {
-        if let Some(result @ ("restart" | "update_core" | "failed")) = service_result {
+        if let Some(result @ ("restart" | "update_core" | "update_all_gui_failed" | "failed")) =
+            service_result
+        {
             grant["service_result"] = serde_json::json!(result);
         }
     }
@@ -201,7 +204,7 @@ mod tests {
         ] {
             assert_eq!(
                 host_capabilities(surface, true, true),
-                serde_json::json!({"directory_picker": picker, "autostart": autostart, "cli_launcher": autostart, "service_lifecycle": autostart})
+                serde_json::json!({"directory_picker": picker, "autostart": autostart, "cli_launcher": autostart, "service_lifecycle": autostart, "service_update_all": surface == "settings"})
             );
         }
     }
@@ -219,10 +222,22 @@ mod tests {
                     Some("welcome"),
                     Some("restart"),
                 );
-                assert_eq!(js.contains(&format!(r#""gui_version":"{}""#, env!("QBASE_GUI_VERSION"))), modern);
-                assert_eq!(js.contains("service_result"), modern && surface == "settings");
-                assert_eq!(js.contains(r#""cli_launcher":true"#), modern && surface == "settings");
-                assert_eq!(js.contains(r#""service_lifecycle":true"#), modern && surface == "settings");
+                assert_eq!(
+                    js.contains(&format!(r#""gui_version":"{}""#, env!("QBASE_GUI_VERSION"))),
+                    modern
+                );
+                assert_eq!(
+                    js.contains("service_result"),
+                    modern && surface == "settings"
+                );
+                assert_eq!(
+                    js.contains(r#""cli_launcher":true"#),
+                    modern && surface == "settings"
+                );
+                assert_eq!(
+                    js.contains(r#""service_lifecycle":true"#),
+                    modern && surface == "settings"
+                );
                 assert_eq!(js.contains("shell_hint"), modern && surface == "main");
                 for hint in [None, Some("unknown")] {
                     let grant = script("origin", "secret", "read", surface, modern, hint, None);
@@ -246,6 +261,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn update_all_gui_failure_is_a_settings_only_result() {
+        let settings = script(
+            "origin",
+            "token",
+            "read",
+            "settings",
+            true,
+            None,
+            Some("update_all_gui_failed"),
+        );
+        assert!(settings.contains(r#""service_result":"update_all_gui_failed""#));
+        assert!(settings.contains(r#""service_update_all":true"#));
+        let main = script(
+            "origin",
+            "token",
+            "read",
+            "main",
+            true,
+            None,
+            Some("update_all_gui_failed"),
+        );
+        assert!(!main.contains("service_result"));
+        assert!(!main.contains(r#""service_update_all":true"#));
     }
     #[test]
     fn close_invalidates_pending_work() {

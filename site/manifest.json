@@ -4,9 +4,9 @@
   "protocol": "qbase/v0",
   "channel": "dev",
   "version": "0.1.0-dev",
-  "revision": "c6c94dd",
-  "build_id": "0.1.0-dev.c6c94dd",
-  "updated_at": "2026-12-27T10:43:29.409Z",
+  "revision": "64221b7",
+  "build_id": "0.1.0-dev.64221b7",
+  "updated_at": "2026-12-27T10:49:30.774Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -35,7 +35,7 @@
       {
         "id": "desktop-shell",
         "url": "https://qbase.zgq.me/spec/desktop-shell.md",
-        "sha256": "9d5a143cb66cb61ac44a7c73c0b3aff55377a9b11c72b217b2105eef0b12efa6"
+        "sha256": "e744674cfac0b26f6c4a543653a21f6f2b8e405031261e1f917cb27130ba97ed"
       },
       {
         "id": "diagnostics",
@@ -63,7 +63,7 @@
     "name": "qbase-vault",
     "channel": "dev",
     "version": "0.1.0-dev",
-    "build_id": "0.1.0-dev.c6c94dd",
+    "build_id": "0.1.0-dev.64221b7",
     "url": "https://qbase.zgq.me/skills/qbase-vault/SKILL.md",
     "sha256": "ab633871a3b6f37433ce58300dd2cbfd178be70e4b6801bd45f596f9a873371e"
   },

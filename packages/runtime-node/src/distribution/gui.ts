@@ -58,6 +58,13 @@ export function guiExitCode(result: unknown): number {
   return result && typeof result === "object" && "state" in result && result.state === "rolled_back" ? 1 : 0;
 }
 
+export function guiLaunchEnvironment(transactionId: string, restore: boolean): NodeJS.ProcessEnv {
+  const childEnv: NodeJS.ProcessEnv = { ...process.env, QBASE_GUI_TRANSACTION: transactionId };
+  if (restore) childEnv.QBASE_GUI_RESTORE = "1";
+  else delete childEnv.QBASE_GUI_RESTORE;
+  return childEnv;
+}
+
 export interface GuiTransaction {
   schema_version: 1;
   transaction_id: string;
@@ -230,7 +237,7 @@ export async function guiOperation(host: ShellHost, id: InstallIdentity, service
     const proc = spawn(executable, tx.had_window ? [] : ["--background"], {
       detached: true,
       stdio: "ignore",
-      env: { ...process.env, QBASE_GUI_TRANSACTION: tx.transaction_id },
+      env: guiLaunchEnvironment(tx.transaction_id, restore),
     });
     proc.on("error", () => {});
     proc.unref();

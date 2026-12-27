@@ -306,6 +306,7 @@ export function createPreviewHost({
     },
     serviceLifecycle: {
       supported,
+      supportsUpdateAll: supported && config.host === "desktop" && config.cli !== "legacy",
       async run(action) {
         if (!supported) return { supported };
         await new Promise(resolve => setTimeout(resolve, 650));

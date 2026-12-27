@@ -7,6 +7,7 @@ import {
   compareGuiVersionForChannel,
   decide,
   formatGuiStatusLines,
+  guiLaunchEnvironment,
   GuiNotPublishedOnChannelError,
   type GuiTransaction,
 } from "./gui.js";
@@ -25,6 +26,23 @@ test("live GUI manifest metadata resolves availability, notes and channel alignm
 test("GUI rollback is an unsuccessful CLI outcome", () => {
   assert.equal(guiExitCode({ state: "rolled_back" }), 1);
   assert.equal(guiExitCode({ state: "committed" }), 0);
+});
+
+test("GUI child launch scopes restore state to rollback launches", () => {
+  const previousRestore = process.env.QBASE_GUI_RESTORE;
+  try {
+    process.env.QBASE_GUI_RESTORE = "1";
+    const restored = guiLaunchEnvironment("tx-restore", true);
+    assert.equal(restored.QBASE_GUI_RESTORE, "1");
+    assert.equal(restored.QBASE_GUI_TRANSACTION, "tx-restore");
+
+    const candidate = guiLaunchEnvironment("tx-candidate", false);
+    assert.equal(candidate.QBASE_GUI_RESTORE, undefined);
+    assert.equal(candidate.QBASE_GUI_TRANSACTION, "tx-candidate");
+  } finally {
+    if (previousRestore === undefined) delete process.env.QBASE_GUI_RESTORE;
+    else process.env.QBASE_GUI_RESTORE = previousRestore;
+  }
 });
 
 test("GUI recovery follows verified disk content and positive process absence", () => {

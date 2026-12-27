@@ -630,12 +630,13 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   const check = { data: undefined, isError: false };
   let guiVersion = "2.0";
   let hint = {};
+  let supportsUpdateAll = false;
   const { default: Settings } = loadTsx("modules/settings/settings.tsx", id => ({
     "@qbase/core/daemon-protocol": protocol,
     "./uninstall": uninstallHelpers,
     react: React,
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
-    "../../platform/runtime": { useHostBridge: () => ({ guiVersion, serviceLifecycle: { supported: true } }) },
+    "../../platform/runtime": { useHostBridge: () => ({ guiVersion, serviceLifecycle: { supported: true, supportsUpdateAll } }) },
     "../../components/Tooltip": { Tooltip: ({children}) => children },
     "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => {} },
     "../../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
@@ -698,7 +699,24 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   assert.match(render("up_to_date"), /2\.0\.0 → 2\.1\.0/);
   assert.match(render("up_to_date"), /aria-label="立即更新"/);
   assert.match(render("up_to_date"), /更新说明/);
+  supportsUpdateAll = true;
+  const unified = render("up_to_date");
+  assert.equal(unified.match(/>全部更新</g).length, 1);
+  assert.equal(unified.match(/>立即更新</g)?.length ?? 0, 0);
+  assert.equal(unified.match(/更新说明/g).length, 2);
+  assert.match(unified, /1\.0 → 1\.1/);
+  assert.match(unified, /2\.0\.0 → 2\.1\.0/);
+  supportsUpdateAll = false;
+  assert.equal(render("up_to_date").match(/>立即更新</g).length, 2);
+  supportsUpdateAll = true;
+  report.needsUpdate = false;
+  assert.equal(render("up_to_date").match(/>全部更新</g)?.length ?? 0, 0);
+  assert.equal(render("up_to_date").match(/>立即更新</g).length, 1);
+  report.needsUpdate = true;
   delete report.gui;
+  hint = {};
+  assert.equal(render("up_to_date").match(/>全部更新</g)?.length ?? 0, 0);
+  assert.equal(render("up_to_date").match(/>立即更新</g).length, 1);
   guiVersion = "2.0";
   hint = { available: "2.1", releaseNotes: report.releaseNotes };
   assert.match(render("available"), /2.0 → 2.1/);
@@ -801,6 +819,39 @@ test("settings serializes same-render mutations and restart never queries /v1/up
   click("立即更新");
   await new Promise(setImmediate);
   assert.deepEqual(calls.slice(3), ["update_core", "health", "/v1/update/check"]);
+});
+
+test("settings rechecks updates after core and GUI failure recovery results", () => {
+  for (const serviceResult of ["update_core", "update_all_gui_failed"]) {
+    let refetches = 0;
+    const host = {
+      cliLauncher: { supported: false }, autostart: { supported: false },
+      serviceLifecycle: { supported: true, result: serviceResult },
+    };
+    const { default: Settings } = loadTsx("modules/settings/settings.tsx", id => ({
+      "@qbase/core/daemon-protocol": protocol,
+      "./uninstall": uninstallHelpers,
+      react: {
+        useRef: current => ({ current }), useEffect: effect => effect(),
+        useState: value => [value, () => {}],
+      },
+      "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
+      "../../platform/runtime": { useHostBridge: () => host },
+      "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => ({ result: Promise.resolve(false) }) },
+      "../../components/Toaster": { toast: { success() {}, error() {} } },
+      "../../components/Tooltip": { Tooltip: "span" },
+      "../../components/ActionLabel": { ActionLabel: ({ idle }) => idle },
+      "../../components/StableCopyLabel": { StableCopyLabel: "span" },
+      "../../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+      "../../data/queries": {
+        useVaultsQuery: () => ({ data: [] }), useDaemonHealthQuery: () => ({ data: {} }),
+        useUpdateCheckQuery: () => ({ data: undefined, refetch: () => { refetches++; } }),
+        useIntegrationsStatusQuery: () => ({ data: undefined }),
+      },
+    })[id] ?? {});
+    Settings({ active: true, desktop: true, client: { isActive: () => true }, guiUpdate: {} });
+    assert.equal(refetches, 1, `${serviceResult} should trigger one automatic check`);
+  }
 });
 
 test("release notes render as text and only official links reach the dialog footer", () => {

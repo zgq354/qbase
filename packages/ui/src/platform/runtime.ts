@@ -20,8 +20,9 @@ export type HostCliLauncherBridge = {
 };
 
 export type HostServiceLifecycleBridge = {
-  readonly result?: "restart" | "update_core" | "failed" | undefined;
+  readonly result?: "restart" | "update_core" | "update_all_gui_failed" | "failed" | undefined;
   readonly supported: boolean;
+  readonly supportsUpdateAll?: boolean;
   readonly run: (action: ServiceAction) => Promise<{ supported: boolean; started?: boolean }>;
 };
 

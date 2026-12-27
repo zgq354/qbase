@@ -10,9 +10,11 @@ use crate::{
 #[cfg(test)]
 use std::time::Duration;
 use std::{
-    io::{BufRead, BufReader},
+    fs,
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
     process::Child,
-    sync::mpsc,
+    sync::{atomic::Ordering, mpsc},
     thread,
 };
 use tauri::{Manager, WebviewWindow};
@@ -20,8 +22,102 @@ use tauri::{Manager, WebviewWindow};
 use super::{session::*, windows::*};
 use crate::bootstrap::maintenance;
 use anyhow::{ensure, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+const UPDATE_ALL_HANDOFF_FILE: &str = "update-all-handoff.json";
+const UPDATE_ALL_HANDOFF_MAX_BYTES: usize = 1024;
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct UpdateAllHandoff {
+    pub(super) schema_version: u8,
+    pub(super) transaction_id: String,
+    pub(super) reopen_main: bool,
+    pub(super) reopen_settings: bool,
+}
+
+impl UpdateAllHandoff {
+    fn validate(&self) -> Result<()> {
+        ensure!(self.schema_version == 1, "invalid update handoff schema");
+        ensure!(!self.transaction_id.is_empty(), "missing update transaction id");
+        Ok(())
+    }
+}
+
+pub(super) fn update_all_handoff_path() -> Result<PathBuf> {
+    Ok(paths::runtime()?.join(UPDATE_ALL_HANDOFF_FILE))
+}
+
+pub(super) fn write_update_all_handoff(path: &Path, handoff: &UpdateAllHandoff) -> Result<()> {
+    handoff.validate()?;
+    let bytes = serde_json::to_vec(handoff)?;
+    ensure!(bytes.len() <= UPDATE_ALL_HANDOFF_MAX_BYTES, "update handoff too large");
+    let parent = path.parent().ok_or_else(|| anyhow::anyhow!("missing handoff directory"))?;
+    paths::private(parent, true)?;
+    let temp = parent.join(format!(".update-all-handoff-{}", crate::platform::nonce()?));
+    let result = (|| -> Result<()> {
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.write(true).create_new(true).open(&temp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        // Verify the newly-created file's privacy before publishing it.
+        crate::platform::transport::record(&temp)?;
+        fs::rename(&temp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+pub(super) fn read_update_all_handoff(path: &Path) -> Result<Option<UpdateAllHandoff>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    paths::private(path, false)?;
+    ensure!(metadata.len() <= UPDATE_ALL_HANDOFF_MAX_BYTES as u64, "update handoff too large");
+    let bytes = crate::platform::transport::record(path)?;
+    ensure!(bytes.len() <= UPDATE_ALL_HANDOFF_MAX_BYTES, "update handoff too large");
+    let handoff: UpdateAllHandoff = serde_json::from_slice(&bytes)?;
+    handoff.validate()?;
+    Ok(Some(handoff))
+}
+
+pub(super) fn resolve_update_all_handoff(
+    path: &Path,
+    restore: bool,
+    transaction_id: Option<&str>,
+) -> Option<UpdateAllHandoff> {
+    let handoff = match read_update_all_handoff(path) {
+        Ok(Some(handoff)) => handoff,
+        Ok(None) => return None,
+        Err(_) => {
+            let _ = fs::remove_file(path);
+            return None;
+        }
+    };
+    if transaction_id != Some(handoff.transaction_id.as_str()) {
+        let _ = fs::remove_file(path);
+        return None;
+    }
+    if !restore {
+        return None;
+    }
+    fs::remove_file(path).ok().map(|_| handoff)
+}
+
+pub(super) fn clear_update_all_handoff(path: &Path) {
+    let _ = fs::remove_file(path);
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -269,6 +365,11 @@ impl Shell {
         }
         if let Operation::Service(action) = job.operation {
             log("INFO", "service", &format!("started action={action:?}"));
+            if matches!(action, Action::UpdateCore | Action::UpdateGui | Action::UpdateAll) {
+                self.control
+                    .update_all_gui_phase
+                    .store(false, Ordering::SeqCst);
+            }
         }
         let result = match job.operation {
             Operation::Cli { ensure } => {
@@ -298,6 +399,7 @@ impl Shell {
                         let done = Completion {
                             action,
                             success: false,
+                            core_updated: false,
                             issuer: job.issuer,
                             reply: job.reply,
                         };
@@ -307,6 +409,44 @@ impl Shell {
                             } else {
                                 child.wait().is_ok_and(|s| s.success())
                             }
+                        });
+                        return;
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            Operation::Service(Action::UpdateAll) => {
+                let start = maintenance::guarded(&paths::managed(), || {
+                    let file = verified_launcher()?;
+                    self.target(&job)?;
+                    Ok(file)
+                })
+                .and_then(|file| paths::launch_piped_stdout(file, &["update"]));
+                match start {
+                    Ok(child) => {
+                        self.updating = true;
+                        let control = self.control.clone();
+                        let done = Completion {
+                            action: Action::UpdateAll,
+                            success: false,
+                            core_updated: false,
+                            issuer: job.issuer,
+                            reply: job.reply,
+                        };
+                        thread::spawn(move || {
+                            let core_ok = wait_for_core_update(child, &control);
+                            let mut done = done;
+                            done.core_updated = core_ok;
+                            if core_ok {
+                                control
+                                    .update_all_gui_phase
+                                    .store(true, Ordering::SeqCst);
+                                done.success = verified_launcher()
+                                    .and_then(|file| paths::launch(file, &["gui", "update"]))
+                                    .and_then(|mut child| child.wait().map_err(Into::into))
+                                    .is_ok_and(|status| status.success());
+                            }
+                            control.send(Event::UpdateFinished(done));
                         });
                         return;
                     }
@@ -347,13 +487,18 @@ impl Shell {
     }
 
     pub(super) fn update_finished(&mut self, done: Completion) {
+        self.control
+            .update_all_gui_phase
+            .store(false, Ordering::SeqCst);
         log(
             if done.success { "INFO" } else { "ERROR" },
             "update",
             &format!("finished action={:?} success={}", done.action, done.success),
         );
         self.updating = false;
-        if done.action == Action::UpdateCore && self.control.allows_connection() {
+        if matches!(done.action, Action::UpdateCore | Action::UpdateAll)
+            && self.control.allows_connection()
+        {
             let state = (!is_update_in_progress(&paths::managed())).then(daemon::probe);
             let original_current = matches!(&state, Some(State::Running(d))
                 if current(&done.issuer, self.settings.session.as_ref(), d))
@@ -367,12 +512,22 @@ impl Shell {
                 || self.maintenance_reopen.iter().any(|(surface, label)| {
                     *surface == Surface::Settings && recovery.parked.contains(label)
                 });
-            record_update_notice(
-                &mut self.service_result,
-                done.success,
-                original_current,
-                settings_open,
-            );
+            if done.action == Action::UpdateCore {
+                record_update_notice(
+                    &mut self.service_result,
+                    done.success,
+                    original_current,
+                    settings_open,
+                );
+            } else if settings_open && !original_current {
+                self.service_result = Some(if done.success {
+                    "update_core"
+                } else if done.core_updated {
+                    "update_all_gui_failed"
+                } else {
+                    "failed"
+                });
+            }
             drop(recovery);
             if state.is_some() {
                 self.restore_stale(None, state);
@@ -388,6 +543,8 @@ impl Shell {
             Ok(json!({"completed":true}))
         } else if done.action == Action::UpdateGui {
             Err("桌面端更新失败，请稍后重试。".into())
+        } else if done.action == Action::UpdateAll && done.core_updated {
+            Err("本地服务已更新，桌面端更新失败，请稍后重试。".into())
         } else {
             Err("本地服务更新失败，请稍后重试。".into())
         });
@@ -473,7 +630,9 @@ impl Shell {
     fn service(&mut self, job: &Job, action: Action) -> Result<Value> {
         let root = paths::managed();
         match action {
-            Action::UpdateGui | Action::UpdateCore => unreachable!("handled asynchronously"),
+            Action::UpdateGui | Action::UpdateCore | Action::UpdateAll => {
+                unreachable!("handled asynchronously")
+            }
             Action::Restart => {
                 let mut reopen = Vec::new();
                 let result = maintenance::guarded(&root, || {
@@ -555,6 +714,7 @@ fn settings_lifecycle_validation() {
         assert!(decode::<Empty>(&v).is_err());
     }
     assert!(decode::<Envelope>(&json!({"request":{"action":"restart"}})).is_ok());
+    assert!(decode::<Envelope>(&json!({"request":{"action":"update_all"}})).is_ok());
 }
 
 #[test]
@@ -566,6 +726,7 @@ fn update_wait_does_not_block_close_and_completion_survives_cancellation() {
         action: Action::UpdateCore,
         issuer: "original".into(),
         success: false,
+        core_updated: false,
         reply,
     };
     wait_for_update(control.clone(), done, move |_| {
@@ -814,4 +975,85 @@ fn parked_surface_close_prevents_reopen_before_and_after_closed_event() {
         recovery.closed("main-1");
         assert!(!recovery.begin_reopen(Surface::Main, "main-1"));
     }
+}
+
+fn handoff_test_path() -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("qbase-update-all-test-{}", crate::platform::nonce().unwrap()));
+    fs::create_dir(&dir).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    #[cfg(windows)]
+    crate::platform::win_ipc::secure_private_dir(&dir).unwrap();
+    dir.join(UPDATE_ALL_HANDOFF_FILE)
+}
+
+fn write_raw_private(path: &Path, bytes: &[u8]) {
+    fs::write(path, bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}
+
+fn sample_update_all_handoff() -> UpdateAllHandoff {
+    UpdateAllHandoff {
+        schema_version: 1,
+        transaction_id: "tx-restore-1".into(),
+        reopen_main: true,
+        reopen_settings: true,
+    }
+}
+
+#[test]
+fn update_all_handoff_round_trips_and_rejects_invalid_private_records() {
+    let path = handoff_test_path();
+    let handoff = sample_update_all_handoff();
+    write_update_all_handoff(&path, &handoff).unwrap();
+    assert_eq!(read_update_all_handoff(&path).unwrap(), Some(handoff));
+
+    write_raw_private(&path, br#"{"schema_version":2,"transaction_id":"tx","reopen_main":true,"reopen_settings":false}"#);
+    assert!(read_update_all_handoff(&path).is_err());
+
+    write_raw_private(&path, b"not-json");
+    assert!(read_update_all_handoff(&path).is_err());
+
+    write_raw_private(&path, br#"{"schema_version":1,"transaction_id":"","reopen_main":true,"reopen_settings":false}"#);
+    assert!(read_update_all_handoff(&path).is_err());
+
+    write_raw_private(&path, &vec![b'x'; UPDATE_ALL_HANDOFF_MAX_BYTES + 1]);
+    assert!(read_update_all_handoff(&path).is_err());
+    let _ = fs::remove_file(&path);
+    let _ = fs::remove_dir(path.parent().unwrap());
+}
+
+#[test]
+fn update_all_handoff_startup_matrix_consumes_preserves_or_cleans() {
+    let path = handoff_test_path();
+    let handoff = sample_update_all_handoff();
+
+    write_update_all_handoff(&path, &handoff).unwrap();
+    let restored = resolve_update_all_handoff(&path, true, Some("tx-restore-1")).unwrap();
+    assert_eq!(restored, handoff);
+    assert!(!path.exists());
+
+    write_update_all_handoff(&path, &handoff).unwrap();
+    assert!(resolve_update_all_handoff(&path, false, Some("tx-restore-1")).is_none());
+    assert!(path.exists(), "candidate shell must retain rollback handoff");
+
+    assert!(resolve_update_all_handoff(&path, false, None).is_none());
+    assert!(!path.exists(), "ordinary launch must clear stale handoff");
+
+    write_update_all_handoff(&path, &handoff).unwrap();
+    assert!(resolve_update_all_handoff(&path, true, Some("different-tx")).is_none());
+    assert!(!path.exists(), "different transaction must clear stale handoff");
+
+    write_raw_private(&path, b"damaged");
+    assert!(resolve_update_all_handoff(&path, true, Some("tx-restore-1")).is_none());
+    assert!(!path.exists(), "damaged handoff must be cleared");
+    let _ = fs::remove_dir(path.parent().unwrap());
 }

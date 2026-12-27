@@ -35,6 +35,7 @@ export function createProductionHost(): HostBridge {
     },
     serviceLifecycle: {
       supported: desktop && initialSurface === "settings" && Boolean(hostCapabilities.service_lifecycle && window.__TAURI_INTERNALS__?.invoke),
+      supportsUpdateAll: desktop && initialSurface === "settings" && Boolean(hostCapabilities.service_lifecycle && hostCapabilities.service_update_all && window.__TAURI_INTERNALS__?.invoke),
       run: runServiceAction,
       result: serviceResult,
     },
