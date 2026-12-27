@@ -165,7 +165,7 @@ pub fn script(
             "scope": scope,
             "surface": surface,
             "gui_update": crate::bootstrap::hint(),
-            "gui_version": env!("CARGO_PKG_VERSION"),
+            "gui_version": env!("QBASE_GUI_VERSION"),
             "host_capabilities": host_capabilities(
                 surface,
                 crate::platform::picker::is_supported(),
@@ -219,7 +219,7 @@ mod tests {
                     Some("welcome"),
                     Some("restart"),
                 );
-                assert_eq!(js.contains(&format!(r#""gui_version":"{}""#, env!("CARGO_PKG_VERSION"))), modern);
+                assert_eq!(js.contains(&format!(r#""gui_version":"{}""#, env!("QBASE_GUI_VERSION"))), modern);
                 assert_eq!(js.contains("service_result"), modern && surface == "settings");
                 assert_eq!(js.contains(r#""cli_launcher":true"#), modern && surface == "settings");
                 assert_eq!(js.contains(r#""service_lifecycle":true"#), modern && surface == "settings");

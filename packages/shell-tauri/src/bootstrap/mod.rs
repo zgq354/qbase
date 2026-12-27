@@ -123,14 +123,28 @@ fn validate_v2_manifest_structure(manifest: &Value, channel: &str, platform: &st
         .all(|part| is_valid_component_ref(part, &plat[*part], fmt))
 }
 
-fn compare_versions(remote: &str, current: &str) -> &'static str {
+fn compare_versions_for_channel(remote: &str, current: &str, channel: &str) -> &'static str {
     let (Ok(v), Ok(cur)) = (semver::Version::parse(remote), semver::Version::parse(current)) else {
         return "unavailable";
     };
-    if !v.build.is_empty() {
+    if !v.build.is_empty() || !cur.build.is_empty() {
         return "unavailable";
     }
-    if v > cur {
+    let track = |version: &semver::Version| match version.pre.as_str().split('.').next() {
+        None | Some("") => Some("stable"),
+        Some("canary") => Some("canary"),
+        Some("beta") | Some("preview") => Some("preview"),
+        _ => None,
+    };
+    let remote_track = track(&v);
+    let current_track = track(&cur);
+    if v == cur {
+        "up_to_date"
+    } else if remote_track == current_track {
+        if v > cur { "available" } else { "up_to_date" }
+    } else if remote_track == Some(channel) {
+        "available"
+    } else if v > cur {
         "available"
     } else {
         "up_to_date"
@@ -226,7 +240,7 @@ pub fn evaluate_gui_hint(
             let Some(remote) = gui.get("gui_version").and_then(|v| v.as_str()) else {
                 return json!({"state": "unavailable"});
             };
-            let state = compare_versions(remote, current_version);
+            let state = compare_versions_for_channel(remote, current_version, channel);
             if state == "available" {
                 let mut hint = json!({"state": state, "channel": channel, "available": remote});
                 if let Some(notes) = gui.get("release_notes").and_then(parse_release_notes) {
@@ -248,7 +262,7 @@ fn refresh_once() -> bool {
     };
     match paths::launcher().and_then(|file| manifest(&file.channel).map(|v| (file, v))) {
         Ok((file, v)) => {
-            let value = evaluate_gui_hint(&v, &file.channel, platform, env!("CARGO_PKG_VERSION"));
+            let value = evaluate_gui_hint(&v, &file.channel, platform, env!("QBASE_GUI_VERSION"));
             *HINT.lock().unwrap() = Some(CachedHint {
                 channel: file.channel,
                 release_id: file.release_id,
@@ -978,9 +992,22 @@ mod tests {
             assert!(!trusted("install", url));
         }
         assert!(!trusted("view-1", "tauri://localhost/install.html"));
-        assert_eq!(compare_versions("1.0.0-beta.1", "0.1.0"), "available");
-        assert_eq!(compare_versions("0.0.1", "0.1.0"), "up_to_date");
-        assert_eq!(compare_versions("1.2", "0.1.0"), "unavailable");
+        assert_eq!(compare_versions_for_channel("1.0.0-beta.1", "0.1.0", "preview"), "available");
+        assert_eq!(compare_versions_for_channel("0.0.1", "0.1.0", "preview"), "up_to_date");
+        assert_eq!(compare_versions_for_channel("1.2", "0.1.0", "preview"), "unavailable");
+        for (remote, current, channel, expected) in [
+            ("0.1.0-canary.463.g1513836", "0.1.0-canary.462.g1513836", "canary", "available"),
+            ("0.1.0-canary.462.g1513836", "0.1.0-canary.463.g1513836", "canary", "up_to_date"),
+            ("0.1.0-beta.10", "0.1.0-beta.2", "preview", "available"),
+            ("0.1.0-beta.1", "0.1.0-beta.2", "preview", "up_to_date"),
+            ("0.1.0", "0.2.0", "stable", "up_to_date"),
+            ("0.1.0-beta.1", "0.1.0-canary.462.g1513836", "preview", "available"),
+            ("0.1.0-canary.462.g1513836", "0.1.0-beta.1", "canary", "available"),
+            ("0.1.0-beta.1", "0.1.0", "preview", "available"),
+            ("0.1.0-canary.462.g1513836", "0.1.0", "canary", "available"),
+            ("0.1.0-canary.462+meta", "0.1.0", "canary", "unavailable"),
+        ] { assert_eq!(compare_versions_for_channel(remote, current, channel), expected); }
+
     }
 
     #[test]

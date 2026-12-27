@@ -1,6 +1,14 @@
 name: Build Windows qbase tray (unsigned release)
 on:
   workflow_dispatch:
+    inputs:
+      channel:
+        type: choice
+        default: canary
+        options: [canary, preview]
+      version:
+        type: string
+        required: false
 concurrency:
   group: windows-shell-release-build
   cancel-in-progress: false
@@ -12,15 +20,29 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Build release NSIS installer and standalone executable
         working-directory: packages/shell-tauri
         shell: pwsh
+        env:
+          TARGET_CHANNEL: ${{ inputs.channel }}
+          EXPLICIT_VERSION: ${{ inputs.version }}
         run: |
           $ErrorActionPreference = "Stop"
-          npx --yes @tauri-apps/cli@2 build --bundles nsis -- --locked
+          $channel = $env:TARGET_CHANNEL
+          $versionArgs = @()
+          if ($env:EXPLICIT_VERSION) { $versionArgs = @("--version", $env:EXPLICIT_VERSION) }
+          $tauriConfig = Join-Path $env:RUNNER_TEMP "tauri-version.json"
+          $guiVersion = node ../../scripts/release/resolve-shell-version.mjs --channel $channel @versionArgs --tauri-config $tauriConfig
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:QBASE_GUI_VERSION = $guiVersion
+          npx --yes @tauri-apps/cli@2 build --bundles nsis --config $tauriConfig -- --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-Item "target/release/qbase-tray.exe").VersionInfo.ProductVersion -ne $guiVersion) { throw "Unexpected shell ProductVersion" }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $nsisDir = "target/release/bundle/nsis"
           $setup = Get-ChildItem $nsisDir -Filter "*-setup.exe" | Select-Object -First 1
