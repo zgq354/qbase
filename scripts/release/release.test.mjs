@@ -120,7 +120,7 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
   assert.match(macosShell, /if \[ -n "\$EXPLICIT_VERSION" \]/);
   assert.match(workflow("release-windows-shell"), /TARGET_CHANNEL: \$\{\{ github\.event_name == 'push' && 'canary' \|\| inputs\.channel \}\}/);
   assert.match(workflow("release-windows-shell"), /format\('dl-qbase-\{0\}-channel', inputs\.channel\)/);
-  assert.match(workflow("release-windows-shell"), /publish-windows-installer\.mjs/);
+  assert.match(workflow("release-windows-shell"), /publish:\s+needs: build[\s\S]*runs-on: ubuntu-latest[\s\S]*publish-windows-installer\.mjs/);
   assert.match(workflow("release-windows-shell"), /\$channel = \$env:TARGET_CHANNEL/);
   const publishShell = readFileSync("scripts/release/publish-shell.mjs", "utf8");
   assert.match(publishShell, /'=anchor apple generic and certificate leaf\[subject\.OU\] = "/);

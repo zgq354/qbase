@@ -30,6 +30,9 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
+    outputs:
+      gui_version: ${{ steps.build.outputs.value }}
+      installer_sha256: ${{ steps.build.outputs.installer_sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -81,19 +84,31 @@ jobs:
           name: qbase-tray-win32-x64-release
           path: packages/shell-tauri/release-out/
           if-no-files-found: error
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: qbase-tray-win32-x64-release
+          path: packages/shell-tauri/release-out
       - name: Publish manual installer metadata
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
-        shell: pwsh
         env:
           TARGET_CHANNEL: ${{ github.event_name == 'push' && 'canary' || inputs.channel }}
-          EXPLICIT_VERSION: ${{ inputs.version }}
           QBASE_GUI_REVISION: ${{ github.sha }}
-          QBASE_GUI_VERSION: ${{ steps.build.outputs.value }}
-          QBASE_WIN_INSTALLER_SHA256: ${{ steps.build.outputs.installer_sha256 }}
+          QBASE_GUI_VERSION: ${{ needs.build.outputs.gui_version }}
+          QBASE_WIN_INSTALLER_SHA256: ${{ needs.build.outputs.installer_sha256 }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           npm install -g wrangler@4
-          $versionArgs = @()
-          if ($env:TARGET_CHANNEL -eq "preview") { $versionArgs = @("--version", $env:QBASE_GUI_VERSION) }
-          node scripts/release/publish-windows-installer.mjs --channel $env:TARGET_CHANNEL @versionArgs
+          PUBLISH_ARGS=(--channel "$TARGET_CHANNEL")
+          if [ "$TARGET_CHANNEL" = preview ]; then PUBLISH_ARGS+=(--version "$QBASE_GUI_VERSION"); fi
+          node scripts/release/publish-windows-installer.mjs "${PUBLISH_ARGS[@]}"
