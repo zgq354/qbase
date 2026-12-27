@@ -100,6 +100,13 @@ pub(super) enum Surface {
     Settings,
 }
 
+pub(super) fn maintenance_surfaces(live: &[Surface], closing: &[Surface]) -> Vec<Surface> {
+    [Surface::Main, Surface::Settings]
+        .into_iter()
+        .filter(|surface| live.contains(surface) && !closing.contains(surface))
+        .collect()
+}
+
 pub(super) fn allow_external_release_notes(surface: Surface, url: &str) -> bool {
     surface == Surface::Settings && crate::bootstrap::is_allowed_release_notes_url(url)
 }
@@ -146,7 +153,9 @@ pub(super) enum WindowTarget {
 
 pub(super) enum Event {
     Maintenance(Job),
+    UpdateSwapping,
     UpdateFinished(Completion),
+    ReopenSurface(Surface),
     RestoreSurface(Surface, String),
     ServiceResultShown(String),
     Boot,
@@ -255,7 +264,9 @@ impl Control {
     pub(super) fn process_event(&self, id: u64, event: &Event) -> bool {
         let urgent = matches!(
             event,
-            Event::UpdateFinished(_)
+            Event::UpdateSwapping
+                | Event::ReopenSurface(_)
+                | Event::UpdateFinished(_)
                 | Event::RestoreSurface(..)
                 | Event::ServiceResultShown(_)
                 | Event::Close(_)

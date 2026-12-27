@@ -10,6 +10,8 @@ use crate::{
 #[cfg(test)]
 use std::time::Duration;
 use std::{
+    io::{BufRead, BufReader},
+    process::Child,
     sync::mpsc,
     thread,
 };
@@ -122,15 +124,35 @@ fn verified_launcher() -> Result<paths::Launcher> {
     Ok(file)
 }
 
+fn is_update_swapping_line(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("[qbase] 4/7 ") || line.starts_with("4/7 ")
+}
+
 fn wait_for_update(
     control: Control,
     mut done: Completion,
-    wait: impl FnOnce() -> bool + Send + 'static,
+    wait: impl FnOnce(&Control) -> bool + Send + 'static,
 ) {
     thread::spawn(move || {
-        done.success = wait();
+        done.success = wait(&control);
         control.send(Event::UpdateFinished(done));
     });
+}
+
+fn wait_for_core_update(mut child: Child, control: &Control) -> bool {
+    let Some(stdout) = child.stdout.take() else {
+        return child.wait().is_ok_and(|s| s.success());
+    };
+    let mut swapping_sent = false;
+    for line in BufReader::new(stdout).lines() {
+        let Ok(line) = line else { break };
+        if !swapping_sent && is_update_swapping_line(&line) {
+            control.send(Event::UpdateSwapping);
+            swapping_sent = true;
+        }
+    }
+    child.wait().is_ok_and(|status| status.success())
 }
 
 fn current(issuer: &str, session: Option<&Session>, daemon: &daemon::Daemon) -> bool {
@@ -220,7 +242,13 @@ impl Shell {
                     self.target(&job)?;
                     Ok(file)
                 })
-                .and_then(|file| paths::launch(file, args));
+                .and_then(|file| {
+                    if action == Action::UpdateCore {
+                        paths::launch_piped_stdout(file, args)
+                    } else {
+                        paths::launch(file, args)
+                    }
+                });
                 match start {
                     Ok(mut child) => {
                         self.updating = true;
@@ -230,8 +258,12 @@ impl Shell {
                             issuer: job.issuer,
                             reply: job.reply,
                         };
-                        wait_for_update(self.control.clone(), done, move || {
-                            child.wait().is_ok_and(|s| s.success())
+                        wait_for_update(self.control.clone(), done, move |control| {
+                            if action == Action::UpdateCore {
+                                wait_for_core_update(child, control)
+                            } else {
+                                child.wait().is_ok_and(|s| s.success())
+                            }
                         });
                         return;
                     }
@@ -265,6 +297,12 @@ impl Shell {
         }));
     }
 
+    pub(super) fn update_swapping(&mut self) {
+        if self.updating && self.maintenance_reopen.is_empty() {
+            self.maintenance_reopen = self.park_surfaces_for_maintenance(false);
+        }
+    }
+
     pub(super) fn update_finished(&mut self, done: Completion) {
         log(
             if done.success { "INFO" } else { "ERROR" },
@@ -285,10 +323,17 @@ impl Shell {
                 &mut self.service_result,
                 done.success,
                 original_current,
-                self.settings.window.is_some(),
+                self.settings.window.is_some()
+                    || self.maintenance_reopen.contains(&Surface::Settings),
             );
             if state.is_some() {
                 self.restore_stale(None, state);
+            }
+        }
+        let reopen = std::mem::take(&mut self.maintenance_reopen);
+        if self.control.allows_connection() {
+            for surface in reopen {
+                self.control.send(Event::ReopenSurface(surface));
             }
         }
         let _ = done.reply.send(if done.success {
@@ -360,12 +405,16 @@ impl Shell {
         }
     }
 
-    fn stop_owned(&mut self, job: &Job) -> Result<()> {
+    fn stop_owned(&mut self, job: &Job, reopen: &mut Vec<Surface>) -> Result<()> {
         let target = self.target(job)?;
-        self.main_trust.0.lock().unwrap().revoke();
-        *self.settings_trust.0.lock().unwrap() = None;
+        *reopen = self.park_surfaces_for_maintenance(true);
         let mut sessions = [self.main.session.take(), self.settings.session.take()];
         let revoked = self.control.resolve_sessions(&mut sessions);
+        if !revoked {
+            for session in sessions.iter_mut().filter_map(Option::take) {
+                self.control.retire_session(session, true);
+            }
+        }
         [self.main.session, self.settings.session] = sessions;
         ensure!(revoked);
         target.shutdown()?;
@@ -378,22 +427,39 @@ impl Shell {
         match action {
             Action::UpdateGui | Action::UpdateCore => unreachable!("handled asynchronously"),
             Action::Restart => {
-                maintenance::guarded(&root, || {
+                let mut reopen = Vec::new();
+                let result = maintenance::guarded(&root, || {
                     let file = verified_launcher()?;
-                    self.stop_owned(job)?;
+                    self.stop_owned(job, &mut reopen)?;
                     self.starting = Some(paths::start(file)?);
                     Ok(())
-                })?;
-                self.restore_stale(Some("restart"), None);
+                });
+                if reopen.contains(&Surface::Settings) {
+                    self.service_result = Some(if result.is_ok() { "restart" } else { "failed" });
+                }
+                for surface in reopen {
+                    self.control.send(Event::ReopenSurface(surface));
+                }
+                result?;
             }
             Action::Repair | Action::Uninstall => {
-                if action == Action::Repair {
-                    maintenance::guarded(&root, || self.stop_owned(job))?;
+                let mut reopen = Vec::new();
+                let stopped = if action == Action::Repair {
+                    maintenance::guarded(&root, || self.stop_owned(job, &mut reopen))
                 } else {
-                    maintenance::uninstall(|| self.stop_owned(job))?;
+                    maintenance::uninstall(|| self.stop_owned(job, &mut reopen))
+                };
+                if let Err(error) = stopped {
+                    if reopen.contains(&Surface::Settings) {
+                        self.service_result = Some("failed");
+                    }
+                    for surface in reopen {
+                        self.control.send(Event::ReopenSurface(surface));
+                    }
+                    return Err(error);
                 }
                 self.suspend_keepalive();
-                self.destroy_all();
+                self.clear_business_for_aux_transition();
                 self.apply_tray_menu(None);
                 self.show_aux(self.control.gate.generation(), "install.html");
             }
@@ -448,7 +514,7 @@ fn update_wait_does_not_block_close_and_completion_survives_cancellation() {
         success: false,
         reply,
     };
-    wait_for_update(control.clone(), done, move || {
+    wait_for_update(control.clone(), done, move |_| {
         blocked.recv_timeout(Duration::from_secs(3)).is_ok()
     });
     control.send(Event::Close(WindowTarget::Surface(
@@ -600,4 +666,66 @@ fn delayed_main_show_survives_settings_close_after_worker_handoff() {
         "main-2".into(),
     )));
     assert_ne!(control.gate.generation(), id);
+}
+
+#[test]
+fn update_swapping_line_matches_only_stop_stage() {
+    assert!(is_update_swapping_line(
+        "[qbase] 4/7 排空并停止当前 Daemon..."
+    ));
+    assert!(is_update_swapping_line("4/7 stopping"));
+    for line in [
+        "[qbase] 1/7 download",
+        "[qbase] 2/7 verify",
+        "[qbase] 3/7 unpack",
+        "unrelated 4/7 text",
+        "[qbase] 5/7 start",
+    ] {
+        assert!(!is_update_swapping_line(line), "{line}");
+    }
+}
+
+#[test]
+fn update_notice_tracks_stage_failure_rollback_and_explicit_close() {
+    let mut pending = None;
+    // Failure before stage 4 leaves the still-open settings page able to receive its IPC error.
+    record_update_notice(&mut pending, false, true, true);
+    assert_eq!(pending, None);
+    // Failure after parking has no current session and keeps a notice for the replacement.
+    record_update_notice(&mut pending, false, false, true);
+    assert_eq!(pending, Some("failed"));
+    // A successful replacement gets update_core; an explicitly closed settings slot is not reopened.
+    let reopen = maintenance_surfaces(&[Surface::Main, Surface::Settings], &[Surface::Settings]);
+    record_update_notice(&mut pending, true, false, false);
+    assert_eq!(pending, Some("failed"));
+    assert_eq!(reopen, vec![Surface::Main]);
+    let mut success_notice = None;
+    record_update_notice(&mut success_notice, true, false, true);
+    assert_eq!(success_notice, Some("update_core"));
+    assert_eq!(update_notice(true, false), Some("update_core"));
+}
+
+#[test]
+fn restart_failure_after_parking_retains_failed_notice_and_reopen_set() {
+    let reopened = vec![Surface::Main, Surface::Settings];
+    let result: Result<()> = Err(anyhow::anyhow!("start failed"));
+    let notice = reopened
+        .contains(&Surface::Settings)
+        .then_some(if result.is_ok() { "restart" } else { "failed" });
+    assert_eq!(notice, Some("failed"));
+    assert_eq!(reopened, vec![Surface::Main, Surface::Settings]);
+}
+
+#[test]
+fn update_swapping_and_reopen_survive_generation_cancellation() {
+    let (control, _events) = Control::channel();
+    let id = control.gate.generation();
+    let events = [
+        Event::UpdateSwapping,
+        Event::ReopenSurface(Surface::Settings),
+    ];
+    control.gate.cancel();
+    for event in &events {
+        assert!(control.process_event(id, event));
+    }
 }

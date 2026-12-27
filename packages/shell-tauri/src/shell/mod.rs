@@ -549,7 +549,14 @@ impl Shell {
                 Ok((id, event)) if self.control.process_event(id, &event) => {
                     match event {
                         Event::Maintenance(job) => self.maintenance(job),
+                        Event::UpdateSwapping => self.update_swapping(),
                         Event::UpdateFinished(done) => self.update_finished(done),
+                        Event::ReopenSurface(surface)
+                            if self.control.allows_connection() && !self.updating =>
+                        {
+                            self.connect(self.control.gate.generation(), Event::Open(surface));
+                        }
+                        Event::ReopenSurface(_) => {}
                         Event::RestoreSurface(surface, label) => {
                             self.restore_surface(id, surface, label)
                         }
@@ -623,6 +630,7 @@ impl Shell {
                             {
                                 return;
                             }
+                            self.maintenance_reopen.clear();
                             if !closed {
                                 // A partial failure must not leave an authorized window
                                 // whose session has already been revoked.
@@ -1137,6 +1145,7 @@ pub fn run() {
                 settings: WindowSlot::default(),
                 service_result: None,
                 updating: false,
+                maintenance_reopen: Vec::new(),
                 main_trust: main_trust_for_shell,
                 settings_trust: settings_trust_for_shell,
                 aux: None,
