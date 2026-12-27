@@ -3,7 +3,7 @@ import { chmodSync, existsSync, truncateSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { diagnostic, diagnosticDirectory, logsPath, readDiagnosticLogs } from "./diagnostics-log.js";
+import { diagnostic, diagnosticDirectory, failureCode, logsPath, readDiagnosticLogs } from "./diagnostics-log.js";
 
 let home: string;
 test.beforeEach(() => {
@@ -149,4 +149,58 @@ test("ui channel writes, rotates and reads like the other sources", () => {
   const merged = readDiagnosticLogs({ source: "all" });
   assert.ok(merged.some((line) => line.includes("[ui.window_error]")));
   if (process.getuid) assert.equal(statSync(file).mode & 0o777, 0o600);
+});
+
+function networkFailure(cause: Error) {
+  return new TypeError("fetch failed", { cause });
+}
+
+test("failureCode classifies network, HTTP, redirect and size failures without raw text", () => {
+  const timed = new Error("headers timeout");
+  timed.name = "TimeoutError";
+  const connectTimeout = networkFailure(Object.assign(new Error("connect timeout"), { code: "UND_ERR_CONNECT_TIMEOUT" }));
+  assert.equal(failureCode(timed), "TIMEOUT");
+  assert.equal(failureCode(Object.assign(new Error("request aborted"), { name: "AbortError" })), "TIMEOUT");
+  assert.equal(failureCode(connectTimeout), "TIMEOUT");
+  assert.equal(failureCode(Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT" })), "ETIMEDOUT");
+  assert.equal(failureCode(networkFailure(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }))),
+    "NETWORK_ERROR");
+  assert.equal(failureCode(networkFailure(Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" }))),
+    "NETWORK_ERROR");
+  assert.equal(failureCode(new TypeError("fetch failed")), "NETWORK_ERROR");
+  assert.equal(failureCode(Object.assign(new Error("https://dl-qbase.zgq.me/x.json: HTTP 404"), { status: 404 })),
+    "HTTP_404");
+  assert.equal(failureCode(Object.assign(new Error("https://dl-qbase.zgq.me/x.json: HTTP 429"), { status: 429 })),
+    "HTTP_429");
+  assert.equal(failureCode(Object.assign(new Error("https://dl-qbase.zgq.me/x.json: HTTP 403"), { status: 403 })),
+    "HTTP_4XX");
+  assert.equal(failureCode(Object.assign(new Error("https://dl-qbase.zgq.me/x.json: HTTP 503"), { status: 503 })),
+    "HTTP_5XX");
+  assert.equal(failureCode(networkFailure(new Error("unexpected redirect"))), "REDIRECT_BLOCKED");
+  assert.equal(failureCode(new Error("Unexpected download size")), "SIZE_LIMIT");
+  const registered = new Error("vault is not registered");
+  registered.name = "ObsidianVaultNotRegisteredError";
+  assert.equal(failureCode(registered), "NOT_REGISTERED");
+  const installed = new Error("codex app missing");
+  installed.name = "WorkBuddyAppNotInstalledError";
+  assert.equal(failureCode(installed), "NOT_INSTALLED");
+  assert.equal(failureCode(Object.assign(new Error("lock busy"), { code: "LOCK_BUSY" })), "LOCK_TIMEOUT");
+  assert.equal(failureCode(Object.assign(new Error("vault write rejected"), { code: "LOCK_BUSY" })), "LOCK_BUSY");
+  assert.equal(failureCode(Object.assign(new Error("outcome unknown"), { code: "OUTCOME_UNKNOWN" })), "OUTCOME_UNKNOWN");
+  assert.equal(failureCode(new Error("SHA-256 mismatch")), "CHECKSUM_FAILED");
+  assert.equal(failureCode(new Error("launcher entry missing")), "LAUNCHER_FAILED");
+  assert.equal(failureCode(new Error("Invalid UI bundle")), "VERIFY_FAILED");
+  assert.equal(failureCode(Object.assign(new Error("open failed"), { code: "ENOENT" })), "ENOENT");
+  assert.equal(failureCode(Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" })), "ECONNREFUSED");
+  assert.equal(failureCode(new Error("nothing to classify")), "EXEC_FAILED");
+  assert.equal(failureCode("not an error"), "EXEC_FAILED");
+});
+
+test("download retry diagnostics keep only the fixed failure code", () => {
+  const secret = "https://user:token@dl-qbase.zgq.me/blobs/aa/private-note.tar.gz";
+  const error = Object.assign(new Error(secret + ": HTTP 503"), { status: 503 });
+  diagnostic("daemon.update", "download_retry", "WARN", { attempt: 1, code: failureCode(error) });
+  const [record] = readFileSync(join(logsPath(), "daemon.log"), "utf8").trimEnd().split("\n");
+  assert.match(record!, /WARN \[daemon\.update\] download_retry attempt=1 code=HTTP_5XX$/);
+  assert.doesNotMatch(record!, /dl-qbase|blobs|private-note|token|503/);
 });
