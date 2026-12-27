@@ -139,7 +139,7 @@ export function MainWindowSurface({
   onOpenSettings,
 }: MainWindowSurfaceProps) {
   const host = useHostBridge();
-  const hideSidebarBrand = host.desktop && host.platform === "windows";
+  const hideSidebarBrand = host.desktop;
   const queryClient = useQueryClient();
   const [passiveReport, setPassiveReport] = useState(() => queryClient.getQueryData?.<{ report?: import("@qbase/core/daemon-protocol").UpdateCheckReport | null }>(qbaseKeys.passiveUpdateCheck)?.report ?? null);
   const autoCheckUpdates = useAppStore((s) => s.autoCheckUpdates);
@@ -505,7 +505,7 @@ export function MainWindowSurface({
 
   if (isZeroVaultWelcome) {
     return (
-      <div className="welcome-shell">
+      <div className={host.desktop ? "welcome-shell surface-desktop" : "welcome-shell"}>
         <main className="welcome-main">
           <div className="topbar-actions welcome-actions">
             {connectionStatus}
@@ -593,7 +593,7 @@ export function MainWindowSurface({
   );
 
   return (
-    <div className="desk">
+    <div className={host.desktop ? "desk desk-desktop" : "desk"}>
       {drawerOpen && (
         <div
           className="drawer-backdrop"

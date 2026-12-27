@@ -103,7 +103,7 @@ export function SettingsWindowSurface({
   }, [active, client, queryClient]);
 
   return (
-    <div className="settings-shell">
+    <div className={desktop ? "settings-shell surface-desktop" : "settings-shell"}>
       {!desktop && onBackToMain && (
         <header className="topbar">
           <div className="topbar-left">
