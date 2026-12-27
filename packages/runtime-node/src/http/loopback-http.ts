@@ -33,7 +33,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { BOOTSTRAP_VERSION, decodeDaemonHealth, UI_API_REV, fingerprintPattern, errorStatus, type ErrorCode, type Scope } from "@qbase/core/daemon-protocol";
+import { BOOTSTRAP_VERSION, decodeDaemonHealth, UI_API_REV, fingerprintPattern, errorStatus, type ErrorCode, type Scope, type UpdateCheckReport } from "@qbase/core/daemon-protocol";
 import type { DaemonExecRequest, DaemonExecResult } from "./exec-contract.js";
 
 interface VaultEvents {
@@ -49,6 +49,8 @@ export type HttpOp = "http.ensure" | "http.issue_ticket" | "http.issue_session" 
 
 export const BROWSER_SESSION_IDLE_TTL_MS = 2 * 60 * 60 * 1000;
 export const BROWSER_SESSION_ABSOLUTE_TTL_MS = 12 * 60 * 60 * 1000;
+export const PASSIVE_UPDATE_CHECK_TTL_MS = 7_200_000;
+export const PASSIVE_UPDATE_FAILURE_BACKOFF_MS = 900_000;
 
 const defaultRevisions = { api_rev: UI_API_REV, min_ui_rev: 1 };
 
@@ -60,6 +62,7 @@ export interface LoopbackOptions {
   browserIdleTtlMs?: number;
   browserAbsoluteTtlMs?: number;
   cleanupIntervalMs?: number;
+  checkUpdates?: () => Promise<UpdateCheckReport>;
 }
 
 type Session = {
@@ -182,6 +185,7 @@ export interface DaemonRequestContext {
   credentials: Credentials;
   clientErrors: ClientErrorRateLimit;
   events: VaultEvents;
+  passiveUpdateCheck?: (force?: boolean) => Promise<{ status: "checked" | "cached" | "disabled" | "backoff" | "error"; checkedAt: number | null; report: UpdateCheckReport | null }>;
 }
 
 function fail(code: ErrorCode, message?: string) {
@@ -238,7 +242,7 @@ export async function application(
     search &&
     path !== "/v1/bootstrap" &&
     path !== "/v1/events" &&
-    path !== "/v1/integrations/status" &&
+    path !== "/v1/integrations/status" && !(path === "/v1/update/check" && search === "?mode=passive") &&
     !/^\/v1\/vaults\/vk_[a-f0-9]{16}\/snapshots$/.test(path)
   )
     return fail("BAD_REQUEST");
@@ -293,10 +297,23 @@ export async function application(
   }
   if (path === "/v1/update/check") {
     if (post) return fail("METHOD");
-    credentials.touch(session);
+    const passive = search === "?mode=passive";
+    if (!passive) credentials.touch(session);
+    if (passive) {
+      try {
+        const result = context.passiveUpdateCheck
+          ? await context.passiveUpdateCheck()
+          : { status: "error" as const, checkedAt: null, report: null };
+        return success(result);
+      }
+      catch { return success({ status: "error", checkedAt: null, report: null }); }
+    }
     try {
-      const { checkUpdates } = await import("../distribution/update-check.js");
-      const report = await checkUpdates();
+      const result = context.passiveUpdateCheck
+        ? await context.passiveUpdateCheck(true)
+        : { status: "error" as const, checkedAt: null, report: null };
+      if (result.status !== "checked" || !result.report) return fail("EXEC_FAILED");
+      const report = result.report;
       return success({
         version: report.version,
         available: report.available,
@@ -724,6 +741,9 @@ export class Loopback {
   private credentials: Credentials;
   private clientErrors = new ClientErrorRateLimit();
   private cleanup?: NodeJS.Timeout;
+  private updateCache: { report: UpdateCheckReport; checkedAt: number } | null = null;
+  private updateFailureAt: number | null = null;
+  private updateInFlight: Promise<UpdateCheckReport> | undefined;
   constructor(
     readonly events: VaultEvents,
     private context: Omit<DaemonRequestContext, "credentials" | "clientErrors" | "events">,
@@ -735,6 +755,35 @@ export class Loopback {
     this.revisions = { api_rev: apiRev, min_ui_rev: minUiRev };
     decodeDaemonHealth(this.revisions);
     this.credentials = new Credentials(options);
+  }
+
+  private async checkUpdates() {
+    if (this.updateInFlight) return this.updateInFlight;
+    const task = (this.options?.checkUpdates ?? (async () => {
+      const { checkUpdates } = await import("../distribution/update-check.js");
+      return checkUpdates();
+    }))();
+    this.updateInFlight = task;
+    try { return await task; } finally { if (this.updateInFlight === task) this.updateInFlight = undefined; }
+  }
+  private async passiveUpdateCheck(force = false) {
+    const now = this.options?.now?.() ?? Date.now();
+    if (!force && !(await readPreferences()).autoCheckUpdates)
+      return { status: "disabled" as const, checkedAt: this.updateCache?.checkedAt ?? null, report: null };
+    if (!force && this.updateCache && now - this.updateCache.checkedAt < PASSIVE_UPDATE_CHECK_TTL_MS)
+      return { status: "cached" as const, ...this.updateCache };
+    if (!force && this.updateFailureAt !== null && now - this.updateFailureAt < PASSIVE_UPDATE_FAILURE_BACKOFF_MS)
+      return { status: "backoff" as const, checkedAt: this.updateCache?.checkedAt ?? null, report: this.updateCache?.report ?? null };
+    try {
+      const report = await this.checkUpdates();
+      const checkedAt = this.options?.now?.() ?? Date.now();
+      this.updateCache = { report, checkedAt };
+      this.updateFailureAt = null;
+      return { status: "checked" as const, checkedAt, report };
+    } catch {
+      this.updateFailureAt = now;
+      return { status: "error" as const, checkedAt: this.updateCache?.checkedAt ?? null, report: this.updateCache?.report ?? null };
+    }
   }
 
   revoke(token: string) {
@@ -862,6 +911,7 @@ export class Loopback {
           events: this.events,
           credentials: this.credentials,
           clientErrors: this.clientErrors,
+          passiveUpdateCheck: force => this.passiveUpdateCheck(force),
         }, this.revisions).catch(() => fail("EXEC_FAILED"));
         if (!req.complete) res.shouldKeepAlive = false;
       }

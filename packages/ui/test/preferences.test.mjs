@@ -8,7 +8,7 @@ import { DEFAULT_PREVIEW_CONFIG } from "../preview/config.ts";
 
 test("delayed reads, focus and SSE cannot overwrite queued optimistic changes", async t => {
   const cache = createDaemonQueryClient();
-  const initial = { theme: "light", preferredAiLauncher: null };
+  const initial = { theme: "light", preferredAiLauncher: null, autoCheckUpdates: true };
   let stored = initial;
   const reads = [];
   const writes = [];
@@ -49,7 +49,7 @@ test("delayed reads, focus and SSE cannot overwrite queued optimistic changes", 
   assert.deepEqual(applied, []);
   writes[1].resolve();
   await last;
-  const expected = { theme: "dark", preferredAiLauncher: "codex" };
+  const expected = { theme: "dark", preferredAiLauncher: "codex", autoCheckUpdates: true };
   assert.deepEqual(applied, [expected]);
   assert.notEqual(reads.at(-1), stale);
   reads.at(-1).resolve(expected);
@@ -77,10 +77,12 @@ test("toolbar and mock API share preferences only within the same workbench", { 
   await changed.promise;
   assert.equal((await main.readBootstrap()).preferences.theme, "dark");
   await settings.preferences(signal, { preferredAiLauncher: "codex" });
-  assert.deepEqual(await main.preferences(signal), { theme: "dark", preferredAiLauncher: "codex" });
-  for (const bad of [{}, { autostart: true }, { theme: "blue" }, { preferredAiLauncher: 42 }])
+  assert.deepEqual(await main.preferences(signal), { theme: "dark", preferredAiLauncher: "codex", autoCheckUpdates: true });
+  await settings.preferences(signal, { autoCheckUpdates: false });
+  assert.equal((await main.preferences(signal)).autoCheckUpdates, false);
+  for (const bad of [{}, { autostart: true }, { theme: "blue" }, { preferredAiLauncher: 42 }, { autoCheckUpdates: "false" }])
     await assert.rejects(settings.preferences(signal, bad));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(otherChanges, 0);
-  assert.deepEqual(await other.preferences(signal), { theme: "light", preferredAiLauncher: null });
+  assert.deepEqual(await other.preferences(signal), { theme: "light", preferredAiLauncher: null, autoCheckUpdates: true });
 });

@@ -13,6 +13,7 @@ import {
   isKnownDaemonEventType,
   decodeOutcome,
   decodeUpdateCheck,
+  decodePassiveUpdateCheck,
   decodeVaultProbe,
   decodeVaultCreate,
   decodeVaultUnregister,
@@ -25,6 +26,7 @@ import {
   type Outcome,
   type DaemonEvent,
   type UpdateCheckReport,
+  type PassiveUpdateCheckResponse,
   type VaultProbeResult,
   type VaultCreateLayout,
   type VaultCreateResult,
@@ -671,6 +673,11 @@ export async function connect(
         cleanGui = guiNotes ? { ...guiWithoutNotes, releaseNotes: guiNotes } : guiWithoutNotes;
       }
       return decodeUpdateCheck({ ...report, ...(notes && { releaseNotes: notes }), ...(gui !== undefined && { gui: cleanGui }) });
+    },
+    async checkUpdatesPassive(signal: AbortSignal): Promise<PassiveUpdateCheckResponse> {
+      const reply = decodeReply(await (await request("update/check?mode=passive", AbortSignal.any([signal, AbortSignal.timeout(20000)]) )).text());
+      if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
+      return decodePassiveUpdateCheck(reply.data);
     },
     async openBackupDir(key: string, targetName: string): Promise<void> {
       await yieldNativeForeground();

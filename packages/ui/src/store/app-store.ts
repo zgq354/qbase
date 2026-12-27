@@ -44,6 +44,7 @@ export type AppStoreState = {
   handoffByVault: Record<string, boolean | undefined>;
   skillGuideDismissed: boolean;
   preferredAiLauncher: string | null;
+  autoCheckUpdates: boolean;
   onboardingDialogOpen: boolean;
   drawerOpen: boolean;
   switcherOpen: boolean;
@@ -65,6 +66,7 @@ export type AppStoreState = {
   dismissVaultHandoff: (vaultKey: string) => void;
   dismissSkillGuide: () => void;
   setPreferredAiLauncher: (id: string | null) => void;
+  setAutoCheckUpdates: (enabled: boolean) => void;
   setOnboardingDialogOpen: (open: boolean) => void;
   setDrawerOpen: (open: boolean) => void;
   setSwitcherOpen: (open: boolean) => void;
@@ -131,6 +133,7 @@ const initialState = {
   handoffByVault: {} as Record<string, boolean | undefined>,
   skillGuideDismissed: readSkillGuideDismissed(),
   preferredAiLauncher: readPreferredAiLauncher(),
+  autoCheckUpdates: true,
   onboardingDialogOpen: false,
   drawerOpen: false,
   switcherOpen: false,
@@ -228,6 +231,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setPreferredAiLauncher: (id) => {
     set({ preferredAiLauncher: id });
   },
+  setAutoCheckUpdates: (enabled) => set({ autoCheckUpdates: enabled }),
   setOnboardingDialogOpen: (onboardingDialogOpen) => set({ onboardingDialogOpen }),
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   setSwitcherOpen: (switcherOpen) => set({ switcherOpen }),

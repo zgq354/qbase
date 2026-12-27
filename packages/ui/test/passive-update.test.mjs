@@ -1,0 +1,26 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { hasAnyUpdateNotice } from "../src/data/update-notice.ts";
+
+const currentGui = { state: "up_to_date", channel: "preview" };
+const coreReport = { version: "1.0.0", available: "1.1.0", channel: "preview", needsUpdate: true, outdatedSkills: [] };
+const guiReport = { ...coreReport, needsUpdate: false, gui: { published: true, version: "2.0.0-preview.4" } };
+
+test("main notice covers Core-only and GUI-only updates", () => {
+  assert.equal(hasAnyUpdateNotice(coreReport, currentGui, "2.0.0-preview.3", true, true), true);
+  assert.equal(hasAnyUpdateNotice(guiReport, currentGui, "2.0.0-preview.3", true, true), true);
+});
+
+test("disabled automation hides the notice and old Daemon falls back to host GUI state", () => {
+  assert.equal(hasAnyUpdateNotice(coreReport, { state: "available" }, "1.0.0", false, true), false);
+  assert.equal(hasAnyUpdateNotice(undefined, { state: "available" }, "1.0.0", false, false), true);
+  assert.equal(hasAnyUpdateNotice(undefined, currentGui, "1.0.0", true, false), false);
+});
+
+test("settings offers the preference switch only behind both HTTP capabilities", () => {
+  const source = readFileSync(new URL("../src/modules/settings/settings.tsx", import.meta.url), "utf8");
+  assert.match(source, /supportsPreferences\(client\) && supportsPassiveUpdateCheck\(client\)/);
+  assert.match(source, /role="switch" aria-checked=\{autoCheckUpdates\}/);
+  assert.match(source, /自动检查更新/);
+});

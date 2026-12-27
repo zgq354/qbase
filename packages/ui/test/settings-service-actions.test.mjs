@@ -97,6 +97,7 @@ function mountSettings({ status, health = { data: { pid: 42819, release_id: "pre
     "@qbase/core/daemon-protocol": protocol,
     react: reactStub,
     "react/jsx-runtime": jsxRuntime,
+    "@tanstack/react-query": { useQueryClient: () => ({ setQueryData() {} }) },
     "./uninstall": { removableSkills, ...loadTsx("modules/settings/uninstall.ts") },
     "./ReleaseNotesDialog": { ReleaseNotesDialog: () => null },
     "../../platform/runtime": { useHostBridge: () => host },
@@ -117,6 +118,8 @@ function mountSettings({ status, health = { data: { pid: 42819, release_id: "pre
       },
     },
     "../../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
+    "../../store/app-store": { useAppStore: Object.assign(select => select({ autoCheckUpdates: true }), { getState: () => ({ setAutoCheckUpdates() {} }) }) },
     "../../data/queries": {
       useVaultsQuery: () => ({ data: [] }),
       useDaemonHealthQuery: () => health,

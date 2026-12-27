@@ -10,7 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { readPreferences, writePreferences } from "./preferences.js";
 
-const defaults = { theme: "system", preferredAiLauncher: null };
+const defaults = { theme: "system", preferredAiLauncher: null, autoCheckUpdates: true };
 
 test("preferences serialize patches, replace atomically and guard future schemas", async t => {
   const home = await mkdtemp(join(tmpdir(), "preferences-"));
@@ -20,15 +20,16 @@ test("preferences serialize patches, replace atomically and guard future schemas
   await Promise.all([
     writePreferences({ theme: "dark" }, home),
     writePreferences({ preferredAiLauncher: "codex" }, home),
+    writePreferences({ autoCheckUpdates: false }, home),
   ]);
-  const expected = { theme: "dark", preferredAiLauncher: "codex" };
+  const expected = { theme: "dark", preferredAiLauncher: "codex", autoCheckUpdates: false };
   assert.deepEqual(await readPreferences(home), expected);
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { schema_version: 1, ...expected });
   const before = await stat(file);
   if (process.platform !== "win32") assert.equal(before.mode & 0o777, 0o600);
   await writePreferences({ preferredAiLauncher: null }, home);
   assert.notEqual((await stat(file)).ino, before.ino);
-  assert.deepEqual(await readPreferences(home), { ...defaults, theme: "dark" });
+  assert.deepEqual(await readPreferences(home), { ...defaults, theme: "dark", autoCheckUpdates: false });
   for (const invalid of ["{", '{"schema_version":1,"theme":"other"}', Buffer.from([255])]) {
     await writeFile(file, invalid);
     assert.deepEqual(await readPreferences(home), defaults);
@@ -67,13 +68,14 @@ test("each invalid field defaults independently and a partial repair keeps its s
   const home = await mkdtemp(join(tmpdir(), "preferences-"));
   t.after(() => rm(home, { recursive: true }));
   const file = join(home, "preferences.json");
-  await writeFile(file, JSON.stringify({ schema_version: 1, theme: "dark", preferredAiLauncher: 42 }));
+  await writeFile(file, JSON.stringify({ schema_version: 1, theme: "dark", preferredAiLauncher: 42, autoCheckUpdates: "yes" }));
   assert.deepEqual(await readPreferences(home), { ...defaults, theme: "dark" });
-  const repaired = { theme: "dark", preferredAiLauncher: "codex" };
+  const repaired = { theme: "dark", preferredAiLauncher: "codex", autoCheckUpdates: true };
   assert.deepEqual(await writePreferences({ preferredAiLauncher: "codex" }, home), repaired);
   await writeFile(file, JSON.stringify({ schema_version: 1, theme: false, preferredAiLauncher: "codex" }));
   assert.deepEqual(await readPreferences(home), { ...defaults, preferredAiLauncher: "codex" });
-  assert.deepEqual(await writePreferences({ theme: "dark" }, home), repaired);
+  assert.deepEqual(await writePreferences({ theme: "dark", autoCheckUpdates: false }, home), { ...repaired, autoCheckUpdates: false });
+  await assert.rejects(writePreferences({ autoCheckUpdates: "false" as unknown as boolean }, home));
 });
 
 test("another process cannot commit while the preferences transaction owns the lock", async t => {
@@ -94,7 +96,7 @@ test("another process cannot commit while the preferences transaction owns the l
     lock.close();
     await child;
   }
-  assert.deepEqual(await readPreferences(home), { theme: "dark", preferredAiLauncher: "codex" });
+  assert.deepEqual(await readPreferences(home), { theme: "dark", preferredAiLauncher: "codex", autoCheckUpdates: true });
 });
 
 test("a future schema published after temp flush survives replacement", async t => {

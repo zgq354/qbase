@@ -6,6 +6,9 @@ import { qbaseKeys } from "./queries.ts";
 export function supportsPreferences(client?: Client) {
   return hasDaemonCapability(client?.initialHealth, CAPABILITIES.HTTP_PREFERENCES_V1);
 }
+export function supportsPassiveUpdateCheck(client?: Client) {
+  return hasDaemonCapability(client?.initialHealth, CAPABILITIES.UPDATE_PASSIVE_CHECK);
+}
 
 export function connectPreferences(client: Client, cache: QueryClient, initial: UserPreferences,
   apply: (value: UserPreferences) => void, failed: () => void) {

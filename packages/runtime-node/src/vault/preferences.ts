@@ -6,7 +6,7 @@ import { withSqliteLock } from "./sqlite-lock.js";
 import { decodePreferencesPatch, type UserPreferences, type UserPreferencesPatch } from "@qbase/core/daemon-protocol";
 import { resolveLocalDataHome } from "./backup.js";
 
-const defaults: UserPreferences = { theme: "system", preferredAiLauncher: null };
+const defaults: UserPreferences = { theme: "system", preferredAiLauncher: null, autoCheckUpdates: true };
 const limit = 64 * 1024;
 
 async function load(home: string, writing: boolean): Promise<UserPreferences> {
@@ -47,7 +47,7 @@ async function load(home: string, writing: boolean): Promise<UserPreferences> {
   if (writing && data?.schema_version > 1) throw Error("Newer preferences schema version");
   if (data?.schema_version !== 1) return { ...defaults };
   const result = { ...defaults };
-  for (const key of ["theme", "preferredAiLauncher"] as const) {
+  for (const key of ["theme", "preferredAiLauncher", "autoCheckUpdates"] as const) {
     if (!(key in data)) continue;
     try {
       Object.assign(result, decodePreferencesPatch({ [key]: data[key] }));
