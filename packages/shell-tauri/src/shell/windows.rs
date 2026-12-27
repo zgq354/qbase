@@ -94,7 +94,7 @@ pub(super) struct Shell {
     pub(super) settings: WindowSlot,
     pub(super) service_result: Option<&'static str>,
     pub(super) updating: bool,
-    pub(super) maintenance_reopen: Vec<Surface>,
+    pub(super) maintenance_reopen: Vec<(Surface, String)>,
     pub(super) main_trust: MainTrust,
     pub(super) settings_trust: SettingsTrust,
     pub(super) aux: Option<AuxWindow>,
@@ -413,30 +413,30 @@ impl Shell {
     pub(super) fn park_surfaces_for_maintenance(
         &mut self,
         preserve_sessions: bool,
-    ) -> Vec<Surface> {
-        let recovery = self.control.recovery.lock().unwrap();
+    ) -> Vec<(Surface, String)> {
+        let mut recovery = self.control.recovery.lock().unwrap();
         let live: Vec<_> = [Surface::Main, Surface::Settings]
             .into_iter()
-            .filter(|surface| self.slot(*surface).window.is_some())
-            .collect();
-        let closing: Vec<_> = live
-            .iter()
-            .copied()
-            .filter(|surface| {
-                self.slot(*surface)
+            .filter_map(|surface| {
+                self.slot(surface)
                     .window
                     .as_ref()
-                    .is_some_and(|window| recovery.closing(window.label()))
+                    .map(|window| (surface, window.label().to_owned()))
             })
             .collect();
-        let reopen = maintenance_surfaces(&live, &closing);
+        let reopen: Vec<_> = live
+            .iter()
+            .filter_map(|(surface, label)| {
+                recovery.park(label).then_some((*surface, label.clone()))
+            })
+            .collect();
         drop(recovery);
-        for surface in live.iter().copied() {
+        for (surface, _) in &live {
             match surface {
                 Surface::Main => self.main_trust.0.lock().unwrap().revoke(),
                 Surface::Settings => *self.settings_trust.0.lock().unwrap() = None,
             }
-            let slot = self.slot_mut(surface);
+            let slot = self.slot_mut(*surface);
             if let Some(window) = slot.window.take() {
                 if let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) {
                     slot.geometry = Some((position, size));
@@ -462,6 +462,7 @@ impl Shell {
     }
     pub(super) fn destroy_all(&mut self) {
         self.maintenance_reopen.clear();
+        self.control.recovery.lock().unwrap().parked.clear();
         self.main_trust.0.lock().unwrap().revoke();
         *self.settings_trust.0.lock().unwrap() = None;
         self.main.destroy(&self.control);
@@ -474,6 +475,7 @@ impl Shell {
     }
     pub(super) fn clear_business_for_aux_transition(&mut self) {
         self.maintenance_reopen.clear();
+        self.control.recovery.lock().unwrap().parked.clear();
         self.main_trust.0.lock().unwrap().revoke();
         *self.settings_trust.0.lock().unwrap() = None;
         self.main.destroy(&self.control);

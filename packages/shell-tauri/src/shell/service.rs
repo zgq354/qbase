@@ -195,23 +195,46 @@ pub(super) fn consume_notice(
 }
 
 impl Shell {
-    pub(super) fn reopen_surface(&mut self, surface: Surface) {
+    pub(super) fn reopen_surface(&mut self, surface: Surface, label: String) {
         if !self.control.allows_connection() || self.updating || self.slot(surface).window.is_some()
         {
+            self.control.recovery.lock().unwrap().parked.remove(&label);
             return;
         }
         let id = self.control.gate.generation();
-        self.control.recovery.lock().unwrap().restoring = Some(surface);
+        if !self
+            .control
+            .recovery
+            .lock()
+            .unwrap()
+            .begin_reopen(surface, &label)
+        {
+            return;
+        }
         if self.active(id) {
             self.connect(id, Event::Open(surface));
         }
-        self.control.recovery.lock().unwrap().restoring = None;
-        if !self.active(id)
+        let closed_during_reopen = self.control.recovery.lock().unwrap().closing(&label);
+        if closed_during_reopen {
+            self.control
+                .recovery
+                .lock()
+                .unwrap()
+                .finish_reopen(&label, false);
+            self.destroy_surface(surface);
+            return;
+        }
+        let retry = !self.active(id)
             && self.slot(surface).window.is_none()
             && self.control.allows_connection()
-            && !self.updating
-        {
-            self.control.send(Event::ReopenSurface(surface));
+            && !self.updating;
+        self.control
+            .recovery
+            .lock()
+            .unwrap()
+            .finish_reopen(&label, retry);
+        if retry {
+            self.control.send(Event::ReopenSurface(surface, label));
         }
     }
 
@@ -339,21 +362,26 @@ impl Shell {
                     .window
                     .as_ref()
                     .is_some_and(|w| !self.control.recovery.lock().unwrap().closing(w.label()));
+            let recovery = self.control.recovery.lock().unwrap();
+            let settings_open = self.settings.window.is_some()
+                || self.maintenance_reopen.iter().any(|(surface, label)| {
+                    *surface == Surface::Settings && recovery.parked.contains(label)
+                });
             record_update_notice(
                 &mut self.service_result,
                 done.success,
                 original_current,
-                self.settings.window.is_some()
-                    || self.maintenance_reopen.contains(&Surface::Settings),
+                settings_open,
             );
+            drop(recovery);
             if state.is_some() {
                 self.restore_stale(None, state);
             }
         }
         let reopen = std::mem::take(&mut self.maintenance_reopen);
         if self.control.allows_connection() {
-            for surface in reopen {
-                self.control.send(Event::ReopenSurface(surface));
+            for (surface, label) in reopen {
+                self.control.send(Event::ReopenSurface(surface, label));
             }
         }
         let _ = done.reply.send(if done.success {
@@ -425,7 +453,7 @@ impl Shell {
         }
     }
 
-    fn stop_owned(&mut self, job: &Job, reopen: &mut Vec<Surface>) -> Result<()> {
+    fn stop_owned(&mut self, job: &Job, reopen: &mut Vec<(Surface, String)>) -> Result<()> {
         let target = self.target(job)?;
         *reopen = self.park_surfaces_for_maintenance(true);
         let mut sessions = [self.main.session.take(), self.settings.session.take()];
@@ -454,11 +482,14 @@ impl Shell {
                     self.starting = Some(paths::start(file)?);
                     Ok(())
                 });
-                if reopen.contains(&Surface::Settings) {
+                if reopen
+                    .iter()
+                    .any(|(surface, _)| *surface == Surface::Settings)
+                {
                     self.service_result = Some(if result.is_ok() { "restart" } else { "failed" });
                 }
-                for surface in reopen {
-                    self.control.send(Event::ReopenSurface(surface));
+                for (surface, label) in reopen {
+                    self.control.send(Event::ReopenSurface(surface, label));
                 }
                 result?;
             }
@@ -470,11 +501,14 @@ impl Shell {
                     maintenance::uninstall(|| self.stop_owned(job, &mut reopen))
                 };
                 if let Err(error) = stopped {
-                    if reopen.contains(&Surface::Settings) {
+                    if reopen
+                        .iter()
+                        .any(|(surface, _)| *surface == Surface::Settings)
+                    {
                         self.service_result = Some("failed");
                     }
-                    for surface in reopen {
-                        self.control.send(Event::ReopenSurface(surface));
+                    for (surface, label) in reopen {
+                        self.control.send(Event::ReopenSurface(surface, label));
                     }
                     return Err(error);
                 }
@@ -742,7 +776,7 @@ fn update_swapping_and_reopen_survive_generation_cancellation() {
     let id = control.gate.generation();
     let events = [
         Event::UpdateSwapping,
-        Event::ReopenSurface(Surface::Settings),
+        Event::ReopenSurface(Surface::Settings, "settings-2".into()),
     ];
     control.gate.cancel();
     for event in &events {
@@ -764,4 +798,20 @@ fn closing_main_does_not_cancel_settings_handoff() {
         "main-2".into(),
     )));
     assert_eq!(control.gate.generation(), id);
+}
+
+#[test]
+fn parked_surface_close_prevents_reopen_before_and_after_closed_event() {
+    let (control, _events) = Control::channel();
+    assert!(control.recovery.lock().unwrap().park("main-1"));
+    control.send(Event::Close(WindowTarget::Surface(
+        Surface::Main,
+        "main-1".into(),
+    )));
+    {
+        let mut recovery = control.recovery.lock().unwrap();
+        assert!(!recovery.begin_reopen(Surface::Main, "main-1"));
+        recovery.closed("main-1");
+        assert!(!recovery.begin_reopen(Surface::Main, "main-1"));
+    }
 }
