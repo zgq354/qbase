@@ -109,8 +109,8 @@ qbase/
 
 日常安装与升级以 **`preview`** 为准。`canary` 供开发自测。本地文件夹、CLI 与 Agent Skill 可以独立完成记录、素材整理、快照和备份。
 
-- 运行 `qbase ui` (experimental) 可打开浏览器工作台。工作台与桌面端共用本地服务，支持新建或接入知识库、管理跟踪列表及连接常用应用。
-- 首批桌面端体验已合入 `main`，即将随 `preview` 开放。macOS 安装包经签名公证，Windows 为未签名实验预览包。可用 `qbase gui` (experimental) 管理桌面端。
+- 运行 `qbase ui` (experimental) 可打开浏览器工作台，与桌面端共用本地服务，支持新建或接入知识库、管理跟踪列表及连接常用应用。
+- 桌面端构建覆盖 macOS（签名公证）与 Windows（x64），也可用 `qbase gui` (experimental) 查询状态与更新。
 - 设置页支持重启、修复和安全卸载本地服务。服务无法启动时，可运行 `qbase logs` 离线排障。
 
 详见 [`docs/spec/protocol-v0.md`](docs/spec/protocol-v0.md)、[`docs/skill.md`](docs/skill.md)、[`docs/roadmap.md`](docs/roadmap.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。
