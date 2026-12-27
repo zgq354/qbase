@@ -47,6 +47,7 @@
 - **通道解析顺序**：`qbase update [check] [--channel <name>] [--json]` 按命令行参数、`QBASE_CHANNEL`、已装通道依次选择 `stable | preview | canary`，并在输出中报告通道来源。
 - **v2 优先与受控回退**：优先从 `https://dl-qbase.zgq.me` 读取目标通道 v2 清单；仅当明确返回 HTTP 404、当前 release 无 `release-v2.json` 且受管根无 `v2-migrated.json` 时允许回退 v1。清单损坏或字段冲突不得视为未迁移。
 - **更新触发与 Skill 提示**：通道、版本或本平台组件摘要变化均触发更新（版本仅比较相等性）。Skill 摘要与待同步客户端列表（`outdatedSkills`）独立报告，存在待同步 Skill 时在文本输出末尾给出同步提示。
+- **有界瞬时重试与失败分类**：清单与组件下载只对幂等 GET 的瞬时失败有界重试，默认最多 2 次（退避 300 ms 与 900 ms），范围为 `429`、`502`、`503`、`504` 与连接重置、DNS 抖动、超时等网络错误。`404`、其他 `4xx`、`500`、重定向拒绝、超出体积上限与 `SHA-256` 校验失败一律立即失败，不重试。每次重试前写入 `daemon.update` 的 `download_retry`（`WARN`），字段仅 `attempt` 与固定失败码，按 [diagnostics.md](diagnostics.md) §3 收敛为 `TIMEOUT`、`NETWORK_ERROR`、`HTTP_404`、`HTTP_429`、`HTTP_4XX`、`HTTP_5XX`、`REDIRECT_BLOCKED`、`SIZE_LIMIT`，不记录原始 URL 与异常文本。
 - **两阶段清单迁移**：
   - 早期纯 v1 受管安装首次更新经 v1 获得桥接 CLI，第二次更新经 v2 补齐完整 UI；经官网脚本按 v1 首装后同样需执行一次更新以取得完整 UI；
   - 校验归档大小、SHA-256 与解压边界后，以 v2 清单中的 `ui_manifest_sha256` 核验 UI 清单原始字节，再逐项校验资源；同版本亦支持修复损坏 UI。
@@ -56,6 +57,7 @@
 ## 5. 内部受管入口与跨安装器锁
 
 - **能力探测与转发入口**：Unix 首装探测目标 CLI 的 `--distribution-capabilities`，仅当返回 `internal_launcher: true` 时写入 `<managedRoot>/bin/qbase` 与外部 `~/.local/bin/qbase` 转发脚本（`# qbase-managed-forwarder`）；不支持内部入口的历史 CLI 使用带 `# qbase-preview` 标记的绝对路径直接入口。
+- **离线发布自检**：新版 CLI 提供单进程 `--self-test [--probe-vault <dir>]`，一次返回版本、更新通道、分发能力及可用时的 UI 能力；指定目录时还执行与 `qbase init <dir> --json` 相同的初始化并报告 `init_ok`。更新器优先调用该命令，严格校验每个字段与初始化产物；命令成功但任一结果不符时立即失败，不得降级掩盖不匹配。仅当目标 CLI 不支持或执行该命令失败时，回退到旧版 `--version`、`--update-capabilities`、`--distribution-capabilities`、收据写入、`--verify-ui` 与初始化验证步骤。独立探针参数继续保留以兼容历史更新器、安装脚本与桌面壳。
 - **桥接切换与 Windows 入口**：桥接更新器在锁内先创建内部入口再替换外部入口，中断后可安全重试；Windows 沿用内部 `bin/qbase.cmd`。
 - **跨安装器锁顺序**：安装脚本、更新器与桌面引导共用稳定父目录的 `<managedRoot>/../managed.install.lock`（Unix 依赖 Perl）。锁序固定为先取安装锁、再取更新锁；卸载持锁直至清理结束。历史更新器未参与安装锁，首跳迁移前建议先停服，避免并发安装、卸载与更新。
 

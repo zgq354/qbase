@@ -7,21 +7,59 @@ const sources = ["daemon", "cli", "shell", "ui"] as const;
 export type LogSource = typeof sources[number] | "all";
 export const logsPath = () => resolve(resolveLocalDataHome(), "runtime", "logs");
 
+// Fixed codes only. Messages and causes are inspected for shape, never logged.
+const failureCodes = [
+  "EACCES", "ENOENT", "EIO", "ENOSPC", "EPERM", "EEXIST", "ECONNREFUSED", "ETIMEDOUT",
+  "OUTCOME_UNKNOWN", "UPGRADE_REQUIRED", "DAEMON_DRAIN_FAILED", "UPDATE_ROLLED_BACK",
+  "PORTABLE_INSTALL_UNSUPPORTED", "LOCK_BUSY",
+];
+const timeoutCodes = [
+  "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT",
+];
+const networkCodes = [
+  "ECONNRESET", "ECONNREFUSED", "EPIPE", "EHOSTUNREACH", "ENETUNREACH", "ENOTFOUND", "EAI_AGAIN",
+  "UND_ERR_SOCKET", "UND_ERR_CLOSED", "UND_ERR_DESTROYED", "ERR_TLS_CERT_ALTNAME_INVALID",
+  "ERR_TLS_HANDSHAKE_TIMEOUT", "CERT_HAS_EXPIRED", "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "EPROTO",
+];
+
+function codeOf(error: Error | undefined) {
+  const code = error && (error as { code?: unknown }).code;
+  return typeof code === "string" ? code : undefined;
+}
+
 export function failureCode(error: unknown) {
   if (!(error instanceof Error)) return "EXEC_FAILED";
   if (error.name === "ObsidianVaultNotRegisteredError") return "NOT_REGISTERED";
   if (["CodexAppNotInstalledError", "WorkBuddyAppNotInstalledError"].includes(error.name)) return "NOT_INSTALLED";
   if (/locked|lock busy|lock.*timeout|timed out.*lock/i.test(error.message)) return "LOCK_TIMEOUT";
-  if (/timed out|timeout/i.test(error.message)) return "TIMEOUT";
+  const cause = error.cause instanceof Error ? error.cause : undefined;
+  const code = codeOf(error);
+  const causeCode = codeOf(cause);
+  if (/redirect/i.test(error.message) || (cause !== undefined && /redirect/i.test(cause.message)))
+    return "REDIRECT_BLOCKED";
+  if (/unexpected download size/i.test(error.message)) return "SIZE_LIMIT";
+  // A top-level ETIMEDOUT keeps its historical dedicated code.
+  if (code === "ETIMEDOUT") return "ETIMEDOUT";
+  if (error.name === "TimeoutError" || error.name === "AbortError" ||
+    [code, causeCode].some(item => item !== undefined && timeoutCodes.includes(item)) ||
+    /timed out|timeout/i.test(error.message) ||
+    (cause !== undefined && /timed out|timeout/i.test(cause.message))) return "TIMEOUT";
   if (/sha-?256|checksum/i.test(error.message)) return "CHECKSUM_FAILED";
   if (/launcher/i.test(error.message)) return "LAUNCHER_FAILED";
   if (/verification|invalid ui bundle/i.test(error.message)) return "VERIFY_FAILED";
-  const code = "code" in error ? error.code : undefined;
-  return typeof code === "string" && [
-    "EACCES", "ENOENT", "EIO", "ENOSPC", "EPERM", "EEXIST", "ECONNREFUSED", "ETIMEDOUT",
-    "OUTCOME_UNKNOWN", "UPGRADE_REQUIRED", "DAEMON_DRAIN_FAILED", "UPDATE_ROLLED_BACK",
-    "PORTABLE_INSTALL_UNSUPPORTED", "LOCK_BUSY",
-  ].includes(code) ? code : "EXEC_FAILED";
+  const status = (error as { status?: unknown }).status;
+  if (typeof status === "number") {
+    if (status === 404) return "HTTP_404";
+    if (status === 429) return "HTTP_429";
+    if (status >= 400 && status < 500) return "HTTP_4XX";
+    if (status >= 500 && status < 600) return "HTTP_5XX";
+  }
+  // The historical top-level code allowlist keeps precedence over network folding.
+  if (code !== undefined && failureCodes.includes(code)) return code;
+  if (error.message === "fetch failed" ||
+    [code, causeCode].some(item => item !== undefined && networkCodes.includes(item))) return "NETWORK_ERROR";
+  return "EXEC_FAILED";
 }
 
 function clean(value: string) {
