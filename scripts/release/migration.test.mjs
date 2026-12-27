@@ -178,7 +178,9 @@ async function migrate(t, root) {
     let uninstallEnv = env;
     let uninstallInstaller = installer;
     if (win) {
-      uninstallEnv = { ...env, Path: join(process.env.SystemRoot || "C:\\Windows", "System32") };
+      const systemRoot = process.env.SystemRoot || "C:\\Windows";
+      uninstallEnv = { ...env, Path: join(systemRoot, "System32"), PATH: join(systemRoot, "System32") };
+      uninstallInstaller = join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     } else {
       const tools = join(home, "no-path-node");
       mkdirSync(tools);
