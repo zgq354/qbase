@@ -191,7 +191,7 @@ pub(super) enum Event {
     Guide,
     Recover(u64, Recovery),
     ExitDesktop,
-    QuitForUpdate(crate::daemon::control::Reply),
+    QuitForUpdate(String, crate::daemon::control::Reply),
     Open(Surface),
     Browser,
     RefreshTray,
@@ -236,6 +236,7 @@ pub(super) struct Control {
     pub(super) menu_apply_seq: Arc<AtomicU64>,
     pub(super) tray_actions: Arc<Mutex<tray_menu::ActionRegistry>>,
     pub(super) has_window: Arc<AtomicBool>,
+    pub(super) update_all_gui_phase: Arc<AtomicBool>,
     pub(super) upgrading: Arc<AtomicBool>,
     pub(super) retirements: Arc<Mutex<Retirements>>,
     pub(super) probe_issuer: fn() -> Issuer,
@@ -252,6 +253,7 @@ impl Control {
             tray_actions: Arc::default(),
             menu_apply_seq: Arc::default(),
             has_window: Arc::default(),
+            update_all_gui_phase: Arc::default(),
             upgrading: Arc::default(),
             retirements: Arc::default(),
             probe_issuer: daemon::probe_issuer,
@@ -278,9 +280,14 @@ impl Control {
         }
     }
 
-    pub(super) fn remote(&self, quit: bool, reply: crate::daemon::control::Reply) {
+    pub(super) fn remote(
+        &self,
+        quit: bool,
+        transaction_id: String,
+        reply: crate::daemon::control::Reply,
+    ) {
         if quit {
-            self.send(Event::QuitForUpdate(reply));
+            self.send(Event::QuitForUpdate(transaction_id, reply));
         } else {
             // Status must not queue behind a connection attempt.
             let _ = reply.send(crate::daemon::control::Response {
@@ -301,7 +308,7 @@ impl Control {
                 | Event::Close(_)
                 | Event::Quit
                 | Event::ExitDesktop
-                | Event::QuitForUpdate(_)
+                | Event::QuitForUpdate(..)
         );
         let foreground =
             !self.allows_connection() && matches!(event, Event::Open(_) | Event::Guide);
@@ -452,7 +459,7 @@ impl Control {
                 }
                 self.gate.generation()
             }
-            Event::Quit | Event::ExitDesktop | Event::QuitForUpdate(_) => {
+            Event::Quit | Event::ExitDesktop | Event::QuitForUpdate(..) => {
                 self.gate.cancel();
                 self.gate.generation()
             }

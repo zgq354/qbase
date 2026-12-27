@@ -702,7 +702,7 @@ mod tests {
         let client = d.issue(false, |_| panic!("unconfirmed session"))?;
         let (exit, wait) = std::sync::mpsc::channel();
         crate::daemon::control::start(
-            move |quit, reply| {
+            move |quit, _, reply| {
                 let _ = reply.send(crate::daemon::control::Response {
                     window: true,
                     revoked: !quit || client.revoke(),

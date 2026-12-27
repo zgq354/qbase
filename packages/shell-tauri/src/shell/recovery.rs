@@ -513,14 +513,15 @@ mod recovery_tests {
         shell.control = control.clone();
         shell.require_upgrade(false, false);
         let (tx, replies) = mpsc::channel();
-        control.remote(false, tx.clone());
+        control.remote(false, String::new(), tx.clone());
         assert!(replies.try_recv().unwrap().upgrading);
         let attempt = control.gate.generation();
-        control.remote(true, tx);
+        control.remote(true, "update".into(), tx);
         assert_ne!(control.gate.generation(), attempt);
-        let (_, Event::QuitForUpdate(reply)) = rx.try_recv().unwrap() else {
+        let (_, Event::QuitForUpdate(transaction_id, reply)) = rx.try_recv().unwrap() else {
             panic!("quit must be delivered immediately");
         };
+        assert_eq!(transaction_id, "update");
         let mut closed = false;
         assert!(control.quit_for_update(reply, &mut [], false, || closed = true));
         assert!(closed && replies.try_recv().unwrap().revoked);

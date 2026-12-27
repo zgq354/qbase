@@ -609,16 +609,87 @@ impl Shell {
                             return;
                         }
                         Event::Guide => {}
-                        Event::QuitForUpdate(reply) => {
+                        Event::QuitForUpdate(transaction_id, reply) => {
                             let mut closed = false;
+                            let (has_parked, reopen_main, reopen_settings) = {
+                                let recovery = self.control.recovery.lock().unwrap();
+                                let parked = |surface| {
+                                    self.maintenance_reopen.iter().any(|(parked_surface, label)| {
+                                        *parked_surface == surface
+                                            && recovery.parked.contains(label)
+                                            && !recovery.closing(label)
+                                    })
+                                };
+                                let live = |surface| {
+                                    self.slot(surface).window.as_ref().is_some_and(|window| {
+                                        !recovery.closing(window.label())
+                                    })
+                                };
+                                let has_parked = self
+                                    .maintenance_reopen
+                                    .iter()
+                                    .any(|(_, label)| recovery.parked.contains(label));
+                                (
+                                    has_parked,
+                                    live(Surface::Main) || parked(Surface::Main),
+                                    live(Surface::Settings) || parked(Surface::Settings),
+                                )
+                            };
+                            let update_all_gui_phase = self
+                                .control
+                                .update_all_gui_phase
+                                .load(Ordering::SeqCst);
+                            let handoff_path = if update_all_gui_phase {
+                                match service::update_all_handoff_path() {
+                                    Ok(path) => {
+                                        let handoff = service::UpdateAllHandoff {
+                                            schema_version: 1,
+                                            transaction_id: transaction_id.clone(),
+                                            reopen_main,
+                                            reopen_settings,
+                                        };
+                                        if let Err(error) =
+                                            service::write_update_all_handoff(&path, &handoff)
+                                        {
+                                            log(
+                                                "ERROR",
+                                                "update",
+                                                &format!(
+                                                    "handoff_write_failed code={}",
+                                                    crate::platform::diagnostics::reason(&error)
+                                                ),
+                                            );
+                                            let _ = reply.send(crate::daemon::control::Response {
+                                                window: reopen_main || reopen_settings,
+                                                revoked: false,
+                                                upgrading: !self.control.allows_connection(),
+                                            });
+                                            continue;
+                                        }
+                                        Some(path)
+                                    }
+                                    Err(error) => {
+                                        log(
+                                            "ERROR",
+                                            "update",
+                                            &format!(
+                                                "handoff_path_failed code={}",
+                                                crate::platform::diagnostics::reason(&error)
+                                            ),
+                                        );
+                                        let _ = reply.send(crate::daemon::control::Response {
+                                            window: reopen_main || reopen_settings,
+                                            revoked: false,
+                                            upgrading: !self.control.allows_connection(),
+                                        });
+                                        continue;
+                                    }
+                                }
+                            } else {
+                                None
+                            };
                             let mut active =
                                 [self.main.session.take(), self.settings.session.take()];
-                            let has_parked = {
-                                let recovery = self.control.recovery.lock().unwrap();
-                                self.maintenance_reopen
-                                    .iter()
-                                    .any(|(_, label)| recovery.parked.contains(label))
-                            };
                             if self.control.clone().quit_for_update(
                                 reply,
                                 &mut active,
@@ -629,6 +700,9 @@ impl Shell {
                                 },
                             ) {
                                 return;
+                            }
+                            if let Some(path) = handoff_path {
+                                service::clear_update_all_handoff(&path);
                             }
                             self.maintenance_reopen.clear();
                             self.control.recovery.lock().unwrap().parked.clear();
@@ -1051,6 +1125,15 @@ pub fn run() {
             let background = std::env::args()
                 .any(|arg| arg == crate::platform::autostart::BACKGROUND_ARG)
                 || crate::platform::autostart::launched_as_login_item();
+            let restore_gui = std::env::var("QBASE_GUI_RESTORE").as_deref() == Ok("1");
+            let gui_transaction = std::env::var("QBASE_GUI_TRANSACTION").ok();
+            let startup_handoff = service::update_all_handoff_path().ok().and_then(|path| {
+                service::resolve_update_all_handoff(
+                    &path,
+                    restore_gui,
+                    gui_transaction.as_deref(),
+                )
+            });
             let channel = paths::launcher()
                 .map(|file| file.channel)
                 .unwrap_or_else(|_| "unknown".into());
@@ -1128,15 +1211,26 @@ pub fn run() {
             let remote = control.clone();
             let handle = app.handle().clone();
             crate::daemon::control::start(
-                move |quit, tx| remote.remote(quit, tx),
+                move |quit, transaction_id, tx| remote.remote(quit, transaction_id, tx),
                 move || handle.exit(0),
             )?;
             crate::bootstrap::refresh();
-            control.send(if background {
-                Event::Boot
+            if background {
+                control.send(Event::Boot);
+            } else if let Some(handoff) = startup_handoff.as_ref() {
+                if !handoff.reopen_main && !handoff.reopen_settings {
+                    control.send(Event::Open(Surface::Main));
+                } else {
+                    if handoff.reopen_main {
+                        control.send(Event::Open(Surface::Main));
+                    }
+                    if handoff.reopen_settings {
+                        control.send(Event::Open(Surface::Settings));
+                    }
+                }
             } else {
-                Event::Open(Surface::Main)
-            });
+                control.send(Event::Open(Surface::Main));
+            }
             let shell = Shell {
                 app: app.handle().clone(),
                 control,
@@ -1148,7 +1242,9 @@ pub fn run() {
                 dev_mode,
                 main: WindowSlot::default(),
                 settings: WindowSlot::default(),
-                service_result: None,
+                service_result: startup_handoff
+                    .as_ref()
+                    .map(|_| "update_all_gui_failed"),
                 updating: false,
                 maintenance_reopen: Vec::new(),
                 main_trust: main_trust_for_shell,
