@@ -21,6 +21,10 @@ on:
         options:
           - canary
           - preview
+      version:
+        description: Preview desktop shell version (for example 0.1.0-beta.1)
+        type: string
+        required: false
 concurrency:
   group: ${{ github.event_name == 'push' && 'dl-qbase-canary-channel' || (inputs.publish && format('dl-qbase-{0}-channel', inputs.channel) || 'macos-shell-verification') }}
   cancel-in-progress: false
@@ -33,6 +37,8 @@ jobs:
     environment: macos-signing
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -40,6 +46,7 @@ jobs:
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
         env:
           TARGET_CHANNEL: ${{ github.event_name == 'push' && 'canary' || inputs.channel }}
+          EXPLICIT_VERSION: ${{ inputs.version }}
           QBASE_TEAM_ID: ${{ vars.QBASE_TEAM_ID }}
         run: |
           if ! [[ "$QBASE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
@@ -49,9 +56,17 @@ jobs:
           node --input-type=module -e 'import { authorizePublish } from "./scripts/release/release.mjs"; authorizePublish("shell", process.env.TARGET_CHANNEL);'
       - name: Build standalone arm64 app
         working-directory: packages/shell-tauri
+        env:
+          TARGET_CHANNEL: ${{ github.event_name == 'push' && 'canary' || inputs.channel }}
+          EXPLICIT_VERSION: ${{ inputs.version }}
         run: |
           test "$(uname -m)" = arm64
-          npx --yes @tauri-apps/cli@2 build --bundles app -- --locked
+          VERSION_ARGS=()
+          if [ -n "$EXPLICIT_VERSION" ]; then VERSION_ARGS=(--version "$EXPLICIT_VERSION"); fi
+          GUI_VERSION="$(node ../../scripts/release/resolve-shell-version.mjs --channel "$TARGET_CHANNEL" "${VERSION_ARGS[@]}" --tauri-config "$RUNNER_TEMP/tauri-version.json")"
+          export QBASE_GUI_VERSION="$GUI_VERSION"
+          npx --yes @tauri-apps/cli@2 build --bundles app --config "$RUNNER_TEMP/tauri-version.json" -- --locked
+          test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" target/release/bundle/macos/qbase.app/Contents/Info.plist)" = "$GUI_VERSION"
           mkdir image
           mv target/release/bundle/macos/qbase.app image/
           mkdir -p image/qbase.app/Contents/Helpers
@@ -149,10 +164,15 @@ jobs:
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
         env:
           TARGET_CHANNEL: ${{ github.event_name == 'push' && 'canary' || inputs.channel }}
+          EXPLICIT_VERSION: ${{ inputs.version }}
           QBASE_TEAM_ID: ${{ vars.QBASE_TEAM_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npm install -g wrangler@4 && node scripts/release/publish-shell.mjs --channel "$TARGET_CHANNEL"
+        run: |
+          npm install -g wrangler@4
+          PUBLISH_ARGS=(--channel "$TARGET_CHANNEL")
+          if [ "$TARGET_CHANNEL" = preview ] && [ -n "$EXPLICIT_VERSION" ]; then PUBLISH_ARGS+=(--version "$EXPLICIT_VERSION"); fi
+          node scripts/release/publish-shell.mjs "${PUBLISH_ARGS[@]}"
       - name: Clean up ephemeral keychain and credentials
         if: always()
         run: |

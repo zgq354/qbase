@@ -2,12 +2,19 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { readReleaseNotesFile, authorizePublish, parseShellArgs, publisher, remoteStore } from "./release.mjs";
+import { readReleaseNotesFile, authorizePublish, parseShellArgs, publisher, remoteStore, resolveShellVersion, assertFullGitHistory } from "./release.mjs";
 import { reference, sha256 } from "./ui.mjs";
 
-const { channel, notesFile } = parseShellArgs(process.argv.slice(2));
+const { channel, notesFile, version: explicitVersion } = parseShellArgs(process.argv.slice(2));
 const releaseNotes = notesFile && readReleaseNotesFile(notesFile);
 authorizePublish("shell", channel);
+const cargoVersion = readFileSync("packages/shell-tauri/Cargo.toml", "utf8").match(/^version = "([^"]+)"$/m)?.[1];
+if (channel === "canary") {
+  assertFullGitHistory(execFileSync("git", ["rev-parse", "--is-shallow-repository"], { encoding: "utf8" }).trim());
+}
+const canaryCount = channel === "canary" ? execFileSync("git", ["rev-list", "--count", "HEAD"], { encoding: "utf8" }).trim() : undefined;
+const canarySha = channel === "canary" ? execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { encoding: "utf8" }).trim() : undefined;
+const expectedVersion = resolveShellVersion({ cargoVersion, channel, commitCount: canaryCount, shortSha: canarySha, explicitVersion });
 const { QBASE_TEAM_ID: team, QBASE_GUI_REVISION: revision, QBASE_GUI_SHA256: digest, GITHUB_SHA } = process.env;
 if (
   process.platform !== "darwin" ||
@@ -52,8 +59,7 @@ try {
     ["-c", "Print :CFBundleShortVersionString", join(app, "Contents/Info.plist")],
     { encoding: "utf8" },
   ).trim();
-  const expected = readFileSync("packages/shell-tauri/Cargo.toml", "utf8").match(/^version = "([^"]+)"$/m)?.[1];
-  if (gui_version !== expected) throw Error("Unexpected GUI version");
+  if (gui_version !== expectedVersion) throw Error("Unexpected GUI version");
   const gui = { ref: { ...reference("gui", bytes, "zip"), gui_version, bundle_id, ...(releaseNotes && { release_notes: releaseNotes }) }, bytes };
   await writer.commit(writer.base, new Map(), { gitOnly: true, gui });
 } finally {

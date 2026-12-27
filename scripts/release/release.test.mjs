@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import { legacyStore } from "./fixtures/release-store.mjs";
-import { publisher, readReleaseNotesFile, validateReleaseNotes, authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest } from "./release.mjs";
+import { publisher, readReleaseNotesFile, validateReleaseNotes, authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest, resolveShellVersion, assertFullGitHistory, readShellBaseVersion } from "./release.mjs";
 import manifest from "./fixtures/e608a4c.json" with { type: "json" };
 
 test("channel flags and bootstrap never default a missing track to preview", async t => {
@@ -47,6 +47,44 @@ test("channel flags and bootstrap never default a missing track to preview", asy
   await assert.rejects(resolveBase("stable", "base.json", missing), /Unreviewed/);
 });
 
+test("desktop shell resolver enforces channel versions and workflow build injection", () => {
+  assert.equal(readShellBaseVersion("0.1.0-rc-1.2"), "0.1.0");
+  assert.equal(resolveShellVersion({ cargoVersion: "0.1.0", channel: "canary", commitCount: "42", shortSha: "abcdef0" }), "0.1.0-canary.42.gabcdef0");
+  assert.equal(resolveShellVersion({ cargoVersion: "0.1.0-beta.1", channel: "preview" }), "0.1.0-beta.1");
+  assert.equal(resolveShellVersion({ cargoVersion: "0.1.0", channel: "preview", explicitVersion: "0.1.0-beta.2" }), "0.1.0-beta.2");
+  assert.equal(resolveShellVersion({ cargoVersion: "0.1.0", channel: "stable" }), "0.1.0");
+  for (const input of [
+    { cargoVersion: "0.1.0", channel: "canary", commitCount: "0", shortSha: "abcdef0" },
+    { cargoVersion: "0.1.0", channel: "canary", commitCount: "2", shortSha: "ABCDEF0" },
+    { cargoVersion: "0.1.0", channel: "canary", commitCount: "2", shortSha: "abcdef0", explicitVersion: "0.1.0-canary.2.gabcdef0" },
+    { cargoVersion: "0.1.0", channel: "preview" },
+    { cargoVersion: "0.1.0", channel: "preview", explicitVersion: "0.1.0-beta.0" },
+    { cargoVersion: "0.1.0", channel: "preview", explicitVersion: "0.2.0-beta.1" },
+    { cargoVersion: "0.1.0+build", channel: "stable" },
+  ]) assert.throws(() => resolveShellVersion(input));
+  assert.deepEqual(parseShellArgs(["--channel", "preview", "--version", "0.1.0-beta.4"]), { channel: "preview", version: "0.1.0-beta.4" });
+  assert.throws(() => parseShellArgs(["--channel", "canary", "--version", "0.1.0"]), /Canary/);
+  assert.doesNotThrow(() => assertFullGitHistory("false"));
+  assert.throws(() => assertFullGitHistory("true"), /shallow repository/);
+  const cli = readFileSync("scripts/release/resolve-shell-version.mjs", "utf8");
+  assert.match(cli, /--is-shallow-repository/);
+  assert.match(cli, /assertFullGitHistory\(shallow\)/);
+  for (const file of ["release-macos-shell", "release-windows-shell", "ci"]) {
+    const source = readFileSync(`.github/workflows/${file}.yml`, "utf8");
+    assert.match(source, /fetch-depth: 0|resolve-shell-version\.mjs/);
+    assert.match(source, /QBASE_GUI_VERSION|QBASE_GUI_VERSION =/);
+    assert.match(source, /--config/);
+  }
+  const macos = readFileSync(".github/workflows/release-macos-shell.yml", "utf8");
+  assert.match(macos, /inputs:\s+[\s\S]*?version:/);
+  assert.match(macos, /PlistBuddy/);
+  assert.match(readFileSync(".github/workflows/release-windows-shell.yml", "utf8"), /ProductVersion/);
+  const publish = readFileSync("scripts/release/publish-shell.mjs", "utf8");
+  assert.match(publish, /resolveShellVersion/);
+  assert.match(publish, /gui_version !== expectedVersion/);
+  assert.match(publish, /assertFullGitHistory\(execFileSync\("git", \["rev-parse", "--is-shallow-repository"\]/);
+});
+
 test("workflows isolate preview (manual) and canary (main push) and reject unauthorized publish sources", t => {
   const workflow = file => readFileSync(".github/workflows/" + file + ".yml", "utf8");
   assert.match(workflow("ci"), /pull_request:\s+branches:\s+- main\s+- desktop-v0/);
@@ -72,7 +110,10 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
   assert.match(macosShell, /workflow_dispatch:/);
   assert.match(macosShell, /dl-qbase-canary-channel/);
   assert.match(macosShell, /format\('dl-qbase-\{0\}-channel', inputs\.channel\)/);
-  assert.match(macosShell, /publish-shell\.mjs --channel "\$TARGET_CHANNEL"/);
+  assert.match(macosShell, /publish-shell\.mjs "\$\{PUBLISH_ARGS\[@\]\}"/);
+  assert.match(macosShell, /if \[ -n "\$EXPLICIT_VERSION" \]/);
+  assert.match(workflow("release-windows-shell"), /TARGET_CHANNEL: \$\{\{ inputs\.channel \}\}/);
+  assert.match(workflow("release-windows-shell"), /\$channel = \$env:TARGET_CHANNEL/);
   const publishShell = readFileSync("scripts/release/publish-shell.mjs", "utf8");
   assert.match(publishShell, /'=anchor apple generic and certificate leaf\[subject\.OU\] = "/);
   assert.match(publishShell, /execFileSync\("lipo", \[join\(app, "Contents\/MacOS\/qbase-tray"\), "-verify_arch", "arm64"\]\)/);

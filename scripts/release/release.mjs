@@ -39,12 +39,14 @@ export function parsePublishArgs(args) {
 }
 
 export function parseShellArgs(args) {
-  let channel, notesFile;
+  let channel, notesFile, version;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--notes-file" && notesFile === undefined && args[i+1]?.trim() && !args[i+1].startsWith("-")) {
       notesFile = args[++i];
     } else if (args[i] === "--channel" && channel === undefined && args[i + 1]?.trim() && !args[i + 1].startsWith("-")) {
       channel = args[++i];
+    } else if (args[i] === "--version" && version === undefined && args[i + 1]?.trim() && !args[i + 1].startsWith("-")) {
+      version = args[++i];
     } else {
       throw new Error(`Invalid argument: ${args[i]}`);
     }
@@ -53,7 +55,49 @@ export function parseShellArgs(args) {
   if (resolved !== "preview" && resolved !== "canary") {
     throw new Error(`Invalid shell publish channel: ${resolved}`);
   }
-  return { channel: resolved, ...(notesFile && { notesFile }) };
+  if (resolved === "canary" && version !== undefined) throw new Error("Canary shell version is derived from git");
+  return { channel: resolved, ...(notesFile && { notesFile }), ...(version && { version }) };
+}
+
+export function readShellBaseVersion(cargoVersion) {
+  if (cargoVersion === undefined) {
+    cargoVersion = readFileSync("packages/shell-tauri/Cargo.toml", "utf8").match(/^version = "([^"]+)"$/m)?.[1];
+  }
+  if (typeof cargoVersion !== "string" || cargoVersion.includes("+") || cargoVersion !== cargoVersion.trim()) {
+    throw new Error("Invalid shell Cargo.toml version");
+  }
+  const dashIdx = cargoVersion.indexOf("-");
+  const core = dashIdx === -1 ? cargoVersion : cargoVersion.slice(0, dashIdx);
+  const prerelease = dashIdx === -1 ? undefined : cargoVersion.slice(dashIdx + 1);
+  const coreParts = core.split(".");
+  const numeric = value => /^(0|[1-9]\d*)$/.test(value);
+  if (coreParts.length !== 3 || !coreParts.every(numeric) ||
+      (prerelease !== undefined && (!prerelease || !prerelease.split(".").every(ident =>
+        /^[0-9A-Za-z-]+$/.test(ident) && (!/^\d+$/.test(ident) || numeric(ident)))))) {
+    throw new Error("Invalid shell Cargo.toml version");
+  }
+  return coreParts.join(".");
+}
+
+export function resolveShellVersion({ cargoVersion, channel, commitCount, shortSha, explicitVersion }) {
+  const base = readShellBaseVersion(cargoVersion);
+  if (channel === "canary") {
+    if (explicitVersion !== undefined) throw new Error("Canary shell version cannot be explicit");
+    if (!/^[1-9]\d*$/.test(String(commitCount)) || !/^[0-9a-f]{7,40}$/.test(shortSha ?? "")) throw new Error("Invalid canary git version inputs");
+    return `${base}-canary.${commitCount}.g${shortSha}`;
+  }
+  if (channel === "preview") {
+    const version = explicitVersion ?? cargoVersion;
+    const suffix = version.startsWith(`${base}-beta.`) ? version.slice(`${base}-beta.`.length) : "";
+    if (!/^[1-9]\d*$/.test(suffix)) throw new Error("Preview shell requires matching <base>-beta.<N>");
+    return version;
+  }
+  if (channel === "stable" && (explicitVersion ?? cargoVersion) === base) return base;
+  throw new Error("Stable shell requires exact Cargo.toml base version");
+}
+
+export function assertFullGitHistory(isShallow) {
+  if (isShallow !== "false") throw new Error("Cannot resolve canary version from a shallow repository");
 }
 
 // Preview workflows share dl-qbase-preview-channel; canary CLI and macOS shell share dl-qbase-canary-channel.

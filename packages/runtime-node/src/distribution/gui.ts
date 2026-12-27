@@ -93,6 +93,25 @@ export function compareStrictSemver(a: string, b: string): number | null {
   return aLen > bLen ? 1 : -1;
 }
 
+export function compareGuiVersionForChannel(remote: string, current: string, channel: string): "available" | "up_to_date" | "unavailable" {
+  const remoteVersion = parseStrictSemver(remote);
+  const currentVersion = parseStrictSemver(current);
+  if (!remoteVersion || !currentVersion) return "unavailable";
+  const track = (version: ParsedSemver): string | null => {
+    const first = version.prerelease[0];
+    if (first === undefined) return "stable";
+    if (first === "canary") return "canary";
+    if (first === "beta" || first === "preview") return "preview";
+    return null;
+  };
+  const cmp = compareStrictSemver(remote, current)!;
+  if (cmp === 0) return "up_to_date";
+  const remoteTrack = track(remoteVersion);
+  if (remoteTrack === track(currentVersion)) return cmp > 0 ? "available" : "up_to_date";
+  if (remoteTrack === channel) return "available";
+  return cmp > 0 ? "available" : "up_to_date";
+}
+
 export function classifyGuiManifestAvailability(
   manifest: unknown,
   channel: string,
@@ -116,9 +135,9 @@ export function classifyGuiManifestAvailability(
   if (!currentVersion) {
     return { state: "available", channel };
   }
-  const cmp = compareStrictSemver(gui.gui_version, currentVersion);
-  if (cmp === null) return { state: "unavailable" };
-  return { state: cmp > 0 ? "available" : "up_to_date", channel };
+  const state = compareGuiVersionForChannel(gui.gui_version, currentVersion, channel);
+  if (state === "unavailable") return { state: "unavailable" };
+  return { state, channel };
 }
 
 export function guiExitCode(result: unknown): number {

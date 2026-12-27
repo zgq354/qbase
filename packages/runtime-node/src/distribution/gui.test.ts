@@ -4,6 +4,7 @@ import {
   classifyGuiManifestAvailability,
   guiExitCode,
   compareStrictSemver,
+  compareGuiVersionForChannel,
   decide,
   formatGuiStatusLines,
   GuiNotPublishedOnChannelError,
@@ -144,6 +145,19 @@ test("classifyGuiManifestAvailability validates v2 structure, distinguishes all 
     { state: "available", channel: "canary" },
   );
 
+  for (const [remote, current, channel, expected] of [
+    ["0.1.0-canary.463.g1513836", "0.1.0-canary.462.g1513836", "canary", "available"],
+    ["0.1.0-canary.462.g1513836", "0.1.0-canary.463.g1513836", "canary", "up_to_date"],
+    ["0.1.0-beta.10", "0.1.0-beta.2", "preview", "available"],
+    ["0.1.0-beta.1", "0.1.0-beta.2", "preview", "up_to_date"],
+    ["0.1.0", "0.2.0", "stable", "up_to_date"],
+    ["0.1.0-beta.1", "0.1.0-canary.462.g1513836", "preview", "available"],
+    ["0.1.0-canary.462.g1513836", "0.1.0-beta.1", "canary", "available"],
+    ["0.1.0-beta.1", "0.1.0", "preview", "available"],
+    ["0.1.0-canary.462.g1513836", "0.1.0", "canary", "available"],
+    ["0.1.0-canary.462+meta", "0.1.0", "canary", "unavailable"],
+  ] as const) assert.equal(compareGuiVersionForChannel(remote, current, channel), expected);
+
   // SemVer parity with Rust semver::Version
   assert.equal(compareStrictSemver("1.0.0-beta.10", "1.0.0-beta.2"), 1);
   assert.equal(compareStrictSemver("1.0.0-alpha.1", "1.0.0-alpha.beta"), -1);
@@ -158,6 +172,10 @@ test("classifyGuiManifestAvailability validates v2 structure, distinguishes all 
       "1.0.0-beta.2",
     ),
     { state: "available", channel: "canary" },
+  );
+  assert.deepEqual(
+    classifyGuiManifestAvailability(makeV2("canary", validGui), "canary", "darwin-arm64", "0.1.0+bad"),
+    { state: "unavailable" },
   );
 
   // Valid v2 manifest with missing or null gui -> not_published_on_channel

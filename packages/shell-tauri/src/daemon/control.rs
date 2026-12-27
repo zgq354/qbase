@@ -284,7 +284,7 @@ pub fn start(
     let security = secure(&dir)?;
     let record = json!({"ipc_protocol_version":1,"token":nonce()?,"shell_instance_id":nonce()?,
  "pid":std::process::id(),"install_id":paths::install()?.unwrap_or_default(),"ipc_path":path,
- "canonical_path":canonical()?,"gui_version":env!("CARGO_PKG_VERSION"),"daemon_instance_id":daemon_id()});
+ "canonical_path":canonical()?,"gui_version":env!("QBASE_GUI_VERSION"),"daemon_instance_id":daemon_id()});
     publish(&record)?;
     RECORD
         .set(std::sync::Mutex::new(record))

@@ -71,6 +71,8 @@
 - **通道未发布一等状态（权威定义）**：当目标通道 v2 清单合法但当前平台缺失或显式声明 `null` 的 `gui` 组件时：
   - `qbase gui status` 通过 `gui_update.state` 报告 `not_published_on_channel`（将 `unavailable` 严格留给网络、超时、清单校验或版本解析错误）；
   - `qbase gui install` / `qbase gui update`（含 `--json`）返回错误 `code: "not_published_on_channel"` 并以退出码 **1** 退出。
+- **桌面壳版本与通道**：构建时由 `QBASE_GUI_VERSION` 注入严格 SemVer，Tauri 通过外置 `--config` 写入同一版本；构建不得修改受跟踪文件。`canary` 版本为 `<base>-canary.<commitCount>.g<shortSha>`，计数来自完整 Git 历史；`preview` 使用 `<base>-beta.<N>`，`stable` 使用 `<base>`。发布端校验产物版本与目标通道一致。
+- **桌面壳 OTA 比较**：同轨更新仅接受严格 SemVer 升级，避免降级；跨轨时优先提供与当前通道匹配的目标版本，允许用户将壳对齐到所选通道。非法 SemVer 或 build metadata 视为不可用。
 - **切轨保留桌面壳**：`qbase update` 切换或更新至不含本平台 `gui` 组件的通道且本机已装桌面壳时，绝不卸载或改动桌面壳，而是明确提示本地服务与界面已切换、现有桌面壳继续以兼容模式运行。
 
 ---
