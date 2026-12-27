@@ -18,20 +18,37 @@ function loadTsx(path, require = createRequire(import.meta.url)) {
 }
 const brand = loadTsx("components/Brand.tsx");
 const uninstallHelpers = loadTsx("modules/settings/uninstall.ts");
-const { BootScreen, ModuleSkeleton, DelayedFallback, SkeletonRows } = loadTsx("components/ModuleSkeleton.tsx", (id) =>
+const { BootScreen, ModuleSkeleton, DelayedFallback, SkeletonRows, BOOT_REVEAL_DELAY_MS, remainingBootRevealDelayMs } = loadTsx("components/ModuleSkeleton.tsx", (id) =>
   id === "./Brand" ? brand : createRequire(import.meta.url)(id),
 );
 
-test("boot waits 120ms before revealing only the brand and one neutral status bar", () => {
+test("boot follows the HTML reveal clock and renders only the brand", () => {
+  assert.equal(BOOT_REVEAL_DELAY_MS, 200);
+  assert.equal(remainingBootRevealDelayMs(0), 200);
+  assert.equal(remainingBootRevealDelayMs(120), 80);
+  assert.equal(remainingBootRevealDelayMs(200), 0);
+  assert.equal(remainingBootRevealDelayMs(350), 0);
   assert.equal(renderToStaticMarkup(React.createElement(BootScreen)), "");
   const fallback = BootScreen({});
   assert.equal(fallback.type, DelayedFallback);
-  assert.equal(fallback.props.delayMs, 120);
+  assert.equal(fallback.props.delayMs, 200);
   const html = renderToStaticMarkup(fallback.props.children);
   assert.match(html, /class="boot-screen" role="status" aria-busy="true" aria-label="正在读取知识库"/);
   assert.match(html, /qbase/);
-  assert.equal(html.match(/skeleton-bar/g)?.length, 1);
+  assert.doesNotMatch(html, /skeleton-bar/);
   assert.doesNotMatch(html, /desk|sidebar|welcome-shell|topbar|class="card|style=/);
+  assert.match(source("style.css"), /\.boot-screen\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;/);
+  assert.match(source("style.css"), /\.boot-screen \.brand\s*\{[^}]*padding:\s*0;[^}]*animation:\s*boot-screen-breathe 1\.8s ease-in-out 380ms infinite alternate/);
+  assert.match(source("style.css"), /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.boot-screen \.brand\s*\{\s*animation:\s*none/s);
+
+  const immediate = React.createElement(BootScreen, { revealDelayMs: 0 });
+  assert.match(renderToStaticMarkup(immediate), /class="boot-screen"/);
+});
+
+test("post-welcome vault entry keeps the standard anti-flash delay", () => {
+  const mainSurface = source("surfaces/MainWindowSurface.tsx");
+  assert.match(mainSurface, /import \{ BootScreen, DEFAULT_SKELETON_REVEAL_DELAY_MS, ModuleSkeleton \} from "\.\.\/components\/ModuleSkeleton"/);
+  assert.match(mainSurface, /if \(enteringVault \|\| \(pendingVault\?\.fromWelcome && waitingForVault\)\)\s*\{\s*return <BootScreen label="正在进入知识库…" revealDelayMs=\{DEFAULT_SKELETON_REVEAL_DELAY_MS\} \/>;/);
 });
 
 test("skeleton presets expose a single labelled status only when revealed", () => {

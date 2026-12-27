@@ -1,7 +1,7 @@
 import { supportsPreferences } from "../data/preferences";
 import { useUnregisterVault } from "../data/useUnregisterVault";
 import { Brand } from "../components/Brand";
-import { BootScreen, ModuleSkeleton } from "../components/ModuleSkeleton";
+import { BootScreen, DEFAULT_SKELETON_REVEAL_DELAY_MS, ModuleSkeleton } from "../components/ModuleSkeleton";
 import { loadLazyModule, preloadLazyModule, startLazyModule } from "../platform/module-loader";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -469,7 +469,7 @@ export function MainWindowSurface({
   }, [vault, key, client, refresh, submit, onNavigate, modules]);
 
   if (enteringVault || (pendingVault?.fromWelcome && waitingForVault)) {
-    return <BootScreen label="正在进入知识库…" />;
+    return <BootScreen label="正在进入知识库…" revealDelayMs={DEFAULT_SKELETON_REVEAL_DELAY_MS} />;
   }
   if (bootPending) return <BootScreen />;
 
