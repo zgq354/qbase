@@ -104,7 +104,7 @@ export type MainWindowSurfaceProps = {
   routeVaultKey: string;
   routeNav: NavKey;
   onNavigate: (vaultKey: string, section: NavKey, replace?: boolean) => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (section?: import("../client").SettingsSection) => void;
 };
 
 function SwitcherActionIcon({ kind }: { kind: "plus" | "minus" }) {
@@ -479,7 +479,7 @@ export function MainWindowSurface({
         <main className="welcome-main">
           <div className="topbar-actions welcome-actions">
             {connectionStatus}
-            <button type="button" className="mini-btn" onClick={onOpenSettings}>
+            <button type="button" className="mini-btn" onClick={() => onOpenSettings()}>
               设置
             </button>
             {!desktop && !sessionExpired && (
@@ -521,9 +521,7 @@ export function MainWindowSurface({
         {(connectionStatus || guiUpdate.state === "available") && (
           <div className="topbar-actions">
             {guiUpdate.state === "available" && (
-              <span className="update-hint" role="status">
-                桌面端有新版本，运行 <code>qbase gui update</code> 更新
-              </span>
+              <button type="button" className="update-hint update-hint-btn" onClick={() => onOpenSettings("about")}>桌面端有新版本 · 前往更新</button>
             )}
             {connectionStatus}
           </div>

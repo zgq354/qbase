@@ -78,8 +78,8 @@ export function PreviewApp({ config }: PreviewAppProps) {
         config,
         onInstall: () => postToParent({ type: "qbase-preview:navigate-surface", surface: "shell-install" }),
         onCliReady: () => postToParent({ type: "qbase-preview:cli-ready" }),
-        onOpenSettings: () => {
-          postToParent({ type: "qbase-preview:open-settings" });
+        onOpenSettings: (section) => {
+          postToParent({ type: "qbase-preview:open-settings", ...(section && { section }) });
         },
         onAutostartChanged: (nextMode) => {
           postToParent({ type: "qbase-preview:autostart-changed", autostart: nextMode });
@@ -155,6 +155,8 @@ export function PreviewApp({ config }: PreviewAppProps) {
         matchesDirectoryResult(data, pending.current.requestId)
       ) {
         resolvePicker(data.path);
+      } else if (data.type === "qbase-preview:settings-section" && (data.section === "about" || data.section === "cli")) {
+        window.dispatchEvent(new CustomEvent("qbase:settings-section", { detail: { section: data.section } }));
       } else if (data.type === "qbase-preview:set-theme" && VALID_THEMES.has(data.theme)) {
         setTheme(preferences.read().theme);
       } else if (data.type === "qbase-preview:set-autostart" && VALID_AUTOSTART.has(data.autostart)) {

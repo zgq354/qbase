@@ -29,7 +29,7 @@
 2. **无环分包与体积预算门禁（权威定义）**：通过 `packages/ui/bundle.mjs --verify` 强制执行自底向上拓扑 SHA-256 重命名、闭合依赖图可达性（零孤立文件、零悬空引用、零循环依赖）、精准外链拦截与两级体积预算：
    - 入口初始 JS 闭合依赖：**gzip ≤ `180 KB`**（守住首屏加载与解析性能）；
    - 全量 `dist/` 未压缩上限：**≤ `4 MB`**（远低于本地服务 `StaticUi` 16 MB 硬限）。
-3. **双窗口拓扑与零业务 IPC**：桌面壳双窗口拓扑与 `on_new_window` 拦截边界由 [desktop-shell.md](desktop-shell.md) §3 持有，前端仅通过同源 `/#surface=settings` 触发独立设置窗，不要求放宽 CSP 或暴露仓库业务 `tauri::command`。
+3. **双窗口拓扑与零业务 IPC**：桌面壳双窗口拓扑与 `on_new_window` 拦截边界由 [desktop-shell.md](desktop-shell.md) §3 持有，前端仅通过同源设置窗 URL 触发独立设置窗；可选区段只允许 `about` 与 `cli`，不要求放宽 CSP 或暴露仓库业务 `tauri::command`。主窗更新提示定位关于与更新区，应用接入的命令行补齐入口定位命令行区；浏览器清理一次性区段参数，旧桌面壳回退到无锚点设置窗。
 
 ---
 

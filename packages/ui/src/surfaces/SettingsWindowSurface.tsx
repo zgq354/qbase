@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { prefetchSectionQueries, qbaseKeys, refreshPreferences } from "../data/queries";
 import { loadLazyModule, startLazyModule } from "../platform/module-loader";
 import { Suspense, lazy, useEffect } from "react";
+import type { SettingsSection } from "../client";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
 import { useHostBridge, type Client } from "../platform/runtime";
 import { CopyCommandButton } from "../components/CopyCommandButton";
@@ -18,6 +19,8 @@ export type SettingsWindowSurfaceProps = {
   theme: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
   guiUpdate: GuiUpdate;
+  section?: SettingsSection | undefined;
+  onClearSection?: (() => void) | undefined;
   desktop: boolean;
   expiredMessage: string;
   onBackToMain?: (() => void) | undefined;
@@ -28,6 +31,8 @@ export function SettingsWindowSurface({
   theme,
   onThemeChange,
   guiUpdate,
+  section,
+  onClearSection,
   desktop,
   expiredMessage,
   onBackToMain,
@@ -98,6 +103,8 @@ export function SettingsWindowSurface({
               theme={theme}
               onThemeChange={onThemeChange}
               guiUpdate={guiUpdate}
+              section={section}
+              onClearSection={onClearSection}
               desktop={desktop}
             />
           </Suspense>

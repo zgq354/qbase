@@ -560,6 +560,11 @@ impl Shell {
                                 &label,
                             );
                         }
+                        Event::Guide | Event::Open(_) | Event::OpenSettings(_)
+                            if !self.control.allows_connection() =>
+                        {
+                            self.show_page("upgrade.html");
+                        }
                         Event::Open(surface) if self.updating => {
                             if let Some(w) = &self.slot(surface).window {
                                 let _ = w.unminimize();
@@ -568,10 +573,39 @@ impl Shell {
                                 self.status("正在更新，请稍后打开");
                             }
                         }
-                        Event::Browser if self.updating => self.status("正在更新，请稍后打开"),
-                        Event::Guide | Event::Open(_) if !self.control.allows_connection() => {
-                            self.show_page("upgrade.html");
+                        Event::OpenSettings(section) if self.updating => {
+                            if let Some(w) = &self.settings.window {
+                                let _ = w.unminimize();
+                                let _ = w.show();
+                                let _ = w.set_focus();
+                            } else {
+                                self.status("正在更新，请稍后打开");
+                            }
+                            let _ = section;
                         }
+                        Event::OpenSettings(section) => {
+                            let valid = self.settings.window.is_some()
+                                && self.settings.session.is_some()
+                                && self.probe(true).is_some_and(|state| matches!(state, State::Running(d) if self.settings.session.as_ref().is_some_and(|s| d.current(s))));
+                            if valid {
+                                if let Some(w) = &self.settings.window {
+                                    let _ = w.unminimize();
+                                    let _ = w.show();
+                                    let _ = w.set_focus();
+                                    if let Some(section) = section {
+                                        let script = match section {
+                                            SettingsSection::About => r#"window.dispatchEvent(new CustomEvent("qbase:settings-section", { detail: { section: "about" } }))"#,
+                                            SettingsSection::Cli => r#"window.dispatchEvent(new CustomEvent("qbase:settings-section", { detail: { section: "cli" } }))"#,
+                                        };
+                                        let _ = w.eval(script);
+                                    }
+                                }
+                            } else {
+                                self.pending_settings_section = section;
+                                self.connect(id, Event::Open(Surface::Settings));
+                            }
+                        }
+                        Event::Browser if self.updating => self.status("正在更新，请稍后打开"),
                         Event::Recover(source, action) => {
                             let Some(aux) = self.aux.as_mut().filter(|aux| aux.serial == source)
                             else {
@@ -779,6 +813,12 @@ impl Shell {
                                 return;
                             }
                             self.status("服务忙或身份未确认，请稍后重试退出");
+                        }
+                        Event::Open(surface) if self.control.allows_connection() => {
+                            if surface == Surface::Settings {
+                                self.pending_settings_section = None;
+                            }
+                            self.connect(id, Event::Open(surface));
                         }
                         event if self.control.allows_connection() => self.connect(id, event),
                         _ => {}
@@ -1242,6 +1282,7 @@ pub fn run() {
                 dev_mode,
                 main: WindowSlot::default(),
                 settings: WindowSlot::default(),
+                pending_settings_section: None,
                 service_result: startup_handoff
                     .as_ref()
                     .map(|_| "update_all_gui_failed"),

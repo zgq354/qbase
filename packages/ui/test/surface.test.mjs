@@ -50,7 +50,23 @@ test("browser mode strips one-time ticket while preserving settings surface hash
   assert.equal(globalThis.location.hash, "#/settings");
   listeners.get("hashchange")?.();
   assert.equal(observed, "settings");
+  mod.openSurface("settings", { section: "cli" });
+  assert.equal(globalThis.location.hash, "#/settings?section=cli");
+  assert.equal(mod.parseSettingsSection("about"), "about");
+  assert.equal(mod.parseSettingsSection("settings"), undefined);
   unsub();
+});
+
+test("settings anchors connect the update CTA, integration CTA, and update refresh", () => {
+  const main = readFileSync(resolve(uiRoot, "src/surfaces/MainWindowSurface.tsx"), "utf8");
+  const integrations = readFileSync(resolve(uiRoot, "src/modules/integrations/integrations.tsx"), "utf8");
+  const settings = readFileSync(resolve(uiRoot, "src/modules/settings/settings.tsx"), "utf8");
+  assert.match(main, /update-hint update-hint-btn[^>]*onClick=\{\(\) => onOpenSettings\("about"\)\}/);
+  assert.match(integrations, /openSurface\("settings", \{ section: "cli" \}\)/);
+  assert.match(settings, /id="settings-cli"/);
+  assert.match(settings, /id="settings-about"/);
+  assert.match(settings, /qbase:settings-section/);
+  assert.match(settings, /selected === "about"[\s\S]*?updateCheck\.refetch\(\)/);
 });
 
 test("browser mode preserves hash route path when no one-time ticket is present", async (t) => {
@@ -78,6 +94,28 @@ test("browser mode preserves hash route path when no one-time ticket is present"
   assert.equal(mod.desktop, false);
   assert.equal(mod.initialSurface, "main");
   assert.equal(replacedUrl, "#/v/vault-demo/versions");
+});
+
+test("desktop settings anchors fall back when an older shell lacks the capability", async (t) => {
+  let opened = "";
+  globalThis.window = { qbaseSession: { token: "old-shell", scope: "read", surface: "main" }, open(url) { opened = String(url); } };
+  globalThis.location = { hash: "", origin: "http://127.0.0.1:4321" };
+  globalThis.history = { replaceState() {} };
+  t.after(() => { delete globalThis.window; delete globalThis.location; delete globalThis.history; });
+  const mod = await import("../src/client.ts?old-shell-anchor=" + Date.now());
+  mod.openSurface("settings", { section: "about" });
+  assert.equal(opened, "http://127.0.0.1:4321/#surface=settings");
+});
+
+test("desktop settings anchors use the advertised whitelist capability", async (t) => {
+  let opened = "";
+  globalThis.window = { qbaseSession: { token: "new-shell", scope: "read", surface: "main", host_capabilities: { settings_section_anchor: true } }, open(url) { opened = String(url); } };
+  globalThis.location = { hash: "", origin: "http://127.0.0.1:4321" };
+  globalThis.history = { replaceState() {} };
+  t.after(() => { delete globalThis.window; delete globalThis.location; delete globalThis.history; });
+  const mod = await import("../src/client.ts?new-shell-anchor=" + Date.now());
+  mod.openSurface("settings", { section: "cli" });
+  assert.equal(opened, "http://127.0.0.1:4321/#surface=settings&section=cli");
 });
 
 test("scroll containers stay flush with pane boundaries without shell padding", () => {

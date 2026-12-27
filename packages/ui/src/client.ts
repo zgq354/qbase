@@ -40,6 +40,10 @@ import type { ClientErrorReport } from "./platform/error-reporting";
 
 export type { DaemonHealth };
 export type Surface = "main" | "settings";
+export type SettingsSection = "about" | "cli";
+export function parseSettingsSection(value: unknown): SettingsSection | undefined {
+  return value === "about" || value === "cli" ? value : undefined;
+}
 
 export type HostCapabilities = {
   cli_launcher?: boolean;
@@ -47,6 +51,7 @@ export type HostCapabilities = {
   service_update_all?: boolean;
   autostart?: boolean;
   directory_picker?: boolean;
+  settings_section_anchor?: boolean;
 };
 
 export type AutostartStatus = {
@@ -64,6 +69,7 @@ type Grant = {
   gui_update?: GuiUpdate;
   gui_version?: string;
   surface?: Surface;
+  settings_section?: string;
   service_result?: "restart" | "update_core" | "update_all_gui_failed" | "failed";
   host_capabilities?: HostCapabilities;
 };
@@ -195,6 +201,7 @@ function parseHostCapabilities(raw: unknown): HostCapabilities {
     ...(obj.service_update_all === true ? { service_update_all: true } : {}),
     ...(typeof obj.autostart === "boolean" ? { autostart: obj.autostart } : {}),
     ...(typeof obj.directory_picker === "boolean" ? { directory_picker: obj.directory_picker } : {}),
+    ...(obj.settings_section_anchor === true ? { settings_section_anchor: true } : {}),
   };
 }
 
@@ -306,6 +313,10 @@ export async function pickVaultDirectory(): Promise<string | null> {
 const rawHash = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
 let ticket = new URLSearchParams(rawHash).get("ticket");
 
+export const initialSettingsSection: SettingsSection | undefined = typeof injected === "object"
+  ? parseSettingsSection(injected?.settings_section)
+  : parseSettingsSection(new URLSearchParams(rawHash.startsWith("/") ? rawHash.split("?")[1] ?? "" : rawHash).get("section"));
+
 export const initialSurface: Surface =
   typeof injected === "object" && injected?.surface === "settings"
     ? "settings"
@@ -315,7 +326,7 @@ export const initialSurface: Surface =
 
 function resolveInitialBrowserUrl(): string {
   if (desktop) return "/";
-  if (initialSurface === "settings") return "#/settings";
+  if (initialSurface === "settings") return initialSettingsSection ? `#/settings?section=${initialSettingsSection}` : "#/settings";
   if (!ticket && rawHash.startsWith("/")) return "#" + rawHash;
   return "/";
 }
@@ -329,14 +340,17 @@ export function subscribeBrowserSurface(onChange: (surface: Surface) => void): (
   return () => window.removeEventListener("hashchange", handler);
 }
 
-export function openSurface(surface: Surface): void {
+export function openSurface(surface: Surface, options?: { section?: SettingsSection }): void {
   if (desktop) {
     if (surface === "settings") {
-      window.open(location.origin + "/#surface=settings", "_blank");
+      const section = parseSettingsSection(options?.section);
+      const anchor = section && hostCapabilities.settings_section_anchor ? `&section=${section}` : "";
+      window.open(location.origin + `/#surface=settings${anchor}`, "_blank");
     }
     return;
   }
-  location.hash = surface === "settings" ? "#/settings" : "";
+  const section = parseSettingsSection(options?.section);
+  location.hash = surface === "settings" ? (section ? `#/settings?section=${section}` : "#/settings") : "";
 }
 
 export const expired = desktop ? "会话失效，等待桌面端重新连接" : "会话失效，请重新运行 qbase ui";

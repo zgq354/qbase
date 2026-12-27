@@ -788,6 +788,7 @@ fn rollback_to_another_instance_keeps_failure_until_replacement_is_shown() {
         true,
         None,
         notice,
+        None,
     );
     assert!(grant.contains(r#""service_result":"failed""#));
     consume_notice(&mut notice, Some("settings-2"), "settings-2");
@@ -854,6 +855,7 @@ fn closed_settings_retains_rollback_failure_until_reopened() {
         true,
         None,
         pending,
+        None,
     );
     assert!(grant.contains(r#""service_result":"failed""#));
     consume_notice(&mut pending, Some("settings-2"), "settings-2");

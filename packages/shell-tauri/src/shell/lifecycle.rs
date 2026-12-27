@@ -147,7 +147,8 @@ fn host_capabilities(surface: &str, picker: bool, autostart: bool) -> serde_json
         (crate::capabilities::HOST_SERVICE_LIFECYCLE.trim_start_matches("host.")): surface == "settings",
         "service_update_all": surface == "settings",
         (crate::capabilities::HOST_AUTOSTART.trim_start_matches("host.")): surface == "settings" && autostart,
-        (crate::capabilities::HOST_DIRECTORY_PICKER.trim_start_matches("host.")): surface == "main" && picker
+        (crate::capabilities::HOST_DIRECTORY_PICKER.trim_start_matches("host.")): surface == "main" && picker,
+        "settings_section_anchor": surface == "main"
     })
 }
 
@@ -159,6 +160,7 @@ pub fn script(
     modern: bool,
     shell_hint: Option<&str>,
     service_result: Option<&str>,
+    settings_section: Option<&str>,
 ) -> String {
     let mut grant = if modern {
         serde_json::json!({
@@ -177,6 +179,9 @@ pub fn script(
         serde_json::json!(token)
     };
     if modern && surface == "settings" {
+        if let Some(section @ ("about" | "cli")) = settings_section {
+            grant["settings_section"] = serde_json::json!(section);
+        }
         if let Some(result @ ("restart" | "update_core" | "update_all_gui_failed" | "failed")) =
             service_result
         {
@@ -204,7 +209,7 @@ mod tests {
         ] {
             assert_eq!(
                 host_capabilities(surface, true, true),
-                serde_json::json!({"directory_picker": picker, "autostart": autostart, "cli_launcher": autostart, "service_lifecycle": autostart, "service_update_all": surface == "settings"})
+                serde_json::json!({"directory_picker": picker, "autostart": autostart, "cli_launcher": autostart, "service_lifecycle": autostart, "service_update_all": surface == "settings", "settings_section_anchor": surface == "main"})
             );
         }
     }
@@ -221,6 +226,7 @@ mod tests {
                     modern,
                     Some("welcome"),
                     Some("restart"),
+                    None,
                 );
                 assert_eq!(
                     js.contains(&format!(r#""gui_version":"{}""#, env!("QBASE_GUI_VERSION"))),
@@ -240,7 +246,9 @@ mod tests {
                 );
                 assert_eq!(js.contains("shell_hint"), modern && surface == "main");
                 for hint in [None, Some("unknown")] {
-                    let grant = script("origin", "secret", "read", surface, modern, hint, None);
+                    let grant = script(
+                        "origin", "secret", "read", surface, modern, hint, None, None,
+                    );
                     assert!(!grant.contains("shell_hint"));
                 }
                 assert!(js.contains("window===window.top"));
@@ -273,6 +281,7 @@ mod tests {
             true,
             None,
             Some("update_all_gui_failed"),
+            None,
         );
         assert!(settings.contains(r#""service_result":"update_all_gui_failed""#));
         assert!(settings.contains(r#""service_update_all":true"#));
@@ -284,9 +293,30 @@ mod tests {
             true,
             None,
             Some("update_all_gui_failed"),
+            None,
         );
         assert!(!main.contains("service_result"));
         assert!(!main.contains(r#""service_update_all":true"#));
+    }
+
+    #[test]
+    fn settings_section_grant_is_modern_settings_only_and_allowlisted() {
+        for (surface, modern, section, expected) in [
+            ("settings", true, Some("about"), true),
+            ("settings", true, Some("cli"), true),
+            ("settings", true, Some("other"), false),
+            ("main", true, Some("about"), false),
+            ("settings", false, Some("about"), false),
+        ] {
+            let js = script(
+                "origin", "token", "read", surface, modern, None, None, section,
+            );
+            assert_eq!(
+                js.contains(r#""settings_section":"about""#)
+                    || js.contains(r#""settings_section":"cli""#),
+                expected
+            );
+        }
     }
     #[test]
     fn close_invalidates_pending_work() {

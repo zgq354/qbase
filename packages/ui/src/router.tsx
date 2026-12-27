@@ -9,11 +9,16 @@ import {
   type ErrorComponentProps,
 } from "@tanstack/react-router";
 import { ErrorFallbackCard } from "./components/ErrorFallbackCard";
+import type { SettingsSection } from "./client";
 import type { ClientErrorReporter } from "./platform/error-reporting";
 import type { ThemeMode } from "./hooks";
 import { useAppRuntime } from "./platform/runtime";
 import { MainWindowSurface, isNavKey, type NavKey } from "./surfaces/MainWindowSurface";
 import { SettingsWindowSurface } from "./surfaces/SettingsWindowSurface";
+
+function parseSettingsSection(value: unknown): SettingsSection | undefined {
+  return value === "about" || value === "cli" ? value : undefined;
+}
 
 export type AppShellContextValue = {
   theme: ThemeMode;
@@ -62,8 +67,10 @@ function RootShell() {
       const pathname = state.location.pathname;
       const last = state.matches[state.matches.length - 1];
       const params = (last?.params ?? {}) as { vaultKey?: string; section?: string };
+      const search = state.location.search as Record<string, unknown>;
       return {
         pathname,
+        settingsSection: parseSettingsSection(search.section),
         vaultKey: typeof params.vaultKey === "string" ? params.vaultKey : "",
         section: typeof params.section === "string" && isNavKey(params.section) ? params.section : ("overview" as NavKey),
       };
@@ -85,11 +92,11 @@ function RootShell() {
     [router],
   );
 
-  const handleOpenSettings = useCallback(() => {
+  const handleOpenSettings = useCallback((section?: SettingsSection) => {
     if (host.desktop) {
-      host.openSurface("settings");
+      host.openSurface("settings", section ? { section } : undefined);
     } else {
-      void router.navigate({ to: "/settings" });
+      void router.navigate({ to: "/settings", search: section ? { section } : {} });
     }
   }, [host, router]);
 
@@ -104,6 +111,12 @@ function RootShell() {
         client={client}
         theme={props.theme}
         onThemeChange={props.onThemeChange}
+        section={host.desktop ? host.initialSettingsSection : routeMatch.settingsSection}
+        onClearSection={() => {
+          if (!host.desktop) {
+            void router.navigate({ to: "/settings", search: { section: undefined }, replace: true });
+          }
+        }}
         guiUpdate={host.guiUpdate}
         desktop={host.desktop}
         expiredMessage={host.expiredMessage}
@@ -149,6 +162,7 @@ const indexRoute = createRoute({
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
+  validateSearch: (search: Record<string, unknown>) => ({ section: parseSettingsSection(search.section) }),
   component: () => null,
 });
 

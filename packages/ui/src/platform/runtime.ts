@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
-import type { AutostartStatus, Client, Surface, CliLauncherStatus, ServiceAction } from "../client";
+import type { AutostartStatus, Client, Surface, SettingsSection, CliLauncherStatus, ServiceAction } from "../client";
 import type { ThemeMode } from "../hooks";
 
 export function syncNativeWindowTheme(
@@ -11,7 +11,7 @@ export function syncNativeWindowTheme(
   if (desktop && invoke) void invoke("set_window_theme", { theme }).catch(() => {});
 }
 
-export type { AutostartStatus, Client, Surface, CliLauncherStatus, ServiceAction };
+export type { AutostartStatus, Client, Surface, SettingsSection, CliLauncherStatus, ServiceAction };
 
 export type HostCliLauncherBridge = {
   readonly supported: boolean;
@@ -60,10 +60,11 @@ export type HostBridge = {
   readonly desktop: boolean;
   readonly platform: HostPlatform;
   readonly initialSurface: Surface;
+  readonly initialSettingsSection?: SettingsSection | undefined;
   readonly guiUpdate: GuiUpdate;
   readonly guiVersion?: string;
   readonly expiredMessage: string;
-  readonly openSurface: (surface: Surface) => void;
+  readonly openSurface: (surface: Surface, options?: { section?: SettingsSection }) => void;
   readonly syncWindowTheme?: (theme: ThemeMode) => void;
   readonly cliLauncher: HostCliLauncherBridge;
   readonly serviceLifecycle: HostServiceLifecycleBridge;

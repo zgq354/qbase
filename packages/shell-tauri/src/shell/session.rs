@@ -128,6 +128,41 @@ pub(super) enum Surface {
     Settings,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SettingsSection {
+    About,
+    Cli,
+}
+
+impl SettingsSection {
+    pub(super) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "about" => Some(Self::About),
+            "cli" => Some(Self::Cli),
+            _ => None,
+        }
+    }
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::About => "about",
+            Self::Cli => "cli",
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn settings_section_is_a_strict_allowlist() {
+    assert_eq!(
+        SettingsSection::parse("about"),
+        Some(SettingsSection::About)
+    );
+    assert_eq!(SettingsSection::parse("cli"), Some(SettingsSection::Cli));
+    for value in ["", "About", "settings", "about&x=y", "cli/", "other"] {
+        assert_eq!(SettingsSection::parse(value), None);
+    }
+}
+
 #[cfg(test)]
 pub(super) fn maintenance_surfaces(live: &[Surface], closing: &[Surface]) -> Vec<Surface> {
     [Surface::Main, Surface::Settings]
@@ -193,6 +228,7 @@ pub(super) enum Event {
     ExitDesktop,
     QuitForUpdate(String, crate::daemon::control::Reply),
     Open(Surface),
+    OpenSettings(Option<SettingsSection>),
     Browser,
     RefreshTray,
     TrayAction(String),
@@ -310,8 +346,8 @@ impl Control {
                 | Event::ExitDesktop
                 | Event::QuitForUpdate(..)
         );
-        let foreground =
-            !self.allows_connection() && matches!(event, Event::Open(_) | Event::Guide);
+        let foreground = !self.allows_connection()
+            && matches!(event, Event::Open(_) | Event::OpenSettings(_) | Event::Guide);
         should_process_attempt(self.gate.generation(), id, urgent || foreground)
     }
 
@@ -473,6 +509,20 @@ impl Control {
     pub(super) fn send_cleanup(&self, target: WindowTarget) {
         let _ = self.tx.send((self.gate.generation(), Event::Close(target)));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn upgrade_gate_processes_settings_open_like_other_foreground_open_events() {
+    let (control, _events) = Control::channel();
+    let id = control.gate.generation();
+    control.upgrading.store(true, Ordering::SeqCst);
+    assert!(control.process_event(id, &Event::Open(Surface::Settings)));
+    assert!(control.process_event(
+        id,
+        &Event::OpenSettings(Some(SettingsSection::About))
+    ));
+    assert!(control.process_event(id, &Event::Guide));
 }
 
 #[cfg(test)]

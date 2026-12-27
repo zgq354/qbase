@@ -68,6 +68,7 @@ function replyToPicker({ source, frame, requestId }: PickerOwner, path: string |
 
 export function PreviewShell() {
   const [config, setConfig] = useState<PreviewConfig>(readInitialConfig);
+  const [pendingSettingsSection, setPendingSettingsSection] = useState<"about" | "cli">();
   const page = shellPage(config.surface);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -264,6 +265,7 @@ export function PreviewShell() {
       } else if (data.type === "qbase-preview:cli-ready" && frame.dataset.previewSurface === "settings") {
         setConfig(prev => prev.cli === "disabled" ? { ...prev, cli: "enabled" } : prev);
       } else if (data.type === "qbase-preview:open-settings") {
+        setPendingSettingsSection(data.section === "about" || data.section === "cli" ? data.section : undefined);
         handleSurfaceChange("settings");
       } else if (data.type === "qbase-preview:autostart-changed" && VALID_AUTOSTART.has(data.autostart)) {
         setConfig((prev) => ({
@@ -282,6 +284,11 @@ export function PreviewShell() {
       .forEach((frame) => frame.contentWindow?.postMessage(message, window.location.origin));
   }
   useEffect(() => postToIframe({ type: "qbase-preview:set-theme", theme: config.theme }), [config.theme]);
+  useEffect(() => {
+    if (!pendingSettingsSection || config.surface !== "settings") return;
+    postToIframe({ type: "qbase-preview:settings-section", section: pendingSettingsSection });
+    setPendingSettingsSection(undefined);
+  }, [config.surface, pendingSettingsSection]);
   useEffect(
     () => postToIframe({ type: "qbase-preview:set-autostart", autostart: config.autostart }),
     [config.autostart],

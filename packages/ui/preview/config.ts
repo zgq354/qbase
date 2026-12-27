@@ -249,7 +249,8 @@ export type ParentToIframeMessage =
   | DirectoryResult
   | { type: "qbase-preview:set-shell-install-outcome"; outcome: PreviewConfig["shellInstallOutcome"] }
   | { type: "qbase-preview:set-theme"; theme: ThemeMode }
-  | { type: "qbase-preview:set-autostart"; autostart: PreviewAutostartMode };
+  | { type: "qbase-preview:set-autostart"; autostart: PreviewAutostartMode }
+  | { type: "qbase-preview:settings-section"; section: "about" | "cli" };
 
 export type IframeToParentMessage =
   | { type: "qbase-preview:fit-window-content"; height: number }
@@ -257,5 +258,5 @@ export type IframeToParentMessage =
   | { type: "qbase-preview:navigate-surface"; surface: "shell-wait" | "shell-install" }
   | { type: "qbase-preview:theme-changed"; theme: ThemeMode }
   | { type: "qbase-preview:cli-ready" }
-  | { type: "qbase-preview:open-settings" }
+  | { type: "qbase-preview:open-settings"; section?: "about" | "cli" }
   | { type: "qbase-preview:autostart-changed"; autostart: PreviewAutostartMode };

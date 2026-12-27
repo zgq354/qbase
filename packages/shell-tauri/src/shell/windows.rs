@@ -40,6 +40,51 @@ fn preferred_theme(dark: Option<bool>) -> Option<tauri::Theme> {
         }
     })
 }
+
+fn parse_settings_window_url(origin: &str, url: &str) -> Option<Option<SettingsSection>> {
+    if url == format!("{origin}/#surface=settings") {
+        return Some(None);
+    }
+    if url == format!("{origin}/#surface=settings&section=about") {
+        return Some(SettingsSection::parse("about"));
+    }
+    if url == format!("{origin}/#surface=settings&section=cli") {
+        return Some(SettingsSection::parse("cli"));
+    }
+    None
+}
+
+#[cfg(test)]
+#[test]
+fn settings_window_url_matches_only_the_three_supported_forms() {
+    let origin = "http://127.0.0.1:1234";
+    assert_eq!(
+        parse_settings_window_url(origin, "http://127.0.0.1:1234/#surface=settings"),
+        Some(None)
+    );
+    assert_eq!(
+        parse_settings_window_url(
+            origin,
+            "http://127.0.0.1:1234/#surface=settings&section=about"
+        ),
+        Some(Some(SettingsSection::About))
+    );
+    assert_eq!(
+        parse_settings_window_url(
+            origin,
+            "http://127.0.0.1:1234/#surface=settings&section=cli"
+        ),
+        Some(Some(SettingsSection::Cli))
+    );
+    for url in [
+        "http://127.0.0.1:1234/#surface=settings&section=other",
+        "http://127.0.0.1:1234/#surface=settings&section=about&x=1",
+        "http://evil/#surface=settings",
+        "http://127.0.0.1:1234/#surface=settings/",
+    ] {
+        assert_eq!(parse_settings_window_url(origin, url), None);
+    }
+}
 #[derive(Default)]
 pub(super) struct WindowSlot {
     pub(super) window: Option<WebviewWindow>,
@@ -92,6 +137,7 @@ pub(super) struct Shell {
     pub(super) dev_mode: bool,
     pub(super) main: WindowSlot,
     pub(super) settings: WindowSlot,
+    pub(super) pending_settings_section: Option<SettingsSection>,
     pub(super) service_result: Option<&'static str>,
     pub(super) updating: bool,
     pub(super) maintenance_reopen: Vec<(Surface, String)>,
@@ -698,7 +744,7 @@ impl Shell {
             }
         }
         let target = format!("{}/", s.origin);
-        let settings_trigger = format!("{}/#surface=settings", s.origin);
+        let settings_origin = s.origin.clone();
         let used = AtomicBool::new(false);
         let nav_control = self.control.clone();
 
@@ -718,10 +764,19 @@ impl Shell {
                 s.modern,
                 s.shell_hint,
                 self.service_result,
+                if surface == Surface::Settings {
+                    self.pending_settings_section.map(SettingsSection::as_str)
+                } else {
+                    None
+                },
             ))
             .on_new_window(move |req_url, _| {
-                if surface == Surface::Main && req_url.as_str() == settings_trigger.as_str() {
-                    nav_control.send(Event::Open(Surface::Settings));
+                if surface == Surface::Main {
+                    if let Some(section) =
+                        parse_settings_window_url(&settings_origin, req_url.as_str())
+                    {
+                        nav_control.send(Event::OpenSettings(section));
+                    }
                 } else if allow_external_release_notes(surface, req_url.as_str()) {
                     let _ = open::that_detached(req_url.as_str());
                 }
@@ -791,6 +846,9 @@ impl Shell {
             self.control.gate.retire_aux(old.serial);
         }
         self.slot_mut(surface).window = Some(w.clone());
+        if surface == Surface::Settings {
+            self.pending_settings_section = None;
+        }
         self.sync_activation_policy();
         let gate = self.control.gate.clone();
         let cleanup = self.control.clone();
