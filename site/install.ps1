@@ -597,8 +597,12 @@ $hasLauncher = Test-Path -LiteralPath $launcher
 $blocked = 'Managed installation detected. Use qbase update (stop legacy daemon first). To reinstall, run -Uninstall first.'
 if ($hasLauncher) {
     $text = Get-Content -LiteralPath $launcher -Raw
-    if (!$text -or $text -cnotmatch '^@"%~dp0\.\.\\(release\.[a-zA-Z0-9_-]+)\\node\.exe" "%~dp0\.\.\\\1\\cli\.mjs" %\*\r\n\z') { throw 'Unmanaged qbase.cmd' }
-    $previousRelease = $Matches[1]
+    if (!$text) { throw 'Unmanaged qbase.cmd' }
+    if ($text -cmatch '^@"%~dp0\.\.\\(release\.[a-zA-Z0-9_-]+)\\node\.exe" "%~dp0\.\.\\\1\\cli\.mjs" %\*\r\n\z') {
+        $previousRelease = $Matches[1]
+    } elseif ($text -cmatch '^@"%~dp0\.\.\\(release\.[a-zA-Z0-9_-]+)\\run\.cmd" %\*\r\n\z') {
+        throw $blocked
+    } else { throw 'Unmanaged qbase.cmd' }
 }
 if ($hasLauncher) {
     $old = Join-Path $root $previousRelease
@@ -606,6 +610,10 @@ if ($hasLauncher) {
     $usage = & (Join-Path $old 'node.exe') (Join-Path $old 'cli.mjs') --help
     if ($LASTEXITCODE -ne 0 -or (($usage -cmatch 'qbase update') -join ' ') -cne '  qbase update check [--json]') { throw $blocked }
 } elseif ((Test-Path -LiteralPath (Join-Path $root 'update-state.json')) -or
+          (Get-Item -LiteralPath (Join-Path $root 'runtime') -Force -ErrorAction SilentlyContinue | Where-Object {
+              ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+              ($_.PSIsContainer -and (Get-ChildItem -LiteralPath $_.FullName -Force | Select-Object -First 1)) -or !$_.PSIsContainer
+          }) -or
           ((Test-Path -LiteralPath $root) -and (Get-ChildItem -LiteralPath $root -Directory -Force -Filter 'release.*'))) {
     throw '检测到残留受管安装，请先运行 -Uninstall 清理后再重装。'
 }
@@ -625,6 +633,9 @@ function Get-ReleaseFile($Key, $Destination) {
 }
 
 $activated = $false
+$runtimeTemps = [Collections.Generic.List[string]]::new()
+$createdRuntimes = [Collections.Generic.List[string]]::new()
+$createdRuntimeRoot = $false
 try {
     Write-Step '1/5 检测平台 (win32-x64) 并获取 preview 频道清单...'
     $index = Join-Path $stage 'release.json'
@@ -638,6 +649,7 @@ try {
         $idx++
         $hash = $manifest."win32-x64-$part"
         if ($hash -isnot [string] -or $hash -cnotmatch '^[a-f0-9]{64}$') { throw "Invalid digest: $part" }
+        if ($part -eq 'node') { $nodeHash = $hash } elseif ($part -eq 'git') { $gitHash = $hash }
         $shortHash = $hash.Substring(0, 12)
         $archive = Join-Path $cache "$hash.zip"
         if (!(Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive).Hash -ne $hash) {
@@ -666,8 +678,58 @@ try {
     Remove-Item -LiteralPath (Join-Path $stage 'probe') -Recurse -Force
     $installMeta = (@{ schema_version = 1; install_kind = 'managed'; channel = 'preview'; install_root = $root } | ConvertTo-Json) + "`n"
     [IO.File]::WriteAllText((Join-Path $stage 'install.json'), $installMeta, [Text.UTF8Encoding]::new($false))
-    Add-CompatibleReceipt
-    Set-Content -LiteralPath $pending -Encoding Ascii -Value "@`"%~dp0..\$release\node.exe`" `"%~dp0..\$release\cli.mjs`" %*"
+    $caps = $null
+    $ErrorActionPreference = 'Continue'
+    try { $capsText = & $node $cli --distribution-capabilities 2>$null } catch { $capsText = $null }
+    $ErrorActionPreference = 'Stop'
+    try { $caps = ($capsText -join "`n") | ConvertFrom-Json -ErrorAction Stop } catch { $caps = $null }
+    $sharedRuntime = $null -ne $caps -and $caps.shared_runtime_v1 -ceq $true -and $caps.managed_layout -ceq $true
+    if ($sharedRuntime) {
+        $runtimeRoot = Join-Path $root 'runtime'
+        Assert-PlainPath $runtimeRoot
+        if (!(Test-Path -LiteralPath $runtimeRoot)) { [void][IO.Directory]::CreateDirectory($runtimeRoot); $createdRuntimeRoot = $true }
+        foreach ($part in 'node','git') {
+            $hash = if ($part -eq 'node') { $nodeHash } else { $gitHash }
+            $temporaryRuntime = Join-Path $runtimeRoot ".tmp-$part.$hash.$PID"
+            [void][IO.Directory]::CreateDirectory($temporaryRuntime)
+            $runtimeTemps.Add($temporaryRuntime)
+            if ($part -eq 'node') {
+                Move-Item -LiteralPath (Join-Path $stage 'node.exe') -Destination (Join-Path $temporaryRuntime 'node.exe')
+                Move-Item -LiteralPath (Join-Path $stage 'node.LICENSE') -Destination (Join-Path $temporaryRuntime 'node.LICENSE')
+                $runtimeExecutable = Join-Path $temporaryRuntime 'node.exe'
+            } else {
+                Move-Item -LiteralPath (Join-Path $stage 'git') -Destination (Join-Path $temporaryRuntime 'git')
+                $runtimeExecutable = Join-Path $temporaryRuntime 'git\bin\git.exe'
+            }
+            if (!(Test-Path -LiteralPath $runtimeExecutable -PathType Leaf)) { throw "Invalid $part runtime" }
+            $runtimeTarget = Join-Path $runtimeRoot "$part.$hash"
+            if (Test-Path -LiteralPath $runtimeTarget) {
+                Assert-PlainPath $runtimeTarget
+                $expectedRuntimeFile = if ($part -eq 'node') { 'node.exe' } else { 'git\bin\git.exe' }
+                $expectedRuntimePath = Join-Path $runtimeTarget $expectedRuntimeFile
+                Assert-PlainPath $expectedRuntimePath
+                if (!(Test-Path -LiteralPath $runtimeTarget -PathType Container) -or !(Test-Path -LiteralPath $expectedRuntimePath -PathType Leaf)) { throw "Invalid existing $part runtime" }
+                Remove-Item -LiteralPath $temporaryRuntime -Recurse -Force
+            } else {
+                $createdRuntimes.Add($runtimeTarget)
+                [IO.Directory]::Move($temporaryRuntime, $runtimeTarget)
+            }
+        }
+        $runContent = '@"%~dp0..\runtime\node.' + $nodeHash + '\node.exe" "%~dp0cli.mjs" %*' + "`r`n"
+        [IO.File]::WriteAllText((Join-Path $stage 'run.cmd'), $runContent, [Text.UTF8Encoding]::new($false))
+        if ((Test-Path -LiteralPath (Join-Path $stage 'node.exe')) -or (Test-Path -LiteralPath (Join-Path $stage 'git'))) { throw 'Shared runtime staging was not slimmed' }
+        $runtimeNode = Join-Path $runtimeRoot "node.$nodeHash\node.exe"
+        $sharedVersion = & $runtimeNode $cli --version
+        if ($LASTEXITCODE -ne 0 -or $sharedVersion -cne $actual) { throw 'Shared runtime smoke test failed' }
+        $pendingContent = '@"%~dp0..\' + $release + '\run.cmd" %*' + "`r`n"
+        [IO.File]::WriteAllText($pending, $pendingContent, [Text.UTF8Encoding]::new($false))
+    } else {
+        # --- legacy embedded-runtime compat (removable) ---
+        Add-CompatibleReceipt
+        $pendingContent = '@"%~dp0..\' + $release + '\node.exe" "%~dp0..\' + $release + '\cli.mjs" %*' + "`r`n"
+        [IO.File]::WriteAllText($pending, $pendingContent, [Text.UTF8Encoding]::new($false))
+        # --- end embedded compat ---
+    }
     $swapped = $false
     for ($attempt = 1; $attempt -le 8; $attempt++) {
         try {
@@ -692,7 +754,12 @@ try {
     }
     Write-Output "$actual installed: $launcher"
 } finally {
-    if (!$activated) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    foreach ($temporaryRuntime in $runtimeTemps) { if (Test-Path -LiteralPath $temporaryRuntime) { Remove-Item -LiteralPath $temporaryRuntime -Recurse -Force } }
+    if (!$activated) {
+        foreach ($runtime in $createdRuntimes) { if (Test-Path -LiteralPath $runtime) { Remove-Item -LiteralPath $runtime -Recurse -Force } }
+        if ($createdRuntimeRoot) { Remove-Item -LiteralPath $runtimeRoot -Force -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
     if (Test-Path -LiteralPath $pending) { Remove-Item -LiteralPath $pending -Force }
 }
 

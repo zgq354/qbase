@@ -13,7 +13,7 @@
 
 ## MODIFIED
 
-- PR 3a 包含 `uninstall.cjs` 与 `install.{sh,ps1}` 的卸载 Node 查找和共享运行时校验；PR 3b 仅跟进官网脚本首次安装的双布局适配。
+- PR 3a 包含 `uninstall.cjs` 与 `install.{sh,ps1}` 的卸载 Node 查找和共享运行时校验；PR 3b 补齐官网 `install.sh` / `install.ps1` 首次安装的 `shared_runtime_v1` 双布局适配、共享运行时瘦身落地、启动器校验与无入口 runtime 残留守卫，并覆盖纯共享布局卸载回归。未声明共享能力的旧版继续使用原内嵌布局。
 
 ## Verification Scenarios
 

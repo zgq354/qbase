@@ -341,6 +341,18 @@ test("standalone uninstallers embed the shell payload lists and raw Windows PATH
   assert.ok(scripts[1].includes(readFileSync("packages/shell-tauri/src/bootstrap/user-path.ps1", "utf8").trim()));
 });
 
+test("first-install scripts negotiate shared runtime and guard runtime leftovers", () => {
+  const shell = readFileSync("site/install.sh", "utf8");
+  const powershell = readFileSync("site/install.ps1", "utf8");
+  assert.match(shell, /shared_runtime_v1 === true && c\?\.managed_layout === true/);
+  assert.match(shell, /# --- legacy embedded-runtime compat \(removable\) ---/);
+  assert.match(shell, /runtime\/node\.\$node_hash\/bin\/node/);
+  assert.match(powershell, /shared_runtime_v1 -ceq \$true -and \$caps\.managed_layout -ceq \$true/);
+  assert.match(powershell, /# --- legacy embedded-runtime compat \(removable\) ---/);
+  assert.ok(powershell.includes("'@\"%~dp0..\\runtime\\node.' + $nodeHash + '\\node.exe\" \"%~dp0cli.mjs\" %*'"));
+  assert.match(powershell, /%~dp0\.\.\\release\.\*'/);
+});
+
 test("dual-root removal validates all content, transactions and SQLite writers before deleting either tree", async t => {
   const { DatabaseSync } = await import("node:sqlite");
   const win = process.platform === "win32";

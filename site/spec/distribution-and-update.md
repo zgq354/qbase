@@ -11,7 +11,8 @@
 ## 1. 安装身份、通道与收据
 
 - **程序目录与通道独立**。Unix 使用 `~/.local/share/qbase/managed/`，Windows 使用 `%LOCALAPPDATA%\qbase\managed\`。切轨不迁目录。Unix 内部入口标记为 `# qbase-managed`，外部入口标记为 `# qbase-managed-forwarder`，转发到 `$HOME/.local/share/qbase/managed/bin/qbase`。
-- **旧版兼容**。仅当 `release.json` 缺席时读取旧收据。旧根原地升级继续持有 `preview.install.lock`，并为旧更新器保留同内容的 `preview.json`。安装脚本遇到旧根时提示先显式卸载。桌面首装、修复和 CLI 原地升级、切轨、回滚均先探测目标 CLI。旧版目标使用 `preview.json` 和 Unix 绝对路径 `# qbase-preview` 入口，新版目标使用 `release.json` 和 `# qbase-managed`。目标 CLI 未声明 `managed_layout: true` 时，脚本为该版本补写旧收据，Unix 用旧标记和绝对路径，避免旧 CLI 拒绝首次升级。
+- **旧版兼容**。仅当 `release.json` 缺席时读取旧收据。旧根原地升级继续持有 `preview.install.lock`，并为旧更新器保留同内容的 `preview.json`。安装脚本遇到旧根时提示先显式卸载。桌面首装、修复和 CLI 原地升级、切轨、回滚均先探测目标 CLI。旧版目标使用 `preview.json` 和 Unix 绝对路径 `# qbase-preview` 入口，新版目标使用 `release.json` 和 `# qbase-managed`。
+  目标 CLI 未声明 `managed_layout: true` 时，脚本为该版本补写旧收据，Unix 用旧标记和绝对路径，避免旧 CLI 拒绝首次升级。
 - **不可变运行身份（权威定义）**：`install_id` 为规范化安装根的摘要，`release_id` 为规范化 release 目录的 SHA-256。本地服务启动后 `install_id`、`release_id` 与 `channel` 固定不变，发现元数据（`daemon.json`）与 IPC `health` 必须一致（CLI 写转发对版本与 `release_id` 的校验见 [runtime-and-ipc.md](runtime-and-ipc.md) §1.2）。
 - **安装模式区分**：`install.json`（schema 1）区分 `managed` 与 `portable`，`portable` 模式禁止原地自更新。
 - **通道声明一致性**：受管版保留每版 `release.json` 作为组件收据。可选 `install.json.channel` 必须与收据一致；旧版缺字段时读取收据，两者均未声明时沿用 `preview`；非法值或冲突立即中止更新。
@@ -51,7 +52,8 @@
 - **通道解析顺序**：`qbase update [check] [--channel <name>] [--json]` 按命令行参数、`QBASE_CHANNEL`、已装通道依次选择 `stable | preview | canary`，并在输出中报告通道来源。
 - **v2 优先与受控回退**：优先从 `https://dl-qbase.zgq.me` 读取目标通道 v2 清单；仅当明确返回 HTTP 404、当前 release 无 `release-v2.json` 且受管根无 `v2-migrated.json` 时允许回退 v1。清单损坏或字段冲突不得视为未迁移。
 - **更新触发与 Skill 提示**：通道、版本或本平台组件摘要变化均触发更新（版本仅比较相等性）。Skill 摘要与待同步客户端列表（`outdatedSkills`）独立报告，存在待同步 Skill 时在文本输出末尾给出同步提示。
-- **有界瞬时重试与失败分类**：清单与组件下载只对幂等 GET 的瞬时失败有界重试，默认最多 2 次（退避 300 ms 与 900 ms），范围为 `429`、`502`、`503`、`504` 与连接重置、DNS 抖动、超时等网络错误。`404`、其他 `4xx`、`500`、重定向拒绝、超出体积上限与 `SHA-256` 校验失败一律立即失败，不重试。每次重试前写入 `daemon.update` 的 `download_retry`（`WARN`），字段仅 `attempt` 与固定失败码，按 [diagnostics.md](diagnostics.md) §3 收敛为 `TIMEOUT`、`NETWORK_ERROR`、`HTTP_404`、`HTTP_429`、`HTTP_4XX`、`HTTP_5XX`、`REDIRECT_BLOCKED`、`SIZE_LIMIT`，不记录原始 URL 与异常文本。
+- **有界瞬时重试与失败分类**：清单与组件下载只对幂等 GET 的瞬时失败有界重试，默认最多 2 次（退避 300 ms 与 900 ms），范围为 `429`、`502`、`503`、`504` 与连接重置、DNS 抖动、超时等网络错误。
+  `404`、其他 `4xx`、`500`、重定向拒绝、超出体积上限与 `SHA-256` 校验失败一律立即失败，不重试。每次重试前写入 `daemon.update` 的 `download_retry`（`WARN`），字段仅 `attempt` 与固定失败码，按 [diagnostics.md](diagnostics.md) §3 收敛为 `TIMEOUT`、`NETWORK_ERROR`、`HTTP_404`、`HTTP_429`、`HTTP_4XX`、`HTTP_5XX`、`REDIRECT_BLOCKED`、`SIZE_LIMIT`，不记录原始 URL 与异常文本。
 - **两阶段清单迁移**：
   - 早期纯 v1 受管安装首次更新经 v1 获得桥接 CLI，第二次更新经 v2 补齐完整 UI；经官网脚本按 v1 首装后同样需执行一次更新以取得完整 UI；
   - 校验归档大小、SHA-256 与解压边界后，以 v2 清单中的 `ui_manifest_sha256` 核验 UI 清单原始字节，再逐项校验资源；同版本亦支持修复损坏 UI。
@@ -60,9 +62,11 @@
 
 ## 5. 内部受管入口与跨安装器锁
 
-- **能力探测与转发入口**：Unix 首装探测目标 CLI 的 `--distribution-capabilities`，仅当返回 `internal_launcher: true` 时写入 `<managedRoot>/bin/qbase` 与外部 `~/.local/bin/qbase` 转发脚本（`# qbase-managed-forwarder`）；不支持内部入口的历史 CLI 使用带 `# qbase-preview` 标记的绝对路径直接入口。
+- **能力探测与转发入口**：官网 Unix 首装探测目标 CLI 的 `--distribution-capabilities`。当同时声明 `shared_runtime_v1: true` 与 `managed_layout: true` 时，脚本将 Node、Git 按清单 SHA-256 原子写入 `<managedRoot>/runtime/{node,git}.<sha>`，release 仅保留 CLI、收据与安装元数据。
+  若 CLI 同时声明 `internal_launcher: true`，脚本还写入调用共享 Node 的 `<managedRoot>/bin/qbase`，并让外部 `~/.local/bin/qbase` 转发到该内部入口（`# qbase-managed-forwarder`）；否则外部入口直接调用共享 Node。未声明共享能力时保留历史内嵌布局与兼容入口。
 - `shared_runtime_v1` 独立协商运行时布局；缺失或为 false 时沿用内嵌布局。回收按活动、回滚及运行中 release 的收据引用保留运行时；活动收据未能给出有效 Node、Git 哈希时跳过运行时回收。
-- **离线发布自检**：新版 CLI 提供单进程 `--self-test [--probe-vault <dir>]`，一次返回版本、更新通道、分发能力及可用时的 UI 能力；指定目录时还执行与 `qbase init <dir> --json` 相同的初始化并报告 `init_ok`。更新器优先调用该命令，严格校验每个字段与初始化产物；命令成功但任一结果不符时立即失败，不得降级掩盖不匹配。仅当目标 CLI 不支持或执行该命令失败时，回退到旧版 `--version`、`--update-capabilities`、`--distribution-capabilities`、收据写入、`--verify-ui` 与初始化验证步骤。独立探针参数继续保留以兼容历史更新器、安装脚本与桌面壳。
+- **离线发布自检**：新版 CLI 提供单进程 `--self-test [--probe-vault <dir>]`，一次返回版本、更新通道、分发能力及可用时的 UI 能力；指定目录时还执行与 `qbase init <dir> --json` 相同的初始化并报告 `init_ok`。
+  更新器优先调用该命令，严格校验每个字段与初始化产物；命令成功但任一结果不符时立即失败，不得降级掩盖不匹配。仅当目标 CLI 不支持或执行该命令失败时，回退到旧版 `--version`、`--update-capabilities`、`--distribution-capabilities`、收据写入、`--verify-ui` 与初始化验证步骤。独立探针参数继续保留以兼容历史更新器、安装脚本与桌面壳。
 - **桥接切换与 Windows 入口**：桥接更新器在锁内先创建内部入口再替换外部入口，中断后可安全重试；Windows 沿用内部 `bin/qbase.cmd`。
 - **跨安装器锁顺序**：安装脚本、更新器与桌面引导共用稳定父目录的 `<managedRoot>/../managed.install.lock`（Unix 依赖 Perl）。锁序固定为先取安装锁、再取更新锁；卸载持锁直至清理结束。历史更新器未参与安装锁，首跳迁移前建议先停服，避免并发安装、卸载与更新。
 
@@ -148,11 +152,13 @@
 
 ### 8.3 首装守卫与显式卸载
 
-- **桌面安装、修复与设置窗补齐命令行**仅管理固定位置。Unix 核验当前用户、普通文件、精确 `0755` 和完整模板，兼容绝对路径与 `$HOME` 转发器及旧直接入口。自动以不覆盖方式发布新文件，迁移前复核原入口。外部文件或软链冲突时保留原状，继续安装内部入口。仅卸载时清理已确认归属的入口。Windows 核验内部 `qbase.cmd` 后仅在安装、补齐时添加或卸载时移除用户 PATH 中对应的目录项。设置与安装共用注册表原值读写，保留字符串类型和其他项的变量引用，写前复核、写后校验并广播环境变更。
-- **设置窗卸载**先取得 `managed.install.lock` 和 `update.lock.sqlite` 的立即事务，再复用安装修复的终态检查。拒绝更新进行中、记录损坏、回滚缺少恢复证据、数据根位于安装根内或进程归属不明。停服前逐层核对入口、发布收据、组件路径、界面清单、缓存摘要和事务文件。发现未知条目、异常链接或遗留 SQLite 辅助文件时拒绝操作。仅允许打包约定的两个 Git 辅助链接，核对相对链接值后只删除链接本身。停服后复核清单，保留外部冲突文件。双锁下按清单逐项删除，关闭 SQLite 后仍持安装锁删除锁文件和空目录。卸载后进入安装页，可重新初始化或退出并移除应用。
+- **桌面安装、修复与设置窗补齐命令行**仅管理固定位置。Unix 核验当前用户、普通文件、精确 `0755` 和完整模板，兼容绝对路径与 `$HOME` 转发器及旧直接入口。自动以不覆盖方式发布新文件，迁移前复核原入口。外部文件或软链冲突时保留原状，继续安装内部入口。仅卸载时清理已确认归属的入口。
+  Windows 核验内部 `qbase.cmd` 后仅在安装、补齐时添加或卸载时移除用户 PATH 中对应的目录项。设置与安装共用注册表原值读写，保留字符串类型和其他项的变量引用，写前复核、写后校验并广播环境变更。
+- **设置窗卸载**先取得 `managed.install.lock` 和 `update.lock.sqlite` 的立即事务，再复用安装修复的终态检查。拒绝更新进行中、记录损坏、回滚缺少恢复证据、数据根位于安装根内或进程归属不明。停服前逐层核对入口、发布收据、组件路径、界面清单、缓存摘要和事务文件。
+  发现未知条目、异常链接或遗留 SQLite 辅助文件时拒绝操作。仅允许打包约定的两个 Git 辅助链接，核对相对链接值后只删除链接本身。停服后复核清单，保留外部冲突文件。双锁下按清单逐项删除，关闭 SQLite 后仍持安装锁删除锁文件和空目录。卸载后进入安装页，可重新初始化或退出并移除应用。
 - `runtime/` 仅允许合法 SHA-256 命名的 Node / Git 普通目录，并逐文件核验平台白名单；Git 的两个 helper 软链必须精确指向同目录 `git`。未知条目、`.tmp-*`、软链或目录替换一律拒绝，禁止递归盲删。
 
-- **首装守卫**：受管入口丢失时，若 `managed/` 下仍存在 `release.*` 目录或 `update-state.json`，首装必须拒绝并提示先执行卸载；仅残留 `cache/` 时允许重试。
+- **首装守卫**：受管入口丢失时，若 `managed/` 下仍存在 `release.*`、`update-state.json` 或任何 `runtime/` 目录条目（包括链接或非目录路径），首装必须拒绝并提示先执行卸载；仅残留 `cache/` 时允许重试。Windows 共享安装的 `bin/qbase.cmd` 是短 CRLF 尾调用 `release.<id>/run.cmd` 跳板（短于历史内嵌入口），release 启动器再调用共享 Node。
 - 脚本卸载先锁 `managed.install.lock`，再锁 `preview.install.lock`。用本地 Node 核对两根的数据目录、目录和文件类型、收据、缓存摘要与终态事务。已有 SQLite 更新锁须取得立即写事务。两根预检均通过后才停服，复扫一致后逐项删除，最后移除空目录。Windows 保留用户 PATH 的注册表类型与其他项原始变量引用。
 - **独立卸载入口**：`install.sh --uninstall` 与 `install.ps1 -Uninstall` 不依赖旧 CLI 可用。
 - **入口归属校验**：Unix 以完整的直接入口或转发脚本模板及 `0755` 权限、Windows 以受管单行 `qbase.cmd` 模板确认入口归属，遇软链或用户自定义入口拒绝删除。
