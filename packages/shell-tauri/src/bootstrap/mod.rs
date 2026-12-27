@@ -683,6 +683,9 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
                 fs::rename(stage.join(node_payload), node_dir.join(node_payload))?;
                 fs::rename(stage.join("git"), git_dir.join("git"))?;
                 shared_runtime = Some((node_sha.to_owned(), git_sha.to_owned(), node_dir, git_dir));
+                if cfg!(windows) {
+                    fs::write(stage.join("run.cmd"), crate::platform::windows_run_script(node_sha))?;
+                }
             }
             let node_bin = shared_runtime.as_ref()
                 .map(|(_, _, node_dir, _)| node_dir.join(if cfg!(windows) { "node.exe" } else { "bin/node" }))

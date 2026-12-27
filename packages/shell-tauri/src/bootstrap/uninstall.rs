@@ -173,6 +173,19 @@ impl Plan {
             );
         }
         #[cfg(windows)]
+        if regular_if_present(&dir.join("run.cmd"))? {
+            let run = dir.join("run.cmd");
+            ensure!(paths::plain(&run, false)?.len() <= 4096);
+            let node_hash = installed[format!("{platform}-node")]
+                .as_str()
+                .context("node receipt")?;
+            ensure!(
+                fs::read_to_string(&run)? == crate::platform::windows_run_script(node_hash),
+                "invalid shared runtime script"
+            );
+            allowed.insert("run.cmd".into(), None);
+        }
+        #[cfg(windows)]
         if regular_if_present(&dir.join("previous.cmd"))? {
             repair::direct_release(root, &paths::read_launcher(&dir.join("previous.cmd"))?)?;
             allowed.insert("previous.cmd".into(), None);

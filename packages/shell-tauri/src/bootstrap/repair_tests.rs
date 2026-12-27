@@ -310,6 +310,20 @@ fn windows_transaction_paths_handle_mixed_separators_case_and_verbatim_prefixes(
     Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+fn repair_identifies_short_shared_windows_launcher_without_payload() -> Result<()> {
+    let f = Installation::new()?;
+    let hash = "a".repeat(64);
+    let launcher = crate::platform::shared_template("release.shared", "", &hash, true);
+    assert_eq!(
+        launcher,
+        "@\"%~dp0..\\release.shared\\run.cmd\" %*\r\n"
+    );
+    assert_eq!(repair::direct_release(&f.root, &launcher)?, "release.shared");
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn migrates_direct_entries_and_preserves_both_forwarder_formats() -> Result<()> {

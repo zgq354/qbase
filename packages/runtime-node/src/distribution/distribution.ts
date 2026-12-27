@@ -25,7 +25,7 @@ import {
   version,
 } from "./install-identity.js";
 
-import { acquireUpdateLock, assertLauncher, launcherFor, matchesLauncher, parseSharedLauncher, launcherPathFor, windowsHost } from "./managed-launcher.js";
+import { acquireUpdateLock, assertLauncher, launcherFor, matchesLauncher, parseSharedLauncher, launcherPathFor, windowsHost, windowsRunScriptFor } from "./managed-launcher.js";
 export { acquireUpdateLock, UpdateLockBusyError } from "./managed-launcher.js";
 export { version } from "./install-identity.js";
 
@@ -417,6 +417,16 @@ function updateTransaction(host: UpdateHost, root: string, launcher: string, opt
       throw new Error("Invalid recovery release metadata");
     }
     for (const part of parts) checksum(receipt[`${supportedManagedPlatform()}-${part}`]);
+    if (windowsHost && !existsSync(join(dir, "node.exe"))) {
+      const nodeHash = receipt["win32-x64-node"];
+      if (typeof nodeHash !== "string" || !/^[a-f0-9]{64}$/.test(nodeHash)) throw Error("Invalid shared runtime receipt");
+      const runPath = join(dir, "run.cmd");
+      const runInfo = await lstat(runPath).catch(() => undefined);
+      if (!runInfo?.isFile() || runInfo.isSymbolicLink() || runInfo.size > 4096 ||
+          !(await readFile(runPath)).equals(Buffer.from(windowsRunScriptFor(nodeHash)))) {
+        throw Error("Invalid shared runtime launcher script");
+      }
+    }
     const local=await readOptional(join(dir,"release-v2.json"));
     if(local){
       const v2=JSON.parse(local.toString());
@@ -888,6 +898,9 @@ export async function runSelfUpdate(host: UpdateHost, options?: SelfUpdateOption
       }
 
       await writeFile(join(stageDir, "install.json"), formatInstallMetadata("managed", managedRoot, routing.targetChannel), "utf8");
+      if (sharedRuntime && windowsHost) {
+        await writeFile(join(stageDir, "run.cmd"), windowsRunScriptFor(hashes.node!));
+      }
 
       step("3/7 校验新版本与离线初始化自检...");
       const managedLayout = await testRelease(stageDir, toVersion, manifestBytes, sharedRuntime ? { nodeHash: hashes.node! } : undefined);

@@ -267,10 +267,12 @@ async function migrate(t, root) {
       const receipt = existsSync(join(dir, "release.json")) ? join(dir, "release.json") : join(dir, "preview.json");
       const nodeHash = read(receipt)[platform + "-node"];
       const text = readFileSync(launcher, "utf8");
-      assert.ok([
-        `@"%~dp0..\\${release}\\node.exe" "%~dp0..\\${release}\\cli.mjs" %*\r\n`,
-        `@"%~dp0..\\runtime\\node.${nodeHash}\\node.exe" "%~dp0..\\${release}\\cli.mjs" %*\r\n`,
-      ].includes(text));
+      const embedded = `@"%~dp0..\\${release}\\node.exe" "%~dp0..\\${release}\\cli.mjs" %*\r\n`;
+      const shared = `@"%~dp0..\\${release}\\run.cmd" %*\r\n`;
+      if (text === embedded) return;
+      assert.equal(text, shared);
+      assert.equal(readFileSync(join(dir, "run.cmd"), "utf8"),
+        `@"%~dp0..\\runtime\\node.${nodeHash}\\node.exe" "%~dp0cli.mjs" %*\r\n`);
     };
     const invoke = (dir, ...command) => {
       let node = join(dir, win ? "node.exe" : "bin/node");

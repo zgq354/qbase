@@ -12,10 +12,10 @@ test("shared Node runtime is reused without invoking the population callback", a
   let populated = 0;
   const first = await ensureSharedRuntime(root, "node", hash, async dir => {
     populated++;
-    await mkdir(join(dir, "bin"), { recursive: true });
-    const node = join(dir, "bin/node");
+    const node = process.platform === "win32" ? join(dir, "node.exe") : join(dir, "bin/node");
+    if (process.platform !== "win32") await mkdir(join(dir, "bin"), { recursive: true });
     await writeFile(node, "node");
-    await chmod(node, 0o755);
+    if (process.platform !== "win32") await chmod(node, 0o755);
     await writeFile(join(dir, "node.LICENSE"), "license");
   });
   assert.equal(first.reused, false);

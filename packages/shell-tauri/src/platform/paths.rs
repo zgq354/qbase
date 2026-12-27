@@ -1,7 +1,7 @@
 pub(crate) use super::{plain, shell_path};
 #[cfg(test)]
 pub(crate) use super::template;
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
@@ -194,7 +194,8 @@ pub(crate) fn matches_launcher(root: &Path, name: &str, text: &str) -> bool {
     if !release(name) {
         return false;
     }
-    super::legacy_embedded_runtime::matches_embedded(root, name, text)
+    (cfg!(windows) && text == format!("@\"%~dp0..\\{name}\\run.cmd\" %*\r\n"))
+        || super::legacy_embedded_runtime::matches_embedded(root, name, text)
         || crate::platform::legacy_preview::matches_unix(root, name, text)
         || parse_shared_launcher(root, name, text).is_some()
 }
@@ -204,10 +205,15 @@ pub(crate) fn parse_shared_launcher(root: &Path, name: &str, text: &str) -> Opti
         return None;
     }
     if cfg!(windows) {
-        let prefix = "@\"%~dp0..\\runtime\\node.";
-        let suffix = format!("\\node.exe\" \"%~dp0..\\{name}\\cli.mjs\" %*\r\n");
-        let hash = text.strip_prefix(prefix)?.strip_suffix(&suffix)?;
-        return super::is_valid_sha256(hash).then(|| hash.to_owned());
+        if text != format!("@\"%~dp0..\\{name}\\run.cmd\" %*\r\n") {
+            return None;
+        }
+        let run = root.join(name).join("run.cmd");
+        let info = plain(&run, false).ok()?;
+        if info.len() > 4096 {
+            return None;
+        }
+        return parse_windows_run_script(&fs::read_to_string(run).ok()?);
     }
     let prefix = "#!/bin/sh\n# qbase-managed\nroot=\"";
     let rest = text.strip_prefix(prefix)?;
@@ -220,6 +226,13 @@ pub(crate) fn parse_shared_launcher(root: &Path, name: &str, text: &str) -> Opti
     let escaped = shell_path(root);
     let expected = root_text == escaped || root_text == "$HOME/.local/share/qbase/managed";
     expected.then(|| hash.to_owned())
+}
+
+pub(crate) fn parse_windows_run_script(text: &str) -> Option<String> {
+    let prefix = "@\"%~dp0..\\runtime\\node.";
+    let suffix = "\\node.exe\" \"%~dp0cli.mjs\" %*\r\n";
+    let hash = text.strip_prefix(prefix)?.strip_suffix(suffix)?;
+    super::is_valid_sha256(hash).then(|| hash.to_owned())
 }
 
 pub fn launcher() -> Result<Launcher> {
@@ -258,7 +271,14 @@ pub(crate) fn launcher_at(root: &Path) -> Result<Launcher> {
             let dir = dunce::canonicalize(entry.path())?;
             ensure!(dir.parent() == Some(root.as_path()));
             let receipt = metadata(&dir, crate::platform::legacy_preview::receipt_name(&dir)?)?;
-            if let Some(node_sha) = parse_shared_launcher(&root, &name, &text) {
+            let node_sha = if cfg!(windows)
+                && text == format!("@\"%~dp0..\\{name}\\run.cmd\" %*\r\n")
+            {
+                Some(parse_shared_launcher(&root, &name, &text).context("invalid shared run script")?)
+            } else {
+                parse_shared_launcher(&root, &name, &text)
+            };
+            if let Some(node_sha) = node_sha {
                 let key = format!(
                     "{}-node",
                     crate::platform::platform_key(std::env::consts::OS, std::env::consts::ARCH)?
@@ -393,7 +413,7 @@ mod tests {
         assert_eq!(crate::platform::template("release.a","$HOME/x",false),"#!/bin/sh\n# qbase-managed\ndir=\"$HOME/x\"\nexec \"$dir/bin/node\" \"$dir/cli.mjs\" \"$@\"\n");
     }
     #[test]
-    fn shared_launcher_is_exact_and_hash_bound() {
+    fn shared_launcher_is_exact_and_hash_bound() -> Result<()> {
         let root = Path::new("/tmp/qbase-managed");
         let hash = "a".repeat(64);
         let text = super::super::shared_template(
@@ -402,22 +422,40 @@ mod tests {
             &hash,
             cfg!(windows),
         );
-        assert_eq!(
-            parse_shared_launcher(root, "release.test", &text),
-            Some(hash.clone())
-        );
-        assert!(matches_launcher(root, "release.test", &text));
-        assert!(
-            parse_shared_launcher(root, "release.test", &text.replace(&hash, &"A".repeat(64)))
-                .is_none()
-        );
-        assert!(parse_shared_launcher(root, "release.other", &text).is_none());
         if !cfg!(windows) {
+            assert_eq!(
+                parse_shared_launcher(root, "release.test", &text),
+                Some(hash.clone())
+            );
+            assert!(matches_launcher(root, "release.test", &text));
+            assert!(parse_shared_launcher(root, "release.other", &text).is_none());
             let absolute = super::super::shared_template("release.test", "/tmp/qbase-managed", &hash, false);
             assert_eq!(parse_shared_launcher(root, "release.test", &absolute), Some(hash.clone()));
+            assert!(parse_shared_launcher(root, "release.test", &text.replace(&hash, &"A".repeat(64))).is_none());
+        } else {
+            let home = std::env::temp_dir().join(format!("qbase-shared-launcher-{}", crate::platform::nonce()?));
+            let release = home.join("release.test");
+            let runtime = home.join(format!("runtime/node.{hash}"));
+            fs::create_dir_all(&release)?;
+            fs::create_dir_all(&runtime)?;
+            fs::create_dir(home.join("bin"))?;
+            fs::write(release.join("run.cmd"), crate::platform::windows_run_script(&hash))?;
+            fs::write(release.join("release.json"), serde_json::json!({
+                "schema_version": 1, "version": "1.0.0", "channel": "preview", "win32-x64-node": hash.clone(),
+            }).to_string())?;
+            fs::write(runtime.join("node.exe"), b"node")?;
+            fs::write(home.join("bin/qbase.cmd"), &text)?;
+            assert_eq!(text, "@\"%~dp0..\\release.test\\run.cmd\" %*\r\n");
+            assert_eq!(parse_windows_run_script(&fs::read_to_string(release.join("run.cmd"))?), Some(hash.clone()));
+            assert_eq!(parse_shared_launcher(&home, "release.test", &text), Some(hash.clone()));
+            assert!(matches_launcher(&home, "release.test", &text));
+            assert_eq!(launcher_at(&home)?.release_dir, dunce::canonicalize(&release)?);
+            fs::write(release.join("release.json"), serde_json::json!({
+                "schema_version": 1, "version": "1.0.0", "channel": "preview", "win32-x64-node": "b".repeat(64),
+            }).to_string())?;
+            assert!(launcher_at(&home).is_err());
+            fs::remove_dir_all(home)?;
         }
-        if cfg!(windows) {
-            assert!(text.ends_with("\r\n"));
-        }
+        Ok(())
     }
 }

@@ -34,6 +34,10 @@ function fileText(path, max = 1048576) {
 function json(path) {
   return JSON.parse(fileText(path));
 }
+function windowsRunScript(nodeHash) {
+  check(typeof nodeHash === "string" && sha.test(nodeHash), "invalid node hash");
+  return '@"%~dp0..\\runtime\\node.' + nodeHash + '\\node.exe" "%~dp0cli.mjs" %*\r\n';
+}
 function digest(path) {
   check(stat(path)?.isFile(), path);
   const hash = createHash("sha256");
@@ -46,9 +50,10 @@ function digest(path) {
   } finally { fs.closeSync(fd); }
 }
 function launcher(root, text, forward = false) {
-  const name = /release\.[\w-]+(?="\nexec |\\node\.exe"|\\cli\.mjs"|\/cli\.mjs")/.exec(text)?.[0];
+  const name = /release\.[\w-]+(?="\nexec |\\node\.exe"|\\cli\.mjs"|\\run\.cmd"|\/cli\.mjs")/.exec(text)?.[0];
   if (windows) {
     if (name && text === '@"%~dp0..\\' + name + '\\node.exe" "%~dp0..\\' + name + '\\cli.mjs" %*\r\n') return name;
+    if (name && text === '@"%~dp0..\\' + name + '\\run.cmd" %*\r\n') return name;
     const shared = /^@"%~dp0\.\.\\runtime\\node\.([a-f0-9]{64})\\node\.exe" "%~dp0\.\.\\(release\.[\w-]+)\\cli\.mjs" %\*\r\n$/.exec(text);
     return shared && name === shared[2] ? shared[2] : null;
   }
@@ -118,6 +123,12 @@ function scan(root, locked) {
     for (const key of parts) {
       const value = v[platform + "-" + key];
       check(label(value) && sha.test(value), dir);
+    }
+    if (windows && stat(join(dir, "run.cmd"))) {
+      const run = join(dir, "run.cmd");
+      const info = stat(run);
+      check(info.isFile() && info.size <= 4096 && fileText(run, 4096) === windowsRunScript(v[platform + "-node"]), run);
+      allowed.add("run.cmd");
     }
     const install = join(dir, "install.json");
     if (stat(install)) {

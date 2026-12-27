@@ -48,9 +48,7 @@ pub fn shared_template(name: &str, root_or_path: &str, node_sha: &str, windows: 
         return String::new();
     }
     if windows {
-        return format!(
-            "@\"%~dp0..\\runtime\\node.{node_sha}\\node.exe\" \"%~dp0..\\{name}\\cli.mjs\" %*\r\n"
-        );
+        return format!("@\"%~dp0..\\{name}\\run.cmd\" %*\r\n");
     }
     let root =
         if root_or_path == "$HOME/.local/share/qbase/managed" || root_or_path.starts_with('/') {
@@ -59,6 +57,12 @@ pub fn shared_template(name: &str, root_or_path: &str, node_sha: &str, windows: 
             return String::new();
         };
     format!("#!/bin/sh\n# qbase-managed\nroot=\"{root}\"\nexec \"$root/runtime/node.{node_sha}/bin/node\" \"$root/{name}/cli.mjs\" \"$@\"\n")
+}
+pub fn windows_run_script(node_sha: &str) -> String {
+    if !is_valid_sha256(node_sha) {
+        return String::new();
+    }
+    format!("@\"%~dp0..\\runtime\\node.{node_sha}\\node.exe\" \"%~dp0cli.mjs\" %*\r\n")
 }
 pub(crate) fn is_valid_sha256(s: &str) -> bool {
     s.len() == 64

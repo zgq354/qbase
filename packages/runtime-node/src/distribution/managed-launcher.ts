@@ -50,10 +50,19 @@ export async function acquireUpdateLock(installRoot: string): Promise<{ release:
 }
 
 export const windowsHost = process.platform === "win32";
+export function windowsRunScriptFor(nodeHash: string): string {
+  if (!/^[a-f0-9]{64}$/.test(nodeHash)) throw Error("Invalid shared runtime hash");
+  return `@"%~dp0..\\runtime\\node.${nodeHash}\\node.exe" "%~dp0cli.mjs" %*\r\n`;
+}
+
+function windowsSharedLauncherFor(dir: string): string {
+  return `@"%~dp0..\\${basename(dir)}\\run.cmd" %*\r\n`;
+}
+
 export function launcherFor(dir: string, managedLayout = true, nodeHash?: string) {
   const name = basename(dir);
   if (nodeHash && (!managedLayout || !/^[a-f0-9]{64}$/.test(nodeHash))) throw Error("Invalid shared runtime hash");
-  if (windowsHost && nodeHash) return `@"%~dp0..\\runtime\\node.${nodeHash}\\node.exe" "%~dp0..\\${name}\\cli.mjs" %*\r\n`;
+  if (windowsHost && nodeHash) return windowsSharedLauncherFor(dir);
   if (nodeHash) {
     const managedRoot = join(homedir(), ".local/share/qbase/managed");
     const managedDir = dir.startsWith("$HOME/.local/share/qbase/managed/") ||
@@ -66,11 +75,17 @@ export function launcherFor(dir: string, managedLayout = true, nodeHash?: string
 
 export function parseSharedLauncher(text: string, dir: string): string | undefined {
   const name = basename(dir);
-  const match = windowsHost
-    ? /^@"%~dp0\.\.\\runtime\\node\.([a-f0-9]{64})\\node\.exe" "%~dp0\.\.\\release\.[\w-]+\\cli\.mjs" %\*\r\n$/.exec(text)
-    : /^#!\/bin\/sh\n# qbase-managed\nroot="([^"]+)"\nexec "\$root\/runtime\/node\.([a-f0-9]{64})\/bin\/node" "\$root\/(release\.[\w-]+)\/cli\.mjs" "\$@"\n$/.exec(text);
+  if (windowsHost) {
+    if (text !== windowsSharedLauncherFor(dir)) return undefined;
+    const runPath = join(dir, "run.cmd");
+    const info = lstatSync(runPath, { throwIfNoEntry: false });
+    if (!info?.isFile() || info.isSymbolicLink() || info.size > 4096) return undefined;
+    const script = readFileSync(runPath, "utf8");
+    const match = /^@"%~dp0\.\.\\runtime\\node\.([a-f0-9]{64})\\node\.exe" "%~dp0cli\.mjs" %\*\r\n$/.exec(script);
+    return match?.[1];
+  }
+  const match = /^#!\/bin\/sh\n# qbase-managed\nroot="([^"]+)"\nexec "\$root\/runtime\/node\.([a-f0-9]{64})\/bin\/node" "\$root\/(release\.[\w-]+)\/cli\.mjs" "\$@"\n$/.exec(text);
   if (!match) return undefined;
-  if (windowsHost) return text.includes(`\\${name}\\cli.mjs`) ? match[1] : undefined;
   const root = match[1]!;
   if (match[3] !== name) return undefined;
   const expectedRoot = dirname(dir).replace(/["$`\\]/g, "\\$&");
@@ -100,6 +115,8 @@ export function assertLauncher(text: string, dir: string, options?: { expectedNo
     if (options?.allowMissingRelease && !lstatSync(dir, { throwIfNoEntry: false })) return;
     if (receiptNodeHash(dir) === shared) return;
   }
+  if (windowsHost && options?.allowMissingRelease &&
+      !lstatSync(dir, { throwIfNoEntry: false }) && text === windowsSharedLauncherFor(dir)) return;
   const expected = launcherFor(dir);
   const homeDir = join(homedir(), ".local/share/qbase/managed", basename(dir));
   if (isEmbeddedManagedLauncher(text, dir) || text === expected || isLegacyManagedLauncher(dir, text, expected) || (!windowsHost && canonicalPath(homeDir) === canonicalPath(dir) &&
@@ -107,12 +124,19 @@ export function assertLauncher(text: string, dir: string, options?: { expectedNo
   throw new Error("Unmanaged or superseded launcher. Run update from the active qbase launcher.");
 }
 
-export function matchesLauncher(text: string, dir: string, expectedNodeHash?: string) {
+export function matchesLauncher(
+  text: string,
+  dir: string,
+  expectedNodeHash?: string,
+  options?: { allowMissingRelease?: boolean },
+) {
   const shared = parseSharedLauncher(text, dir);
   if (shared) {
     if (expectedNodeHash) return shared === expectedNodeHash;
     return receiptNodeHash(dir) === shared;
   }
+  if (windowsHost && options?.allowMissingRelease &&
+      !lstatSync(dir, { throwIfNoEntry: false }) && text === windowsSharedLauncherFor(dir)) return true;
   return text === launcherFor(dir) || text === launcherFor(dir, false);
 }
 

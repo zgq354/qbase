@@ -17,6 +17,7 @@
 - **通道声明一致性**：受管版保留每版 `release.json` 作为组件收据。可选 `install.json.channel` 必须与收据一致；旧版缺字段时读取收据，两者均未声明时沿用 `preview`；非法值或冲突立即中止更新。
 - **v2 收据与持久迁移标记**：v2 更新每版写入 `release-v2.json` 并投影兼容的 `release.json`；受管根保留持久迁移标记 `v2-migrated.json`，即便回滚至桥接版也不得清除。
 - **不可变共享运行时**：声明 `shared_runtime_v1: true` 且 `managed_layout: true` 的 CLI 可使用 `runtime/node.<sha256>` 与 `runtime/git.<sha256>`。运行时先在同级 staging 解压并核验，再原子重命名；已核验目录直接复用。共享布局的 release 只含 CLI、收据、安装元数据与 UI。
+- Windows 共享入口使用短 `bin/qbase.cmd` 尾调用不可变的 `release.<id>/run.cmd`，避免 `cmd.exe` 更新后按旧文件长度偏移回读启动器。
 - **双布局兼容**：共享与历史内嵌启动器均须可读取、校验、升级、回滚。切轨至不支持共享运行时的旧版时，更新器补齐内嵌 Node 与 Git 并写入历史模板；启动与恢复根据 release 收据选择 Node。
 - 旧内嵌受管布局只由可删除适配器 `legacy-embedded-runtime-compat.ts` / `legacy_embedded_runtime.rs` 承载，待 `stable` 覆盖旧版安装后移除；Windows Portable 的单目录内嵌布局永久保留。
 
