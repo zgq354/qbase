@@ -3,7 +3,8 @@ import { ModuleSkeleton } from "../components/ModuleSkeleton";
 import { useQueryClient } from "@tanstack/react-query";
 import { prefetchSectionQueries, qbaseKeys, refreshPreferences } from "../data/queries";
 import { loadLazyModule, startLazyModule } from "../platform/module-loader";
-import { Suspense, lazy, useEffect } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import type { SettingsSection } from "../client";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
 import { useHostBridge, type Client } from "../platform/runtime";
 import { CopyCommandButton } from "../components/CopyCommandButton";
@@ -18,6 +19,8 @@ export type SettingsWindowSurfaceProps = {
   theme: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
   guiUpdate: GuiUpdate;
+  section?: SettingsSection | undefined;
+  onClearSection?: (() => void) | undefined;
   desktop: boolean;
   expiredMessage: string;
   onBackToMain?: (() => void) | undefined;
@@ -28,6 +31,8 @@ export function SettingsWindowSurface({
   theme,
   onThemeChange,
   guiUpdate,
+  section,
+  onClearSection,
   desktop,
   expiredMessage,
   onBackToMain,
@@ -36,6 +41,40 @@ export function SettingsWindowSurface({
   const queryClient = useQueryClient();
   const host = useHostBridge();
   const active = !sessionExpired && client.isActive();
+  const sectionNonce = useRef(0);
+  const suppressedInitialSection = useRef<SettingsSection | undefined>(undefined);
+  const [requestedSection, setRequestedSection] = useState<{ section: SettingsSection; nonce: number }>();
+  useEffect(() => {
+    const applySection = (value: unknown) => {
+      if (value !== "about" && value !== "cli") return;
+      setRequestedSection({ section: value, nonce: ++sectionNonce.current });
+    };
+    const receive = (event: Event) => {
+      const value = (event as CustomEvent<{ section?: unknown }>).detail?.section;
+      delete (window as any).__qbasePendingSettingsSection;
+      applySection(value);
+    };
+    window.addEventListener("qbase:settings-section", receive);
+    const pending = (window as any).__qbasePendingSettingsSection;
+    delete (window as any).__qbasePendingSettingsSection;
+    if (pending === "about" || pending === "cli") {
+      suppressedInitialSection.current = section;
+      applySection(pending);
+    }
+    if (window.parent !== window) {
+      window.parent.postMessage({ type: "qbase:settings-surface-ready" }, window.location.origin);
+    }
+    return () => window.removeEventListener("qbase:settings-section", receive);
+  }, []);
+  useEffect(() => {
+    if (section !== "about" && section !== "cli") {
+      suppressedInitialSection.current = undefined;
+      return;
+    }
+    if (suppressedInitialSection.current === section) return;
+    suppressedInitialSection.current = undefined;
+    setRequestedSection({ section, nonce: ++sectionNonce.current });
+  }, [section]);
   useEffect(() => {
     if (!active) return;
     startLazyModule(loadSettingsModule);
@@ -98,6 +137,8 @@ export function SettingsWindowSurface({
               theme={theme}
               onThemeChange={onThemeChange}
               guiUpdate={guiUpdate}
+              sectionRequest={requestedSection}
+              onClearSection={onClearSection}
               desktop={desktop}
             />
           </Suspense>

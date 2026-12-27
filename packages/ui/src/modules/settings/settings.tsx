@@ -2,7 +2,7 @@ import { offerDisableAutostart, disableBeforeUninstall, removableSkills } from "
 import { ActionLabel } from "../../components/ActionLabel";
 import { CopyTextButton } from "../../components/CopyTextButton";
 import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
-import type { CliLauncherStatus, ServiceAction } from "../../platform/runtime";
+import type { CliLauncherStatus, ServiceAction, SettingsSection } from "../../platform/runtime";
 import { DelayedFallback, SkeletonRows } from "../../components/ModuleSkeleton";
 import { useEffect, useRef, useState } from "react";
 import { CAPABILITIES, hasDaemonCapability, resolveGuiUpdateFromManifest, type GuiUpdate } from "@qbase/core/daemon-protocol";
@@ -28,6 +28,8 @@ export type SettingsProps = {
   onThemeChange: (mode: ThemeMode) => void;
   guiUpdate: GuiUpdate;
   desktop: boolean;
+  sectionRequest?: { section: SettingsSection; nonce: number } | undefined;
+  onClearSection?: (() => void) | undefined;
 };
 
 const themeOptions: Array<{ value: ThemeMode; label: string }> = [
@@ -52,20 +54,51 @@ function truncateId(value: string): string {
   return `${value.slice(0, 10)}…${value.slice(-6)}`;
 }
 
-export default function SettingsModule({ client, active, showHeader = true, theme, onThemeChange, guiUpdate, desktop }: SettingsProps) {
+export default function SettingsModule({ client, active, showHeader = true, theme, onThemeChange, guiUpdate, desktop, sectionRequest, onClearSection }: SettingsProps) {
   const host = useHostBridge();
+  type Mutation = ServiceAction | "cli" | "autostart";
+  const [busy, setBusy] = useState<Mutation | null>(null);
+  const pending = useRef(false);
+  const [executing, setExecuting] = useState<ServiceAction>();
   const vaults = useVaultsQuery(client, active);
   const health = useDaemonHealthQuery(client, active);
   const unregister = useUnregisterVault(client, active, vaults.data, health.data);
   const updateCheck = useUpdateCheckQuery(client);
   const [releaseExpanded, setReleaseExpanded] = useState(false);
+  const [highlightedSection, setHighlightedSection] = useState<SettingsSection>();
+  const handledSectionNonce = useRef(0);
+  const highlightTimer = useRef<number | undefined>(undefined);
   const [copiedKey, setCopiedKey] = useState("");
+  const focusSettingsSection = (selected: SettingsSection) => {
+    requestAnimationFrame(() => {
+      const target = document.getElementById(selected === "about" ? "settings-about" : "settings-cli");
+      if (!target) return;
+      target.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+      if (highlightTimer.current !== undefined) window.clearTimeout(highlightTimer.current);
+      setHighlightedSection(selected);
+      highlightTimer.current = window.setTimeout(() => {
+        highlightTimer.current = undefined;
+        setHighlightedSection(current => current === selected ? undefined : current);
+      }, 1500);
+      if (!desktop) onClearSection?.();
+    });
+    if (selected === "about" && active && !pending.current && !busy && !executing && !updateCheck.isFetching && client.isActive()) {
+      void updateCheck.refetch();
+    }
+  };
+  useEffect(() => {
+    if (!sectionRequest || (sectionRequest.section !== "about" && sectionRequest.section !== "cli") ||
+        sectionRequest.nonce === handledSectionNonce.current) return;
+    handledSectionNonce.current = sectionRequest.nonce;
+    focusSettingsSection(sectionRequest.section);
+  }, [sectionRequest?.nonce]);
+  useEffect(() => () => {
+    if (highlightTimer.current !== undefined) window.clearTimeout(highlightTimer.current);
+  }, []);
+
   const [autostart, setAutostart] = useState<AutostartStatus | null>(null);
   const confirm = useConfirmDialog();
   const [cli, setCli] = useState<CliLauncherStatus>({ supported: false });
-  type Mutation = ServiceAction | "cli" | "autostart";
-  const [busy, setBusy] = useState<Mutation | null>(null);
-  const pending = useRef(false);
   const uninstallButton = useRef<HTMLButtonElement>(null);
   const restoreUninstallFocus = useRef(false);
   useEffect(() => {
@@ -76,7 +109,6 @@ export default function SettingsModule({ client, active, showHeader = true, them
   const trigger = useRef<HTMLButtonElement>(null);
   const checkButtonRef = useRef<HTMLButtonElement>(null);
   const [notesFor, setNotesFor] = useState<"core" | "gui" | null>(null);
-  const [executing, setExecuting] = useState<ServiceAction>();
   function begin(action: Mutation) {
     if (!active || pending.current) return false;
     pending.current = true;
@@ -450,7 +482,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
         ))}
       </section>
 
-      {(showAutostartRow || cli.supported) && (
+      {(showAutostartRow || cli.supported || sectionRequest?.section === "cli") && (
         <section className="card">
           <div className="card-head">
             <h2>通用</h2>
@@ -489,23 +521,24 @@ export default function SettingsModule({ client, active, showHeader = true, them
               </button>
             </Tooltip>
           </div>}
-          {cli.supported && <div className="cli-setting">
+          {(cli.supported || sectionRequest?.section === "cli" || highlightedSection === "cli") && <div id="settings-cli" className={`cli-setting${highlightedSection === "cli" ? " settings-anchor-highlight" : ""}`}>
             <div className="setting-row">
               <div>
                 <div className="list-title">qbase 命令行</div>
                 <p className="muted-copy">
-                  {cli.state === "enabled" ? "随本地服务自动配置，供终端与 AI 助手使用。"
-                    : cli.state === "disabled" ? "补齐后即可在终端使用 qbase。"
-                    : `${cli.path} 已被占用，已保留原文件。`}
+                  {cli.supported && cli.state === "enabled" ? "随本地服务自动配置，供终端与 AI 助手使用。"
+                    : cli.supported && cli.state === "disabled" ? "补齐后即可在终端使用 qbase。"
+                    : cli.supported ? `${cli.path} 已被占用，已保留原文件。` : "命令行入口由桌面端管理。"}
                 </p>
               </div>
               <div className="cli-status muted-copy">
-                {{ enabled: "已就绪", disabled: "未配置", conflict: "路径冲突" }[cli.state]}
-                {cli.state === "disabled" && <button type="button" className="mini-btn"
+                {cli.supported ? { enabled: "已就绪", disabled: "未配置", conflict: "路径冲突" }[cli.state] : "桌面端管理"}
+                {cli.supported && cli.state === "disabled" && <button type="button" className="mini-btn"
                   disabled={!active || !!busy} onClick={() => void ensureCli()}>补齐命令行入口</button>}
               </div>
             </div>
-            {cli.state === "enabled" && cli.in_path === false && host.platform !== "windows" &&
+            {!cli.supported && <p className="muted-copy">命令行入口状态仅可在桌面端设置窗中查看。</p>}
+            {cli.supported && cli.state === "enabled" && cli.in_path === false && host.platform !== "windows" &&
               <details>
                 <summary>在终端找不到 qbase？</summary>
                 <div className="action-row">
@@ -606,7 +639,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
         </div>}
       </section>
 
-      <section className="card about-card">
+      <section id="settings-about" className={`card about-card${highlightedSection === "about" ? " settings-anchor-highlight" : ""}`}>
         <div className="card-head">
           <div className="action-row">
             <h2>关于</h2>

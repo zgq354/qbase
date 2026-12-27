@@ -25,6 +25,7 @@ import {
   type PreviewAutostartMode,
   type PreviewChannelSkewMode,
   type PreviewConfig,
+  type PreviewSettingsSection,
   type PreviewDisconnectMode,
   type PreviewHostMode,
   type PreviewPlatform,
@@ -68,6 +69,9 @@ function replyToPicker({ source, frame, requestId }: PickerOwner, path: string |
 
 export function PreviewShell() {
   const [config, setConfig] = useState<PreviewConfig>(readInitialConfig);
+  const [initialSettingsSection, setInitialSettingsSection] = useState<PreviewSettingsSection>();
+  const pendingSettingsSection = useRef<PreviewSettingsSection | undefined>(undefined);
+  const settingsReadyFrame = useRef<Window | null>(null);
   const page = shellPage(config.surface);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -76,6 +80,12 @@ export function PreviewShell() {
   const windows = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const active = frontWindow(windows);
   const front = active?.surface;
+  useEffect(() => {
+    if (windows.some((entry) => entry.surface === "settings")) return;
+    settingsReadyFrame.current = null;
+    pendingSettingsSection.current = undefined;
+    setInitialSettingsSection(undefined);
+  }, [windows]);
   const preset = active?.preset;
 
   const area = useRef<HTMLDivElement>(null);
@@ -222,7 +232,14 @@ export function PreviewShell() {
       if (!source || !frame) return;
       const data = event.data;
       if (!data || typeof data !== "object") return;
-      if (data.type === "qbase-preview:fit-window-content") {
+      if (data.type === "qbase:settings-surface-ready" && frame.dataset.previewSurface === "settings") {
+        settingsReadyFrame.current = source;
+        setInitialSettingsSection(undefined);
+        if (pendingSettingsSection.current) {
+          source.postMessage({ type: "qbase-preview:settings-section", section: pendingSettingsSection.current }, window.location.origin);
+          pendingSettingsSection.current = undefined;
+        }
+      } else if (data.type === "qbase-preview:fit-window-content") {
         const surface = frame.dataset.previewSurface;
         if (!surface || !Object.hasOwn(SHELL_PAGES, surface) ||
             !Number.isFinite(data.height) || data.height <= 0) return;
@@ -264,6 +281,20 @@ export function PreviewShell() {
       } else if (data.type === "qbase-preview:cli-ready" && frame.dataset.previewSurface === "settings") {
         setConfig(prev => prev.cli === "disabled" ? { ...prev, cli: "enabled" } : prev);
       } else if (data.type === "qbase-preview:open-settings") {
+        const section = data.section === "about" || data.section === "cli" ? data.section : undefined;
+        const alreadyOpen = config.surface === "settings" || store.getSnapshot().some((entry) => entry.surface === "settings");
+        if (section && alreadyOpen) {
+          const settingsFrame = document.querySelector<HTMLIFrameElement>('.preview-iframe[data-preview-surface="settings"]');
+          if (settingsFrame?.contentWindow && settingsReadyFrame.current === settingsFrame.contentWindow) {
+            settingsFrame.contentWindow.postMessage({ type: "qbase-preview:settings-section", section }, window.location.origin);
+          } else {
+            pendingSettingsSection.current = section;
+          }
+        } else if (section) {
+          pendingSettingsSection.current = undefined;
+          settingsReadyFrame.current = null;
+          setInitialSettingsSection(section);
+        }
         handleSurfaceChange("settings");
       } else if (data.type === "qbase-preview:autostart-changed" && VALID_AUTOSTART.has(data.autostart)) {
         setConfig((prev) => ({
@@ -294,6 +325,7 @@ export function PreviewShell() {
         active={!owner && (!showWindowFrame || front === surface)}
         key={surface + "/" + fixtureKey}
         config={{ ...config, surface }}
+        {...(surface === "settings" && initialSettingsSection && { initialSettingsSection })}
         shortcut={shortcut}
       />
     );
@@ -709,12 +741,14 @@ export function PreviewShell() {
 function PreviewFrame({
   preferences,
   config,
+  initialSettingsSection,
   shortcut,
   active,
 }: {
   preferences: PreviewPreferences;
   active: boolean;
   config: PreviewConfig;
+  initialSettingsSection?: PreviewSettingsSection;
   shortcut: (e: KeyboardEvent) => void;
 }) {
   // The parent key changes only for options requiring a new document.
@@ -729,7 +763,9 @@ function PreviewFrame({
     }
     const hash = window.location.hash;
     const route = /^#\/(vault|v)\//.test(hash) ? hash : "";
-    return `./app.html?${serializePreviewConfig(config, true)}${route}`;
+    const query = new URLSearchParams(serializePreviewConfig(config, true));
+    if (initialSettingsSection && config.surface === "settings") query.set("section", initialSettingsSection);
+    return `./app.html?${query}${route}`;
   });
   const preset = !config.frame && config.viewport !== "fluid" ? VIEWPORT_PRESETS[config.viewport] : null;
   return (

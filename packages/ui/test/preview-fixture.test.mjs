@@ -22,6 +22,7 @@ import {
   isDirectoryRequest,
   matchesDirectoryResult,
   parsePreviewConfig,
+  parsePreviewSettingsSection,
   resolveGuiUpdateForConfig,
   serializePreviewConfig,
 } from "../preview/config.ts";
@@ -2104,4 +2105,13 @@ test("preview integrations check stays offline until asked and then caches the r
   const pending = client.integrationsStatus(abort.signal, { checkSkillUpdates: true });
   abort.abort();
   await assert.rejects(pending);
+});
+
+
+test("preview settings section URL parsing is strictly allowlisted", () => {
+  assert.equal(parsePreviewSettingsSection("?section=about"), "about");
+  assert.equal(parsePreviewSettingsSection("?section=cli"), "cli");
+  for (const query of ["?section=other", "?section=about&section=cli", "?section=cli/", ""]) {
+    assert.equal(parsePreviewSettingsSection(query), undefined);
+  }
 });

@@ -352,7 +352,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
         {host.desktop && (launcher === "disabled" || launcher === "conflict") && (
           <div className="setting-row">
             <span className="muted-copy">{launcher === "conflict" ? "命令行路径冲突，AI 助手仍可使用内置入口。" : "命令行入口尚未配置，可能影响 AI 助手调用。"}</span>
-            <button type="button" className="mini-btn" onClick={() => host.openSurface("settings")}>前往设置补齐</button>
+            <button type="button" className="mini-btn" onClick={() => host.openSurface("settings", { section: "cli" })}>前往设置补齐</button>
           </div>
         )}
         {status.isPending && !status.data ? (

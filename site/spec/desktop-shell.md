@@ -68,6 +68,7 @@
   - 后台异步差量刷新与无锁安全：在启动确认运行、开窗呈现后、关窗、快捷动作执行完成及约 15 秒低频巡检时按 `revision` 差量重建菜单。主窗口失焦、指针进入或点击托盘时也通过私有 IPC 请求刷新，距上次刷新不足 1 秒或处于升级指引模式时跳过。这些刷新不触发 `http.ensure`（绝不持互斥锁调用同步 Tauri API，且仅在主线程 `set_menu` 成功且未被更新序号覆盖时提交 `installed_revision`），严格遵守 §6 两类强制礼让（更新中不探测、用户显式停服后永不复活）；除版本不兼容外，动作失败仅更新托盘状态提示，不强行弹主窗口；连接旧版服务或服务停止/排空时静默回退纯底座菜单，零报错。
 - **会话协商与单次注入**：打开窗口前校验 v1 健康响应与运行记录，向未排空的本安装实例按 `api_compat: 1` 和 `max_scope` 为每扇窗口协商独立内存会话。凭证连同只读 `surface`（`"main"` / `"settings"`）、`gui_update` 与可选 `host_capabilities`（遵循先扩后收契约，新 UI 探测能力后再调用壳侧命令以兼容旧壳）只在已验证的 `http://127.0.0.1:<port>/` 顶层文档初始化时交给已核验页面，禁止二次导航。
 - **新建窗口拦截**：`main` 窗口的 `on_new_window` 仅精确拦截同源 `/#surface=settings` 以打开独立设置窗，并始终拒绝新建 WebView。仅设置窗口可将符合 [更新说明链接规则](runtime-and-ipc.md#43-关键只读聚合契约) 的新窗口请求交给系统浏览器，仍拒绝新建 WebView。
+- **设置区段锚点**：主窗可声明 `host_capabilities.settings_section_anchor`。支持该能力的 UI 仅可请求 `/#surface=settings&section=about` 或 `/#surface=settings&section=cli`；壳按精确 URL 白名单拦截，设置窗初次授权仅注入对应受控区段。既有设置窗通过固定事件定位区段，未声明能力的旧壳继续使用 `/#surface=settings`。
 - **纯内存凭据隔离（权威边界）**：桌面壳严格维持纯内存会话，绝不将会话凭据读写进 `localStorage`（也不挂接浏览器 `storage` 会话联动监听），不影响外观主题等非敏感 UI 偏好。
 - **关窗注销与重连取消**：
   - 关窗立即销毁对应 WebView；注销前桌面壳额外复核绑定实例的健康与归属，确认后经私有 IPC `http.revoke_session` 注销该窗会话（IPC 侧校验见 [runtime-and-ipc.md](runtime-and-ipc.md) §2），无法确认归属时仅丢弃本地凭据、不向未核验端点发送注销请求；

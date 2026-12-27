@@ -275,7 +275,7 @@ test("workspace header and vault switcher stay quiet when healthy and show excep
   assert.doesNotMatch(header(), /已连接|刷新|conn-pill|topbar-actions/);
   assert.match(header({}, "read"), /只读模式/);
   assert.doesNotMatch(header({}, "read"), /已连接|刷新/);
-  assert.match(header({}, "read_write", "available"), /qbase gui update/);
+  assert.match(header({}, "read_write", "available"), /前往更新/);
   for (const [state, label] of [
     [{ connection: "连接中" }, "连接中"],
     [{ connection: "重新连接中" }, "重新连接中"],
@@ -852,6 +852,53 @@ test("settings rechecks updates after core and GUI failure recovery results", ()
     Settings({ active: true, desktop: true, client: { isActive: () => true }, guiUpdate: {} });
     assert.equal(refetches, 1, `${serviceResult} should trigger one automatic check`);
   }
+});
+
+test("settings about anchor scrolls, highlights, and checks once; invalid anchors are ignored", () => {
+  let scrolls = 0;
+  let highlights = 0;
+  let refetches = 0;
+  globalThis.window = { addEventListener() {}, removeEventListener() {}, setTimeout() {} };
+  globalThis.document = { getElementById() { return { scrollIntoView() { scrolls++; } }; } };
+  globalThis.location = { href: "http://localhost/#/settings?section=about", hash: "#/settings?section=about" };
+  globalThis.history = { replaceState() {} };
+  globalThis.requestAnimationFrame = callback => callback();
+  globalThis.matchMedia = () => ({ matches: false });
+  const host = { cliLauncher: { supported: false }, autostart: { supported: false }, serviceLifecycle: { supported: false } };
+  const { default: Settings } = loadTsx("modules/settings/settings.tsx", id => ({
+    "@qbase/core/daemon-protocol": protocol,
+    "./uninstall": uninstallHelpers,
+    react: { useRef: current => ({ current }), useEffect: effect => effect(), useState: value => [value, next => { if (next) highlights++; }] },
+    "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
+    "../../platform/runtime": { useHostBridge: () => host },
+    "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => ({ result: Promise.resolve(false) }) },
+    "../../components/Toaster": { toast: { success() {}, error() {} } },
+    "../../components/Tooltip": { Tooltip: "span" },
+    "../../components/ActionLabel": { ActionLabel: ({ idle }) => idle },
+    "../../components/StableCopyLabel": { StableCopyLabel: "span" },
+    "../../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../../data/queries": {
+      useVaultsQuery: () => ({ data: [] }), useDaemonHealthQuery: () => ({ data: {} }),
+      useUpdateCheckQuery: () => ({ data: undefined, isFetching: false, refetch: () => { refetches++; } }),
+      useIntegrationsStatusQuery: () => ({ data: undefined }),
+    },
+  })[id] ?? {});
+  const client = { isActive: () => true, scope: "read" };
+  Settings({ active: true, desktop: false, client, guiUpdate: {}, sectionRequest: { section: "about", nonce: 1 } });
+  assert.equal(scrolls, 1);
+  assert.equal(highlights, 1);
+  assert.equal(refetches, 1);
+  scrolls = 0;
+  refetches = 0;
+  Settings({ active: true, desktop: false, client, guiUpdate: {}, sectionRequest: { section: "settings", nonce: 2 } });
+  assert.equal(scrolls, 0);
+  assert.equal(refetches, 0);
+  delete globalThis.window;
+  delete globalThis.document;
+  delete globalThis.location;
+  delete globalThis.history;
+  delete globalThis.requestAnimationFrame;
+  delete globalThis.matchMedia;
 });
 
 test("release notes render as text and only official links reach the dialog footer", () => {
