@@ -248,7 +248,7 @@ test("workspace header and vault switcher stay quiet when healthy and show excep
     "../components/Brand": brand,
     "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
     "../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
-    "../data/update-notice": { hasAnyUpdateNotice: (_report, guiUpdate) => guiUpdate?.state === "available" },
+    "../data/update-notice": { hasAnyUpdateNotice: (_report, guiUpdate, _version, _auto, _supported, _desktop) => guiUpdate?.state === "available" },
     "../data/queries": {
       useDaemonHealthQuery: () => ({}),
       useVaultsQuery: () => ({ data: [
@@ -331,7 +331,7 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
     "../platform/module-loader": { loadLazyModule: () => chunk.promise },
     "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
     "../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
-    "../data/update-notice": { hasAnyUpdateNotice: (_report, guiUpdate) => guiUpdate?.state === "available" },
+    "../data/update-notice": { hasAnyUpdateNotice: (_report, guiUpdate, _version, _auto, _supported, _desktop) => guiUpdate?.state === "available" },
     "../data/queries": {
       qbaseKeys: { vaults: ["vaults"], onboardingContext: ["context"] },
       useDaemonHealthQuery: () => ({}),

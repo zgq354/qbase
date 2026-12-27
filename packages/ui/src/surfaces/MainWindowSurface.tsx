@@ -549,7 +549,7 @@ export function MainWindowSurface({
           <h1>{activeTitle}</h1>
         </div>
         {(() => {
-          const hasAnyUpdate = hasAnyUpdateNotice(passiveReport, guiUpdate, host.guiVersion, autoCheckUpdates, passiveSupported);
+          const hasAnyUpdate = hasAnyUpdateNotice(passiveReport, guiUpdate, host.guiVersion, autoCheckUpdates, passiveSupported, desktop);
           return (connectionStatus || hasAnyUpdate) && (
           <div className="topbar-actions">
             {hasAnyUpdate && (
