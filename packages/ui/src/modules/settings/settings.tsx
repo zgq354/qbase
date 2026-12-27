@@ -5,7 +5,7 @@ import { useConfirmDialog } from "../../components/windows/ConfirmDialog";
 import type { CliLauncherStatus, ServiceAction } from "../../platform/runtime";
 import { DelayedFallback, SkeletonRows } from "../../components/ModuleSkeleton";
 import { useEffect, useRef, useState } from "react";
-import { CAPABILITIES, hasDaemonCapability, type GuiUpdate } from "@qbase/core/daemon-protocol";
+import { CAPABILITIES, hasDaemonCapability, resolveGuiUpdateFromManifest, type GuiUpdate } from "@qbase/core/daemon-protocol";
 import { ReleaseNotesDialog } from "./ReleaseNotesDialog";
 import { useHostBridge, type AutostartStatus, type Client } from "../../platform/runtime";
 import { StableCopyLabel } from "../../components/StableCopyLabel";
@@ -355,10 +355,12 @@ export default function SettingsModule({ client, active, showHeader = true, them
   const updateReport = updateCheck.data;
   const hasCoreUpdate = !updateCheck.isError && Boolean(updateReport?.needsUpdate);
   // Ignore cached shell GUI hint if its channel disagrees with authenticated daemon health.
-  const effectiveGuiUpdate: GuiUpdate =
-    guiUpdate.channel && info?.channel && guiUpdate.channel !== info.channel
-      ? { state: "unavailable" }
+  const effectiveGuiUpdate: GuiUpdate = (() => {
+    const live = updateReport?.gui !== undefined
+      ? resolveGuiUpdateFromManifest(updateReport.gui, updateReport.channel, host.guiVersion)
       : guiUpdate;
+    return live.channel && info?.channel && live.channel !== info.channel ? { state: "unavailable" } : live;
+  })();
   // The shell hint is available at startup. Reveal it only with the manual check.
   const checked = Boolean(updateReport) || updateCheck.isError;
   const hasGuiUpdate = checked && effectiveGuiUpdate.state === "available";

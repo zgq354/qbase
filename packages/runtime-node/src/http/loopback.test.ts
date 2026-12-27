@@ -1399,7 +1399,7 @@ test("read-only update check tolerates missing and untrusted release notes", asy
       schema_version: 2, channel: "preview", version: "2.0", published_at: "2026-12-25", release_plan_id: "test",
       release_notes, components: {
         ui: { ...ref("ui"), ui_version: "2.0", ui_manifest_sha256: sha256 },
-        platforms: { [platform]: { node: ref("node"), cli: ref("cli"), git: ref("git") } },
+        platforms: { [platform]: { node: ref("node"), cli: ref("cli"), git: ref("git"), gui: { path: `blobs/gui/aa/${sha256}.zip`, sha256, format: "zip", size: 1, gui_version: "0.1.0-canary.191", release_notes: { summary: "桌面更新" } } } },
       },
     });
   });
@@ -1411,7 +1411,9 @@ test("read-only update check tolerates missing and untrusted release notes", asy
     const report = decodeUpdateCheck((await response.json()).data);
     assert.equal(report.available, "2.0");
     assert.deepEqual(report.releaseNotes, expected);
+    assert.deepEqual(report.gui, { published: true, version: "0.1.0-canary.191", releaseNotes: { summary: "桌面更新" } });
   }
+  assert.equal(decodeUpdateCheck({ version: "1", available: "1", channel: "preview", needsUpdate: false, outdatedSkills: [] }).gui, undefined);
 });
 
 test("authenticated preferences are global, scoped and broadcast after commit", { timeout: 15000 }, async t => {

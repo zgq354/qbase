@@ -12,6 +12,15 @@ import {
 } from "./gui.js";
 import { codesignRequirement, hasArm64MachO, mac } from "./gui-native.js";
 import { component } from "./manifest-v2.js";
+import { resolveGuiUpdateFromManifest } from "@qbase/core/daemon-protocol";
+
+test("live GUI manifest metadata resolves availability, notes and channel alignment", () => {
+  assert.deepEqual(resolveGuiUpdateFromManifest({ published: false }, "canary", "0.1.0-canary.190.gc93eb47"), { state: "not_published_on_channel", channel: "canary" });
+  assert.deepEqual(resolveGuiUpdateFromManifest({ published: true, version: "0.1.0-canary.191", releaseNotes: { summary: "桌面更新" } }, "canary", "0.1.0-canary.190.gc93eb47"), { state: "available", channel: "canary", available: "0.1.0-canary.191", releaseNotes: { summary: "桌面更新" } });
+  assert.deepEqual(resolveGuiUpdateFromManifest({ published: true, version: "1.0.0" }, "stable", "1.0.0"), { state: "up_to_date", channel: "stable" });
+  assert.deepEqual(resolveGuiUpdateFromManifest({ published: true, version: "bad" }, "preview", "1.0.0"), { state: "unavailable" });
+  assert.deepEqual(resolveGuiUpdateFromManifest({ published: true, version: "1.2.0-canary.2" }, "canary", "1.2.0-preview.9"), { state: "available", channel: "canary", available: "1.2.0-canary.2" });
+});
 
 test("GUI rollback is an unsuccessful CLI outcome", () => {
   assert.equal(guiExitCode({ state: "rolled_back" }), 1);
