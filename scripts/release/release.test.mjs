@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import { legacyStore } from "./fixtures/release-store.mjs";
 import { publisher, readReleaseNotesFile, validateReleaseNotes, authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest, resolveShellVersion, resolveCanaryVersion, assertFullGitHistory, readShellBaseVersion } from "./release.mjs";
+import { sha256 } from "./ui.mjs";
 import manifest from "./fixtures/e608a4c.json" with { type: "json" };
 
 test("channel flags and bootstrap never default a missing track to preview", async t => {
@@ -309,61 +310,72 @@ test("git-only preserves notes, normal publication clears them and rollback rest
   await assert.rejects((await open()).commit(null, new Map(), { rollback }), /Invalid release notes/);
 });
 
-test("windows gui_installer publishes independent shell versions, survives CLI updates, and rolls back cleanly", async () => {
+test("windows gui_installer publishes independent shell versions, survives CLI updates, and rolls back cleanly", async t => {
+  const work = mkdtempSync(join(tmpdir(), "qbase-win-installer-test-"));
   const { objects, v1 } = legacyStore();
   const open = () => publisher({
     read: key => objects.get(key) ?? null,
     write: (key, bytes) => objects.set(key, bytes),
   }, "preview");
-  const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  const saved = {
-    GITHUB_ACTIONS: process.env.GITHUB_ACTIONS,
-    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
-    GITHUB_REF: process.env.GITHUB_REF,
-    GITHUB_WORKFLOW_REF: process.env.GITHUB_WORKFLOW_REF,
-    GITHUB_EVENT_NAME: process.env.GITHUB_EVENT_NAME,
-    GITHUB_SHA: process.env.GITHUB_SHA,
+  const saved = new Map();
+  const setEnv = (key, value) => {
+    if (!saved.has(key)) saved.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
   };
+  t.after(() => {
+    for (const [k, val] of saved) {
+      if (val === undefined) delete process.env[k];
+      else process.env[k] = val;
+    }
+    rmSync(work, { recursive: true, force: true });
+  });
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) setEnv(key, undefined);
+  const git = (...args) => execFileSync("git", args, { cwd: work, encoding: "utf8", timeout: 10000 }).trim();
+  git("init", "-q");
+  git("-c", "user.name=qbase", "-c", "user.email=qbase@localhost", "-c", "commit.gpgsign=false",
+    "commit", "--allow-empty", "-qm", "test: windows installer release");
+  await (await open()).commit(v1);
+  for (const [key, value] of Object.entries({
+    GITHUB_ACTIONS: "true",
+    GITHUB_REPOSITORY: "zgq354/qbase",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF: "zgq354/qbase/.github/workflows/release-windows-shell.yml@refs/heads/main",
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_SHA: git("rev-parse", "HEAD"),
+  })) setEnv(key, value);
+
+  const installerBytes = Buffer.from("MZ-fake-nsis-installer");
+  const installerHash = sha256(installerBytes);
+  const guiVersion = "0.1.0-beta.2";
+  const path = `installers/preview/win32-x64/qbase-setup-${guiVersion}.exe`;
+  const ref = {
+    gui_version: guiVersion,
+    format: "exe",
+    sha256: installerHash,
+    size: installerBytes.length,
+    path,
+    url: `https://dl-qbase.zgq.me/${path}`,
+    release_notes: { summary: "Windows 桌面端更新" },
+  };
+  const cwd = process.cwd();
+  process.chdir(work);
+  let published;
   try {
-    await (await open()).commit(v1);
-    Object.assign(process.env, {
-      GITHUB_ACTIONS: "true",
-      GITHUB_REPOSITORY: "zgq354/qbase",
-      GITHUB_REF: "refs/heads/main",
-      GITHUB_WORKFLOW_REF: "zgq354/qbase/.github/workflows/release-windows-shell.yml@refs/heads/main",
-      GITHUB_EVENT_NAME: "workflow_dispatch",
-      GITHUB_SHA: head,
-    });
-    const installerBytes = Buffer.from("MZ-fake-nsis-installer");
-    const installerHash = sha256(installerBytes);
-    const guiVersion = "0.1.0-beta.2";
-    const path = `installers/preview/win32-x64/qbase-setup-${guiVersion}.exe`;
-    const ref = {
-      gui_version: guiVersion,
-      format: "exe",
-      sha256: installerHash,
-      size: installerBytes.length,
-      path,
-      url: `https://dl-qbase.zgq.me/${path}`,
-      release_notes: { summary: "Windows 桌面端更新" },
-    };
     await assert.rejects(
       (await open()).commit(v1, new Map(), { gitOnly: true, guiInstaller: { ref, bytes: Buffer.from("tampered") } }),
       /GUI installer metadata/,
     );
-    const published = await (await open()).commit(v1, new Map(), { gitOnly: true, guiInstaller: { ref, bytes: installerBytes } });
-    assert.deepEqual(published.v2.components.platforms["win32-x64"].gui_installer, ref);
-    assert.equal(published.v2.components.platforms["win32-x64"].gui, undefined);
-    const afterCli = await (await open()).commit(v1);
-    assert.deepEqual(afterCli.v2.components.platforms["win32-x64"].gui_installer, ref);
-    const rolledBack = await (await open()).commit(null, new Map(), { rollback: published.release_plan_id });
-    assert.deepEqual(rolledBack.v2.components.platforms["win32-x64"].gui_installer, ref);
+    published = await (await open()).commit(v1, new Map(), { gitOnly: true, guiInstaller: { ref, bytes: installerBytes } });
   } finally {
-    for (const [k, val] of Object.entries(saved)) {
-      if (val === undefined) delete process.env[k];
-      else process.env[k] = val;
-    }
+    process.chdir(cwd);
   }
+  assert.deepEqual(published.v2.components.platforms["win32-x64"].gui_installer, ref);
+  assert.equal(published.v2.components.platforms["win32-x64"].gui, undefined);
+  const afterCli = await (await open()).commit(v1);
+  assert.deepEqual(afterCli.v2.components.platforms["win32-x64"].gui_installer, ref);
+  const rolledBack = await (await open()).commit(null, new Map(), { rollback: published.release_plan_id });
+  assert.deepEqual(rolledBack.v2.components.platforms["win32-x64"].gui_installer, ref);
 });
 
 test("published notes contain only Unicode scalar values and round-trippable URLs", () => {
