@@ -692,6 +692,14 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   assert.match(updates, /版本 2.0/);
   assert.doesNotMatch(updates, /更新说明/);
   report.releaseNotes = { summary: "说明" };
+  guiVersion = "2.0.0";
+  report.gui = { published: true, version: "2.1.0", releaseNotes: report.releaseNotes };
+  assert.match(render("up_to_date"), /2.1.0/);
+  assert.match(render("up_to_date"), /2\.0\.0 → 2\.1\.0/);
+  assert.match(render("up_to_date"), /aria-label="立即更新"/);
+  assert.match(render("up_to_date"), /更新说明/);
+  delete report.gui;
+  guiVersion = "2.0";
   hint = { available: "2.1", releaseNotes: report.releaseNotes };
   assert.match(render("available"), /2.0 → 2.1/);
   assert.equal(render("available").match(/更新说明/g).length, 2);

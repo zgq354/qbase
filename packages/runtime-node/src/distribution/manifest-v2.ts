@@ -61,7 +61,10 @@ export function project(manifest: any, channel: string, platform: string) {
     hasGui = true;
   }
   const releaseNotes = parseReleaseNotes(manifest.release_notes);
-  return { v1Receipt, receipt, refs, archive, hasGui, ...(releaseNotes && { releaseNotes }) };
+  const guiReleaseNotes = hasGui ? parseReleaseNotes(target.gui.release_notes) : undefined;
+  return { v1Receipt, receipt, refs, archive, hasGui,
+    ...(hasGui && { gui: { version: target.gui.gui_version, ...(guiReleaseNotes && { releaseNotes: guiReleaseNotes }) } }),
+    ...(releaseNotes && { releaseNotes }) };
 }
 export function validateReceipt(receipt: any, installed: any, platform: string) {
   if (

@@ -72,6 +72,7 @@ export async function planUpdate(installDir: string, routing: ReturnType<typeof 
   }
   return { v2, manifestBytes, hashes, outdatedSkills, report: { ...routing, needsUpdate, components, outdatedSkills, skillSha256,
     ...(v2?.releaseNotes && { releaseNotes: v2.releaseNotes }),
+    ...(v2 && { gui: v2.hasGui && v2.gui ? { published: true as const, version: v2.gui.version, ...(v2.gui.releaseNotes && { releaseNotes: v2.gui.releaseNotes }) } : { published: false as const } }),
     version: installed?.version ?? version, available: manifest.version as string, channel: routing.targetChannel } };
 }
 

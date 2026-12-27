@@ -59,6 +59,13 @@ struct CachedHint {
     channel: String,
     release_id: String,
     value: Value,
+    fetched_at: std::time::Instant,
+}
+
+const HINT_TTL: Duration = Duration::from_secs(600);
+
+fn is_hint_fresh(cached_channel: &str, cached_release_id: &str, age: Duration, channel: &str, release_id: &str) -> bool {
+    cached_channel == channel && cached_release_id == release_id && age < HINT_TTL
 }
 
 static HINT: Mutex<Option<CachedHint>> = Mutex::new(None);
@@ -69,9 +76,14 @@ pub fn hint() -> Value {
     };
     let guard = HINT.lock().unwrap();
     if let Some(cached) = guard.as_ref() {
-        if cached.channel == file.channel && cached.release_id == file.release_id {
+        let same_identity = cached.channel == file.channel && cached.release_id == file.release_id;
+        if is_hint_fresh(&cached.channel, &cached.release_id, cached.fetched_at.elapsed(), &file.channel, &file.release_id) {
             return cached.value.clone();
         }
+        let previous = same_identity.then(|| cached.value.clone());
+        drop(guard);
+        trigger_refresh_once();
+        return previous.unwrap_or_else(|| json!({"state": "unavailable"}));
     }
     drop(guard);
     trigger_refresh_once();
@@ -267,6 +279,7 @@ fn refresh_once() -> bool {
                 channel: file.channel,
                 release_id: file.release_id,
                 value,
+                fetched_at: std::time::Instant::now(),
             });
             true
         }
@@ -274,6 +287,20 @@ fn refresh_once() -> bool {
             *HINT.lock().unwrap() = None;
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::{is_hint_fresh, HINT_TTL};
+    use std::time::Duration;
+
+    #[test]
+    fn cached_hint_expires_at_ttl() {
+        assert!(is_hint_fresh("canary", "r1", HINT_TTL - Duration::from_secs(1), "canary", "r1"));
+        assert!(!is_hint_fresh("canary", "r1", HINT_TTL, "canary", "r1"));
+        assert!(!is_hint_fresh("canary", "r1", Duration::ZERO, "preview", "r1"));
+        assert!(!is_hint_fresh("canary", "r1", Duration::ZERO, "canary", "r2"));
     }
 }
 
