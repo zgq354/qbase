@@ -298,6 +298,7 @@ impl Shell {
                         let done = Completion {
                             action,
                             success: false,
+                            core_updated: false,
                             issuer: job.issuer,
                             reply: job.reply,
                         };
@@ -307,6 +308,41 @@ impl Shell {
                             } else {
                                 child.wait().is_ok_and(|s| s.success())
                             }
+                        });
+                        return;
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            Operation::Service(Action::UpdateAll) => {
+                let start = maintenance::guarded(&paths::managed(), || {
+                    let file = verified_launcher()?;
+                    self.target(&job)?;
+                    Ok(file)
+                })
+                .and_then(|file| paths::launch_piped_stdout(file, &["update"]));
+                match start {
+                    Ok(child) => {
+                        self.updating = true;
+                        let control = self.control.clone();
+                        let done = Completion {
+                            action: Action::UpdateAll,
+                            success: false,
+                            core_updated: false,
+                            issuer: job.issuer,
+                            reply: job.reply,
+                        };
+                        thread::spawn(move || {
+                            let core_ok = wait_for_core_update(child, &control);
+                            let mut done = done;
+                            done.core_updated = core_ok;
+                            if core_ok {
+                                done.success = verified_launcher()
+                                    .and_then(|file| paths::launch(file, &["gui", "update"]))
+                                    .and_then(|mut child| child.wait().map_err(Into::into))
+                                    .is_ok_and(|status| status.success());
+                            }
+                            control.send(Event::UpdateFinished(done));
                         });
                         return;
                     }
@@ -353,7 +389,9 @@ impl Shell {
             &format!("finished action={:?} success={}", done.action, done.success),
         );
         self.updating = false;
-        if done.action == Action::UpdateCore && self.control.allows_connection() {
+        if matches!(done.action, Action::UpdateCore | Action::UpdateAll)
+            && self.control.allows_connection()
+        {
             let state = (!is_update_in_progress(&paths::managed())).then(daemon::probe);
             let original_current = matches!(&state, Some(State::Running(d))
                 if current(&done.issuer, self.settings.session.as_ref(), d))
@@ -367,12 +405,22 @@ impl Shell {
                 || self.maintenance_reopen.iter().any(|(surface, label)| {
                     *surface == Surface::Settings && recovery.parked.contains(label)
                 });
-            record_update_notice(
-                &mut self.service_result,
-                done.success,
-                original_current,
-                settings_open,
-            );
+            if done.action == Action::UpdateCore {
+                record_update_notice(
+                    &mut self.service_result,
+                    done.success,
+                    original_current,
+                    settings_open,
+                );
+            } else if settings_open && !original_current {
+                self.service_result = Some(if done.success {
+                    "update_core"
+                } else if done.core_updated {
+                    "update_all_gui_failed"
+                } else {
+                    "failed"
+                });
+            }
             drop(recovery);
             if state.is_some() {
                 self.restore_stale(None, state);
@@ -388,6 +436,8 @@ impl Shell {
             Ok(json!({"completed":true}))
         } else if done.action == Action::UpdateGui {
             Err("桌面端更新失败，请稍后重试。".into())
+        } else if done.action == Action::UpdateAll && done.core_updated {
+            Err("本地服务已更新，桌面端更新失败，请稍后重试。".into())
         } else {
             Err("本地服务更新失败，请稍后重试。".into())
         });
@@ -473,7 +523,9 @@ impl Shell {
     fn service(&mut self, job: &Job, action: Action) -> Result<Value> {
         let root = paths::managed();
         match action {
-            Action::UpdateGui | Action::UpdateCore => unreachable!("handled asynchronously"),
+            Action::UpdateGui | Action::UpdateCore | Action::UpdateAll => {
+                unreachable!("handled asynchronously")
+            }
             Action::Restart => {
                 let mut reopen = Vec::new();
                 let result = maintenance::guarded(&root, || {
@@ -555,6 +607,7 @@ fn settings_lifecycle_validation() {
         assert!(decode::<Empty>(&v).is_err());
     }
     assert!(decode::<Envelope>(&json!({"request":{"action":"restart"}})).is_ok());
+    assert!(decode::<Envelope>(&json!({"request":{"action":"update_all"}})).is_ok());
 }
 
 #[test]
@@ -566,6 +619,7 @@ fn update_wait_does_not_block_close_and_completion_survives_cancellation() {
         action: Action::UpdateCore,
         issuer: "original".into(),
         success: false,
+        core_updated: false,
         reply,
     };
     wait_for_update(control.clone(), done, move |_| {

@@ -44,6 +44,7 @@ export type Surface = "main" | "settings";
 export type HostCapabilities = {
   cli_launcher?: boolean;
   service_lifecycle?: boolean;
+  service_update_all?: boolean;
   autostart?: boolean;
   directory_picker?: boolean;
 };
@@ -63,7 +64,7 @@ type Grant = {
   gui_update?: GuiUpdate;
   gui_version?: string;
   surface?: Surface;
-  service_result?: "restart" | "update_core" | "failed";
+  service_result?: "restart" | "update_core" | "update_all_gui_failed" | "failed";
   host_capabilities?: HostCapabilities;
 };
 
@@ -191,6 +192,7 @@ function parseHostCapabilities(raw: unknown): HostCapabilities {
   return {
     ...(obj.cli_launcher === true ? { cli_launcher: true } : {}),
     ...(obj.service_lifecycle === true ? { service_lifecycle: true } : {}),
+    ...(obj.service_update_all === true ? { service_update_all: true } : {}),
     ...(typeof obj.autostart === "boolean" ? { autostart: obj.autostart } : {}),
     ...(typeof obj.directory_picker === "boolean" ? { directory_picker: obj.directory_picker } : {}),
   };
@@ -240,7 +242,7 @@ export type CliLauncherStatus = { supported: false } | {
   in_path?: boolean;
   reason?: string;
 };
-export type ServiceAction = "restart" | "repair" | "uninstall" | "update_core" | "update_gui";
+export type ServiceAction = "restart" | "repair" | "uninstall" | "update_core" | "update_gui" | "update_all";
 
 export async function cliLauncher(ensure?: true): Promise<CliLauncherStatus> {
   const invoke = window.__TAURI_INTERNALS__?.invoke;

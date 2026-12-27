@@ -613,14 +613,21 @@ impl Shell {
                             let mut closed = false;
                             let mut active =
                                 [self.main.session.take(), self.settings.session.take()];
-                            if self
-                                .control
-                                .clone()
-                                .quit_for_update(reply, &mut active, || {
+                            let has_parked = {
+                                let recovery = self.control.recovery.lock().unwrap();
+                                self.maintenance_reopen
+                                    .iter()
+                                    .any(|(_, label)| recovery.parked.contains(label))
+                            };
+                            if self.control.clone().quit_for_update(
+                                reply,
+                                &mut active,
+                                has_parked,
+                                || {
                                     closed = true;
                                     self.destroy_all();
-                                })
-                            {
+                                },
+                            ) {
                                 return;
                             }
                             self.maintenance_reopen.clear();

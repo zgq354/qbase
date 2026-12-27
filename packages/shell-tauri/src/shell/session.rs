@@ -30,6 +30,7 @@ pub(super) enum Action {
     Uninstall,
     UpdateCore,
     UpdateGui,
+    UpdateAll,
 }
 
 pub(super) enum Operation {
@@ -47,6 +48,7 @@ pub(super) struct Job {
 pub(super) struct Completion {
     pub(super) action: Action,
     pub(super) success: bool,
+    pub(super) core_updated: bool,
     pub(super) issuer: String,
     pub(super) reply: Sender<Result<Value, String>>,
 }
@@ -418,9 +420,10 @@ impl Control {
         &self,
         reply: crate::daemon::control::Reply,
         active: &mut [Option<Session>],
+        has_parked: bool,
         close: impl FnOnce(),
     ) -> bool {
-        let window = self.has_window.load(Ordering::SeqCst);
+        let window = self.has_window.load(Ordering::SeqCst) || has_parked;
         let upgrading = !self.allows_connection();
         let revoked = self.resolve_sessions(active);
         if revoked {
@@ -462,5 +465,18 @@ impl Control {
     }
     pub(super) fn send_cleanup(&self, target: WindowTarget) {
         let _ = self.tx.send((self.gate.generation(), Event::Close(target)));
+    }
+}
+
+#[cfg(test)]
+mod update_window_tests {
+    use super::*;
+
+    #[test]
+    fn parked_window_is_reported_to_gui_update_handoff() {
+        let (control, _) = Control::channel();
+        let (reply, response) = mpsc::channel();
+        assert!(control.quit_for_update(reply, &mut [], true, || {}));
+        assert!(response.recv().unwrap().window);
     }
 }
