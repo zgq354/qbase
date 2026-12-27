@@ -299,7 +299,8 @@ test("historical installation names stay in removable adapters", () => {
 });
 
 // Windows child processes without windowsHide / CREATE_NO_WINDOW open a console
-// window, so every spawn is either hidden or exempted where it is written.
+// window. GUI platform drivers route through primitives.ts, where the raw spawn
+// is exempted; CUI calls such as Obsidian's tasklist stay positively guarded.
 const childProcessApis = new Set(["execFile", "execFileSync", "spawn", "spawnSync"]);
 const hidden = /windowsHide\s*:\s*true/;
 const windowsHideExemptFiles = new Set([
@@ -308,14 +309,14 @@ const windowsHideExemptFiles = new Set([
   "vault/backup.ts",
   "integrations/connectors/primitives.ts",
 ]);
-// macOS-only (and Linux desktop) helpers never run on Windows. Windows-only
-// GUI launchers, including the Codex MSIX alias, must stay exempt from hiding;
+// POSIX helpers never run on Windows. The Codex, WorkBuddy, and Obsidian
+// Windows GUI drivers route launches through spawnDetachedFixed in primitives.ts;
 // CUI tools keep the positive windowsHide guard below.
 const posixExecutable = /^["'`](?:\/(?:usr|bin|sbin|opt|libexec)\/|(?:perl|pgrep|plutil|codesign|spctl|osascript)["'`])/;
 const posixSystemKind = /^resolveSystemExecutable\(\s*["'`](?:open|plutil|codesign|xdg-open|spctl|osascript)["'`]/;
 const exemptMarker = /windows-hide-exempt:\s*\S/;
 
-function walk(sourceFile: ts.SourceFile, visit: (node: ts.Node) => void) {
+function walk(sourceFile: ts.Node, visit: (node: ts.Node) => void) {
   function node(n: ts.Node) {
     visit(n);
     ts.forEachChild(n, node);
@@ -395,6 +396,136 @@ function runnerFiles() {
   }
   return { files, exportedRunners };
 }
+
+function windowsGuiDriverFailures(file: string, code: string, minimumLaunchCalls: number): string[] {
+  const tree = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+  const failures: string[] = [];
+  const importedLauncherNames = new Set<string>();
+  walk(tree, node => {
+    if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier) ||
+      node.moduleSpecifier.text !== "./primitives.js") return;
+    const bindings = node.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) return;
+    for (const element of bindings.elements) {
+      if ((element.propertyName?.text ?? element.name.text) === "spawnDetachedFixed") {
+        importedLauncherNames.add(element.name.text);
+      }
+    }
+  });
+  if (!importedLauncherNames.size) failures.push(`${file}: must import spawnDetachedFixed from ./primitives.js`);
+
+  const declarations = new Map<string, ts.Expression[]>();
+  walk(tree, node => {
+    if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name) || !node.initializer) return;
+    declarations.set(node.name.text, [...(declarations.get(node.name.text) ?? []), node.initializer]);
+  });
+
+  const unwrap = (expression: ts.Expression): ts.Expression => {
+    let current = expression;
+    while (ts.isParenthesizedExpression(current) || ts.isAsExpression(current) || ts.isSatisfiesExpression(current)) {
+      current = current.expression;
+    }
+    return current;
+  };
+  const defaultsToFixedLauncher = (expression: ts.Expression, seen = new Set<string>()): boolean => {
+    const unwrapped = unwrap(expression);
+    if (ts.isIdentifier(unwrapped)) {
+      if (importedLauncherNames.has(unwrapped.text)) return true;
+      if (seen.has(unwrapped.text)) return false;
+      seen.add(unwrapped.text);
+      return (declarations.get(unwrapped.text) ?? []).some(initializer => defaultsToFixedLauncher(initializer, seen));
+    }
+    return ts.isBinaryExpression(unwrapped) && unwrapped.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+      defaultsToFixedLauncher(unwrapped.right, seen);
+  };
+  const hasWindowsHideTrue = (expression: ts.Expression, seen = new Set<string>()): boolean => {
+    const unwrapped = unwrap(expression);
+    if (ts.isIdentifier(unwrapped)) {
+      if (seen.has(unwrapped.text)) return false;
+      seen.add(unwrapped.text);
+      return (declarations.get(unwrapped.text) ?? []).some(initializer => hasWindowsHideTrue(initializer, seen));
+    }
+    let found = false;
+    walk(unwrapped, node => {
+      if (!ts.isPropertyAssignment(node)) return;
+      const key = ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : "";
+      if (key === "windowsHide" && node.initializer.kind === ts.SyntaxKind.TrueKeyword) found = true;
+    });
+    return found;
+  };
+  const isLauncherCall = (expression: ts.Expression) => {
+    const unwrapped = unwrap(expression);
+    if (ts.isIdentifier(unwrapped)) return defaultsToFixedLauncher(unwrapped);
+    return defaultsToFixedLauncher(unwrapped);
+  };
+
+  let launchFunctionCount = 0;
+  let launcherCallCount = 0;
+  walk(tree, node => {
+    let name: string | undefined;
+    let body: ts.ConciseBody | ts.Block | undefined;
+    if (ts.isFunctionDeclaration(node) && node.name?.text.startsWith("launch")) {
+      name = node.name.text;
+      body = node.body;
+    } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text.startsWith("launch") &&
+      node.initializer && (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))) {
+      name = node.name.text;
+      body = node.initializer.body;
+    }
+    if (!name || !body) return;
+    launchFunctionCount++;
+    let functionCalls = 0;
+    walk(body, nested => {
+      if (!ts.isCallExpression(nested)) return;
+      if (ts.isIdentifier(nested.expression) && childProcessApis.has(nested.expression.text)) {
+        failures.push(`${file}: ${name} bypasses spawnDetachedFixed with direct ${nested.expression.text}`);
+        return;
+      }
+      if (!isLauncherCall(nested.expression)) return;
+      functionCalls++;
+      launcherCallCount++;
+      const options = nested.arguments[2];
+      if (options && hasWindowsHideTrue(options)) failures.push(`${file}: ${name} passes windowsHide: true to a GUI launcher`);
+    });
+    if (functionCalls === 0) failures.push(`${file}: ${name} has no call routed through spawnDetachedFixed`);
+  });
+
+  if (launchFunctionCount === 0) failures.push(`${file}: no launch* function found`);
+  if (launcherCallCount < minimumLaunchCalls) {
+    failures.push(`${file}: expected at least ${minimumLaunchCalls} routed GUI launch calls, found ${launcherCallCount}`);
+  }
+  return failures;
+}
+
+test("Windows GUI platform drivers route launches through spawnDetachedFixed without windowsHide", () => {
+  const expected = [
+    ["integrations/connectors/codex-win32.ts", 2],
+    ["integrations/connectors/workbuddy-win32.ts", 1],
+    ["integrations/connectors/obsidian-win32.ts", 2],
+  ] as const;
+  for (const [file, minimumLaunchCalls] of expected) {
+    const code = readFileSync(join(source, file), "utf8");
+    assert.deepEqual(windowsGuiDriverFailures(file, code, minimumLaunchCalls), []);
+  }
+  for (const file of ["integrations/connectors/codex-win32.ts", "integrations/connectors/workbuddy-win32.ts", "integrations/connectors/obsidian-win32.ts"]) {
+    assert.equal(windowsHideExemptFiles.has(file), false, `${file} must route GUI launches through primitives.ts`);
+  }
+});
+
+test("Windows GUI platform driver guard rejects hidden and unrouted launch calls", () => {
+  const hiddenLaunch = `
+    import { spawnDetachedFixed } from "./primitives.js";
+    const spawnFn = process.env.SPAWN ?? spawnDetachedFixed;
+    async function launchProbe() { await spawnFn("C:\\\\Windows\\\\app.exe", [], { windowsHide: true }); }
+  `;
+  assert.match(windowsGuiDriverFailures("test-win32.ts", hiddenLaunch, 1).join("\n"), /windowsHide: true/);
+
+  const unrouteLaunch = `
+    import { spawnDetachedFixed } from "./primitives.js";
+    async function launchProbe() { await spawn("C:\\\\Windows\\\\app.exe", [], { windowsHide: false }); }
+  `;
+  assert.match(windowsGuiDriverFailures("test-win32.ts", unrouteLaunch, 1).join("\n"), /no call routed through spawnDetachedFixed/);
+});
 
 test("runtime-node child processes hide their Windows console window", () => {
   const { files, exportedRunners } = runnerFiles();
