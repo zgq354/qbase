@@ -59,12 +59,37 @@ pub(super) struct RecoverySlots {
     // Multiple replacement windows can be waiting for the UI thread at once.
     pub(super) showing: std::collections::HashSet<String>,
     pub(super) closing: std::collections::HashSet<String>,
+    pub(super) parked: std::collections::HashSet<String>,
 }
 
 impl RecoverySlots {
     pub(super) fn close(&mut self, surface: Surface, label: &str) -> bool {
         self.closing.insert(label.to_owned());
+        self.parked.remove(label);
         self.showing.is_empty() && self.restoring.is_none_or(|active| active == surface)
+    }
+
+    pub(super) fn park(&mut self, label: &str) -> bool {
+        if self.closing.contains(label) {
+            return false;
+        }
+        self.parked.insert(label.to_owned());
+        true
+    }
+
+    pub(super) fn begin_reopen(&mut self, surface: Surface, label: &str) -> bool {
+        if !self.parked.contains(label) || self.closing.contains(label) {
+            return false;
+        }
+        self.restoring = Some(surface);
+        true
+    }
+
+    pub(super) fn finish_reopen(&mut self, label: &str, keep_parked: bool) {
+        self.restoring = None;
+        if !keep_parked {
+            self.parked.remove(label);
+        }
     }
 
     pub(super) fn handoff(&mut self, surface: Surface, label: &str) {
@@ -83,6 +108,7 @@ impl RecoverySlots {
 
     pub(super) fn closed(&mut self, label: &str) {
         self.closing.remove(label);
+        self.parked.remove(label);
     }
 
     pub(super) fn begin(&mut self, surface: Surface, label: &str, visible: Option<&str>) -> bool {
@@ -98,6 +124,14 @@ impl RecoverySlots {
 pub(super) enum Surface {
     Main,
     Settings,
+}
+
+#[cfg(test)]
+pub(super) fn maintenance_surfaces(live: &[Surface], closing: &[Surface]) -> Vec<Surface> {
+    [Surface::Main, Surface::Settings]
+        .into_iter()
+        .filter(|surface| live.contains(surface) && !closing.contains(surface))
+        .collect()
 }
 
 pub(super) fn allow_external_release_notes(surface: Surface, url: &str) -> bool {
@@ -146,7 +180,9 @@ pub(super) enum WindowTarget {
 
 pub(super) enum Event {
     Maintenance(Job),
+    UpdateSwapping,
     UpdateFinished(Completion),
+    ReopenSurface(Surface, String),
     RestoreSurface(Surface, String),
     ServiceResultShown(String),
     Boot,
@@ -255,7 +291,9 @@ impl Control {
     pub(super) fn process_event(&self, id: u64, event: &Event) -> bool {
         let urgent = matches!(
             event,
-            Event::UpdateFinished(_)
+            Event::UpdateSwapping
+                | Event::ReopenSurface(..)
+                | Event::UpdateFinished(_)
                 | Event::RestoreSurface(..)
                 | Event::ServiceResultShown(_)
                 | Event::Close(_)

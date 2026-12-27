@@ -149,11 +149,9 @@ fn trusted_theme_window(
     }
     if label.starts_with("settings-") {
         let active = settings.0.lock().unwrap();
-        return active
-            .as_ref()
-            .is_some_and(|(l, origin, _)| {
-                l == label && url.split('#').next().unwrap_or("") == format!("{origin}/")
-            });
+        return active.as_ref().is_some_and(|(l, origin, _)| {
+            l == label && url.split('#').next().unwrap_or("") == format!("{origin}/")
+        });
     }
     false
 }
@@ -549,7 +547,9 @@ impl Shell {
                 Ok((id, event)) if self.control.process_event(id, &event) => {
                     match event {
                         Event::Maintenance(job) => self.maintenance(job),
+                        Event::UpdateSwapping => self.update_swapping(),
                         Event::UpdateFinished(done) => self.update_finished(done),
+                        Event::ReopenSurface(surface, label) => self.reopen_surface(surface, label),
                         Event::RestoreSurface(surface, label) => {
                             self.restore_surface(id, surface, label)
                         }
@@ -623,6 +623,8 @@ impl Shell {
                             {
                                 return;
                             }
+                            self.maintenance_reopen.clear();
+                            self.control.recovery.lock().unwrap().parked.clear();
                             if !closed {
                                 // A partial failure must not leave an authorized window
                                 // whose session has already been revoked.
@@ -639,6 +641,10 @@ impl Shell {
                         }
                         Event::Close(WindowTarget::Surface(surface, label)) => {
                             self.control.recovery.lock().unwrap().closed(&label);
+                            self.maintenance_reopen
+                                .retain(|(parked_surface, parked_label)| {
+                                    !(*parked_surface == surface && parked_label == &label)
+                                });
                             self.destroy_surface_matching(surface, &label);
                             self.refresh_tray_menu_if_running();
                         }
@@ -1137,6 +1143,7 @@ pub fn run() {
                 settings: WindowSlot::default(),
                 service_result: None,
                 updating: false,
+                maintenance_reopen: Vec::new(),
                 main_trust: main_trust_for_shell,
                 settings_trust: settings_trust_for_shell,
                 aux: None,

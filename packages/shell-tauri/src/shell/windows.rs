@@ -94,6 +94,7 @@ pub(super) struct Shell {
     pub(super) settings: WindowSlot,
     pub(super) service_result: Option<&'static str>,
     pub(super) updating: bool,
+    pub(super) maintenance_reopen: Vec<(Surface, String)>,
     pub(super) main_trust: MainTrust,
     pub(super) settings_trust: SettingsTrust,
     pub(super) aux: Option<AuxWindow>,
@@ -407,12 +408,61 @@ impl Shell {
         self.slot_mut(surface).destroy(&control);
         self.sync_activation_policy();
     }
+    // Park visible business windows without changing macOS activation policy.
+    // The caller decides whether their sessions are resolved by stop_owned or retired here.
+    pub(super) fn park_surfaces_for_maintenance(
+        &mut self,
+        preserve_sessions: bool,
+    ) -> Vec<(Surface, String)> {
+        let mut recovery = self.control.recovery.lock().unwrap();
+        let live: Vec<_> = [Surface::Main, Surface::Settings]
+            .into_iter()
+            .filter_map(|surface| {
+                self.slot(surface)
+                    .window
+                    .as_ref()
+                    .map(|window| (surface, window.label().to_owned()))
+            })
+            .collect();
+        let reopen: Vec<_> = live
+            .iter()
+            .filter_map(|(surface, label)| {
+                recovery.park(label).then_some((*surface, label.clone()))
+            })
+            .collect();
+        drop(recovery);
+        for (surface, _) in &live {
+            match surface {
+                Surface::Main => self.main_trust.0.lock().unwrap().revoke(),
+                Surface::Settings => *self.settings_trust.0.lock().unwrap() = None,
+            }
+            let slot = self.slot_mut(*surface);
+            if let Some(window) = slot.window.take() {
+                if let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) {
+                    slot.geometry = Some((position, size));
+                }
+                let _ = window.destroy();
+            }
+            if !preserve_sessions {
+                if let Some(session) = slot.session.take() {
+                    self.control.retire_session(session, true);
+                }
+            }
+        }
+        if reopen.is_empty() && !live.is_empty() {
+            self.sync_activation_policy();
+        }
+        reopen
+    }
+
     pub(super) fn destroy_surface_matching(&mut self, surface: Surface, label: &str) {
         if label_matches(self.slot(surface).window.as_ref().map(|w| w.label()), label) {
             self.destroy_surface(surface);
         }
     }
     pub(super) fn destroy_all(&mut self) {
+        self.maintenance_reopen.clear();
+        self.control.recovery.lock().unwrap().parked.clear();
         self.main_trust.0.lock().unwrap().revoke();
         *self.settings_trust.0.lock().unwrap() = None;
         self.main.destroy(&self.control);
@@ -422,6 +472,14 @@ impl Shell {
             let _ = old.window.destroy();
         }
         self.sync_activation_policy();
+    }
+    pub(super) fn clear_business_for_aux_transition(&mut self) {
+        self.maintenance_reopen.clear();
+        self.control.recovery.lock().unwrap().parked.clear();
+        self.main_trust.0.lock().unwrap().revoke();
+        *self.settings_trust.0.lock().unwrap() = None;
+        self.main.destroy(&self.control);
+        self.settings.destroy(&self.control);
     }
     pub(super) fn show_aux(&mut self, id: u64, page: &str) {
         if page == "install.html" && self.active(id) {

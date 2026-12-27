@@ -270,6 +270,16 @@ pub fn start(file: Launcher) -> Result<std::process::Child> {
     launch(file, &["daemon", "start"])
 }
 pub fn launch(file: Launcher, args: &[&str]) -> Result<std::process::Child> {
+    launch_with_stdout(file, args, false)
+}
+pub(crate) fn launch_piped_stdout(file: Launcher, args: &[&str]) -> Result<std::process::Child> {
+    launch_with_stdout(file, args, true)
+}
+fn launch_with_stdout(
+    file: Launcher,
+    args: &[&str],
+    pipe_stdout: bool,
+) -> Result<std::process::Child> {
     let mut cmd = Command::new(file.launcher_path);
     cmd.env_remove("QBASE_UI_DIR")
         .env_remove("NODE_OPTIONS")
@@ -287,7 +297,11 @@ pub fn launch(file: Launcher, args: &[&str]) -> Result<std::process::Child> {
     Ok(cmd
         .args(args)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(if pipe_stdout {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stderr(if cfg!(test) {
             Stdio::inherit()
         } else {
