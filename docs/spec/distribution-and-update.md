@@ -57,6 +57,7 @@
 ## 5. 内部受管入口与跨安装器锁
 
 - **能力探测与转发入口**：Unix 首装探测目标 CLI 的 `--distribution-capabilities`，仅当返回 `internal_launcher: true` 时写入 `<managedRoot>/bin/qbase` 与外部 `~/.local/bin/qbase` 转发脚本（`# qbase-managed-forwarder`）；不支持内部入口的历史 CLI 使用带 `# qbase-preview` 标记的绝对路径直接入口。
+- **离线发布自检**：新版 CLI 提供单进程 `--self-test [--probe-vault <dir>]`，一次返回版本、更新通道、分发能力及可用时的 UI 能力；指定目录时还执行与 `qbase init <dir> --json` 相同的初始化并报告 `init_ok`。更新器优先调用该命令，严格校验每个字段与初始化产物；命令成功但任一结果不符时立即失败，不得降级掩盖不匹配。仅当目标 CLI 不支持或执行该命令失败时，回退到旧版 `--version`、`--update-capabilities`、`--distribution-capabilities`、收据写入、`--verify-ui` 与初始化验证步骤。独立探针参数继续保留以兼容历史更新器、安装脚本与桌面壳。
 - **桥接切换与 Windows 入口**：桥接更新器在锁内先创建内部入口再替换外部入口，中断后可安全重试；Windows 沿用内部 `bin/qbase.cmd`。
 - **跨安装器锁顺序**：安装脚本、更新器与桌面引导共用稳定父目录的 `<managedRoot>/../managed.install.lock`（Unix 依赖 Perl）。锁序固定为先取安装锁、再取更新锁；卸载持锁直至清理结束。历史更新器未参与安装锁，首跳迁移前建议先停服，避免并发安装、卸载与更新。
 

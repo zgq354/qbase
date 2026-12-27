@@ -210,17 +210,46 @@ function runtime(dir: string) {
   return { env, cliEntryPath: join(dir, "cli.mjs"), nodePath: join(dir, windowsHost ? "node.exe" : "bin/node") };
 }
 
-async function testRelease(dir: string, expected: string, receipt?: Uint8Array) {
+export async function testRelease(dir: string, expected: string, receipt?: Uint8Array) {
   const { nodePath, cliEntryPath, env } = runtime(dir);
   const probe = join(dir, `probe-${randomUUID()}`);
   const run = (...args: string[]) => execFileAsync(nodePath, [cliEntryPath, ...args], {
     timeout: 30000, windowsHide: true, env: { ...env, QBASE_DATA_HOME: join(probe, "data") },
   });
   try {
+    const needsV2 = existsSync(join(dir, "release-v2.json")) || existsSync(join(dirname(dir), "v2-migrated.json"));
+    const hasV2Receipt = existsSync(join(dir, "release-v2.json"));
+    const releaseJsonPath = join(dir, "release.json");
+    const hadReleaseJson = existsSync(releaseJsonPath);
+    if (receipt) await writeFile(releaseJsonPath, receipt);
+    let selfTest: Awaited<ReturnType<typeof run>> | undefined;
+    try {
+      selfTest = await run("--self-test", "--probe-vault", join(probe, "vault"));
+    } catch {
+      await rm(join(probe, "vault"), { recursive: true, force: true });
+      await rm(join(probe, "data"), { recursive: true, force: true });
+      if (receipt && !hadReleaseJson) await rm(releaseJsonPath, { force: true });
+    }
+    if (selfTest) {
+      const payload = JSON.parse(selfTest.stdout);
+      if (!payload || typeof payload !== "object" || payload.schema_version !== 1)
+        throw Error("Invalid self-test schema version");
+      if (payload.version !== `qbase ${expected}`) throw Error("Version mismatch after staging");
+      if (JSON.stringify(payload.update_capabilities) !== JSON.stringify(channels)) throw new Error("Missing D1d channel capability");
+      const dist = payload.distribution_capabilities;
+      if (needsV2 && !(dist?.schema_version === 1 && Array.isArray(dist.manifest_versions) &&
+          dist.manifest_versions.includes(2) && dist.internal_launcher === true))
+        throw Error("Release cannot read the current installation");
+      const managedLayout = dist?.schema_version === 1 && dist.managed_layout === true;
+      if (hasV2Receipt && payload.ui?.ui_mode !== "full") throw Error("UI verification failed");
+      if (payload.init_ok !== true || !existsSync(join(probe, "vault", ".qbase")))
+        throw Error("Offline initialization self-test failed");
+      if (receipt) await writeReleaseReceipt(dir, receipt, managedLayout);
+      return managedLayout;
+    }
     if ((await run("--version")).stdout.trim() !== `qbase ${expected}`) throw new Error("Version mismatch after staging");
     const capability = await run("--update-capabilities");
     if (capability.stdout.trim() !== JSON.stringify(channels)) throw new Error("Missing D1d channel capability");
-    const needsV2 = existsSync(join(dir, "release-v2.json")) || existsSync(join(dirname(dir), "v2-migrated.json"));
     const result = await run("--distribution-capabilities").catch(error => {
       // Only pre-v2 releases may lack the probe entirely.
       if (needsV2 || error.code !== 1) throw error;
