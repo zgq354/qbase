@@ -37,6 +37,7 @@ import type {
   AutostartStatus,
   Client,
   HostBridge,
+  SettingsSection,
   Surface,
 } from "../../src/platform/runtime";
 import type { ClientErrorReport } from "../../src/platform/error-reporting";
@@ -245,6 +246,7 @@ export type PreviewHostController = {
 
 export type CreatePreviewHostOptions = {
   config: PreviewConfig;
+  initialSettingsSection?: SettingsSection;
   onCliReady?: () => void;
   onOpenSettings?: (section?: "about" | "cli") => void;
   onInstall?: () => void;
@@ -254,6 +256,7 @@ export type CreatePreviewHostOptions = {
 
 export function createPreviewHost({
   config,
+  initialSettingsSection,
   onCliReady,
   onOpenSettings,
   onInstall,
@@ -281,6 +284,7 @@ export function createPreviewHost({
     desktop: isDesktop,
     platform: config.platform,
     initialSurface: config.surface === "settings" ? "settings" : "main",
+    ...(initialSettingsSection && { initialSettingsSection }),
     guiUpdate,
     ...(isDesktop && config.cli !== "legacy" && { guiVersion: config.scenario === "channel-skew" ? "0.2.0" : "0.2.0-preview.3" }),
     expiredMessage: isDesktop ? "会话失效，等待桌面端重新连接" : "会话失效，请重新运行 qbase ui",
@@ -290,7 +294,8 @@ export function createPreviewHost({
         return;
       }
       if (typeof location !== "undefined") {
-        location.hash = surface === "settings" ? "#/settings" : "";
+        const section = options?.section === "about" || options?.section === "cli" ? options.section : undefined;
+        location.hash = surface === "settings" ? (section ? `#/settings?section=${section}` : "#/settings") : "";
       }
     },
     cliLauncher: {

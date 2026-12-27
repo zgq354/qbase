@@ -28,7 +28,7 @@ export type SettingsProps = {
   onThemeChange: (mode: ThemeMode) => void;
   guiUpdate: GuiUpdate;
   desktop: boolean;
-  section?: SettingsSection | undefined;
+  sectionRequest?: { section: SettingsSection; nonce: number } | undefined;
   onClearSection?: (() => void) | undefined;
 };
 
@@ -54,7 +54,7 @@ function truncateId(value: string): string {
   return `${value.slice(0, 10)}…${value.slice(-6)}`;
 }
 
-export default function SettingsModule({ client, active, showHeader = true, theme, onThemeChange, guiUpdate, desktop, section, onClearSection }: SettingsProps) {
+export default function SettingsModule({ client, active, showHeader = true, theme, onThemeChange, guiUpdate, desktop, sectionRequest, onClearSection }: SettingsProps) {
   const host = useHostBridge();
   type Mutation = ServiceAction | "cli" | "autostart";
   const [busy, setBusy] = useState<Mutation | null>(null);
@@ -66,14 +66,10 @@ export default function SettingsModule({ client, active, showHeader = true, them
   const updateCheck = useUpdateCheckQuery(client);
   const [releaseExpanded, setReleaseExpanded] = useState(false);
   const [highlightedSection, setHighlightedSection] = useState<SettingsSection>();
-  const handledSection = useRef<SettingsSection | undefined>(undefined);
+  const handledSectionNonce = useRef(0);
   const highlightTimer = useRef<number | undefined>(undefined);
   const [copiedKey, setCopiedKey] = useState("");
-  const focusSettingsSection = (value: unknown, force = false) => {
-    if (value !== "about" && value !== "cli") return;
-    const selected = value as SettingsSection;
-    if (!force && handledSection.current === selected) return;
-    handledSection.current = selected;
+  const focusSettingsSection = (selected: SettingsSection) => {
     requestAnimationFrame(() => {
       const target = document.getElementById(selected === "about" ? "settings-about" : "settings-cli");
       if (!target) return;
@@ -91,17 +87,11 @@ export default function SettingsModule({ client, active, showHeader = true, them
     }
   };
   useEffect(() => {
-    focusSettingsSection(section);
-  }, [section]);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const onSection = (event: Event) => {
-      const detail = (event as CustomEvent<{ section?: unknown }>).detail;
-      focusSettingsSection(detail?.section, true);
-    };
-    window.addEventListener("qbase:settings-section", onSection);
-    return () => window.removeEventListener("qbase:settings-section", onSection);
-  }, [active, busy, desktop, executing, updateCheck.isFetching]);
+    if (!sectionRequest || (sectionRequest.section !== "about" && sectionRequest.section !== "cli") ||
+        sectionRequest.nonce === handledSectionNonce.current) return;
+    handledSectionNonce.current = sectionRequest.nonce;
+    focusSettingsSection(sectionRequest.section);
+  }, [sectionRequest?.nonce]);
   useEffect(() => () => {
     if (highlightTimer.current !== undefined) window.clearTimeout(highlightTimer.current);
   }, []);
@@ -492,7 +482,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
         ))}
       </section>
 
-      {(showAutostartRow || cli.supported || section === "cli") && (
+      {(showAutostartRow || cli.supported || sectionRequest?.section === "cli") && (
         <section className="card">
           <div className="card-head">
             <h2>通用</h2>
@@ -531,7 +521,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
               </button>
             </Tooltip>
           </div>}
-          {(cli.supported || section === "cli" || highlightedSection === "cli") && <div id="settings-cli" className={`cli-setting${highlightedSection === "cli" ? " settings-anchor-highlight" : ""}`}>
+          {(cli.supported || sectionRequest?.section === "cli" || highlightedSection === "cli") && <div id="settings-cli" className={`cli-setting${highlightedSection === "cli" ? " settings-anchor-highlight" : ""}`}>
             <div className="setting-row">
               <div>
                 <div className="list-title">qbase 命令行</div>

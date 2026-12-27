@@ -3,7 +3,7 @@ import { ModuleSkeleton } from "../components/ModuleSkeleton";
 import { useQueryClient } from "@tanstack/react-query";
 import { prefetchSectionQueries, qbaseKeys, refreshPreferences } from "../data/queries";
 import { loadLazyModule, startLazyModule } from "../platform/module-loader";
-import { Suspense, lazy, useEffect } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { SettingsSection } from "../client";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
 import { useHostBridge, type Client } from "../platform/runtime";
@@ -41,6 +41,24 @@ export function SettingsWindowSurface({
   const queryClient = useQueryClient();
   const host = useHostBridge();
   const active = !sessionExpired && client.isActive();
+  const sectionNonce = useRef(0);
+  const [requestedSection, setRequestedSection] = useState<{ section: SettingsSection; nonce: number }>();
+  useEffect(() => {
+    const receive = (event: Event) => {
+      const value = (event as CustomEvent<{ section?: unknown }>).detail?.section;
+      if (value !== "about" && value !== "cli") return;
+      setRequestedSection({ section: value, nonce: ++sectionNonce.current });
+    };
+    window.addEventListener("qbase:settings-section", receive);
+    if (window.parent !== window) {
+      window.parent.postMessage({ type: "qbase:settings-surface-ready" }, window.location.origin);
+    }
+    return () => window.removeEventListener("qbase:settings-section", receive);
+  }, []);
+  useEffect(() => {
+    if (section !== "about" && section !== "cli") return;
+    setRequestedSection({ section, nonce: ++sectionNonce.current });
+  }, [section]);
   useEffect(() => {
     if (!active) return;
     startLazyModule(loadSettingsModule);
@@ -103,7 +121,7 @@ export function SettingsWindowSurface({
               theme={theme}
               onThemeChange={onThemeChange}
               guiUpdate={guiUpdate}
-              section={section}
+              sectionRequest={requestedSection}
               onClearSection={onClearSection}
               desktop={desktop}
             />

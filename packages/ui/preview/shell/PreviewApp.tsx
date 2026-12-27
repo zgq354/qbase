@@ -11,6 +11,7 @@ import { createAppRouter } from "../../src/router";
 import { useAppStore } from "../../src/store/app-store";
 import {
   matchesDirectoryResult,
+  parsePreviewSettingsSection,
   VALID_AUTOSTART,
   VALID_THEMES,
   type IframeToParentMessage,
@@ -43,6 +44,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
   const [preferences] = useState(() =>
     (window.frameElement as PreviewFrameElement | null)?.previewPreferences ?? createPreviewPreferences(config.theme));
   const [standalonePicker, setStandalonePicker] = useState(false);
+  const initialSettingsSection = parsePreviewSettingsSection(window.location.search);
   const pending = useRef<{ requestId: string; resolve: (path: string | null) => void } | null>(null);
 
   const queryClient = useMemo(() => createDaemonQueryClient(), []);
@@ -76,6 +78,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
     () =>
       createPreviewHost({
         config,
+        ...(initialSettingsSection && { initialSettingsSection }),
         onInstall: () => postToParent({ type: "qbase-preview:navigate-surface", surface: "shell-install" }),
         onCliReady: () => postToParent({ type: "qbase-preview:cli-ready" }),
         onOpenSettings: (section) => {
@@ -86,7 +89,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
         },
         onPickDirectory: requestDirectoryPick,
       }),
-    [config, requestDirectoryPick],
+    [config, initialSettingsSection, requestDirectoryPick],
   );
 
   const client = useMemo(

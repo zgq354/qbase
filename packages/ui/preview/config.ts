@@ -226,6 +226,15 @@ export function serializePreviewConfig(config: PreviewConfig, includeNonce = fal
 }
 
 export type TrayVault = { vaultKey: string; name: string };
+export type PreviewSettingsSection = "about" | "cli";
+
+export function parsePreviewSettingsSection(search: string): PreviewSettingsSection | undefined {
+  const values = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search).getAll("section");
+  if (values.length !== 1) return undefined;
+  const [value] = values;
+  return value === "about" || value === "cli" ? value : undefined;
+}
+
 export type VaultChange =
   | { action: "snapshot"; vaults: TrayVault[] }
   | { action: "register"; vaultKey: string; name: string }
@@ -259,4 +268,5 @@ export type IframeToParentMessage =
   | { type: "qbase-preview:theme-changed"; theme: ThemeMode }
   | { type: "qbase-preview:cli-ready" }
   | { type: "qbase-preview:open-settings"; section?: "about" | "cli" }
+  | { type: "qbase:settings-surface-ready" }
   | { type: "qbase-preview:autostart-changed"; autostart: PreviewAutostartMode };

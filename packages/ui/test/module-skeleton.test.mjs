@@ -884,13 +884,13 @@ test("settings about anchor scrolls, highlights, and checks once; invalid anchor
     },
   })[id] ?? {});
   const client = { isActive: () => true, scope: "read" };
-  Settings({ active: true, desktop: false, client, guiUpdate: {}, section: "about" });
+  Settings({ active: true, desktop: false, client, guiUpdate: {}, sectionRequest: { section: "about", nonce: 1 } });
   assert.equal(scrolls, 1);
   assert.equal(highlights, 1);
   assert.equal(refetches, 1);
   scrolls = 0;
   refetches = 0;
-  Settings({ active: true, desktop: false, client, guiUpdate: {}, section: "settings" });
+  Settings({ active: true, desktop: false, client, guiUpdate: {}, sectionRequest: { section: "settings", nonce: 2 } });
   assert.equal(scrolls, 0);
   assert.equal(refetches, 0);
   delete globalThis.window;

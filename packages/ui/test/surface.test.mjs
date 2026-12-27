@@ -65,8 +65,20 @@ test("settings anchors connect the update CTA, integration CTA, and update refre
   assert.match(integrations, /openSurface\("settings", \{ section: "cli" \}\)/);
   assert.match(settings, /id="settings-cli"/);
   assert.match(settings, /id="settings-about"/);
-  assert.match(settings, /qbase:settings-section/);
+  const settingsSurface = readFileSync(resolve(uiRoot, "src/surfaces/SettingsWindowSurface.tsx"), "utf8");
+  assert.match(settingsSurface, /qbase:settings-section/);
+  assert.match(settingsSurface, /sectionRequest=\{requestedSection\}/);
   assert.match(settings, /selected === "about"[\s\S]*?updateCheck\.refetch\(\)/);
+});
+
+test("settings surface retains section events before its lazy module mounts", () => {
+  const surface = readFileSync(resolve(uiRoot, "src/surfaces/SettingsWindowSurface.tsx"), "utf8");
+  const settings = readFileSync(resolve(uiRoot, "src/modules/settings/settings.tsx"), "utf8");
+  assert.match(surface, /addEventListener\("qbase:settings-section", receive\)/);
+  assert.match(surface, /setRequestedSection\(\{ section: value, nonce: \+\+sectionNonce\.current \}\)/);
+  assert.match(surface, /sectionRequest=\{requestedSection\}/);
+  assert.match(settings, /sectionRequest\.nonce === handledSectionNonce\.current/);
+  assert.match(settings, /focusSettingsSection\(sectionRequest\.section\)/);
 });
 
 test("browser mode preserves hash route path when no one-time ticket is present", async (t) => {
