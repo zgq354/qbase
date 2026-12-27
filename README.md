@@ -93,8 +93,8 @@ qbase/
 ├── packages/              # 开源源码包
 │   ├── core/              # @qbase/core：零宿主依赖的纯 TypeScript 协议内核
 │   ├── runtime-node/      # @qbase/runtime-node：Node 24 CLI / 本地服务 与私有 Git 封装
-│   ├── ui/                # @qbase/ui：纯静态 Web UI
-│   └── shell-tauri/       # Tauri v2 桌面端
+│   ├── ui/                # @qbase/ui：纯静态 Web UI（experimental）
+│   └── shell-tauri/       # Tauri v2 桌面端（experimental）
 ├── examples/
 │   └── minimal-vault/     # 最小可跑示例仓（Obsidian 开箱可读）
 ├── site/                  # qbase.zgq.me 静态站（由 scripts/sync-site.mjs 同步并经 Pages 部署）
@@ -109,8 +109,8 @@ qbase/
 
 日常安装与升级以 **`preview`** 为准。`canary` 供开发自测。本地文件夹、CLI 与 Agent Skill 可以独立完成记录、素材整理、快照和备份。
 
-- 运行 `qbase ui` 可打开浏览器工作台，与桌面端共用本地服务，支持新建或接入知识库、管理跟踪列表及连接常用应用。
-- 桌面端提供 macOS（签名公证）与 Windows（x64）安装包，也可用 `qbase gui` 查询状态与更新。
+- 运行 `qbase ui` (experimental) 可打开浏览器工作台，与桌面端共用本地服务，支持新建或接入知识库、管理跟踪列表及连接常用应用。
+- 桌面端构建覆盖 macOS（签名公证）与 Windows（x64），也可用 `qbase gui` (experimental) 查询状态与更新。
 - 设置页支持重启、修复和安全卸载本地服务。服务无法启动时，可运行 `qbase logs` 离线排障。
 
 详见 [`docs/spec/protocol-v0.md`](docs/spec/protocol-v0.md)、[`docs/skill.md`](docs/skill.md)、[`docs/roadmap.md`](docs/roadmap.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。
