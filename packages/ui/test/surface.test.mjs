@@ -124,6 +124,7 @@ test("platform scrollbars stay narrow off macOS and preserve native macOS behavi
   assert.match(css, /::-webkit-scrollbar-button\s*\{\s*display:\s*none/);
   assert.match(css, /::-webkit-scrollbar-track[\s\S]*background:\s*transparent/);
   assert.match(css, /::-webkit-scrollbar-thumb\s*\{[^}]*border-radius:\s*999px;[^}]*border:\s*2px solid transparent;[^}]*background-clip:\s*content-box/s);
+  assert.match(css, /width:\s*12px;\s*height:\s*12px;/);
   assert.match(css, /@supports not selector\(::-webkit-scrollbar\)[\s\S]*scrollbar-width:\s*thin;[\s\S]*scrollbar-color:\s*var\(--scrollbar-thumb\) transparent/);
   assert.doesNotMatch(css, /data-platform="mac"[^{}]*::-webkit-scrollbar/);
   assert.doesNotMatch(css, /scrollbar-(?:color|width)[^;]*transition|transition[^;]*scrollbar-(?:color|width)/);
