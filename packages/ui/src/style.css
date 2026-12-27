@@ -1086,18 +1086,29 @@ h2 {
 }
 
 .boot-screen {
+  position: fixed;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 12px;
-  height: 100vh;
   background: var(--bg);
 }
 
-.boot-screen .skeleton-bar {
-  width: 80px;
-  height: 4px;
+.boot-screen .brand {
+  padding: 0;
+  animation: boot-screen-breathe 1.8s ease-in-out 380ms infinite alternate;
+}
+
+@keyframes boot-screen-breathe {
+  to { opacity: 0.58; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boot-screen .brand {
+    animation: none;
+  }
 }
 
 @keyframes skeleton-pulse {

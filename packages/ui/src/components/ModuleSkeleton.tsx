@@ -2,6 +2,15 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Brand } from "./Brand";
 
 export const DEFAULT_SKELETON_REVEAL_DELAY_MS = 120;
+export const BOOT_REVEAL_DELAY_MS = 200;
+
+export function remainingBootRevealDelayMs(elapsedMs?: number): number {
+  if (elapsedMs !== undefined) return Math.max(0, Math.round(BOOT_REVEAL_DELAY_MS - elapsedMs));
+  if (typeof window !== "undefined" && typeof performance !== "undefined" && typeof performance.now === "function") {
+    return Math.max(0, Math.round(BOOT_REVEAL_DELAY_MS - performance.now()));
+  }
+  return BOOT_REVEAL_DELAY_MS;
+}
 
 export function DelayedFallback({
   delayMs = DEFAULT_SKELETON_REVEAL_DELAY_MS,
@@ -22,12 +31,14 @@ export function DelayedFallback({
   return delayMs <= 0 || revealed ? children : placeholder;
 }
 
-export function BootScreen({ label = "正在读取知识库" }: { label?: string }) {
+export function BootScreen({
+  label = "正在读取知识库",
+  revealDelayMs = remainingBootRevealDelayMs(),
+}: { label?: string; revealDelayMs?: number }) {
   return (
-    <DelayedFallback delayMs={DEFAULT_SKELETON_REVEAL_DELAY_MS}>
+    <DelayedFallback delayMs={revealDelayMs}>
       <div className="boot-screen" role="status" aria-busy="true" aria-label={label}>
         <Brand />
-        <div className="skeleton-bar" />
       </div>
     </DelayedFallback>
   );

@@ -88,10 +88,13 @@ test("scroll containers stay flush with pane boundaries without shell padding", 
   assert.doesNotMatch(html, /<aside\b|正在读取本地仓库|class="ghost"/);
   assert.match(html, /class="boot-shell"/);
   assert.match(html, /viewBox="3 5\.5 18 14"/);
-  assert.match(html, /\.boot-shell-bar\{width:80px;height:4px/);
+  assert.doesNotMatch(html, /boot-shell-bar/);
   assert.match(html, /opacity:0;animation:[^}]*200ms/);
-  assert.match(html, /prefers-reduced-motion:reduce[^}]*\.boot-shell[^}]*animation-duration:0s;animation-delay:200ms/s);
+  assert.match(html, /\.boot-shell-brand\{[^}]*animation:boot-shell-breathe 1\.8s ease-in-out 380ms infinite alternate/);
+  assert.match(html, /@keyframes boot-shell-breathe\{to\{opacity:\.58\}\}/);
+  assert.match(html, /prefers-reduced-motion:reduce[^}]*\.boot-shell\{animation-duration:0s;animation-delay:200ms\}\.boot-shell-brand\{animation:none\}/s);
   const scriptTags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
+  assert.equal(scriptTags.filter(([, attributes, body]) => !/(?:^|\s)src\s*=/i.test(attributes) || body.trim()).length, 0);
   assert.ok(scriptTags.length > 0);
   for (const [, attributes, body] of scriptTags) {
     assert.match(attributes, /(?:^|\s)src\s*=/i);

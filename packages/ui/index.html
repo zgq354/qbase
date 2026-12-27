@@ -7,12 +7,12 @@
 @media(prefers-color-scheme:dark){:root{background:#101419;color:#edf2f7;--line:#293240;--paper:#1a2029;--sidebar-bg:#151a21;--ink:#64b6ca;--muted:#909fb3;--wash:#18313a}}
 body{margin:0;height:100vh;overflow:hidden}
 .boot-shell{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;opacity:0;animation:boot-shell-reveal 180ms ease-out 200ms forwards}
-.boot-shell-brand{display:inline-flex;align-items:center;gap:6px}
+.boot-shell-brand{display:inline-flex;align-items:center;gap:6px;animation:boot-shell-breathe 1.8s ease-in-out 380ms infinite alternate}
 .boot-shell-mark{width:18px;height:14px;display:block;flex-shrink:0;color:var(--ink)}
 .boot-shell strong{font-size:16px;font-weight:700;letter-spacing:-.02em;line-height:1}
-.boot-shell-bar{width:80px;height:4px;border-radius:999px;background:var(--line)}
 @keyframes boot-shell-reveal{to{opacity:1}}
-@media(prefers-reduced-motion:reduce){.boot-shell{animation-duration:0s;animation-delay:200ms}}
+@keyframes boot-shell-breathe{to{opacity:.58}}
+@media(prefers-reduced-motion:reduce){.boot-shell{animation-duration:0s;animation-delay:200ms}.boot-shell-brand{animation:none}}
 </style>
-</head><body><div id="app"><div class="boot-shell" role="status" aria-busy="true" aria-label="正在读取知识库"><div class="boot-shell-brand"><svg class="boot-shell-mark" width="18" height="14" viewBox="3 5.5 18 14" fill="none" aria-hidden="true"><rect x="3" y="5.5" width="11" height="3.3" rx="1.65" fill="currentColor"/><rect x="16" y="5.5" width="5" height="3.3" rx="1.65" fill="currentColor" opacity=".52"/><rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor"/><rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor"/></svg><strong>qbase</strong></div><div class="boot-shell-bar" aria-hidden="true"></div></div></div>
+</head><body><div id="app"><div class="boot-shell" role="status" aria-busy="true" aria-label="正在读取知识库"><div class="boot-shell-brand"><svg class="boot-shell-mark" width="18" height="14" viewBox="3 5.5 18 14" fill="none" aria-hidden="true"><rect x="3" y="5.5" width="11" height="3.3" rx="1.65" fill="currentColor"/><rect x="16" y="5.5" width="5" height="3.3" rx="1.65" fill="currentColor" opacity=".52"/><rect x="6" y="10.8" width="15" height="3.3" rx="1.65" fill="currentColor"/><rect x="3" y="16.1" width="18" height="3.4" rx="1.7" fill="currentColor"/></svg><strong>qbase</strong></div></div></div>
 <script type="module" src="./src/main.tsx"></script></body></html>
