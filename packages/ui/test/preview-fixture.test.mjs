@@ -377,7 +377,7 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
   assert.equal(detectHostPlatform({}), "unknown");
 
   const mainSurfaceSrc = readFileSync(new URL("../src/surfaces/MainWindowSurface.tsx", import.meta.url), "utf8");
-  assert.match(mainSurfaceSrc, /const hideSidebarBrand = host\.desktop;/);
+  assert.match(mainSurfaceSrc, /const hideSidebarBrand = host\.desktop && host\.platform === "windows";/);
   assert.match(mainSurfaceSrc, /host\.desktop \? "desk desk-desktop" : "desk"/);
   assert.match(mainSurfaceSrc, /host\.desktop \? "welcome-shell surface-desktop" : "welcome-shell"/);
   assert.match(mainSurfaceSrc, /brand-row-drawer-only/);

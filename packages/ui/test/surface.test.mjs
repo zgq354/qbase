@@ -336,7 +336,7 @@ test("desktop titlebar seams align across main, welcome, and settings surfaces",
   const css = readFileSync(resolve(uiRoot, "src/style.css"), "utf8");
   const main = readFileSync(resolve(uiRoot, "src/surfaces/MainWindowSurface.tsx"), "utf8");
   const settings = readFileSync(resolve(uiRoot, "src/surfaces/SettingsWindowSurface.tsx"), "utf8");
-  assert.match(main, /const hideSidebarBrand = host\.desktop;/);
+  assert.match(main, /const hideSidebarBrand = host\.desktop && host\.platform === "windows";/);
   assert.match(main, /host\.desktop \? "desk desk-desktop" : "desk"/);
   assert.match(main, /host\.desktop \? "welcome-shell surface-desktop" : "welcome-shell"/);
   assert.match(settings, /desktop \? "settings-shell surface-desktop" : "settings-shell"/);
@@ -347,5 +347,5 @@ test("desktop titlebar seams align across main, welcome, and settings surfaces",
   assert.doesNotMatch(css, /:root\[data-platform="macos"\] \.settings-shell\.surface-desktop[^{}]*\{[^}]*border-top:/);
   assert.doesNotMatch(css, /:root\[data-platform="macos"\] \.welcome-shell\.surface-desktop[^{}]*\{[^}]*border-top:/);
   assert.match(css.split("@media (max-width: 720px)")[1], /\.desk\.desk-desktop \.sidebar\s*\{[^}]*top:\s*1px;/);
-  assert.match(css, /\.sidebar-inner\s*\{[^}]*padding:\s*17px 12px 16px;/);
+  assert.match(css, /:root\[data-platform="windows"\] \.desk\.desk-desktop \.sidebar-inner\s*\{[^}]*padding-top:\s*17px;/);
 });

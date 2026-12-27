@@ -201,7 +201,11 @@ body,
   flex-direction: column;
   justify-content: space-between;
   gap: 16px;
-  padding: 17px 12px 16px;
+  padding: 16px 12px;
+}
+
+:root[data-platform="windows"] .desk.desk-desktop .sidebar-inner {
+  padding-top: 17px;
 }
 
 .sidebar-switcher-slot .vault-switcher {

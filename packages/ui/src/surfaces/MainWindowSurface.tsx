@@ -139,7 +139,7 @@ export function MainWindowSurface({
   onOpenSettings,
 }: MainWindowSurfaceProps) {
   const host = useHostBridge();
-  const hideSidebarBrand = host.desktop;
+  const hideSidebarBrand = host.desktop && host.platform === "windows";
   const queryClient = useQueryClient();
   const [passiveReport, setPassiveReport] = useState(() => queryClient.getQueryData?.<{ report?: import("@qbase/core/daemon-protocol").UpdateCheckReport | null }>(qbaseKeys.passiveUpdateCheck)?.report ?? null);
   const autoCheckUpdates = useAppStore((s) => s.autoCheckUpdates);
