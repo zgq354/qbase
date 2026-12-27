@@ -1,4 +1,4 @@
-import { readReleaseNotesFile, publisher, remoteStore, dryRunStore, checkGitPackage, authorizePublish, parsePublishArgs, validateManifest, packPortable } from "./release.mjs";
+import { readReleaseNotesFile, publisher, remoteStore, dryRunStore, checkGitPackage, authorizePublish, parsePublishArgs, validateManifest, packPortable, assertFullGitHistory, resolveCanaryVersion } from "./release.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -25,7 +25,14 @@ async function fetchVerified(url, expectedSha) {
 }
 
 const revision = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
-const version = `${metadata.version}-${channel}.${revision}`;
+let version;
+if (channel === "canary" && !rollback) {
+  assertFullGitHistory(execFileSync("git", ["rev-parse", "--is-shallow-repository"], { encoding: "utf8" }).trim());
+  const commitCount = execFileSync("git", ["rev-list", "--count", "HEAD"], { encoding: "utf8" }).trim();
+  version = resolveCanaryVersion(metadata.version, commitCount);
+} else {
+  version = `${metadata.version}-${channel}.${revision}`;
+}
 
 const work = mkdtempSync(join(tmpdir(), "qbase-release-cli-"));
 try {

@@ -79,12 +79,19 @@ export function readShellBaseVersion(cargoVersion) {
   return coreParts.join(".");
 }
 
-export function resolveShellVersion({ cargoVersion, channel, commitCount, shortSha, explicitVersion }) {
+export function resolveCanaryVersion(baseOrPackageVersion, commitCount) {
+  const base = readShellBaseVersion(baseOrPackageVersion);
+  if (typeof commitCount !== "string" || !/^[1-9]\d*$/.test(commitCount)) {
+    throw new Error("Invalid canary git version inputs");
+  }
+  return `${base}-canary.${commitCount}`;
+}
+
+export function resolveShellVersion({ cargoVersion, channel, commitCount, explicitVersion }) {
   const base = readShellBaseVersion(cargoVersion);
   if (channel === "canary") {
     if (explicitVersion !== undefined) throw new Error("Canary shell version cannot be explicit");
-    if (!/^[1-9]\d*$/.test(String(commitCount)) || !/^[0-9a-f]{7,40}$/.test(shortSha ?? "")) throw new Error("Invalid canary git version inputs");
-    return `${base}-canary.${commitCount}.g${shortSha}`;
+    return resolveCanaryVersion(base, commitCount);
   }
   if (channel === "preview") {
     const version = explicitVersion ?? cargoVersion;
