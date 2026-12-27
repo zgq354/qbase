@@ -229,12 +229,29 @@ pub(super) enum Event {
     QuitForUpdate(String, crate::daemon::control::Reply),
     Open(Surface),
     OpenSettings(Option<SettingsSection>),
+    SettingsPageLoaded(String),
     Browser,
     RefreshTray,
     TrayAction(String),
     Reconnect(Surface),
     Close(WindowTarget),
     Quit,
+}
+
+pub(super) fn settings_page_is_loaded(current_label: &str, loaded_label: Option<&str>) -> bool {
+    loaded_label == Some(current_label)
+}
+
+pub(super) fn take_pending_settings_section(
+    current_label: &str,
+    loaded_label: Option<&str>,
+    pending: &mut Option<SettingsSection>,
+) -> Option<SettingsSection> {
+    if settings_page_is_loaded(current_label, loaded_label) {
+        pending.take()
+    } else {
+        None
+    }
 }
 
 pub(super) struct RetiredSession {
@@ -341,6 +358,7 @@ impl Control {
                 | Event::UpdateFinished(_)
                 | Event::RestoreSurface(..)
                 | Event::ServiceResultShown(_)
+                | Event::SettingsPageLoaded(_)
                 | Event::Close(_)
                 | Event::Quit
                 | Event::ExitDesktop
@@ -523,6 +541,22 @@ fn upgrade_gate_processes_settings_open_like_other_foreground_open_events() {
         &Event::OpenSettings(Some(SettingsSection::About))
     ));
     assert!(control.process_event(id, &Event::Guide));
+}
+
+#[cfg(test)]
+#[test]
+fn settings_page_load_state_is_bound_to_the_current_window_label() {
+    assert!(!settings_page_is_loaded("settings-2", None));
+    assert!(!settings_page_is_loaded("settings-2", Some("settings-1")));
+    assert!(settings_page_is_loaded("settings-2", Some("settings-2")));
+    let mut pending = Some(SettingsSection::Cli);
+    assert_eq!(take_pending_settings_section("settings-2", None, &mut pending), None);
+    assert_eq!(pending, Some(SettingsSection::Cli));
+    assert_eq!(
+        take_pending_settings_section("settings-2", Some("settings-2"), &mut pending),
+        Some(SettingsSection::Cli)
+    );
+    assert_eq!(pending, None);
 }
 
 #[cfg(test)]

@@ -77,6 +77,8 @@ test("settings surface retains section events before its lazy module mounts", ()
   assert.match(surface, /addEventListener\("qbase:settings-section", receive\)/);
   assert.match(surface, /setRequestedSection\(\{ section: value, nonce: \+\+sectionNonce\.current \}\)/);
   assert.match(surface, /sectionRequest=\{requestedSection\}/);
+  assert.match(surface, /const pending = \(window as any\).__qbasePendingSettingsSection/);
+  assert.match(surface, /delete \(window as any\).__qbasePendingSettingsSection/);
   assert.match(settings, /sectionRequest\.nonce === handledSectionNonce\.current/);
   assert.match(settings, /focusSettingsSection\(sectionRequest\.section\)/);
 });

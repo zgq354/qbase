@@ -560,6 +560,21 @@ impl Shell {
                                 &label,
                             );
                         }
+                        Event::SettingsPageLoaded(label) => {
+                            let current = self.settings.window.as_ref();
+                            if current.is_some_and(|window| window.label() == label) {
+                                self.settings_page_loaded = Some(label.clone());
+                                if let Some(section) = take_pending_settings_section(
+                                    &label,
+                                    self.settings_page_loaded.as_deref(),
+                                    &mut self.pending_settings_section,
+                                ) {
+                                    if let Some(window) = current {
+                                        let _ = window.eval(settings_section_eval_script(section));
+                                    }
+                                }
+                            }
+                        }
                         Event::Guide | Event::Open(_) | Event::OpenSettings(_)
                             if !self.control.allows_connection() =>
                         {
@@ -593,11 +608,14 @@ impl Shell {
                                     let _ = w.show();
                                     let _ = w.set_focus();
                                     if let Some(section) = section {
-                                        let script = match section {
-                                            SettingsSection::About => r#"window.dispatchEvent(new CustomEvent("qbase:settings-section", { detail: { section: "about" } }))"#,
-                                            SettingsSection::Cli => r#"window.dispatchEvent(new CustomEvent("qbase:settings-section", { detail: { section: "cli" } }))"#,
-                                        };
-                                        let _ = w.eval(script);
+                                        if settings_page_is_loaded(
+                                            w.label(),
+                                            self.settings_page_loaded.as_deref(),
+                                        ) {
+                                            let _ = w.eval(settings_section_eval_script(section));
+                                        } else {
+                                            self.pending_settings_section = Some(section);
+                                        }
                                     }
                                 }
                             } else {
@@ -1283,6 +1301,7 @@ pub fn run() {
                 main: WindowSlot::default(),
                 settings: WindowSlot::default(),
                 pending_settings_section: None,
+                settings_page_loaded: None,
                 service_result: startup_handoff
                     .as_ref()
                     .map(|_| "update_all_gui_failed"),

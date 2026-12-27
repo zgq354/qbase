@@ -44,12 +44,19 @@ export function SettingsWindowSurface({
   const sectionNonce = useRef(0);
   const [requestedSection, setRequestedSection] = useState<{ section: SettingsSection; nonce: number }>();
   useEffect(() => {
-    const receive = (event: Event) => {
-      const value = (event as CustomEvent<{ section?: unknown }>).detail?.section;
+    const applySection = (value: unknown) => {
       if (value !== "about" && value !== "cli") return;
       setRequestedSection({ section: value, nonce: ++sectionNonce.current });
     };
+    const receive = (event: Event) => {
+      const value = (event as CustomEvent<{ section?: unknown }>).detail?.section;
+      delete (window as any).__qbasePendingSettingsSection;
+      applySection(value);
+    };
     window.addEventListener("qbase:settings-section", receive);
+    const pending = (window as any).__qbasePendingSettingsSection;
+    delete (window as any).__qbasePendingSettingsSection;
+    applySection(pending);
     if (window.parent !== window) {
       window.parent.postMessage({ type: "qbase:settings-surface-ready" }, window.location.origin);
     }

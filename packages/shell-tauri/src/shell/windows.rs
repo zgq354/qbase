@@ -54,6 +54,30 @@ fn parse_settings_window_url(origin: &str, url: &str) -> Option<Option<SettingsS
     None
 }
 
+pub(super) fn settings_section_eval_script(section: SettingsSection) -> &'static str {
+    match section {
+        SettingsSection::About => {
+            r#"window.__qbasePendingSettingsSection="about";window.dispatchEvent(new CustomEvent("qbase:settings-section",{detail:{section:"about"}}))"#
+        }
+        SettingsSection::Cli => {
+            r#"window.__qbasePendingSettingsSection="cli";window.dispatchEvent(new CustomEvent("qbase:settings-section",{detail:{section:"cli"}}))"#
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn settings_section_eval_scripts_are_fixed_allowlisted_literals() {
+    assert_eq!(
+        settings_section_eval_script(SettingsSection::About),
+        r#"window.__qbasePendingSettingsSection="about";window.dispatchEvent(new CustomEvent("qbase:settings-section",{detail:{section:"about"}}))"#
+    );
+    assert_eq!(
+        settings_section_eval_script(SettingsSection::Cli),
+        r#"window.__qbasePendingSettingsSection="cli";window.dispatchEvent(new CustomEvent("qbase:settings-section",{detail:{section:"cli"}}))"#
+    );
+}
+
 #[cfg(test)]
 #[test]
 fn settings_window_url_matches_only_the_three_supported_forms() {
@@ -138,6 +162,7 @@ pub(super) struct Shell {
     pub(super) main: WindowSlot,
     pub(super) settings: WindowSlot,
     pub(super) pending_settings_section: Option<SettingsSection>,
+    pub(super) settings_page_loaded: Option<String>,
     pub(super) service_result: Option<&'static str>,
     pub(super) updating: bool,
     pub(super) maintenance_reopen: Vec<(Surface, String)>,
@@ -448,7 +473,10 @@ impl Shell {
     pub(super) fn destroy_surface(&mut self, surface: Surface) {
         match surface {
             Surface::Main => self.main_trust.0.lock().unwrap().revoke(),
-            Surface::Settings => *self.settings_trust.0.lock().unwrap() = None,
+            Surface::Settings => {
+                *self.settings_trust.0.lock().unwrap() = None;
+                self.settings_page_loaded = None;
+            }
         }
         let control = self.control.clone();
         self.slot_mut(surface).destroy(&control);
@@ -480,7 +508,10 @@ impl Shell {
         for (surface, _) in &live {
             match surface {
                 Surface::Main => self.main_trust.0.lock().unwrap().revoke(),
-                Surface::Settings => *self.settings_trust.0.lock().unwrap() = None,
+                Surface::Settings => {
+                    *self.settings_trust.0.lock().unwrap() = None;
+                    self.settings_page_loaded = None;
+                }
             }
             let slot = self.slot_mut(*surface);
             if let Some(window) = slot.window.take() {
@@ -511,6 +542,7 @@ impl Shell {
         self.control.recovery.lock().unwrap().parked.clear();
         self.main_trust.0.lock().unwrap().revoke();
         *self.settings_trust.0.lock().unwrap() = None;
+        self.settings_page_loaded = None;
         self.main.destroy(&self.control);
         self.settings.destroy(&self.control);
         if let Some(old) = self.aux.take() {
@@ -524,6 +556,7 @@ impl Shell {
         self.control.recovery.lock().unwrap().parked.clear();
         self.main_trust.0.lock().unwrap().revoke();
         *self.settings_trust.0.lock().unwrap() = None;
+        self.settings_page_loaded = None;
         self.main.destroy(&self.control);
         self.settings.destroy(&self.control);
     }
@@ -702,6 +735,9 @@ impl Shell {
         Some((serial, w, old_aux))
     }
     fn show_surface(&mut self, id: u64, surface: Surface, session: Session) {
+        if surface == Surface::Settings {
+            self.settings_page_loaded = None;
+        }
         let old_aux = self.aux.take();
         let control = self.control.clone();
         self.slot_mut(surface).destroy(&control);
@@ -747,6 +783,8 @@ impl Shell {
         let settings_origin = s.origin.clone();
         let used = AtomicBool::new(false);
         let nav_control = self.control.clone();
+        let load_control = self.control.clone();
+        let load_label = label.clone();
 
         let dark = paths::data_path()
             .ok()
@@ -784,6 +822,13 @@ impl Shell {
             })
             .on_navigation(move |nav_url| {
                 nav_url.as_str() == target && !used.swap(true, Ordering::SeqCst)
+            })
+            .on_page_load(move |_window, payload| {
+                if surface == Surface::Settings
+                    && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+                {
+                    load_control.send(Event::SettingsPageLoaded(load_label.clone()));
+                }
             });
 
         if self.slot(surface).geometry.is_none() {
@@ -848,6 +893,7 @@ impl Shell {
         self.slot_mut(surface).window = Some(w.clone());
         if surface == Surface::Settings {
             self.pending_settings_section = None;
+            self.settings_page_loaded = None;
         }
         self.sync_activation_policy();
         let gate = self.control.gate.clone();
