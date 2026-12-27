@@ -119,11 +119,11 @@ qbase --help</code></pre>
 
 <h3>桌面端安装与恢复（可选）</h3>
 
-<p>首批桌面端将随 <code>preview</code> 开放。届时可从<a href="https://qbase.zgq.me/" rel="noopener">官网</a>或<a href="https://github.com/zgq354/qbase/releases" rel="noopener">发布页</a>选择对应安装包。</p>
+<p>可从<a href="https://qbase.zgq.me/" rel="noopener">官网</a>或<a href="https://github.com/zgq354/qbase/releases" rel="noopener">发布页</a>下载桌面端安装包：</p>
 
 <ul>
 <li><strong>macOS（Apple Silicon）</strong> 打开经签名公证的 <code>.dmg</code>，将 qbase 拖入「应用程序」。首次打开时按引导自动安装本地服务和命令行入口，随后就能新建或接入知识库，全程无需输入命令。</li>
-<li><strong>Windows（x64）</strong> 当前提供的是<strong>未签名实验预览安装包</strong>，功能不受签名状态影响。首次运行若遇 Microsoft Defender SmartScreen 提示，请先核对下载来源，再点击「更多信息 → 仍要运行」。想避开这类弹窗，可用上方 PowerShell 步骤运行 <code>install.ps1</code>，再用 <code>qbase ui</code> (experimental) 打开浏览器工作台。</li>
+<li><strong>Windows（x64）</strong> 安装包目前尚未签发代码签名，功能完整。首次运行若遇 Microsoft Defender SmartScreen 提示，核对下载来源后点击「更多信息 → 仍要运行」即可；也可通过上方 PowerShell 脚本安装后运行 <code>qbase ui</code> 打开浏览器工作台。</li>
 </ul>
 
 <p>在桌面端「设置」中可以一键重启、修复或安全卸载本地服务。卸载默认保留知识库、备份、跟踪列表、偏好与 Skill，也可在确认框里勾选一并卸载已安装的 AI 助手 Skill。需要排障时，点「打开日志目录」。安装或连接失败时也能从失败页打开目录。只要命令行入口仍在，即使服务未启动，也能用 <code>qbase logs</code> 离线查看本地诊断日志。</p>
