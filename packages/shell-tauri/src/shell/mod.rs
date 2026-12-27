@@ -551,12 +551,7 @@ impl Shell {
                         Event::Maintenance(job) => self.maintenance(job),
                         Event::UpdateSwapping => self.update_swapping(),
                         Event::UpdateFinished(done) => self.update_finished(done),
-                        Event::ReopenSurface(surface)
-                            if self.control.allows_connection() && !self.updating =>
-                        {
-                            self.connect(self.control.gate.generation(), Event::Open(surface));
-                        }
-                        Event::ReopenSurface(_) => {}
+                        Event::ReopenSurface(surface) => self.reopen_surface(surface),
                         Event::RestoreSurface(surface, label) => {
                             self.restore_surface(id, surface, label)
                         }

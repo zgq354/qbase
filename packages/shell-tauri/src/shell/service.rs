@@ -195,6 +195,26 @@ pub(super) fn consume_notice(
 }
 
 impl Shell {
+    pub(super) fn reopen_surface(&mut self, surface: Surface) {
+        if !self.control.allows_connection() || self.updating || self.slot(surface).window.is_some()
+        {
+            return;
+        }
+        let id = self.control.gate.generation();
+        self.control.recovery.lock().unwrap().restoring = Some(surface);
+        if self.active(id) {
+            self.connect(id, Event::Open(surface));
+        }
+        self.control.recovery.lock().unwrap().restoring = None;
+        if !self.active(id)
+            && self.slot(surface).window.is_none()
+            && self.control.allows_connection()
+            && !self.updating
+        {
+            self.control.send(Event::ReopenSurface(surface));
+        }
+    }
+
     // Called under the installation and update locks, immediately before
     // mutation. Never substitute a freshly discovered, different instance.
     fn target(&self, job: &Job) -> Result<daemon::Daemon> {
@@ -728,4 +748,20 @@ fn update_swapping_and_reopen_survive_generation_cancellation() {
     for event in &events {
         assert!(control.process_event(id, event));
     }
+}
+
+#[test]
+fn closing_main_does_not_cancel_settings_handoff() {
+    let (control, _events) = Control::channel();
+    let id = control.gate.generation();
+    {
+        let mut recovery = control.recovery.lock().unwrap();
+        recovery.restoring = Some(Surface::Settings);
+        recovery.handoff(Surface::Settings, "settings-2");
+    }
+    control.send(Event::Close(WindowTarget::Surface(
+        Surface::Main,
+        "main-2".into(),
+    )));
+    assert_eq!(control.gate.generation(), id);
 }
