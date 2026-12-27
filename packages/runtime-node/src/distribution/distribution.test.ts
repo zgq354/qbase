@@ -11,7 +11,7 @@ import { chmod, lstat, readlink, mkdir, mkdtemp, readdir, readFile, rename, rm, 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { requestHttp, startDaemonServer, stopDaemon, type DaemonInfo, type StartDaemonBackgroundOptions } from "../runtime/daemon.js";
 import {
@@ -21,11 +21,97 @@ import {
   PortableInstallUnsupportedError,
   renameWithRetry,
   SelfUpdateRollbackError,
+  testRelease,
   UpdateLockBusyError,
   type UpdateTransactionState,
 } from "./distribution.js";
 import { installIntegrationSkill, uninstallIntegrationSkill } from "../integrations/integrations.js";
 import { formatInstallMetadata, resolveInstallIdentity } from "./install-identity.js";
+
+test("testRelease uses one strict self-test process and cleanly falls back for old CLIs", async context => {
+  if (process.platform === "win32") return context.skip("The staged executable fixture uses a POSIX script");
+  const root = await mkdtemp(join(tmpdir(), "qbase-test-release-"));
+  context.after(async () => rm(root, { recursive: true, force: true }));
+  const expected = "1.2.3-preview.test";
+  const receipt = Buffer.from('{"schema_version":1,"version":"1.2.3-preview.test"}');
+  const makeRelease = async (name: string, mode: "valid" | "wrong-version" | "missing-ui" | "missing-vault" | "legacy") => {
+    const dir = join(root, name);
+    const bin = join(dir, "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(dir, "cli.mjs"), "// fixture\n");
+    const calls = join(dir, "calls.txt");
+    if (mode !== "legacy") await writeFile(join(dir, "release-v2.json"), "{}\n");
+    const payload = {
+      schema_version: 1,
+      version: mode === "wrong-version" ? "qbase wrong" : `qbase ${expected}`,
+      update_capabilities: ["stable", "preview", "canary"],
+      distribution_capabilities: {
+        schema_version: 1, manifest_versions: [1, 2], internal_launcher: true, managed_layout: true,
+      },
+      ...(mode !== "missing-ui" && mode !== "legacy" ? { ui: { ui_mode: "full" } } : {}),
+      init_ok: true,
+    };
+    const script = mode === "legacy"
+      ? `#!/bin/sh
+echo "$2" >> '${calls}'
+if [ "$2" = "--self-test" ]; then exit 1; fi
+if [ "$2" = "--version" ]; then echo 'qbase ${expected}'; exit 0; fi
+if [ "$2" = "--update-capabilities" ]; then echo '["stable","preview","canary"]'; exit 0; fi
+if [ "$2" = "--distribution-capabilities" ]; then echo '{"schema_version":1,"manifest_versions":[1,2],"internal_launcher":true,"managed_layout":true}'; exit 0; fi
+if [ "$2" = "init" ]; then mkdir -p "$3/.qbase"; echo '{}'; exit 0; fi
+exit 1
+`
+      : `#!/bin/sh
+echo "$2" >> '${calls}'
+if [ "$2" = "--self-test" ]; then
+  ${mode === "missing-vault" ? ":" : 'mkdir -p "$4/.qbase"'}
+  echo '${JSON.stringify(payload)}'
+  exit 0
+fi
+exit 1
+`;
+    const nodePath = join(bin, "node");
+    await writeFile(nodePath, script, { mode: 0o755 });
+    await chmod(nodePath, 0o755);
+    return { dir, calls };
+  };
+
+  const valid = await makeRelease("valid", "valid");
+  assert.equal(await testRelease(valid.dir, expected, receipt), true);
+  assert.equal((await readFile(valid.calls, "utf8")).trim(), "--self-test");
+  assert.deepEqual(await readFile(join(valid.dir, "release.json")), receipt);
+
+  for (const mode of ["wrong-version", "missing-ui", "missing-vault"] as const) {
+    const invalid = await makeRelease(mode, mode);
+    await assert.rejects(testRelease(invalid.dir, expected, receipt));
+    assert.equal((await readFile(invalid.calls, "utf8")).trim(), "--self-test", `${mode} must fail without legacy probes`);
+  }
+
+  const legacy = await makeRelease("legacy", "legacy");
+  assert.equal(await testRelease(legacy.dir, expected), true);
+  assert.deepEqual((await readFile(legacy.calls, "utf8")).trim().split("\n"), [
+    "--self-test", "--version", "--update-capabilities", "--distribution-capabilities", "init",
+  ]);
+});
+
+test("CLI single-process self-test reports capabilities and initializes a probe vault", async context => {
+  const root = await mkdtemp(join(tmpdir(), "qbase-self-test-cli-"));
+  context.after(async () => rm(root, { recursive: true, force: true }));
+  const vault = join(root, "vault");
+  const cli = fileURLToPath(new URL("../cli.js", import.meta.url));
+  const result = execFileSync(process.execPath, [cli, "--self-test", "--probe-vault", vault], {
+    encoding: "utf8", env: { ...process.env, QBASE_DATA_HOME: join(root, "data") },
+  });
+  const payload = JSON.parse(result);
+  assert.equal(payload.schema_version, 1);
+  assert.match(payload.version, /^qbase /);
+  assert.deepEqual(payload.update_capabilities, ["stable", "preview", "canary"]);
+  assert.deepEqual(payload.distribution_capabilities, {
+    schema_version: 1, manifest_versions: [1, 2], ui_bundle: true, internal_launcher: true, managed_layout: true, gui_swap: true,
+  });
+  assert.equal(payload.init_ok, true);
+  assert.ok(existsSync(join(vault, ".qbase")));
+});
 
 test("Skill installs verify bytes, skip unchanged files and preserve local edits", async context => {
   const root = await mkdtemp(join(tmpdir(), "qbase-skill-"));
@@ -219,7 +305,12 @@ test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and sw
     return { bytes, sha };
   };
 
-  const fakeNodeScript = `#!/bin/sh\nif [ "$2" = "--version" ]; then echo "qbase 0.1.0-preview.newsha1"; exit 0; fi\nif [ "$2" = "--update-capabilities" ]; then echo '["stable","preview","canary"]'; exit 0; fi\nif [ "$2" = "init" ]; then echo '{"ok":true}'; exit 0; fi\nexit 1\n`;
+  const fakeNodeScript = `#!/bin/sh
+if [ "$2" = "--version" ]; then echo "qbase 0.1.0-preview.newsha1"; exit 0; fi
+if [ "$2" = "--update-capabilities" ]; then echo '["stable","preview","canary"]'; exit 0; fi
+if [ "$2" = "init" ]; then echo '{"ok":true}'; exit 0; fi
+exit 1
+`;
   const nodeArc = await packTar({ "bin/node": { content: fakeNodeScript, mode: 0o755 } });
   const gitArc = await packTar({ "git/COPYING": { content: "GPL-2\n" } });
   const cliArc = await packTar({ "cli.mjs": { content: "// updated cli\n" } });
