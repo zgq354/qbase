@@ -25,6 +25,8 @@
 
 不设常开 `DEBUG`，不记录高频正常请求或常规命令成功事件。
 
+失败原因只记录固定枚举，不写入原始 URL、路径、异常消息或堆栈。网络与 HTTP 失败收敛为 `TIMEOUT`、`ETIMEDOUT`、`NETWORK_ERROR`、`HTTP_404`、`HTTP_429`、`HTTP_4XX`、`HTTP_5XX`、`REDIRECT_BLOCKED` 与 `SIZE_LIMIT`，其余沿用既有 `NOT_REGISTERED`、`NOT_INSTALLED`、`LOCK_TIMEOUT`、`CHECKSUM_FAILED`、`LAUNCHER_FAILED`、`VERIFY_FAILED` 与系统错误码白名单。分发下载的瞬时失败重试前写入 `daemon.update` 的 `download_retry`（`WARN`），字段仅 `attempt` 与 `code`。
+
 每条记录独占一行，包含 UTC 时间、级别、组件、事件与有限的结构化字段（如版本、阶段、错误码）。按 UTF-8 字节数截断，含换行 ≤ 2 KiB。
 
 ## 4. 隐私与文件安全

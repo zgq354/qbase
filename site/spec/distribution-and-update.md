@@ -47,6 +47,7 @@
 - **通道解析顺序**：`qbase update [check] [--channel <name>] [--json]` 按命令行参数、`QBASE_CHANNEL`、已装通道依次选择 `stable | preview | canary`，并在输出中报告通道来源。
 - **v2 优先与受控回退**：优先从 `https://dl-qbase.zgq.me` 读取目标通道 v2 清单；仅当明确返回 HTTP 404、当前 release 无 `release-v2.json` 且受管根无 `v2-migrated.json` 时允许回退 v1。清单损坏或字段冲突不得视为未迁移。
 - **更新触发与 Skill 提示**：通道、版本或本平台组件摘要变化均触发更新（版本仅比较相等性）。Skill 摘要与待同步客户端列表（`outdatedSkills`）独立报告，存在待同步 Skill 时在文本输出末尾给出同步提示。
+- **有界瞬时重试与失败分类**：清单与组件下载只对幂等 GET 的瞬时失败有界重试，默认最多 2 次（退避 300 ms 与 900 ms），范围为 `429`、`502`、`503`、`504` 与连接重置、DNS 抖动、超时等网络错误。`404`、其他 `4xx`、`500`、重定向拒绝、超出体积上限与 `SHA-256` 校验失败一律立即失败，不重试。每次重试前写入 `daemon.update` 的 `download_retry`（`WARN`），字段仅 `attempt` 与固定失败码，按 [diagnostics.md](diagnostics.md) §3 收敛为 `TIMEOUT`、`NETWORK_ERROR`、`HTTP_404`、`HTTP_429`、`HTTP_4XX`、`HTTP_5XX`、`REDIRECT_BLOCKED`、`SIZE_LIMIT`，不记录原始 URL 与异常文本。
 - **两阶段清单迁移**：
   - 早期纯 v1 受管安装首次更新经 v1 获得桥接 CLI，第二次更新经 v2 补齐完整 UI；经官网脚本按 v1 首装后同样需执行一次更新以取得完整 UI；
   - 校验归档大小、SHA-256 与解压边界后，以 v2 清单中的 `ui_manifest_sha256` 核验 UI 清单原始字节，再逐项校验资源；同版本亦支持修复损坏 UI。
