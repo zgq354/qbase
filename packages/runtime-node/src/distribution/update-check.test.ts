@@ -9,13 +9,14 @@ test("a hanging optional Skill check is aborted once without losing release data
   const ref = (module: string, format: string) => ({
     sha256: sha, path: `blobs/${module}/${sha.slice(0, 2)}/${sha}.${format}`, format, size: 1,
   });
+  const format = platform === "win32-x64" ? "zip" : "tar.gz";
   const manifest = {
     schema_version: 2, channel: "preview", version: "0.1.0-beta.1", release_plan_id: "plan-beta1",
     published_at: "2026-12-28T00:00:00Z", release_notes: { summary: "主版本说明" },
     components: {
       ui: { ...ref("ui", "tar.gz"), ui_version: "ui-beta1", ui_manifest_sha256: sha },
       platforms: { [platform]: {
-        node: ref("node", "tar.gz"), git: ref("git", "tar.gz"), cli: ref("cli", "tar.gz"),
+        node: ref("node", format), git: ref("git", format), cli: ref("cli", format),
         gui: { ...ref("gui", "zip"), gui_version: "gui-beta1", release_notes: { summary: "桌面版本说明" } },
       } },
     },
