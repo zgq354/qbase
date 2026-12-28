@@ -7,9 +7,8 @@ import { join, resolve } from "node:path";
 
 const root = mkdtempSync(join(tmpdir(), "qbase-release-"));
 const source = resolve(process.argv[2] ?? "build/preview");
-const manifest = JSON.parse(readFileSync(join(source, "channels/preview.json"), "utf8"));
+const manifest = JSON.parse(readFileSync(join(source, "channels/v2/preview.json"), "utf8"));
 const platform = `${process.platform}-${process.arch}`;
-const key = `${platform}-cli`;
 const home = join(root, "managed home");
 const launcher = join(home, ".local/bin/qbase");
 const vault = join(home, "试装 vault");
@@ -29,6 +28,11 @@ function run(file, args, success = true) {
 try {
   mkdirSync(vault, { recursive: true });
   run("sh", [installer, source]);
+  const migration = JSON.parse(readFileSync(join(home, ".local/share/qbase/managed/v2-migrated.json"), "utf8"));
+  const active = join(home, ".local/share/qbase/managed", migration.release);
+  assert.ok(readFileSync(join(active, "release-v2.json"), "utf8"));
+  assert.ok(readFileSync(join(active, "ui/ui-manifest.json"), "utf8"));
+  assert.equal(JSON.parse(run(launcher, ["--verify-ui"])).ui_mode, "full");
   const init = JSON.parse(run(launcher, ["init", ".", "--json"]));
   assert.equal(init.backups[0].status, "synced");
   writeFileSync(join(vault, "note.md"), "preview");
@@ -36,28 +40,35 @@ try {
   assert.equal(saved.backups[0].status, "synced");
   const mirror = join(init.defaultBackupDir, "repo.git");
   assert.equal(readFileSync(join(mirror, "refs/heads/main"), "utf8").trim(), readFileSync(join(vault, ".git/refs/heads/main"), "utf8").trim());
-  mkdirSync(join(root, "channels"));
-  mkdirSync(join(root, "objects"));
-  const index = join(root, "channels/preview.json");
+  mkdirSync(join(root, "channels/v2"), { recursive: true });
+  mkdirSync(join(root, "blobs"));
+  const index = join(root, "channels/v2/preview.json");
   writeFileSync(index, JSON.stringify(manifest, null, 2));
   run("sh", [installer, source], false);
   const previous = readFileSync(launcher, "utf8");
   const version = `qbase ${manifest.version}`;
   assert.equal(run(launcher, ["--version"]), version);
   const invalid = createHash("sha256").update("bad").digest("hex");
-  writeFileSync(join(root, `objects/${invalid}.tar.gz`), "corrupt");
-  for (const name of ["node", "git", "cli"]) {
-    const archive = `objects/${manifest[`${platform}-${name}`]}.tar.gz`;
-    symlinkSync(join(source, archive), join(root, archive));
+  const refs = manifest.components.platforms[platform];
+  const allRefs = { ...refs, ui: manifest.components.ui };
+  for (const [name, ref] of Object.entries(allRefs)) {
+    const archive = join(source, ref.path);
+    const destination = join(root, ref.path);
+    mkdirSync(resolve(destination, ".."), { recursive: true });
+    symlinkSync(archive, destination);
   }
   const cleanHome = join(root, "invalid install");
-  for (const change of [{ [key]: invalid }, { version: "0.0.0" }, { channel: "stable" }]) {
+  for (const change of [
+    { components: { ...manifest.components, platforms: { ...manifest.components.platforms,
+      [platform]: { ...refs, cli: { ...refs.cli, sha256: invalid } } } } },
+    { version: "0.0.0" }, { channel: "stable" },
+  ]) {
     writeFileSync(index, JSON.stringify({ ...manifest, ...change }, null, 2));
     const invalidInstall = spawnSync("sh", [installer, root], {
       encoding: "utf8", env: { ...env, HOME: cleanHome },
     });
     assert.notEqual(invalidInstall.status, 0);
-    if (key in change) assert.match(invalidInstall.stderr, /SHA-256 mismatch/);
+    if (change.components) assert.match(invalidInstall.stderr, /Invalid cli reference/);
     if (change.version) assert.match(invalidInstall.stderr, /Version mismatch/);
     assert.equal(readFileSync(launcher, "utf8"), previous);
     assert.equal(run(launcher, ["--version"]), version);

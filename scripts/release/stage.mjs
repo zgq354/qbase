@@ -14,6 +14,7 @@ const channel = "channels/preview.json";
 const staged=await publisher(directoryStore(root,true),"preview");
 if(!staged.active)throw Error("Rebuild the dual-manifest preview before staging");
 const manifest=staged.base;
+delete manifest["win32-x64-portable"];
 if (manifest.schema_version !== 1 || manifest.channel !== "preview" || !/^\d+\.\d+\.\d+-preview\.[0-9a-f]+(\.local)?$/.test(manifest.version)) {
   throw new Error("Invalid preview manifest");
 }
@@ -23,17 +24,17 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 
 for (const platform of ["linux-x64", "darwin-arm64", "win32-x64"]) {
   const windows = platform === "win32-x64";
-  for (const component of windows ? ["node", "git", "cli", "portable"] : ["node", "git", "cli"]) {
+  for (const component of ["node", "git", "cli"]) {
     const digest = manifest[`${platform}-${component}`];
     if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error(`Invalid digest: ${platform}-${component}`);
     const key = `objects/${digest}.${windows ? "zip" : "tar.gz"}`;
     if (hash(readFileSync(join(root, key))) !== digest) throw new Error(`Corrupt component: ${key}`);
-    if (component === "git" || component === "portable") checkGitPackage(platform, join(root, key), component === "portable", manifest);
+    if (component === "git") checkGitPackage(platform, join(root, key), false, manifest);
     objects.add(key);
   }
 }
 if (mode === "--check") {
-  console.log(`${manifest.version}: ${objects.size} unique objects verified; slim Git on all three platforms and Windows portable`);
+  console.log(`${manifest.version}: ${objects.size} unique objects verified; slim Git on all three platforms`);
   process.exit(0);
 }
 const work = mkdtempSync(join(tmpdir(), "qbase-stage-"));

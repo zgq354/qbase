@@ -610,6 +610,7 @@ if ($hasLauncher) {
     $usage = & (Join-Path $old 'node.exe') (Join-Path $old 'cli.mjs') --help
     if ($LASTEXITCODE -ne 0 -or (($usage -cmatch 'qbase update') -join ' ') -cne '  qbase update check [--json]') { throw $blocked }
 } elseif ((Test-Path -LiteralPath (Join-Path $root 'update-state.json')) -or
+          (Get-Item -LiteralPath (Join-Path $root 'v2-migrated.json') -Force -ErrorAction SilentlyContinue) -or
           (Get-Item -LiteralPath (Join-Path $root 'runtime') -Force -ErrorAction SilentlyContinue | Where-Object {
               ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
               ($_.PSIsContainer -and (Get-ChildItem -LiteralPath $_.FullName -Force | Select-Object -First 1)) -or !$_.PSIsContainer
@@ -637,34 +638,69 @@ $runtimeTemps = [Collections.Generic.List[string]]::new()
 $createdRuntimes = [Collections.Generic.List[string]]::new()
 $createdRuntimeRoot = $false
 try {
-    Write-Step '1/5 检测平台 (win32-x64) 并获取 preview 频道清单...'
+    Write-Step '1/6 检测平台 (win32-x64) 并获取 preview v2 清单...'
+    $v2Path = Join-Path $stage 'v2.json'
+    Get-ReleaseFile 'channels/v2/preview.json' $v2Path
+    $manifest = Get-Content -LiteralPath $v2Path -Raw | ConvertFrom-Json
+    if ($manifest.schema_version -ne 2 -or $manifest.channel -cne 'preview' -or
+        $manifest.version -isnot [string] -or !$manifest.version.Trim() -or
+        $manifest.release_plan_id -isnot [string] -or !$manifest.release_plan_id.Trim() -or
+        $manifest.published_at -isnot [string] -or !$manifest.published_at.Trim()) { throw 'Invalid preview manifest' }
+    $platform = $manifest.components.platforms.'win32-x64'
+    if (!$platform) { throw 'Missing win32-x64 components' }
+    $refs = @{}
+    foreach ($part in 'node','git','cli') {
+        $ref = $platform.$part
+        if (!$ref -or $ref.sha256 -isnot [string] -or $ref.sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+            $ref.format -cne 'zip' -or $ref.path -cne "blobs/$part/$($ref.sha256.Substring(0,2))/$($ref.sha256).zip" -or
+            (($ref.size -isnot [long]) -and ($ref.size -isnot [int])) -or $ref.size -le 0 -or $ref.size -gt 96MB) { throw "Invalid $part reference" }
+        $refs[$part] = $ref
+    }
+    $ui = $manifest.components.ui
+    if (!$ui -or $ui.sha256 -isnot [string] -or $ui.sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+        $ui.format -cne 'tar.gz' -or $ui.path -cne "blobs/ui/$($ui.sha256.Substring(0,2))/$($ui.sha256).tar.gz" -or
+        (($ui.size -isnot [long]) -and ($ui.size -isnot [int])) -or $ui.size -le 0 -or $ui.size -gt 34MB -or
+        $ui.ui_version -isnot [string] -or !$ui.ui_version.Trim() -or $ui.ui_manifest_sha256 -isnot [string] -or
+        $ui.ui_manifest_sha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid UI reference' }
+    $v1 = [ordered]@{ schema_version = 1; channel = 'preview'; version = $manifest.version }
+    foreach ($part in 'node','git','cli') { $v1["win32-x64-$part"] = $refs[$part].sha256 }
+    $v2Receipt = [ordered]@{ schema_version = 2; channel = 'preview'; version = $manifest.version; release_plan_id = $manifest.release_plan_id;
+        ui_version = $ui.ui_version; ui_manifest_sha256 = $ui.ui_manifest_sha256; ui_archive_sha256 = $ui.sha256 }
+    foreach ($part in 'node','git','cli') { $v2Receipt[$part] = $refs[$part].sha256 }
+    [IO.File]::WriteAllText((Join-Path $stage 'release.json'), (($v1 | ConvertTo-Json) + "`n"), [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $stage 'release-v2.json'), (($v2Receipt | ConvertTo-Json) + "`n"), [Text.UTF8Encoding]::new($false))
+    Remove-Item -LiteralPath $v2Path -Force
     $index = Join-Path $stage 'release.json'
-    Get-ReleaseFile 'channels/preview.json' $index
-    $manifest = Get-Content -LiteralPath $index -Raw | ConvertFrom-Json
-    if ($manifest.schema_version -ne 1 -or $manifest.channel -cne 'preview') { throw 'Invalid preview manifest' }
     Write-Step "目标版本: qbase $($manifest.version)"
 
     $idx = 1
-    foreach ($part in 'node','git','cli') {
+    foreach ($part in 'node','git','cli','ui') {
         $idx++
-        $hash = $manifest."win32-x64-$part"
-        if ($hash -isnot [string] -or $hash -cnotmatch '^[a-f0-9]{64}$') { throw "Invalid digest: $part" }
+        $ref = if ($part -eq 'ui') { $ui } else { $refs[$part] }
+        $hash = $ref.sha256
         if ($part -eq 'node') { $nodeHash = $hash } elseif ($part -eq 'git') { $gitHash = $hash }
         $shortHash = $hash.Substring(0, 12)
-        $archive = Join-Path $cache "$hash.zip"
+        $extension = if ($part -eq 'ui') { 'tar.gz' } else { 'zip' }
+        $archive = Join-Path $cache "$hash.$extension"
         if (!(Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive).Hash -ne $hash) {
-            Write-Step "$idx/5 下载组件 $part ($shortHash)..."
-            $temporary = Join-Path $stage 'download.zip'
-            Get-ReleaseFile "objects/$hash.zip" $temporary
+            Write-Step "$idx/6 下载组件 $part ($shortHash)..."
+            $temporary = Join-Path $stage "download.$extension"
+            Get-ReleaseFile $ref.path $temporary
             if ((Get-FileHash -LiteralPath $temporary).Hash -ne $hash) { throw "$part SHA-256 mismatch" }
             Move-Item -LiteralPath $temporary -Destination $archive -Force
-            Write-Step "$idx/5 校验 $part SHA-256 通过，正在解压..."
+            Write-Step "$idx/6 校验 $part SHA-256 通过，正在解压..."
         } else {
-            Write-Step "$idx/5 命中本地缓存 $part ($shortHash)，正在解压..."
+            Write-Step "$idx/6 命中本地缓存 $part ($shortHash)，正在解压..."
         }
-        Expand-Archive -LiteralPath $archive -DestinationPath $stage -Force
+        if ($part -eq 'ui') {
+            $uiDir = Join-Path $stage 'ui'
+            [void][IO.Directory]::CreateDirectory($uiDir)
+            & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $uiDir
+            if ($LASTEXITCODE -ne 0) { throw 'UI extraction failed' }
+        } else { Expand-Archive -LiteralPath $archive -DestinationPath $stage -Force }
     }
-    Write-Step '5/5 校验版本与离线初始化自检...'
+    if ((Get-FileHash -LiteralPath (Join-Path $stage 'ui\ui-manifest.json') -Algorithm SHA256).Hash -ine $ui.ui_manifest_sha256) { throw 'UI manifest SHA-256 mismatch' }
+    Write-Step '6/6 校验版本、UI 与离线初始化自检...'
     $node = Join-Path $stage 'node.exe'
     $cli = Join-Path $stage 'cli.mjs'
     $actual = & $node $cli --version
@@ -675,6 +711,11 @@ try {
         & $node $cli init (Join-Path $stage 'probe\vault') --json | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Git smoke test failed' }
     } finally { $env:QBASE_DATA_HOME = $oldData }
+    $ErrorActionPreference = 'Continue'
+    try { $uiProbeText = & $node $cli --verify-ui 2>$null } catch { $uiProbeText = $null }
+    $ErrorActionPreference = 'Stop'
+    try { $uiProbe = ($uiProbeText -join "`n") | ConvertFrom-Json -ErrorAction Stop } catch { throw 'UI verification failed' }
+    if ($LASTEXITCODE -ne 0 -or $uiProbe.ui_mode -cne 'full' -or $uiProbe.ui_version -cne $ui.ui_version) { throw 'UI verification failed' }
     Remove-Item -LiteralPath (Join-Path $stage 'probe') -Recurse -Force
     $installMeta = (@{ schema_version = 1; install_kind = 'managed'; channel = 'preview'; install_root = $root } | ConvertTo-Json) + "`n"
     [IO.File]::WriteAllText((Join-Path $stage 'install.json'), $installMeta, [Text.UTF8Encoding]::new($false))
@@ -684,23 +725,23 @@ try {
     $ErrorActionPreference = 'Stop'
     try { $caps = ($capsText -join "`n") | ConvertFrom-Json -ErrorAction Stop } catch { $caps = $null }
     $sharedRuntime = $null -ne $caps -and $caps.shared_runtime_v1 -ceq $true -and $caps.managed_layout -ceq $true
-    if ($sharedRuntime) {
-        function Invoke-MoveWithRetry([scriptblock]$Move) {
-            for ($attempt = 1; $attempt -le 8; $attempt++) {
-                try {
-                    & $Move
-                    return
-                } catch [Management.Automation.ActionPreferenceStopException] {
-                    $cause = $_.Exception.ErrorRecord.Exception
-                    if ($cause -isnot [IO.IOException] -and $cause -isnot [UnauthorizedAccessException]) { throw }
-                    if ($attempt -eq 8) { throw $cause }
-                    Start-Sleep -Milliseconds ([Math]::Min(50 * $attempt, 400))
-                } catch [IO.IOException], [UnauthorizedAccessException] {
-                    if ($attempt -eq 8) { throw }
-                    Start-Sleep -Milliseconds ([Math]::Min(50 * $attempt, 400))
-                }
+    function Invoke-MoveWithRetry([scriptblock]$Move) {
+        for ($attempt = 1; $attempt -le 8; $attempt++) {
+            try {
+                & $Move
+                return
+            } catch [Management.Automation.ActionPreferenceStopException] {
+                $cause = $_.Exception.ErrorRecord.Exception
+                if ($cause -isnot [IO.IOException] -and $cause -isnot [UnauthorizedAccessException]) { throw }
+                if ($attempt -eq 8) { throw $cause }
+                Start-Sleep -Milliseconds ([Math]::Min(50 * $attempt, 400))
+            } catch [IO.IOException], [UnauthorizedAccessException] {
+                if ($attempt -eq 8) { throw }
+                Start-Sleep -Milliseconds ([Math]::Min(50 * $attempt, 400))
             }
         }
+    }
+    if ($sharedRuntime) {
         $runtimeRoot = Join-Path $root 'runtime'
         Assert-PlainPath $runtimeRoot
         if (!(Test-Path -LiteralPath $runtimeRoot)) { [void][IO.Directory]::CreateDirectory($runtimeRoot); $createdRuntimeRoot = $true }
@@ -764,6 +805,23 @@ try {
     }
     if (!$swapped) { throw 'Failed to replace qbase.cmd' }
     $activated = $true
+    $markerTemp = Join-Path $root ('.v2-migrated.' + [guid]::NewGuid().ToString('N'))
+    $markerPath = Join-Path $root 'v2-migrated.json'
+    $markerBackup = Join-Path $root ('.v2-migrated.backup.' + [guid]::NewGuid().ToString('N'))
+    $marker = [ordered]@{ schema_version = 1; release_plan_id = $manifest.release_plan_id; release = $release }
+    try {
+        [IO.File]::WriteAllText($markerTemp, (($marker | ConvertTo-Json -Compress) + "`n"), [Text.UTF8Encoding]::new($false))
+        Invoke-MoveWithRetry {
+            if (Test-Path -LiteralPath $markerPath) {
+                [IO.File]::Replace($markerTemp, $markerPath, $markerBackup)
+                if ([IO.File]::Exists($markerBackup)) { [IO.File]::Delete($markerBackup) }
+            } else {
+                [IO.File]::Move($markerTemp, $markerPath)
+            }
+        }
+    } finally {
+        Remove-Item -LiteralPath $markerTemp,$markerBackup -Force -ErrorAction SilentlyContinue
+    }
     if (!$NoPath) {
         Edit-UserPath $bin 'on'
         $env:Path = "$bin;$env:Path"
