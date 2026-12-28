@@ -681,10 +681,10 @@ EOF
 fi
 mv -f "$launcher" "$bin/qbase"
 activated=1
-marker_tmp="$root/.v2-migrated.$$"
-perl -MJSON::PP -e 'print JSON::PP->new->canonical->encode({schema_version=>1,release_plan_id=>$ARGV[0],release=>$ARGV[1]}),"\n"' "$plan_id" "${stage##*/}" > "$marker_tmp"
-mv -f "$marker_tmp" "$root/v2-migrated.json" || { rm -f "$marker_tmp"; exit 1; }
+release_name=${stage##*/}
 stage=''
 launcher=''
+marker_tmp="$root/.v2-migrated.$$"
+perl -MJSON::PP -e 'print JSON::PP->new->canonical->encode({schema_version=>1,release_plan_id=>$ARGV[0],release=>$ARGV[1]}),"\n"' "$plan_id" "$release_name" > "$marker_tmp" && mv -f "$marker_tmp" "$root/v2-migrated.json" || { rm -f "$marker_tmp"; exit 1; }
 echo "$actual installed: $bin/qbase"
 case ":$PATH:" in *":$bin:"*) ;; *) echo 'Add to PATH: export PATH="$HOME/.local/bin:$PATH"' ;; esac

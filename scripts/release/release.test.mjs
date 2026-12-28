@@ -162,6 +162,12 @@ test("release workflow channel locks scope only R2 publish jobs and notes are va
   assert.match(shared, /catch \[Management\.Automation\.ActionPreferenceStopException\]/);
   assert.match(shared, /\$cause = \$_\.Exception\.ErrorRecord\.Exception/);
   assert.match(shared, /Invoke-MoveWithRetry \{ \[IO\.Directory\]::Move/);
+
+  const unixInstaller = readFileSync("site/install.sh", "utf8");
+  const activation = unixInstaller.indexOf('mv -f "$launcher" "$bin/qbase"');
+  const stageClear = unixInstaller.indexOf("stage=''", activation);
+  const markerWrite = unixInstaller.indexOf('> "$marker_tmp"', activation);
+  assert.ok(activation >= 0 && stageClear > activation && markerWrite > stageClear);
 });
 
 test("workflows isolate preview (manual) and canary (main push) and reject unauthorized publish sources", t => {
