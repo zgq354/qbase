@@ -564,13 +564,23 @@ test("managed updates stage CLI before Node, reuse shared runtimes, collect old 
   state = JSON.parse(await readFile(join(managedRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
   active = state.to_release;
   const staleTemp = join(managedRoot, "runtime", `.tmp-node.${node1.sha}.deadbeef`);
-  await mkdir(staleTemp);
+  const unknownTemp = join(managedRoot, "runtime", `.tmp-node.${node1.sha}.unknown`);
+  const nodeSource = join(managedRoot, `runtime/node.${node1.sha}/bin/node`);
+  const nodeLicense = join(managedRoot, `runtime/node.${node1.sha}/node.LICENSE`);
+  for (const temporary of [staleTemp, unknownTemp]) {
+    await mkdir(join(temporary, "bin"), { recursive: true });
+    await writeFile(join(temporary, "bin/node"), await readFile(nodeSource));
+    await chmod(join(temporary, "bin/node"), 0o755);
+    await writeFile(join(temporary, "node.LICENSE"), await readFile(nodeLicense));
+  }
+  await writeFile(join(unknownTemp, "extra.txt"), "preserve unknown payload");
   cli = await cliArchive("0.1.0-preview.shared04", true);
   archives.set(cli.sha, cli.bytes);
   manifest = { ...manifest, version: "0.1.0-preview.shared04", [`${platform}-cli`]: cli.sha };
   await runSelfUpdate({ installDir: active, launcherPath });
   assert.equal(existsSync(join(managedRoot, `runtime/node.${node1.sha}`)), false);
   assert.equal(existsSync(staleTemp), false);
+  assert.equal(await readFile(join(unknownTemp, "extra.txt"), "utf8"), "preserve unknown payload");
 
   state = JSON.parse(await readFile(join(managedRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
   active = state.to_release;
@@ -1424,18 +1434,28 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
 
   const personalRelease = join(managedRoot, "release.personal");
   const nestedRelease = join(managedRoot, "release.nested");
+  const uiOnlyRelease = join(managedRoot, "release.ui-only");
+  const invalidInstallRelease = join(managedRoot, "release.invalid-install");
   const runtimeRoot = join(managedRoot, "runtime");
   await mkdir(personalRelease);
   await writeFile(join(personalRelease, "secret.txt"), "user data");
   await mkdir(join(nestedRelease, "ui"), { recursive: true });
   await writeFile(join(nestedRelease, "release.json"), JSON.stringify(makeManifest("0.1.0-preview.nested", staleHash)));
   await writeFile(join(nestedRelease, "ui", "user-note.md"), "keep me");
+  await mkdir(join(uiOnlyRelease, "ui"), { recursive: true });
+  await writeFile(join(uiOnlyRelease, "release.json"), JSON.stringify(makeManifest("0.1.0-preview.ui-only", staleHash)));
+  await writeFile(join(uiOnlyRelease, "ui", "index.html"), "unreceipted ui");
+  await mkdir(invalidInstallRelease);
+  await writeFile(join(invalidInstallRelease, "release.json"), JSON.stringify(makeManifest("0.1.0-preview.invalid-install", staleHash)));
+  await writeFile(join(invalidInstallRelease, "install.json"), JSON.stringify({ schema_version: 2, install_kind: "managed" }));
   await mkdir(join(runtimeRoot, `node.${staleHash}`), { recursive: true });
   await writeFile(join(runtimeRoot, `node.${staleHash}`, "unexpected.txt"), "keep runtime");
   await writeFile(join(cacheDir, `${staleHash}.${ext}`), "keep cache");
   await update();
   assert.equal(await readFile(join(personalRelease, "secret.txt"), "utf8"), "user data", "release without a receipt is retained");
   assert.equal(await readFile(join(nestedRelease, "ui", "user-note.md"), "utf8"), "keep me", "unknown nested release payload is retained");
+  assert.ok(existsSync(uiOnlyRelease), "a UI directory without a v2 receipt is retained");
+  assert.ok(existsSync(invalidInstallRelease), "install metadata requires schema_version 1");
   assert.equal(await readFile(join(runtimeRoot, `node.${staleHash}`, "unexpected.txt"), "utf8"), "keep runtime", "unsafe release blocks runtime pruning");
   assert.equal(await readFile(join(cacheDir, `${staleHash}.${ext}`), "utf8"), "keep cache", "unsafe release blocks cache pruning");
   await rm(personalRelease, { recursive: true, force: true });

@@ -45,19 +45,27 @@ try {
   $source = Join-Path $base 'locked-source.txt'; $destination = Join-Path $base 'locked-destination.txt'
   [IO.File]::WriteAllText($source, 'move payload')
   $held = [IO.File]::Open($source, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-  $release = [Action]({ Start-Sleep -Milliseconds 350; $held.Dispose() }.GetNewClosure())
-  [void][Threading.Tasks.Task]::Run($release)
+  $ps = [powershell]::Create().AddScript('param($h) Start-Sleep -Milliseconds 350; $h.Dispose()').AddArgument($held)
+  $handle = $ps.BeginInvoke()
   $script:lockedAttempts = 0
-  Invoke-MoveWithRetry { $script:lockedAttempts++; [IO.File]::Move($source, $destination) }
+  try {
+    Invoke-MoveWithRetry { $script:lockedAttempts++; [IO.File]::Move($source, $destination) }
+  } finally {
+    try { [void]$ps.EndInvoke($handle) } finally { $ps.Dispose(); $held.Dispose() }
+  }
   if (!(Test-Path -LiteralPath $destination) -or $script:lockedAttempts -lt 2) { throw 'locked File.Move did not retry' }
 
   $moveSource = Join-Path $base 'move-item-source.txt'; $moveDestination = Join-Path $base 'move-item-destination.txt'
   [IO.File]::WriteAllText($moveSource, 'move-item payload')
   $held = [IO.File]::Open($moveSource, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-  $release = [Action]({ Start-Sleep -Milliseconds 350; $held.Dispose() }.GetNewClosure())
-  [void][Threading.Tasks.Task]::Run($release)
+  $ps = [powershell]::Create().AddScript('param($h) Start-Sleep -Milliseconds 350; $h.Dispose()').AddArgument($held)
+  $handle = $ps.BeginInvoke()
   $script:itemAttempts = 0
-  Invoke-MoveWithRetry { $script:itemAttempts++; Move-Item -LiteralPath $moveSource -Destination $moveDestination -ErrorAction Stop }
+  try {
+    Invoke-MoveWithRetry { $script:itemAttempts++; Move-Item -LiteralPath $moveSource -Destination $moveDestination -ErrorAction Stop }
+  } finally {
+    try { [void]$ps.EndInvoke($handle) } finally { $ps.Dispose(); $held.Dispose() }
+  }
   if (!(Test-Path -LiteralPath $moveDestination) -or $script:itemAttempts -lt 2) { throw 'locked Move-Item did not retry' }
 
   $watch = [Diagnostics.Stopwatch]::StartNew(); $script:missingAttempts = 0

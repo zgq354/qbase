@@ -792,14 +792,13 @@ async function pruneManagedRoot(
       const info = await lstatOptional(runtimeDir);
       if (info?.isDirectory()) for (const entry of await readdir(runtimeDir, { withFileTypes: true })) {
         const shared = /^(?:node|git)\.[a-f0-9]{64}$/.test(entry.name);
-        const staleTemp = /^\.tmp-(?:node|git)\.[a-f0-9]{64}\.[a-f0-9-]+$/.test(entry.name);
+        const staleTemp = /^\.tmp-(?:node|git)\.[a-f0-9]{64}\.[\w-]+$/.test(entry.name);
         if (!entry.isDirectory() || (!staleTemp && (!shared || keepRuntimes.has(entry.name)))) continue;
         try {
           const runtimePath = join(runtimeDir, entry.name);
           if (await overlapsDataHome(runtimePath)) throw Error("data overlap");
-          const type = entry.name.startsWith("node.") ? "node" : "git";
-          const tempPart = entry.name.includes("node.") ? "node" : "git";
-          const treeSnapshots = await rememberTree(runtimePath, runtimeFiles[type] ?? runtimeFiles[tempPart], {
+          const type = entry.name.startsWith("node.") || entry.name.startsWith(".tmp-node.") ? "node" : "git";
+          const treeSnapshots = await rememberTree(runtimePath, runtimeFiles[type], {
             symlinkPaths: process.platform === "win32" ? new Set() : new Set(["git/bin/git-upload-pack", "git/bin/git-receive-pack"]),
           });
           await removeValidated(runtimePath, treeSnapshots);
