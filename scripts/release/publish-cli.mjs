@@ -1,4 +1,4 @@
-import { readReleaseNotesFile, publisher, remoteStore, dryRunStore, checkGitPackage, authorizePublish, parsePublishArgs, validateManifest, packPortable, assertFullGitHistory, resolveCanaryVersion } from "./release.mjs";
+import { readReleaseNotesFile, publisher, remoteStore, dryRunStore, checkGitPackage, authorizePublish, parsePublishArgs, validateManifest, packPortable, assertFullGitHistory, resolveCanaryVersion, resolvePublishVersion } from "./release.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { build } from "esbuild";
 import metadata from "../../packages/runtime-node/package.json" with { type: "json" };
 
-const { publish, channel, initFrom, rollback, notesFile } = parsePublishArgs(process.argv.slice(2));
+const { publish, channel, initFrom, rollback, notesFile, version: explicitVersion } = parsePublishArgs(process.argv.slice(2));
 const releaseNotes = notesFile && readReleaseNotesFile(notesFile);
 if (publish) authorizePublish("cli", channel);
 const baseUrl = "https://dl-qbase.zgq.me";
@@ -24,14 +24,16 @@ async function fetchVerified(url, expectedSha) {
   return bytes;
 }
 
-const revision = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
 let version;
-if (channel === "canary" && !rollback) {
-  assertFullGitHistory(execFileSync("git", ["rev-parse", "--is-shallow-repository"], { encoding: "utf8" }).trim());
-  const commitCount = execFileSync("git", ["rev-list", "--count", "HEAD"], { encoding: "utf8" }).trim();
-  version = resolveCanaryVersion(metadata.version, commitCount);
-} else {
-  version = `${metadata.version}-${channel}.${revision}`;
+if (!rollback) {
+  if (channel === "canary") {
+    assertFullGitHistory(execFileSync("git", ["rev-parse", "--is-shallow-repository"], { encoding: "utf8" }).trim());
+    const commitCount = execFileSync("git", ["rev-list", "--count", "HEAD"], { encoding: "utf8" }).trim();
+    version = resolveCanaryVersion(metadata.version, commitCount);
+  } else {
+    const revision = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
+    version = resolvePublishVersion(metadata.version, channel, revision, explicitVersion);
+  }
 }
 
 const work = mkdtempSync(join(tmpdir(), "qbase-release-cli-"));

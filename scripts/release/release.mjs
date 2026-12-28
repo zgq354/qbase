@@ -21,20 +21,29 @@ export function parsePublishArgs(args) {
     const key = args[i];
     if (values.has(key)) throw new Error(`Duplicate argument: ${key}`);
     if (["--dry-run", "--publish"].includes(key)) values.set(key, true);
-    else if (["--channel", "--init-from","--rollback", "--notes-file"].includes(key) && args[i+1]?.trim() && !args[i+1].startsWith("-")) {
+    else if (["--channel", "--init-from","--rollback", "--notes-file", "--version"].includes(key) && args[i+1]?.trim() && !args[i+1].startsWith("-")) {
       values.set(key, args[++i]);
     } else throw new Error(`Invalid argument: ${key}`);
   }
-  if (values.has("--rollback") && values.has("--notes-file")) {
-    throw Error("--rollback cannot be combined with --notes-file");
+  if (values.has("--rollback") && (values.has("--notes-file") || values.has("--version"))) {
+    throw Error("--rollback cannot be combined with --notes-file or --version");
   }
   const channel = values.get("--channel") ?? "preview";
   if (!channels.includes(channel) || values.has("--publish") === values.has("--dry-run")) {
     throw new Error("Expected one mode and a valid channel");
   }
+  const explicitVersion = values.get("--version");
+  if (explicitVersion !== undefined) {
+    if (channel === "canary") throw Error("Canary version is derived from git");
+    const pattern = channel === "preview"
+      ? /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-beta\.[1-9]\d*$/
+      : /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+    if (!pattern.test(explicitVersion)) throw Error(`Invalid ${channel} version`);
+  }
   return {
     channel, rollback: values.get("--rollback"), publish: values.has("--publish"), initFrom: values.get("--init-from"),
     ...(values.has("--notes-file") && { notesFile: values.get("--notes-file") }),
+    ...(explicitVersion !== undefined && { version: explicitVersion }),
   };
 }
 
@@ -85,6 +94,22 @@ export function resolveCanaryVersion(baseOrPackageVersion, commitCount) {
     throw new Error("Invalid canary git version inputs");
   }
   return `${base}-canary.${commitCount}`;
+}
+
+export function resolvePublishVersion(baseVersion, channel, revision, explicitVersion) {
+  const base = readShellBaseVersion(baseVersion);
+  if (channel !== "preview" && channel !== "stable") throw new Error(`Invalid publish version channel: ${channel}`);
+  if (explicitVersion !== undefined) {
+    const pattern = channel === "preview"
+      ? /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-beta\.[1-9]\d*$/
+      : /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+    if (!pattern.test(explicitVersion) || explicitVersion.split(/[-.]/).slice(0, 3).join(".") !== base) {
+      throw new Error(`Explicit ${channel} version must match base version ${base}`);
+    }
+    return explicitVersion;
+  }
+  if (typeof revision !== "string" || !revision.trim() || revision.includes(" ")) throw new Error("Invalid publish revision");
+  return `${base}-${channel}.${revision}`;
 }
 
 export function resolveShellVersion({ cargoVersion, channel, commitCount, explicitVersion }) {

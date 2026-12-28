@@ -685,6 +685,22 @@ try {
     try { $caps = ($capsText -join "`n") | ConvertFrom-Json -ErrorAction Stop } catch { $caps = $null }
     $sharedRuntime = $null -ne $caps -and $caps.shared_runtime_v1 -ceq $true -and $caps.managed_layout -ceq $true
     if ($sharedRuntime) {
+        function Invoke-MoveWithRetry([scriptblock]$Move) {
+            for ($attempt = 1; $attempt -le 8; $attempt++) {
+                try {
+                    & $Move
+                    return
+                } catch [Management.Automation.ActionPreferenceStopException] {
+                    $cause = $_.Exception.ErrorRecord.Exception
+                    if ($cause -isnot [IO.IOException] -and $cause -isnot [UnauthorizedAccessException]) { throw }
+                    if ($attempt -eq 8) { throw $cause }
+                    Start-Sleep -Milliseconds ([Math]::Min(50 * $attempt, 400))
+                } catch [IO.IOException], [UnauthorizedAccessException] {
+                    if ($attempt -eq 8) { throw }
+                    Start-Sleep -Milliseconds ([Math]::Min(50 * $attempt, 400))
+                }
+            }
+        }
         $runtimeRoot = Join-Path $root 'runtime'
         Assert-PlainPath $runtimeRoot
         if (!(Test-Path -LiteralPath $runtimeRoot)) { [void][IO.Directory]::CreateDirectory($runtimeRoot); $createdRuntimeRoot = $true }
@@ -694,11 +710,11 @@ try {
             [void][IO.Directory]::CreateDirectory($temporaryRuntime)
             $runtimeTemps.Add($temporaryRuntime)
             if ($part -eq 'node') {
-                Move-Item -LiteralPath (Join-Path $stage 'node.exe') -Destination (Join-Path $temporaryRuntime 'node.exe')
-                Move-Item -LiteralPath (Join-Path $stage 'node.LICENSE') -Destination (Join-Path $temporaryRuntime 'node.LICENSE')
+                Invoke-MoveWithRetry { [IO.File]::Move((Join-Path $stage 'node.exe'), (Join-Path $temporaryRuntime 'node.exe')) }
+                Invoke-MoveWithRetry { [IO.File]::Move((Join-Path $stage 'node.LICENSE'), (Join-Path $temporaryRuntime 'node.LICENSE')) }
                 $runtimeExecutable = Join-Path $temporaryRuntime 'node.exe'
             } else {
-                Move-Item -LiteralPath (Join-Path $stage 'git') -Destination (Join-Path $temporaryRuntime 'git')
+                Invoke-MoveWithRetry { [IO.Directory]::Move((Join-Path $stage 'git'), (Join-Path $temporaryRuntime 'git')) }
                 $runtimeExecutable = Join-Path $temporaryRuntime 'git\bin\git.exe'
             }
             if (!(Test-Path -LiteralPath $runtimeExecutable -PathType Leaf)) { throw "Invalid $part runtime" }
@@ -712,7 +728,7 @@ try {
                 Remove-Item -LiteralPath $temporaryRuntime -Recurse -Force
             } else {
                 $createdRuntimes.Add($runtimeTarget)
-                [IO.Directory]::Move($temporaryRuntime, $runtimeTarget)
+                Invoke-MoveWithRetry { [IO.Directory]::Move($temporaryRuntime, $runtimeTarget) }
             }
         }
         $runContent = '@"%~dp0..\runtime\node.' + $nodeHash + '\node.exe" "%~dp0cli.mjs" %*' + "`r`n"

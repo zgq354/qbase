@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import { legacyStore } from "./fixtures/release-store.mjs";
-import { publisher, readReleaseNotesFile, validateReleaseNotes, authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest, resolveShellVersion, resolveCanaryVersion, assertFullGitHistory, readShellBaseVersion } from "./release.mjs";
+import { publisher, readReleaseNotesFile, validateReleaseNotes, authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest, resolveShellVersion, resolveCanaryVersion, resolvePublishVersion, assertFullGitHistory, readShellBaseVersion } from "./release.mjs";
 import { sha256 } from "./ui.mjs";
 import manifest from "./fixtures/e608a4c.json" with { type: "json" };
 
@@ -89,6 +89,78 @@ test("desktop shell resolver enforces channel versions and workflow build inject
   assert.match(publishCli, /resolveCanaryVersion/);
   assert.match(readFileSync(".github/workflows/release-canary.yml", "utf8"), /deploy-canary-cli:[\s\S]*?uses: actions\/checkout@v7\s+with:\s+fetch-depth: 0/);
   assert.match(readFileSync(".github/workflows/ci.yml", "utf8"), /0\.1\.0-canary\.42/);
+});
+
+test("CLI publish versions are channel scoped and match the package base", () => {
+  assert.deepEqual(parsePublishArgs(["--publish", "--channel", "preview", "--version", "0.1.0-beta.1"]), {
+    channel: "preview", publish: true, initFrom: undefined, rollback: undefined, version: "0.1.0-beta.1",
+  });
+  assert.equal(resolvePublishVersion("0.1.0", "preview", "abc1234", "0.1.0-beta.2"), "0.1.0-beta.2");
+  assert.equal(resolvePublishVersion("0.1.0", "stable", "abc1234", "0.1.0"), "0.1.0");
+  assert.equal(resolvePublishVersion("0.1.0", "preview", "abc1234"), "0.1.0-preview.abc1234");
+  for (const value of ["0.1.0-beta.0", "0.1.0-beta.1+meta"]) {
+    assert.throws(() => parsePublishArgs(["--publish", "--channel", "preview", "--version", value]));
+  }
+  assert.throws(() => parsePublishArgs(["--publish", "--channel", "canary", "--version", "0.1.0"]), /Canary/);
+  assert.throws(() => parsePublishArgs(["--publish", "--channel", "preview", "--rollback", "plan", "--version", "0.1.0-beta.1"]), /--rollback/);
+  assert.throws(() => parsePublishArgs(["--publish", "--channel", "stable", "--version", "0.1.0-beta.1"]));
+  assert.throws(() => resolvePublishVersion("0.1.0", "preview", "abc", "0.2.0-beta.1"), /match base/);
+});
+
+test("release workflow channel locks scope only R2 publish jobs and notes are validated", () => {
+  const workflow = name => readFileSync(`.github/workflows/${name}.yml`, "utf8");
+  const targets = [
+    ["release-canary", "deploy-canary-cli", "dl-qbase-canary-channel"],
+    ["release-preview", "deploy-preview-cli", "dl-qbase-preview-channel"],
+    ["release-macos-shell", "publish", "dl-qbase-"],
+    ["release-windows-shell", "publish", "dl-qbase-"],
+  ];
+  for (const [name, job, group] of targets) {
+    const source = workflow(name);
+    assert.doesNotMatch(source, /^concurrency:/m, `${name} has workflow level concurrency`);
+    const match = new RegExp(`^  ${job}:\\n`, "m").exec(source);
+    assert.ok(match, `${name} is missing job ${job}`);
+    const start = match.index;
+    const nextJob = source.slice(start + 5).search(/\n  [A-Za-z0-9_-]+:\n/);
+    const end = nextJob < 0 ? -1 : start + 5 + nextJob;
+    const section = source.slice(start, end < 0 ? undefined : end);
+    assert.match(section, /concurrency:/);
+    assert.match(section, new RegExp(group));
+    assert.match(section, /cancel-in-progress: false/);
+  }
+  const macos = workflow("release-macos-shell");
+  const sign = macos.slice(macos.indexOf("  sign:"), macos.indexOf("\n  publish:"));
+  const publish = macos.slice(macos.indexOf("  publish:"));
+  assert.match(sign, /environment: macos-signing/);
+  assert.doesNotMatch(sign, /CLOUDFLARE_API_TOKEN|publish-shell\.mjs/);
+  assert.match(sign, /gui_sha256: \$\{\{ steps\.sign\.outputs\.gui_sha256 \}\}/);
+  assert.match(publish, /needs: sign/);
+  assert.match(publish, /runs-on: macos-15/);
+  assert.match(publish, /actions\/download-artifact@[\s\S]*?qbase-tray-macos-arm64/);
+  assert.match(publish, /publish-shell\.mjs/);
+  assert.match(publish, /QBASE_GUI_SHA256: \$\{\{ needs\.sign\.outputs\.gui_sha256 \}\}/);
+
+  for (const name of ["release-preview", "release-macos-shell", "release-windows-shell"]) {
+    const source = workflow(name);
+    assert.match(source, /notes_file:/);
+    assert.match(source, /notes_file must be an existing docs\/releases\/\*\.json relative path/);
+    assert.match(source, /--notes-file/);
+  }
+  const preview = workflow("release-preview");
+  assert.match(preview, /version:[\s\S]*?可选发布版本，例如 0\.1\.0-beta\.1/);
+  assert.match(preview, /cannot be combined with rollback_plan_id/);
+  assert.match(preview, /--version "\$RELEASE_VERSION"/);
+
+  const installer = readFileSync("site/install.ps1", "utf8");
+  const shared = installer.slice(installer.indexOf("if ($sharedRuntime)"), installer.indexOf("$runContent =", installer.indexOf("if ($sharedRuntime)")));
+  assert.match(shared, /function Invoke-MoveWithRetry/);
+  assert.match(shared, /catch \[IO\.IOException\], \[UnauthorizedAccessException\]/);
+  assert.match(shared, /for \(\$attempt = 1; \$attempt -le 8; \$attempt\+\+\)/);
+  assert.equal((shared.match(/Invoke-MoveWithRetry \{ \[IO\.File\]::Move/g) ?? []).length, 2);
+  assert.match(shared, /Invoke-MoveWithRetry \{ \[IO\.Directory\]::Move\(\(Join-Path \$stage 'git'\)/);
+  assert.match(shared, /catch \[Management\.Automation\.ActionPreferenceStopException\]/);
+  assert.match(shared, /\$cause = \$_\.Exception\.ErrorRecord\.Exception/);
+  assert.match(shared, /Invoke-MoveWithRetry \{ \[IO\.Directory\]::Move/);
 });
 
 test("workflows isolate preview (manual) and canary (main push) and reject unauthorized publish sources", t => {
@@ -251,7 +323,7 @@ test("remoteStore originRead reads R2 via wrangler, distinguishes missing keys, 
 test("preview requires a valid Apple Team ID before publishing except for rollback", () => {
   const workflow = readFileSync(".github/workflows/release-preview.yml", "utf8");
   assert.match(workflow, /QBASE_TEAM_ID: \$\{\{ vars.QBASE_TEAM_ID \}\}/);
-  const gate = workflow.match(/run: \|\n( +if \[\[ -z "\$ROLLBACK_PLAN_ID"[\s\S]*?\n +fi)\n +npm i -g wrangler/);
+  const gate = workflow.match(/run: \|\n([\s\S]*?)(?=\n +npm i -g wrangler)/);
   assert.ok(gate);
   for (const [team, rollback, status] of [
     ["", "", 1], ["abc1234567", "", 1], ["ABC123456", "", 1], ["ABC12345678", "", 1],
