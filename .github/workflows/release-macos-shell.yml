@@ -27,9 +27,11 @@ on:
         description: Preview desktop shell version (for example 0.1.0-beta.1)
         type: string
         required: false
-concurrency:
-  group: ${{ github.event_name == 'push' && 'dl-qbase-canary-channel' || (inputs.publish && format('dl-qbase-{0}-channel', inputs.channel) || 'macos-shell-verification') }}
-  cancel-in-progress: false
+      notes_file:
+        description: Optional release notes JSON file
+        type: string
+        default: ""
+        required: false
 permissions:
   contents: read
 jobs:
@@ -37,6 +39,8 @@ jobs:
     if: github.ref == 'refs/heads/desktop-v0' || github.ref == 'refs/heads/main'
     runs-on: macos-15
     environment: macos-signing
+    outputs:
+      gui_sha256: ${{ steps.sign.outputs.gui_sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -132,6 +136,7 @@ jobs:
           echo "APPLE_NOTARY_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
 
       - name: Sign, notarize and staple both artifacts
+        id: sign
         working-directory: packages/shell-tauri
         env:
           IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
@@ -152,8 +157,7 @@ jobs:
           notarize submit.zip "$app"
           mkdir signed
           ditto -c -k --keepParent "$app" signed/qbase.app.zip
-          echo "QBASE_GUI_SHA256=$(shasum -a 256 signed/qbase.app.zip | cut -d' ' -f1)" >> "$GITHUB_ENV"
-          echo "QBASE_GUI_REVISION=$GITHUB_SHA" >> "$GITHUB_ENV"
+          echo "gui_sha256=$(shasum -a 256 signed/qbase.app.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           node ../../scripts/release/build-macos-dmg.mjs --app image/qbase.app --output signed/qbase.dmg --volname qbase
           codesign --timestamp --sign "$IDENTITY" signed/qbase.dmg
           notarize signed/qbase.dmg signed/qbase.dmg
@@ -162,19 +166,6 @@ jobs:
           name: qbase-tray-macos-arm64
           path: packages/shell-tauri/signed/
           if-no-files-found: error
-      - name: Add verified shell to the active release plan
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
-        env:
-          TARGET_CHANNEL: ${{ github.event_name == 'push' && 'canary' || inputs.channel }}
-          EXPLICIT_VERSION: ${{ inputs.version }}
-          QBASE_TEAM_ID: ${{ vars.QBASE_TEAM_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          npm install -g wrangler@4
-          PUBLISH_ARGS=(--channel "$TARGET_CHANNEL")
-          if [ "$TARGET_CHANNEL" = preview ] && [ -n "$EXPLICIT_VERSION" ]; then PUBLISH_ARGS+=(--version "$EXPLICIT_VERSION"); fi
-          node scripts/release/publish-shell.mjs "${PUBLISH_ARGS[@]}"
       - name: Clean up ephemeral keychain and credentials
         if: always()
         run: |
@@ -183,3 +174,47 @@ jobs:
             security delete-keychain "$SIGNING_KEYCHAIN_PATH"
           fi
           rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8"
+  publish:
+    needs: sign
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
+    runs-on: macos-15
+    concurrency:
+      group: ${{ github.event_name == 'push' && 'dl-qbase-canary-channel' || format('dl-qbase-{0}-channel', inputs.channel) }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: qbase-tray-macos-arm64
+          path: packages/shell-tauri/signed
+      - name: Add verified shell to the active release plan
+        env:
+          TARGET_CHANNEL: ${{ github.event_name == 'push' && 'canary' || inputs.channel }}
+          EXPLICIT_VERSION: ${{ inputs.version }}
+          NOTES_FILE: ${{ inputs.notes_file }}
+          QBASE_GUI_SHA256: ${{ needs.sign.outputs.gui_sha256 }}
+          QBASE_GUI_REVISION: ${{ github.sha }}
+          QBASE_TEAM_ID: ${{ vars.QBASE_TEAM_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if ! [[ "$QBASE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo "::error::Missing or invalid repository variable QBASE_TEAM_ID (expected 10-character Apple Team ID)"
+            exit 1
+          fi
+          if [ -n "$NOTES_FILE" ]; then
+            if [[ ! "$NOTES_FILE" =~ ^docs/releases/[A-Za-z0-9._-]+\.json$ ]] || [[ "$NOTES_FILE" == *..* ]] || [ -L "$NOTES_FILE" ] || [ ! -f "$NOTES_FILE" ]; then
+              echo "::error::notes_file must be an existing docs/releases/*.json relative path"
+              exit 1
+            fi
+          fi
+          npm install -g wrangler@4
+          PUBLISH_ARGS=(--channel "$TARGET_CHANNEL")
+          if [ "$TARGET_CHANNEL" = preview ] && [ -n "$EXPLICIT_VERSION" ]; then PUBLISH_ARGS+=(--version "$EXPLICIT_VERSION"); fi
+          if [ -n "$NOTES_FILE" ]; then PUBLISH_ARGS+=(--notes-file "$NOTES_FILE"); fi
+          node scripts/release/publish-shell.mjs "${PUBLISH_ARGS[@]}"

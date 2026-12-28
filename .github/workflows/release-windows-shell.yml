@@ -21,9 +21,11 @@ on:
       version:
         type: string
         required: false
-concurrency:
-  group: ${{ github.event_name == 'push' && 'dl-qbase-canary-channel' || (inputs.publish && format('dl-qbase-{0}-channel', inputs.channel) || 'windows-shell-release-build') }}
-  cancel-in-progress: false
+      notes_file:
+        description: Optional release notes JSON file
+        type: string
+        default: ""
+        required: false
 permissions:
   contents: read
 jobs:
@@ -88,6 +90,9 @@ jobs:
     needs: build
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
     runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.event_name == 'push' && 'dl-qbase-canary-channel' || format('dl-qbase-{0}-channel', inputs.channel) }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
@@ -105,10 +110,18 @@ jobs:
           QBASE_GUI_REVISION: ${{ github.sha }}
           QBASE_GUI_VERSION: ${{ needs.build.outputs.gui_version }}
           QBASE_WIN_INSTALLER_SHA256: ${{ needs.build.outputs.installer_sha256 }}
+          NOTES_FILE: ${{ inputs.notes_file }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          if [ -n "$NOTES_FILE" ]; then
+            if [[ ! "$NOTES_FILE" =~ ^docs/releases/[A-Za-z0-9._-]+\.json$ ]] || [[ "$NOTES_FILE" == *..* ]] || [ -L "$NOTES_FILE" ] || [ ! -f "$NOTES_FILE" ]; then
+              echo "::error::notes_file must be an existing docs/releases/*.json relative path"
+              exit 1
+            fi
+          fi
           npm install -g wrangler@4
           PUBLISH_ARGS=(--channel "$TARGET_CHANNEL")
           if [ "$TARGET_CHANNEL" = preview ]; then PUBLISH_ARGS+=(--version "$QBASE_GUI_VERSION"); fi
+          if [ -n "$NOTES_FILE" ]; then PUBLISH_ARGS+=(--notes-file "$NOTES_FILE"); fi
           node scripts/release/publish-windows-installer.mjs "${PUBLISH_ARGS[@]}"
