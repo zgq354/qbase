@@ -865,6 +865,7 @@ export class Loopback {
       let response: Response;
       const raw = req.url ?? "";
       const full = this.ui.capability.ui_mode === "full";
+      const cachedRead = req.method === "GET" && (raw.startsWith("/assets/") || raw.startsWith("/v1/"));
 
       if (this.state !== "listening") response = fail("DRAINING");
       else if (this.active > 48) response = fail("LIMIT");
@@ -889,31 +890,34 @@ export class Loopback {
         response = fail("BAD_REQUEST");
       else if (rev && (rev.length !== 1 || !/^[1-9]\d{0,9}$/.test(rev[0]!) || Number(rev[0]) > 0xffffffff))
         response = fail("BAD_REQUEST");
-      else if (full && !this.checkUi() && raw === "/") response = fail("CONFLICT");
-      else if (raw.startsWith("/assets/"))
-        response = req.method === "GET" ? (this.ui.serve(raw) ?? fail("NOT_FOUND")) : fail("METHOD");
-      else if (raw === "/" && req.method === "GET" && full) response = this.ui.serve("/") ?? fail("CONFLICT");
       else {
-        const init = {
-          method: req.method!,
-          signal,
-          headers: req.headers as Record<string, string>,
-          ...(req.method === "POST"
-            ? {
-                body: Readable.toWeb(req) as unknown as ReadableStream<Uint8Array<ArrayBuffer>>,
-                duplex: "half" as const,
-              }
-            : {}),
-        };
-        const request = new Request(this.origin + req.url, init);
-        response = await application(request, {
-          ...this.context,
-          events: this.events,
-          credentials: this.credentials,
-          clientErrors: this.clientErrors,
-          passiveUpdateCheck: force => this.passiveUpdateCheck(force),
-        }, this.revisions).catch(() => fail("EXEC_FAILED"));
-        if (!req.complete) res.shouldKeepAlive = false;
+        const uiValid = full && (raw === "/" || !cachedRead) ? this.checkUi() : true;
+        if (!uiValid && raw === "/") response = fail("CONFLICT");
+        else if (raw.startsWith("/assets/"))
+          response = req.method === "GET" ? (this.ui.serve(raw) ?? fail("NOT_FOUND")) : fail("METHOD");
+        else if (raw === "/" && req.method === "GET" && full) response = this.ui.serve("/") ?? fail("CONFLICT");
+        else {
+          const init = {
+            method: req.method!,
+            signal,
+            headers: req.headers as Record<string, string>,
+            ...(req.method === "POST"
+              ? {
+                  body: Readable.toWeb(req) as unknown as ReadableStream<Uint8Array<ArrayBuffer>>,
+                  duplex: "half" as const,
+                }
+              : {}),
+          };
+          const request = new Request(this.origin + req.url, init);
+          response = await application(request, {
+            ...this.context,
+            events: this.events,
+            credentials: this.credentials,
+            clientErrors: this.clientErrors,
+            passiveUpdateCheck: force => this.passiveUpdateCheck(force),
+          }, this.revisions).catch(() => fail("EXEC_FAILED"));
+          if (!req.complete) res.shouldKeepAlive = false;
+        }
       }
       response.headers.forEach((value, key) => res.setHeader(key, value));
       res.setHeader("X-Content-Type-Options", "nosniff");

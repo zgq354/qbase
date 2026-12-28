@@ -70,6 +70,7 @@
 - `qbase ui [--no-open] [--read-only]` 启动或发现兼容本地服务，打开或输出带一次性 `#ticket` 的地址；默认以 `api_compat: 1` 请求 `read_write`，传入 `--read-only` 时强制降权为 `read`。
 - 受管安装且完整受验 UI（`ui_mode === "full"`、`ui-manifest.json` 校验通过）下，`http.issue_ticket` 允许签发 `read_write` 票据。
 - 降级为只读探针（`probe`）或运行中静态 UI 完整性失效（含 5 秒定时巡检自动发现）时，硬锁 `read` 并立即撤销全部 `read_write` 会话（含桌面壳与浏览器会话）、待兑换写票据及关联 SSE 流。
+- 完整 UI 的完整性校验在根页面 `/`、所有 `POST`（包括写接口与 `/v1/auth/exchange`）、会话签发和 IPC 健康探针上同步执行；只读 `GET /assets/*` 返回启动期校验并缓存于内存的不可变字节，只读 `GET /v1/*`（含 SSE）不逐请求重算 UI 哈希，由既有 5 秒巡检发现篡改后撤销写会话、票据并断开 SSE。此边界避免只读请求重复哈希整套 UI，同时保证写入与换票在下一次请求即被拦截。
 - 开发态 `QBASE_UI_DIR` 默认维持 `max_scope: "read"`，仅在非受管且显式声明 `QBASE_UI_ALLOW_WRITE=1` 时放开写权限（受管安装与更新器拉起子进程时自动剔除该环境变量）。
 - 系统级特权动作（安装、更新、换壳、卸载等）绝不暴露至 Loopback HTTP。
 

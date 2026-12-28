@@ -45,8 +45,10 @@ export type RemoteSkillReference = { version: string | null; sha256: string };
 
 // Single validation site for the published Skill reference: the install digest and
 // the remote update check must agree on what a valid manifest entry looks like.
-export async function fetchRemoteSkillReference(): Promise<RemoteSkillReference> {
-  const manifest = JSON.parse((await download(`${site}/manifest.json`)).toString());
+export type SkillFetchOptions = { timeoutMs?: number; retryDelaysMs?: readonly number[] };
+
+export async function fetchRemoteSkillReference(options?: SkillFetchOptions): Promise<RemoteSkillReference> {
+  const manifest = JSON.parse((await download(`${site}/manifest.json`, 2 ** 20, options?.timeoutMs, options?.retryDelaysMs)).toString());
   if (manifest.schema_version !== 1 || manifest.skill?.name !== "qbase-vault" || manifest.skill.url !== skillUrl) {
     throw new Error("Invalid qbase Skill manifest");
   }
@@ -55,8 +57,8 @@ export async function fetchRemoteSkillReference(): Promise<RemoteSkillReference>
   return { version: version || null, sha256 };
 }
 
-export async function skillDigest(): Promise<string> {
-  return (await fetchRemoteSkillReference()).sha256;
+export async function skillDigest(options?: SkillFetchOptions): Promise<string> {
+  return (await fetchRemoteSkillReference(options)).sha256;
 }
 
 const ANTIGRAVITY_SHARED_DIR = "config";

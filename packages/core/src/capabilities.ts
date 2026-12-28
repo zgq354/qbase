@@ -15,6 +15,8 @@ export const CAPABILITIES = {
   HOST_CLI_LAUNCHER: "host.cli_launcher",
   HOST_SERVICE_LIFECYCLE: "host.service_lifecycle",
   HOST_DIRECTORY_PICKER: "host.directory_picker",
+  HOST_SERVICE_UPDATE_ALL: "host.service_update_all",
+  HOST_SETTINGS_SECTION_ANCHOR: "host.settings_section_anchor",
   OPEN_VAULT: "open_vault",
   INSTALL_SKILL: "install_skill",
   COPY_LAUNCH_COMMAND: "copy_launch_command",
@@ -45,6 +47,8 @@ export const HOST_CAPABILITIES = [
   CAPABILITIES.HOST_CLI_LAUNCHER,
   CAPABILITIES.HOST_SERVICE_LIFECYCLE,
   CAPABILITIES.HOST_DIRECTORY_PICKER,
+  CAPABILITIES.HOST_SERVICE_UPDATE_ALL,
+  CAPABILITIES.HOST_SETTINGS_SECTION_ANCHOR,
 ] as const;
 export type HostCapability = (typeof HOST_CAPABILITIES)[number];
 
@@ -74,6 +78,8 @@ export const CAPABILITY_CATALOG = [
   {"id":"host.cli_launcher","scope":"host","consumers":["ui"],"surface":"settings"},
   {"id":"host.service_lifecycle","scope":"host","consumers":["ui"],"surface":"settings"},
   {"id":"host.directory_picker","scope":"host","consumers":["ui"],"surface":"main"},
+  {"id":"host.service_update_all","scope":"host","consumers":["ui"],"surface":"settings"},
+  {"id":"host.settings_section_anchor","scope":"host","consumers":["ui"],"surface":"main"},
   {"id":"open_vault","scope":"connector","consumers":["ui"]},
   {"id":"install_skill","scope":"connector","consumers":["ui"]},
   {"id":"copy_launch_command","scope":"connector","consumers":["ui"]},

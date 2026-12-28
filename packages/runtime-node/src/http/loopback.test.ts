@@ -1563,6 +1563,68 @@ test("open logs requires a writable session, empty object and tracked fixed path
   assert.deepEqual(calls, [join(home, "runtime", "logs")]);
 });
 
+test("read-only HTTP avoids UI rehash and the next write POST revokes access immediately", async t => {
+  const uiReleaseDir = await stageUi(home);
+  const calls: string[] = [];
+  const http = new Loopback(new VaultEvents(), {
+    health: () => ({}), outcome: () => null, async execute() { throw Error("unexpected exec"); },
+    async trackWrite(fn) { return await fn(); }, async openLogs(path) { calls.push(path); },
+  }, () => {}, new StaticUi(resolveInstallIdentity(uiReleaseDir)), { cleanupIntervalMs: 60_000 });
+  t.after(async () => { http.drain(); await http.finish(); });
+  const grant = await http.issue("http.issue_session", "read_write", true);
+  if (!("session_token" in grant) || typeof grant.session_token !== "string") throw new Error("Expected session grant");
+  const sessionToken = grant.session_token as string;
+  const origin = grant.origin;
+  const write = client(origin, sessionToken);
+  const response = await fetch(origin);
+  const asset = (await response.text()).match(/\.([/]assets[/][a-f0-9]+\.js)/)![1]!;
+  let checks = 0;
+  const originalCheck = http.checkUi.bind(http);
+  http.checkUi = () => { checks++; return originalCheck(); };
+  assert.equal((await fetch(origin + "/v1/health")).status, 200);
+  assert.equal((await fetch(origin + asset)).status, 200);
+  assert.equal(checks, 0);
+  const stream = frames(await write("/v1/events"));
+  await stream("ready");
+  const diskPath = join(uiReleaseDir, "ui", asset);
+  const originalBytes = await readFile(diskPath);
+  await writeFile(diskPath, "tampered immediately before write");
+  const cachedAsset = await fetch(origin + asset);
+  assert.equal(cachedAsset.status, 200);
+  assert.deepEqual(Buffer.from(await cachedAsset.arrayBuffer()), originalBytes);
+  assert.equal(checks, 0);
+  assert.equal((await write("/v1/diagnostics/open-logs", {})).status, 401);
+  await stream("end");
+  assert.equal(calls.length, 0);
+  assert.equal(checks, 1);
+  assert.equal((await write("/v1/health")).status, 401);
+});
+
+test("tampered UI immediately rejects write-ticket exchange and preserves read-ticket exchange", async t => {
+  const uiReleaseDir = await stageUi(home);
+  const http = new Loopback(new VaultEvents(), {
+    health: () => ({}), outcome: () => null, async execute() { throw Error("unexpected exec"); },
+  }, () => {}, new StaticUi(resolveInstallIdentity(uiReleaseDir)), { cleanupIntervalMs: 60_000 });
+  t.after(async () => { http.drain(); await http.finish(); });
+  const writeTicket = await http.issue("http.issue_ticket", "read_write", true);
+  const readTicket = await http.issue("http.issue_ticket", "read", true);
+  if (!("ticket" in writeTicket) || !("ticket" in readTicket)) throw new Error("Expected ticket grants");
+  const origin = writeTicket.origin;
+  let checks = 0;
+  const originalCheck = http.checkUi.bind(http);
+  http.checkUi = () => { checks++; return originalCheck(); };
+  const uiDir = join(uiReleaseDir, "ui");
+  const html = await readFile(join(uiDir, "index.html"), "utf8");
+  const asset = html.match(/\.([/]assets[/][a-f0-9]+\.js)/)![1]!;
+  await writeFile(join(uiDir, asset), "tampered before ticket exchange");
+  const exchange = (ticket: unknown) => client(origin)("/v1/auth/exchange", { ticket }, { origin });
+  assert.equal((await exchange(writeTicket.ticket)).status, 401);
+  assert.equal(checks, 1);
+  assert.equal((await exchange(readTicket.ticket)).status, 200);
+  assert.equal(checks, 1);
+  assert.equal((await exchange(writeTicket.ticket)).status, 401);
+});
+
 test("client error reports stay authenticated, sanitized and rate limited", { timeout: 20000 }, async t => {
   let now = 0;
   let draining = false;
