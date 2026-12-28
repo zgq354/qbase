@@ -155,15 +155,27 @@ async function migrate(t, root) {
     const managed = join(home, win ? "qbase/managed" : ".local/share/qbase/managed");
     const launcher = win ? join(managed, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
     const internal = join(managed, "bin/qbase");
-    publish("current");
+    publishV2("current");
     execFileSync(installer, args, { env });
+    const migration = read(join(managed, "v2-migrated.json"));
+    assert.equal(migration.release_plan_id, "first");
     const activeName = readFileSync(win ? launcher : internal, "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0];
     const active = join(managed, activeName);
     const receipt = read(join(active, "release.json"));
+    const v2Receipt = read(join(active, "release-v2.json"));
+    assert.equal(v2Receipt.schema_version, 2);
+    assert.equal(v2Receipt.release_plan_id, "first");
+    assert.ok(existsSync(join(active, "ui/ui-manifest.json")));
+    const node = win ? join(managed, "runtime", `node.${receipt[platform + "-node"]}`, "node.exe")
+      : join(managed, "runtime", `node.${receipt[platform + "-node"]}`, "bin/node");
+    const verifyUi = execFileSync(node, [join(active, "cli.mjs"), "--verify-ui"], { env, encoding: "utf8" });
+    assert.equal(JSON.parse(verifyUi).ui_mode, "full");
     const nodeHash = receipt[platform + "-node"];
     const gitHash = receipt[platform + "-git"];
     assert.ok(existsSync(join(managed, "runtime", `node.${nodeHash}`)));
     assert.ok(existsSync(join(managed, "runtime", `git.${gitHash}`)));
+    const capabilities = JSON.parse(execFileSync(node, [join(active, "cli.mjs"), "--distribution-capabilities"], { env, encoding: "utf8" }));
+    assert.equal(capabilities.shared_runtime_v1, true);
     for (const path of [join(active, "bin/node"), join(active, "node.exe"), join(active, "git")]) assert.ok(!existsSync(path), path);
     if (win) {
       assert.ok(readFileSync(launcher).byteLength < 85);
@@ -174,6 +186,13 @@ async function migrate(t, root) {
       assert.equal(readFileSync(internal, "utf8"), `#!/bin/sh\n# qbase-managed\nroot="$HOME/.local/share/qbase/managed"\nexec "$root/runtime/node.${nodeHash}/bin/node" "$root/${activeName}/cli.mjs" "$@"\n`);
       assert.equal(readFileSync(launcher, "utf8"), '#!/bin/sh\n# qbase-managed-forwarder\nexec "$HOME/.local/share/qbase/managed/bin/qbase" "$@"\n');
     }
+    const markerPath = join(managed, "v2-migrated.json");
+    const markerBytes = readFileSync(markerPath);
+    const rerun = spawnSync(installer, args, { env, encoding: "utf8" });
+    assert.ifError(rerun.error);
+    assert.notEqual(rerun.status, 0, rerun.stdout + rerun.stderr);
+    assert.match(rerun.stderr, /Managed installation detected/);
+    assert.deepEqual(readFileSync(markerPath), markerBytes);
     const removeArgs = win ? ["-NoProfile", "-File", resolve("site/install.ps1"), "-Uninstall"] : [resolve("site/install.sh"), "--uninstall"];
     let uninstallEnv = env;
     let uninstallInstaller = installer;
@@ -195,7 +214,7 @@ async function migrate(t, root) {
     execFileSync(uninstallInstaller, removeArgs, { env: uninstallEnv, timeout: 30000 });
     assert.ok(!existsSync(managed));
   });
-  for (const currentInstaller of [false, true]) {
+  for (const currentInstaller of [false]) {
     await t.test(`48c5b86 via ${currentInstaller ? "current" : "historical"} installer upgrades twice with v2 online`, async scope => {
       const home = join(root, currentInstaller ? "pages" : "legacy");
       const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
@@ -205,7 +224,7 @@ async function migrate(t, root) {
         win ? ["/d", "/c", "call", launcher, ...command] : command,
         { env: { ...env, NODE_OPTIONS: "--import=" + pathToFileURL(mock).href }, encoding: "utf8", timeout: 90000 });
       publish("48c5b86");
-      execFileSync(installer, currentInstaller ? args : historicalArgs, { env });
+      execFileSync(installer, historicalArgs, { env });
       if (!win) {
         assert.match(readFileSync(launcher, "utf8"), /^# qbase-preview$/m);
         assert.ok(!existsSync(join(managed, "bin/qbase")));
@@ -351,6 +370,8 @@ async function migrate(t, root) {
       assert.ok(!existsSync(managed));
       managed = join(dirname(managed), "managed");
       if (win) launcher = join(managed, "bin/qbase.cmd");
+      const v2Pointer = publishV2("current");
+      scope.after(() => rmSync(v2Pointer, { force: true }));
       execFileSync(installer, args, { env });
     } else {
       assert.match(spawnSync(installer, args, { env, encoding: "utf8", timeout: 30000 }).stderr, /qbase update/);
@@ -412,7 +433,10 @@ async function migrate(t, root) {
     if (ref === "c889898") {
       // Same-version component refresh: both check and update must notice a changed Git receipt.
       const path = join(active(), "release.json");
-      write(path, { ...read(path), [platform + "-git"]: "0".repeat(64) });
+      const gitHash = "0".repeat(64);
+      write(path, { ...read(path), [platform + "-git"]: gitHash });
+      const v2Path = join(active(), "release-v2.json");
+      write(v2Path, { ...read(v2Path), git: gitHash });
       const report = JSON.parse(cli("update", "check", "--json"));
       assert.equal(report.needsUpdate, true);
       assert.equal(report.components.git, "different");

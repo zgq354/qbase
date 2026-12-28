@@ -40,11 +40,12 @@
   - `preview` 仅通过手动 `workflow_dispatch` 串行发布与回滚（`dl-qbase-preview-channel`）。
 - **双清单结构**：
   - 平铺 v1 `channels/<channel>.json` 保留 `objects/` 引用；
-  - v2 `channels/v2/<channel>.json` 按平台列出 Node、Git、CLI、可选 GUI 与 Windows portable，共享静态 UI；v2 组件存放于 `blobs/<module>/<aa>/<sha256>.<ext>`。
+  - v2 `channels/v2/<channel>.json` 按平台列出 Node、Git、CLI 与可选 GUI，共享静态 UI；组件存放于 `blobs/<module>/<aa>/<sha256>.<ext>`。新版本不再打包 Windows portable。
   - Windows 未签名过渡期桌面安装包使用独立 `platforms["win32-x64"].gui_installer` 元数据，包含版本、EXE 格式、SHA-256、大小、路径、官方直链及可选更新说明；不改变签名 ZIP `gui` 字段。
 - **原子发布与回滚**：
   - 发布器核验旧对象，上传并回读组件及不可变计划 `channels/history/<channel>/<release_plan_id>.json`，再依次切换 v2 与 v1 清单；两份清单共享计划 ID；
   - 回滚复用已校验历史组件生成新计划；首次切换前的纯 v1 摘要不能用作计划 ID。
+- **官网脚本首装**：`install.sh` 与 `install.ps1` 直接读取 `channels/v2/preview.json`，从 `blobs/` 下载 Node、Git、CLI 与完整 UI，并校验组件摘要和 UI manifest。首装写入 `release-v2.json`、兼容投影 `release.json` 与根级 `v2-migrated.json`。
 
 ---
 
@@ -56,7 +57,7 @@
 - **有界瞬时重试与失败分类**：清单与组件下载只对幂等 GET 的瞬时失败有界重试，默认最多 2 次（退避 300 ms 与 900 ms），范围为 `429`、`502`、`503`、`504` 与连接重置、DNS 抖动、超时等网络错误。
   `404`、其他 `4xx`、`500`、重定向拒绝、超出体积上限与 `SHA-256` 校验失败一律立即失败，不重试。每次重试前写入 `daemon.update` 的 `download_retry`（`WARN`），字段仅 `attempt` 与固定失败码，按 [diagnostics.md](diagnostics.md) §3 收敛为 `TIMEOUT`、`NETWORK_ERROR`、`HTTP_404`、`HTTP_429`、`HTTP_4XX`、`HTTP_5XX`、`REDIRECT_BLOCKED`、`SIZE_LIMIT`，不记录原始 URL 与异常文本。
 - **两阶段清单迁移**：
-  - 早期纯 v1 受管安装首次更新经 v1 获得桥接 CLI，第二次更新经 v2 补齐完整 UI；经官网脚本按 v1 首装后同样需执行一次更新以取得完整 UI；
+  - 早期纯 v1 受管安装首次更新经 v1 获得桥接 CLI，第二次更新经 v2 补齐完整 UI；官网脚本首装直接使用 v2 并安装完整 UI，同时写入迁移标记；
   - 校验归档大小、SHA-256 与解压边界后，以 v2 清单中的 `ui_manifest_sha256` 核验 UI 清单原始字节，再逐项校验资源；同版本亦支持修复损坏 UI。
 
 ---
@@ -69,6 +70,7 @@
 - **离线发布自检**：新版 CLI 提供单进程 `--self-test [--probe-vault <dir>]`，一次返回版本、更新通道、分发能力及可用时的 UI 能力；指定目录时还执行与 `qbase init <dir> --json` 相同的初始化并报告 `init_ok`。
   更新器优先调用该命令，严格校验每个字段与初始化产物；命令成功但任一结果不符时立即失败，不得降级掩盖不匹配。仅当目标 CLI 不支持或执行该命令失败时，回退到旧版 `--version`、`--update-capabilities`、`--distribution-capabilities`、收据写入、`--verify-ui` 与初始化验证步骤。独立探针参数继续保留以兼容历史更新器、安装脚本与桌面壳。
 - **桥接切换与 Windows 入口**：桥接更新器在锁内先创建内部入口再替换外部入口，中断后可安全重试；Windows 沿用内部 `bin/qbase.cmd`。
+- **Windows portable 退役**：新发布不再生成 portable ZIP；历史频道计划仍可读取和回滚。更新器继续拒绝旧版解压式 portable 安装目录。
 - **跨安装器锁顺序**：安装脚本、更新器与桌面引导共用稳定父目录的 `<managedRoot>/../managed.install.lock`（Unix 依赖 Perl）。锁序固定为先取安装锁、再取更新锁；卸载持锁直至清理结束。历史更新器未参与安装锁，首跳迁移前建议先停服，避免并发安装、卸载与更新。
 
 ---

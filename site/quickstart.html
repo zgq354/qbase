@@ -92,17 +92,7 @@ export PATH=&quot;$HOME/.local/bin:$PATH&quot;</code></pre>
 <pre><code>Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qbase-install.ps1
 ./qbase-install.ps1</code></pre>
 
-<p><strong>Windows 便携版升级请重新下载，校验后解压到新目录。旧版便携包不能运行 <code>qbase update</code>，可能误写上级目录。</strong></p>
-
-<p>如果 PowerShell 执行策略受限，无需修改策略，直接下载便携 ZIP 校验后解压（后续用 <code>./qbase.cmd</code> 代替 <code>qbase</code>）：</p>
-
-<pre><code>$base = 'https://dl-qbase.zgq.me'
-$digest = (Invoke-RestMethod &quot;$base/channels/preview.json&quot;).'win32-x64-portable'
-if ($digest -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid digest' }
-Invoke-WebRequest -UseBasicParsing &quot;$base/objects/$digest.zip&quot; -OutFile qbase.zip -ErrorAction Stop
-if ((Get-FileHash qbase.zip -Algorithm SHA256).Hash -ne $digest) { throw 'Checksum mismatch' }
-Expand-Archive qbase.zip -DestinationPath qbase-portable -ErrorAction Stop
-./qbase-portable/qbase.cmd --version</code></pre>
+<p>Windows 用户也可从<a href="https://github.com/zgq354/qbase/releases" rel="noopener">发布页</a>下载安装包 <code>qbase-setup.exe</code>。</p>
 </div>
 <div class="os-tabpanel" role="tabpanel" data-tab-panel="2" hidden>
 <p>另需 Node.js 24、pnpm 和 Git：</p>
@@ -132,7 +122,7 @@ qbase --help</code></pre>
 
 <ul>
 <li><strong>常规升级</strong>：直接运行 <code>qbase update</code>（仅检查新版本可用 <code>qbase update check</code>）。更新默认跟随当前安装通道，对外推荐 <strong><code>preview</code></strong> 通道（显式指定可用 <code>qbase update --channel preview</code>，<code>--channel</code> 优先于 <code>QBASE_CHANNEL</code>）；<code>canary</code> 为自动构建轨，仅供开发与前沿自测，不作为普通用户默认推荐。</li>
-<li><strong>早期版本与首装补齐组件</strong>：尚未内置 <code>qbase update</code> 的极早期版本，重跑第 1 步的安装脚本即可覆盖升级（已有受管更新器的安装会被安装脚本拦截）。从早期预览版首次升级，或通过安装脚本首装后如需补齐本地 Web UI 等新增组件，请<strong>再运行一次 <code>qbase update</code></strong>（首轮升级完成后不会自动提示缺失组件）。</li>
+<li><strong>早期版本</strong>：尚未内置 <code>qbase update</code> 的极早期版本，重跑第 1 步的安装脚本即可覆盖升级（已有受管更新器的安装会被安装脚本拦截）。</li>
 <li><strong>升级中断或后台占用</strong>：升级过程意外中断时，直接重试 <code>qbase update</code> 会自动恢复未完成事务。使用早期预览版首次升级前，请<strong>先执行 <code>qbase daemon stop</code></strong> 确认后台服务已退出，再运行 <code>qbase update</code>；若升级后遇到后台服务未退出或健康检查超时，先用 <code>qbase daemon status --json</code> 核对实例并在写入完成后执行 <code>qbase daemon stop</code>，确认退出后再从当前入口重启。归属不明时保留现场，不要手动删除锁文件或目录。</li>
 </ul>
 

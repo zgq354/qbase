@@ -77,7 +77,7 @@
   & "$env:TEMP\qbase-install.ps1"
   qbase --version
   ```
-  > 若 PowerShell 执行策略受限，切勿要求用户关闭系统防护；改用 `https://qbase.zgq.me/docs/quickstart.md` 中的便携 ZIP 校验解压步骤。
+  > 若 PowerShell 执行策略受限，切勿要求用户关闭系统防护；可改用 GitHub 发布页中的 `qbase-setup.exe` 安装器。
 
 ### 3.2 装入 `qbase-vault` Agent Skill
 
@@ -118,7 +118,7 @@ qbase skill install
    3. **会话可以随时丢弃重开**：聊完一个话题、确认已存档后，随时关掉窗口新开对话即可——真正的记忆都在本地知识库文件夹里，不绑死在单条聊天记录上。
    4. **随时可换工具、不锁死生态**：同一个文件夹随时可以换其他 AI 助手（如 WorkBuddy、Claude Code、Antigravity 等）继续协作，也可以随时用免费的本地笔记软件 **Obsidian** 或 **Typora** 浏览与写长文。打开 Obsidian，点击左下角「仓库切换器 → 管理仓库 → 打开本地仓库」，选择知识库目录。
 4. **顺手交代后续更新方式**：
-   - 后续想检查或升级时，直接说「检查一下 qbase 有没有更新」即可由 Agent 走 `qbase update check` → `qbase update`（以及同步新版 Skill）完成升级；旧 Windows 便携版请重新下载，禁止运行 `qbase update`，受管版首次更新请先阅读快速上手中的迁移说明。
+   - 后续想检查或升级时，直接说「检查一下 qbase 有没有更新」即可由 Agent 走 `qbase update check` → `qbase update`（以及同步新版 Skill）完成升级；旧版解压式 Windows 安装目录不支持 `qbase update`，请先卸载后再安装受管版本。
 
 ---
 

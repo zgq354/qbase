@@ -86,6 +86,9 @@ test("buildNextManifest updates only darwin-arm64-git and validates inputs", () 
   assert.equal(next["darwin-arm64-node"], prev["darwin-arm64-node"]);
   assert.equal(next["darwin-arm64-cli"], prev["darwin-arm64-cli"]);
   assert.equal(next.version, prev.version);
+  const legacy = { ...prev, "win32-x64-portable": "e".repeat(64) };
+  const signedLegacy = buildNextManifest(legacy, digest);
+  assert.equal(signedLegacy["win32-x64-portable"], legacy["win32-x64-portable"]);
   assert.throws(() => buildNextManifest(prev, "not-a-sha"), /Invalid darwin-arm64-git digest/);
   assert.throws(() => buildNextManifest({ ...prev, channel: "stable" }, digest), /Invalid remote preview manifest/);
 });

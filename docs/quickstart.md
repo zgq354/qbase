@@ -39,19 +39,7 @@ Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qba
 ./qbase-install.ps1
 ```
 
-**Windows 便携版升级请重新下载，校验后解压到新目录。旧版便携包不能运行 `qbase update`，可能误写上级目录。**
-
-如果 PowerShell 执行策略受限，无需修改策略，直接下载便携 ZIP 校验后解压（后续用 `./qbase.cmd` 代替 `qbase`）：
-
-```powershell
-$base = 'https://dl-qbase.zgq.me'
-$digest = (Invoke-RestMethod "$base/channels/preview.json").'win32-x64-portable'
-if ($digest -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid digest' }
-Invoke-WebRequest -UseBasicParsing "$base/objects/$digest.zip" -OutFile qbase.zip -ErrorAction Stop
-if ((Get-FileHash qbase.zip -Algorithm SHA256).Hash -ne $digest) { throw 'Checksum mismatch' }
-Expand-Archive qbase.zip -DestinationPath qbase-portable -ErrorAction Stop
-./qbase-portable/qbase.cmd --version
-```
+Windows 用户也可从[发布页](https://github.com/zgq354/qbase/releases)下载安装包 `qbase-setup.exe`。
 :::tab 源码开发
 另需 Node.js 24、pnpm 和 Git：
 
@@ -78,7 +66,7 @@ qbase --help
 ### 已安装用户如何升级
 
 - **常规升级**：直接运行 `qbase update`（仅检查新版本可用 `qbase update check`）。更新默认跟随当前安装通道，对外推荐 **`preview`** 通道（显式指定可用 `qbase update --channel preview`，`--channel` 优先于 `QBASE_CHANNEL`）；`canary` 为自动构建轨，仅供开发与前沿自测，不作为普通用户默认推荐。
-- **早期版本与首装补齐组件**：尚未内置 `qbase update` 的极早期版本，重跑第 1 步的安装脚本即可覆盖升级（已有受管更新器的安装会被安装脚本拦截）。从早期预览版首次升级，或通过安装脚本首装后如需补齐本地 Web UI 等新增组件，请**再运行一次 `qbase update`**（首轮升级完成后不会自动提示缺失组件）。
+- **早期版本**：尚未内置 `qbase update` 的极早期版本，重跑第 1 步的安装脚本即可覆盖升级（已有受管更新器的安装会被安装脚本拦截）。
 - **升级中断或后台占用**：升级过程意外中断时，直接重试 `qbase update` 会自动恢复未完成事务。使用早期预览版首次升级前，请**先执行 `qbase daemon stop`** 确认后台服务已退出，再运行 `qbase update`；若升级后遇到后台服务未退出或健康检查超时，先用 `qbase daemon status --json` 核对实例并在写入完成后执行 `qbase daemon stop`，确认退出后再从当前入口重启。归属不明时保留现场，不要手动删除锁文件或目录。
 
 ### 卸载与重装排障

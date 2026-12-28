@@ -518,7 +518,8 @@ else
     exit 1
   fi
   for item in "$root"/release.*; do
-    if [ -e "$item" ] || [ -L "$item" ] || [ -e "$root/update-state.json" ] || [ -L "$root/update-state.json" ]; then
+    if [ -e "$item" ] || [ -L "$item" ] || [ -e "$root/update-state.json" ] || [ -L "$root/update-state.json" ] ||
+       [ -e "$root/v2-migrated.json" ] || [ -L "$root/v2-migrated.json" ]; then
       echo '检测到残留受管安装，请先运行 --uninstall 清理后再重装。' >&2
       exit 1
     fi
@@ -552,40 +553,61 @@ sha() {
   if command -v sha256sum >/dev/null; then sha256sum < "$1"; else shasum -a 256 < "$1"; fi | cut -d ' ' -f 1
 }
 
-step "1/5 检测平台 ($platform) 并获取 preview 频道清单..."
+step "1/6 检测平台 ($platform) 并获取 preview v2 清单..."
+v2="$stage/v2.json"
+fetch channels/v2/preview.json "$v2" 0
+projection="$stage/projection"
+perl -MJSON::PP -e '
+  use strict; use warnings; use B ();
+  my ($file,$platform,$release,$receipt)=@ARGV;
+  open my $fh,"<",$file or die "Cannot read v2 manifest\n"; local $/; my $m=decode_json(<$fh>);
+  sub string { return 0 unless defined($_[0]) && !ref($_[0]); my $flags=B::svref_2object(\$_[0])->FLAGS; return !($flags & (B::SVp_IOK()|B::SVp_NOK())) }
+  sub label { string($_[0]) && $_[0] =~ /\S/ && $_[0] !~ /[\x00-\x1f\x7f]/ }
+  sub integer { return 0 unless defined($_[0]) && !ref($_[0]); my $flags=B::svref_2object(\$_[0])->FLAGS; return ($flags & B::SVp_IOK()) && $_[0] =~ /\A[1-9][0-9]*\z/ }
+  sub refcheck { my ($r,$module,$format,$limit)=@_; die "Invalid $module reference\n" unless ref($r) eq "HASH" && string($r->{sha256}) && $r->{sha256}=~/\A[a-f0-9]{64}\z/ && string($r->{format}) && $r->{format} eq $format && string($r->{path}) && $r->{path} eq "blobs/$module/".substr($r->{sha256},0,2)."/$r->{sha256}.$format" && integer($r->{size}) && $r->{size}<=$limit; return $r }
+  die "Invalid v2 manifest\n" unless integer($m->{schema_version}) && $m->{schema_version}==2 && string($m->{channel}) && $m->{channel} eq "preview" && label($m->{version}) && label($m->{release_plan_id}) && label($m->{published_at});
+  my $p=$m->{components}{platforms}{$platform}; die "Missing platform\n" unless ref($p) eq "HASH";
+  my (%v1,%v2); for my $part (qw(node git cli)) { my $r=refcheck($p->{$part},$part,"tar.gz",96*1024*1024); $v1{"$platform-$part"}=$r->{sha256}; $v2{$part}=$r->{sha256} }
+  my $ui=refcheck($m->{components}{ui},"ui","tar.gz",34*1024*1024); die "Invalid UI metadata\n" unless label($m->{components}{ui}{ui_version}) && string($m->{components}{ui}{ui_manifest_sha256}) && $m->{components}{ui}{ui_manifest_sha256} =~ /\A[a-f0-9]{64}\z/;
+  my $one={schema_version=>1,channel=>"preview",version=>$m->{version},%v1};
+  my $two={schema_version=>2,channel=>"preview",version=>$m->{version},release_plan_id=>$m->{release_plan_id},ui_version=>$m->{components}{ui}{ui_version},ui_manifest_sha256=>$m->{components}{ui}{ui_manifest_sha256},ui_archive_sha256=>$ui->{sha256},%v2};
+  for my $pair ([$release,$one],[$receipt,$two]) { open my $out,">",$pair->[0] or die $!; print {$out} JSON::PP->new->canonical->pretty->encode($pair->[1]); close $out or die $! }
+  print join("\n",$m->{version},$m->{release_plan_id},(map {$p->{$_}{sha256}} qw(node git cli)),$ui->{sha256},$ui->{path},$m->{components}{ui}{ui_manifest_sha256},$m->{components}{ui}{ui_version}),"\n";
+' "$v2" "$platform" "$stage/release.json" "$stage/release-v2.json" > "$projection"
+version=$(sed -n '1p' "$projection"); plan_id=$(sed -n '2p' "$projection")
+node_hash=$(sed -n '3p' "$projection"); git_hash=$(sed -n '4p' "$projection"); cli_hash=$(sed -n '5p' "$projection")
+ui_hash=$(sed -n '6p' "$projection"); ui_path=$(sed -n '7p' "$projection"); ui_manifest_hash=$(sed -n '8p' "$projection"); ui_version=$(sed -n '9p' "$projection")
+rm -f "$v2" "$projection"
 manifest="$stage/release.json"
-fetch channels/preview.json "$manifest" 0
-grep -qx '  "schema_version": 1,' "$manifest"
-grep -qx '  "channel": "preview",' "$manifest"
-expected=$(sed -n 's/^  "version": "\([a-zA-Z0-9.-]*\)",$/\1/p' "$manifest")
-step "目标版本: qbase $expected"
+step "目标版本: qbase $version"
 
 idx=1
-for part in node git cli; do
+for part in node git cli ui; do
   idx=$((idx + 1))
-  hash=$(sed -n "s/^  \"$platform-$part\": \"\([0-9a-f]*\)\",\{0,1\}$/\1/p" "$manifest")
-  case "$hash" in *[!0-9a-f]*) echo "Ambiguous preview digest: $part" >&2; exit 1 ;; esac
-  [ "${#hash}" = 64 ] || { echo "Invalid preview digest: $part" >&2; exit 1; }
-  case "$part" in node) node_hash=$hash ;; git) git_hash=$hash ;; esac
+  case "$part" in node) hash=$node_hash ;; git) hash=$git_hash ;; cli) hash=$cli_hash ;; ui) hash=$ui_hash ;; esac
+  if [ "$part" = ui ]; then rel=$ui_path; else rel="blobs/$part/$(printf '%s' "$hash" | cut -c1-2)/$hash.tar.gz"; fi
   short_hash=$(printf '%s' "$hash" | cut -c 1-12)
   archive="$root/cache/$hash.tar.gz"
   if [ ! -f "$archive" ] || [ "$(sha "$archive")" != "$hash" ]; then
-    step "$idx/5 下载组件 $part ($short_hash)..."
-    fetch "objects/$hash.tar.gz" "$stage/download" 1
+    step "$idx/6 下载组件 $part ($short_hash)..."
+    fetch "$rel" "$stage/download" 1
     [ "$(sha "$stage/download")" = "$hash" ] || { echo "$part SHA-256 mismatch" >&2; exit 1; }
     mv "$stage/download" "$archive"
-    step "$idx/5 校验 $part SHA-256 通过，正在解压..."
+    step "$idx/6 校验 $part SHA-256 通过，正在解压..."
   else
-    step "$idx/5 命中本地缓存 $part ($short_hash)，正在解压..."
+    step "$idx/6 命中本地缓存 $part ($short_hash)，正在解压..."
   fi
-  tar -xzf "$archive" -C "$stage"
+  if [ "$part" = ui ]; then mkdir -p "$stage/ui"; tar -xzf "$archive" -C "$stage/ui"; else tar -xzf "$archive" -C "$stage"; fi
 done
+[ "$(sha "$stage/ui/ui-manifest.json")" = "$ui_manifest_hash" ] || { echo 'UI manifest SHA-256 mismatch' >&2; exit 1; }
 
-step "5/5 校验版本与离线初始化自检..."
+step "6/6 校验版本、UI 与离线初始化自检..."
 unset NODE_OPTIONS NODE_PATH
 actual=$("$stage/bin/node" "$stage/cli.mjs" --version)
-[ "$actual" = "qbase $expected" ] || { echo 'Version mismatch' >&2; exit 1; }
+[ "$actual" = "qbase $version" ] || { echo 'Version mismatch' >&2; exit 1; }
 QBASE_DATA_HOME="$stage/probe/data" "$stage/bin/node" "$stage/cli.mjs" init "$stage/probe/vault" --json >/dev/null
+ui_probe=$("$stage/bin/node" "$stage/cli.mjs" --verify-ui)
+printf '%s' "$ui_probe" | "$stage/bin/node" -e 'let s="";process.stdin.on("data",x=>s+=x).on("end",()=>{const v=JSON.parse(s);if(v.ui_mode!=="full"||v.ui_version!==process.argv[1])process.exit(1)})' "$ui_version"
 rm -rf "$stage/probe"
 "$stage/bin/node" -e 'process.stdout.write(JSON.stringify({schema_version:1,install_kind:"managed",channel:"preview",install_root:process.argv[1]},null,2)+"\n")' "$root" > "$stage/install.json"
 dir=$stage
@@ -659,6 +681,9 @@ EOF
 fi
 mv -f "$launcher" "$bin/qbase"
 activated=1
+marker_tmp="$root/.v2-migrated.$$"
+perl -MJSON::PP -e 'print JSON::PP->new->canonical->encode({schema_version=>1,release_plan_id=>$ARGV[0],release=>$ARGV[1]}),"\n"' "$plan_id" "${stage##*/}" > "$marker_tmp"
+mv -f "$marker_tmp" "$root/v2-migrated.json" || { rm -f "$marker_tmp"; exit 1; }
 stage=''
 launcher=''
 echo "$actual installed: $bin/qbase"

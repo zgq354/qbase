@@ -168,10 +168,14 @@ export function validateManifest(manifest, channel) {
   if (manifest.schema_version !== 1 || !channels.includes(channel) || manifest.channel !== channel ||
       typeof manifest.version !== "string" || !manifest.version) throw new Error("Invalid channel manifest");
   for (const platform of ["linux-x64", "darwin-arm64", "win32-x64"]) {
-    for (const part of platform === "win32-x64" ? ["node", "git", "cli", "portable"] : ["node", "git", "cli"]) {
+    for (const part of ["node", "git", "cli"]) {
       const digest = manifest[`${platform}-${part}`];
       if (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest)) throw new Error(`Invalid digest: ${platform}-${part}`);
     }
+  }
+  const portable = manifest["win32-x64-portable"];
+  if (portable !== undefined && (typeof portable !== "string" || !/^[a-f0-9]{64}$/.test(portable))) {
+    throw new Error("Invalid digest: win32-x64-portable");
   }
 }
 
@@ -339,7 +343,7 @@ export async function publisher(store,channel,initFrom) {
       const win = platform === "win32-x64";
       const format = win ? "zip" : "tar.gz";
       const refs = result[platform] = {};
-      for (const part of win ? ["node","git","cli","portable"] : ["node","git","cli"]) {
+      for (const part of win ? ["node","git","cli",...(v1["win32-x64-portable"] ? ["portable"] : [])] : ["node","git","cli"]) {
         const hash = v1[platform+"-"+part];
         const key = "objects/"+hash+"."+format;
         const bytes = files?.get(key) ?? await store.read(key);

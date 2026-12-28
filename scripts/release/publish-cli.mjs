@@ -1,7 +1,7 @@
-import { readReleaseNotesFile, publisher, remoteStore, dryRunStore, checkGitPackage, authorizePublish, parsePublishArgs, validateManifest, packPortable, assertFullGitHistory, resolveCanaryVersion, resolvePublishVersion } from "./release.mjs";
+import { readReleaseNotesFile, publisher, remoteStore, dryRunStore, authorizePublish, parsePublishArgs, validateManifest, assertFullGitHistory, resolveCanaryVersion, resolvePublishVersion } from "./release.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
@@ -10,19 +10,7 @@ import metadata from "../../packages/runtime-node/package.json" with { type: "js
 const { publish, channel, initFrom, rollback, notesFile, version: explicitVersion } = parsePublishArgs(process.argv.slice(2));
 const releaseNotes = notesFile && readReleaseNotesFile(notesFile);
 if (publish) authorizePublish("cli", channel);
-const baseUrl = "https://dl-qbase.zgq.me";
 const shaBytes = (buf) => createHash("sha256").update(buf).digest("hex");
-const shaFile = (path) => shaBytes(readFileSync(path));
-
-async function fetchVerified(url, expectedSha) {
-  const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(180000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
-  const bytes = Buffer.from(await res.arrayBuffer());
-  if (expectedSha && shaBytes(bytes) !== expectedSha) {
-    throw new Error(`SHA-256 mismatch for ${url}`);
-  }
-  return bytes;
-}
 
 let version;
 if (!rollback) {
@@ -85,41 +73,12 @@ try {
     "darwin-arm64-cli": unixCliHash,
     "win32-x64-cli": winCliHash,
   };
+  delete nextManifest["win32-x64-portable"];
 
-  // 3. Rebuild win32-x64-portable ZIP using already-verified remote node + git components
-  const portableDir = join(work, "portable");
-  mkdirSync(portableDir, { recursive: true });
-  for (const part of ["node", "git"]) {
-    const expected = currentManifest[`win32-x64-${part}`];
-    if (typeof expected !== "string" || !/^[a-f0-9]{64}$/.test(expected)) {
-      throw new Error(`Invalid remote win32-x64-${part} digest`);
-    }
-    const zipPath = join(work, `win32-x64-${part}.zip`);
-    console.log(`[release-cli] Reusing verified win32-x64-${part} (${expected.slice(0, 12)})...`);
-    const bytes = await fetchVerified(`${baseUrl}/objects/${expected}.zip`, expected);
-    writeFileSync(zipPath, bytes);
-    execFileSync("unzip", ["-q", zipPath, "-d", portableDir]);
-  }
-  for (const f of cliFiles) copyFileSync(join(work, f), join(portableDir, f));
-  const portableZip = join(work, "win32-x64-portable.zip");
-  packPortable(portableDir, nextManifest, portableZip);
-  checkGitPackage("win32-x64", portableZip, true, nextManifest);
-  const portableHash = shaFile(portableZip);
-  nextManifest["win32-x64-portable"] = portableHash;
-
-  if (initFrom) {
-    for (const platform of ["linux-x64", "darwin-arm64"]) {
-      for (const part of ["node", "git"]) {
-        const expected = currentManifest[`${platform}-${part}`];
-        await fetchVerified(`${baseUrl}/objects/${expected}.tar.gz`, expected);
-      }
-    }
-  }
   validateManifest(nextManifest, channel);
   const plan = await writer.commit(nextManifest, new Map([
     [`objects/${unixCliHash}.tar.gz`, readFileSync(unixCliTar)],
     [`objects/${winCliHash}.zip`, readFileSync(winCliZip)],
-    [`objects/${portableHash}.zip`, readFileSync(portableZip)],
   ]), { releaseNotes });
   if (!publish) console.log(`[release-cli] DRY RUN OK for ${version}: ${plan.release_plan_id}`);
   }

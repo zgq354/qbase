@@ -44,7 +44,7 @@ Changelog: https://qbase.zgq.me/changelog.md
 
 1. 运行 `qbase update check` 同时比对目标通道 CLI 与本机各客户端 `SKILL.md` 的 SHA-256；
 2. 拉取 `/changelog.md` 简报本次改动内容与原因；
-3. 旧 Windows 便携包请重新下载，禁止原地更新。受管版获确认后执行 `qbase update`（仅下载变化的组件，默认复用本机已缓存的 Node 与 Git，校验 SHA-256 并通过离线自检后原子切换，遇到身份冲突时保留两份 release 并提示人工检查）与 `qbase skill install` 同步最新 Skill。
+3. 旧版解压式 Windows 安装目录不支持原地更新，先卸载再安装受管版本。受管版获确认后执行 `qbase update`（仅下载变化的组件，默认复用本机已缓存的 Node 与 Git，校验 SHA-256 并通过离线自检后原子切换，遇到身份冲突时保留两份 release 并提示人工检查）与 `qbase skill install` 同步最新 Skill。
 
 ## 3. `qbase` CLI 命令参考
 

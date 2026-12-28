@@ -152,7 +152,8 @@ test("release workflow channel locks scope only R2 publish jobs and notes are va
   assert.match(preview, /--version "\$RELEASE_VERSION"/);
 
   const installer = readFileSync("site/install.ps1", "utf8");
-  const shared = installer.slice(installer.indexOf("if ($sharedRuntime)"), installer.indexOf("$runContent =", installer.indexOf("if ($sharedRuntime)")));
+  const retryStart = installer.indexOf("function Invoke-MoveWithRetry");
+  const shared = installer.slice(retryStart, installer.indexOf("$runContent =", retryStart));
   assert.match(shared, /function Invoke-MoveWithRetry/);
   assert.match(shared, /catch \[IO\.IOException\], \[UnauthorizedAccessException\]/);
   assert.match(shared, /for \(\$attempt = 1; \$attempt -le 8; \$attempt\+\+\)/);
@@ -277,6 +278,37 @@ test("portable ZIP includes install.json and rejects kind, channel and self-refe
     if (!Object.keys(change).length) writeFileSync(join(dir, "release.json"), JSON.stringify(manifest));
     execFileSync("python3", ["-m", "zipfile", "-c", zip, ...files, "install.json", "release.json", "qbase.cmd"], { cwd: dir });
     assert.throws(check, /Invalid portable metadata/);
+  }
+});
+
+test("new releases omit Windows portable while historical plans retain rollback support", async () => {
+  const { objects, v1 } = legacyStore();
+  const portable = Buffer.from("historical portable object");
+  const legacy = { ...v1, "win32-x64-portable": sha256(portable) };
+  objects.set(`objects/${legacy["win32-x64-portable"]}.zip`, portable);
+  const store = { read: key => objects.get(key) ?? null, write: (key, bytes) => objects.set(key, bytes) };
+  validateManifest(legacy, "preview");
+  assert.throws(() => validateManifest({ ...legacy, "win32-x64-portable": "bad" }, "preview"), /digest/);
+  const first = await (await publisher(store, "preview")).commit(legacy);
+  assert.ok(first.v2.components.platforms["win32-x64"].portable);
+  const next = { ...legacy, version: "0.1.0-preview.next" };
+  delete next["win32-x64-portable"];
+  const published = await (await publisher(store, "preview")).commit(next);
+  assert.equal(published.v2.components.platforms["win32-x64"].portable, undefined);
+  const rolledBack = await (await publisher(store, "preview")).commit(null, new Map(), { rollback: first.release_plan_id });
+  assert.ok(rolledBack.v2.components.platforms["win32-x64"].portable);
+});
+
+test("site installers use v2 blobs and validate full UI on first install", () => {
+  const unix = readFileSync(resolve("site/install.sh"), "utf8");
+  const windows = readFileSync(resolve("site/install.ps1"), "utf8");
+  for (const source of [unix, windows]) {
+    assert.match(source, /channels\/v2\/preview\.json/);
+    assert.match(source, /blobs\//);
+    assert.match(source, /ui[\\/]ui-manifest\.json/);
+    assert.match(source, /--verify-ui/);
+    assert.match(source, /release-v2\.json/);
+    assert.match(source, /v2-migrated\.json/);
   }
 });
 
