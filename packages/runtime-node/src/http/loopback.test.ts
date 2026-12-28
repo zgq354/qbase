@@ -1021,7 +1021,7 @@ test("dev QBASE_UI_DIR allows write only when QBASE_UI_ALLOW_WRITE=1", async () 
   }
 });
 
-test("browser session enforces monotonic 2h idle TTL, 12h absolute TTL, 4-SSE cap, rejected-request non-touch and periodic UI tamper sweep", { timeout: 10000 }, async (t) => {
+test("browser session enforces TTL and limits, and entry UI checks revoke tampered sessions", { timeout: 10000 }, async (t) => {
   const HOUR = 60 * 60 * 1000;
   let wallNow = 1_700_000_000_000;
   let monoNow = 10_000;
@@ -1035,6 +1035,7 @@ test("browser session enforces monotonic 2h idle TTL, 12h absolute TTL, 4-SSE ca
     },
   });
   t.after(() => daemon.close());
+  const checkUi = t.mock.method(Loopback.prototype, "checkUi");
 
   // Desktop session is exempt from browser TTLs and supports 8 SSE streams.
   const desktopGrant = await requestHttp("http.issue_session", "read_write", 1);
@@ -1089,13 +1090,17 @@ test("browser session enforces monotonic 2h idle TTL, 12h absolute TTL, 4-SSE ca
   monoNow += 12 * HOUR;
   assert.equal((await desktopClient("/v1/health")).status, 200);
 
-  // Browser session 3: periodic cleanup timer revokes active read_write session & closes SSE on manifest tamper with zero new HTTP requests.
+  // Browser session 3: the memory-only cleanup timer stays idle; the root entry detects tampering.
   const t3 = await requestHttp("http.issue_ticket", "read_write", 1);
   const ex3 = await (await client(t3.origin)("/v1/auth/exchange", { ticket: t3.ticket }, { origin: t3.origin })).json();
   const b3 = client(t3.origin, ex3.data.session_token);
   const stream3 = frames(await b3("/v1/events"));
   await stream3("ready");
+  const checksBeforeIdle = checkUi.mock.callCount();
   await writeFile(join(uiReleaseDir, "ui/ui-manifest.json"), '{"tampered":true}');
+  await new Promise<void>(resolve => setTimeout(resolve, 80));
+  assert.equal(checkUi.mock.callCount(), checksBeforeIdle);
+  assert.equal((await fetch(t3.origin)).status, 409);
   await stream3("end");
   assert.equal((await b3("/v1/health")).status, 401);
 });
@@ -1563,13 +1568,13 @@ test("open logs requires a writable session, empty object and tracked fixed path
   assert.deepEqual(calls, [join(home, "runtime", "logs")]);
 });
 
-test("read-only HTTP avoids UI rehash and the next write POST revokes access immediately", async t => {
+test("ordinary HTTP and cleanup timer do not recheck UI; root entry revokes tampered sessions", async t => {
   const uiReleaseDir = await stageUi(home);
   const calls: string[] = [];
   const http = new Loopback(new VaultEvents(), {
     health: () => ({}), outcome: () => null, async execute() { throw Error("unexpected exec"); },
     async trackWrite(fn) { return await fn(); }, async openLogs(path) { calls.push(path); },
-  }, () => {}, new StaticUi(resolveInstallIdentity(uiReleaseDir)), { cleanupIntervalMs: 60_000 });
+  }, () => {}, new StaticUi(resolveInstallIdentity(uiReleaseDir)), { cleanupIntervalMs: 25 });
   t.after(async () => { http.drain(); await http.finish(); });
   const grant = await http.issue("http.issue_session", "read_write", true);
   if (!("session_token" in grant) || typeof grant.session_token !== "string") throw new Error("Expected session grant");
@@ -1583,19 +1588,23 @@ test("read-only HTTP avoids UI rehash and the next write POST revokes access imm
   http.checkUi = () => { checks++; return originalCheck(); };
   assert.equal((await fetch(origin + "/v1/health")).status, 200);
   assert.equal((await fetch(origin + asset)).status, 200);
+  assert.equal((await write("/v1/diagnostics/open-logs", {})).status, 200);
   assert.equal(checks, 0);
   const stream = frames(await write("/v1/events"));
   await stream("ready");
+  await new Promise<void>(resolve => setTimeout(resolve, 80));
+  assert.equal(checks, 0);
   const diskPath = join(uiReleaseDir, "ui", asset);
   const originalBytes = await readFile(diskPath);
   await writeFile(diskPath, "tampered immediately before write");
   const cachedAsset = await fetch(origin + asset);
   assert.equal(cachedAsset.status, 200);
   assert.deepEqual(Buffer.from(await cachedAsset.arrayBuffer()), originalBytes);
+  await new Promise<void>(resolve => setTimeout(resolve, 80));
   assert.equal(checks, 0);
-  assert.equal((await write("/v1/diagnostics/open-logs", {})).status, 401);
+  assert.equal((await fetch(origin)).status, 409);
   await stream("end");
-  assert.equal(calls.length, 0);
+  assert.equal(calls.length, 1);
   assert.equal(checks, 1);
   assert.equal((await write("/v1/health")).status, 401);
 });

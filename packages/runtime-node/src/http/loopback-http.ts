@@ -839,7 +839,6 @@ export class Loopback {
       this.publish(this.origin);
       this.state = "listening";
       this.cleanup = setInterval(() => {
-        this.checkUi();
         this.credentials.sweep();
       }, this.options?.cleanupIntervalMs ?? 5000);
       diagnostic("daemon.http", "listening");
@@ -865,7 +864,6 @@ export class Loopback {
       let response: Response;
       const raw = req.url ?? "";
       const full = this.ui.capability.ui_mode === "full";
-      const cachedRead = req.method === "GET" && (raw.startsWith("/assets/") || raw.startsWith("/v1/"));
 
       if (this.state !== "listening") response = fail("DRAINING");
       else if (this.active > 48) response = fail("LIMIT");
@@ -891,7 +889,9 @@ export class Loopback {
       else if (rev && (rev.length !== 1 || !/^[1-9]\d{0,9}$/.test(rev[0]!) || Number(rev[0]) > 0xffffffff))
         response = fail("BAD_REQUEST");
       else {
-        const uiValid = full && (raw === "/" || !cachedRead) ? this.checkUi() : true;
+        const uiValid = full && (raw === "/" || (req.method === "POST" && raw === "/v1/auth/exchange"))
+          ? this.checkUi()
+          : true;
         if (!uiValid && raw === "/") response = fail("CONFLICT");
         else if (raw.startsWith("/assets/"))
           response = req.method === "GET" ? (this.ui.serve(raw) ?? fail("NOT_FOUND")) : fail("METHOD");

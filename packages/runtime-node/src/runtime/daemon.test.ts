@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { QBASE_BACKUP_CONFIG_REL, runBackupAdd } from "../vault/backup.js";
 import { vaults } from "../http/http-business.js";
 import { Loopback } from "../http/loopback-http.js";
+import { UiBundle } from "../distribution/ui-bundle.js";
 import { TrayMenuController } from "./tray-menu.js";
 import { runInit } from "../vault/commands.js";
 import {
@@ -720,8 +721,11 @@ test("health refusal reaches discovery and HTTP callers without an issue attempt
   await isolatedScope(t);
   const handle = await startDaemonServer();
   try {
+    const checkUi = t.mock.method(Loopback.prototype, "checkUi");
+    assert.equal((await getDaemonStatus()).running, true);
+    assert.equal(checkUi.mock.callCount(), 0);
     const failure = { code: "UPGRADE_REQUIRED", target: "cli", message: "Update client" };
-    t.mock.method(Loopback.prototype, "checkUi", () => { throw failure; });
+    t.mock.getter(UiBundle.prototype, "capability", () => { throw failure; });
     const issue = t.mock.method(Loopback.prototype, "issue");
     await assert.rejects(getDaemonStatus(), failure);
     await assert.rejects(requestHttp("http.issue_session"), failure);
