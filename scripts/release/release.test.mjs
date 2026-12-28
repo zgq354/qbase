@@ -9,6 +9,7 @@ import test from "node:test";
 import { legacyStore } from "./fixtures/release-store.mjs";
 import { publisher, readReleaseNotesFile, validateReleaseNotes, authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest, resolveShellVersion, resolveCanaryVersion, resolvePublishVersion, assertFullGitHistory, readShellBaseVersion } from "./release.mjs";
 import { sha256 } from "./ui.mjs";
+import { runPublishCli } from "./publish-cli.mjs";
 import manifest from "./fixtures/e608a4c.json" with { type: "json" };
 
 test("channel flags and bootstrap never default a missing track to preview", async t => {
@@ -307,6 +308,33 @@ test("new releases omit Windows portable while historical plans retain rollback 
   assert.equal(published.v2.components.platforms["win32-x64"].portable, undefined);
   const rolledBack = await (await publisher(store, "preview")).commit(null, new Map(), { rollback: first.release_plan_id });
   assert.equal(rolledBack.v2.components.platforms["win32-x64"].portable, undefined);
+});
+
+test("CLI publisher builds real archives and commits their v2 manifest", async t => {
+  const { objects } = legacyStore();
+  const dir = mkdtempSync(join(tmpdir(), "qbase-publish-cli-test-"));
+  const entryPoint = join(dir, "cli.js");
+  writeFileSync(entryPoint, "console.log('publish cli regression fixture');\n");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const plan = await runPublishCli({ argv: ["--dry-run", "--channel", "preview"], entryPoint, version: "0.1.0-preview.regression",
+    store: { read: async key => objects.get(key) ?? null, write: async (key, bytes) => objects.set(key, bytes) } });
+  const platforms = plan.v2.components.platforms;
+  const unixCli = platforms["linux-x64"].cli;
+  const macCli = platforms["darwin-arm64"].cli;
+  const winCli = platforms["win32-x64"].cli;
+  assert.deepEqual(macCli, unixCli);
+  assert.equal(unixCli.format, "tar.gz");
+  assert.match(unixCli.path, /^blobs\/cli\/[a-f0-9]{2}\/[a-f0-9]{64}\.tar\.gz$/);
+  assert.ok(objects.has(unixCli.path));
+  assert.equal(sha256(objects.get(unixCli.path)), unixCli.sha256);
+  assert.equal(winCli.format, "zip");
+  assert.match(winCli.path, /^blobs\/cli\/[a-f0-9]{2}\/[a-f0-9]{64}\.zip$/);
+  assert.ok(objects.has(winCli.path));
+  assert.equal(platforms["win32-x64"].portable, undefined);
+  assert.equal(sha256(objects.get(winCli.path)), winCli.sha256);
+  assert.ok(objects.has(`channels/history/preview/${plan.release_plan_id}.json`));
+  assert.ok(objects.has("channels/v2/preview.json"));
 });
 
 test("bootstrap writer can initialize before generated blobs are supplied to commit", async () => {
