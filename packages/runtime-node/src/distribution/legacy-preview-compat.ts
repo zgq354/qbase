@@ -9,6 +9,10 @@ function legacyRoot(root: string) {
   return (process.platform === "win32" ? name.toLowerCase() : name) === "preview";
 }
 
+export function isLegacyPreviewRoot(root: string) {
+  return legacyRoot(root);
+}
+
 export function targetLauncher(current: string, managedLayout: boolean) {
   return managedLayout ? current : current.replace("# qbase-managed", "# qbase-preview");
 }
@@ -16,6 +20,14 @@ export function targetLauncher(current: string, managedLayout: boolean) {
 export function readReleaseReceiptPath(dir: string) {
   const file = join(dir, "release.json");
   return lstatSync(file, { throwIfNoEntry: false }) ? file : join(dir, "preview.json");
+}
+
+export function releaseReceiptNames() {
+  return ["release.json", "preview.json"] as const;
+}
+
+export function otherReleaseReceiptPath(dir: string, selected: string) {
+  return join(dir, basename(selected) === "release.json" ? "preview.json" : "release.json");
 }
 
 export async function writeReleaseReceipt(dir: string, bytes: Uint8Array, managedLayout = true) {

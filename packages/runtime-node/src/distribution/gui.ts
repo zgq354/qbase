@@ -10,6 +10,7 @@ import type { InstallIdentity } from "./install-identity.js";
 import { component, origin, project, checksum, label } from "./manifest-v2.js";
 import { competitors, guard, guiTarget, inspect, mac, place, present, run, signer } from "./gui-native.js";
 import { unzip } from "./windows-archive.js";
+import { isLegacyPreviewRoot } from "./legacy-preview-compat.js";
 
 export class GuiNotPublishedOnChannelError extends Error {
   readonly code = "GUI_NOT_PUBLISHED_ON_CHANNEL";
@@ -208,6 +209,9 @@ export async function guiStatusReadOnly(
 }
 
 export async function guiOperation(host: ShellHost, id: InstallIdentity, services: Services, action?: "install" | "update" | "status") {
+  if ((action === "install" || action === "update") && isLegacyPreviewRoot(id.installRoot)) {
+    throw Error("The legacy preview installation root is incompatible with the current desktop shell installer. Migrate with the official .dmg, or run qbase --uninstall before a fresh install.");
+  }
   const { shell, isProcessAlive } = host;
   const file = join(id.installRoot, "gui-update-state.json");
   const exists = await present(file);

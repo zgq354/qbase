@@ -26,6 +26,63 @@ const testEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !["PSMODULEPATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "QBASE_CHANNEL", "QBASE_DATA_HOME"].includes(key.toUpperCase())));
 const refs = ["c889898", "b69c2fd", "a98d963","48c5b86"];
 
+test("Windows installer move retry handles locked files and preserves terminal errors", t => {
+  if (!win) return t.skip("PowerShell move behavior is exercised on windows-latest");
+  const installer = readFileSync(resolve("site/install.ps1"), "utf8");
+  const start = installer.indexOf("function Invoke-MoveWithRetry");
+  const end = installer.indexOf("$activated = $false", start);
+  assert.ok(start >= 0 && end > start, "installer retry function must be extractable");
+  const helper = installer.slice(start, end);
+  const powershell = resolve(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
+  const optionalPwsh = spawnSync("where.exe", ["pwsh.exe"], { encoding: "utf8", env: testEnv });
+  const executables = [powershell, ...(optionalPwsh.status === 0 ? [optionalPwsh.stdout.trim().split(/\r?\n/)[0]] : [])];
+  for (const executable of executables) {
+    const script = `${helper}
+$ErrorActionPreference = 'Stop'
+$base = Join-Path ([IO.Path]::GetTempPath()) ('qbase-retry-' + [guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($base)
+try {
+  $source = Join-Path $base 'locked-source.txt'; $destination = Join-Path $base 'locked-destination.txt'
+  [IO.File]::WriteAllText($source, 'move payload')
+  $held = [IO.File]::Open($source, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+  $release = [Action]({ Start-Sleep -Milliseconds 350; $held.Dispose() }.GetNewClosure())
+  [void][Threading.Tasks.Task]::Run($release)
+  $script:lockedAttempts = 0
+  Invoke-MoveWithRetry { $script:lockedAttempts++; [IO.File]::Move($source, $destination) }
+  if (!(Test-Path -LiteralPath $destination) -or $script:lockedAttempts -lt 2) { throw 'locked File.Move did not retry' }
+
+  $moveSource = Join-Path $base 'move-item-source.txt'; $moveDestination = Join-Path $base 'move-item-destination.txt'
+  [IO.File]::WriteAllText($moveSource, 'move-item payload')
+  $held = [IO.File]::Open($moveSource, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+  $release = [Action]({ Start-Sleep -Milliseconds 350; $held.Dispose() }.GetNewClosure())
+  [void][Threading.Tasks.Task]::Run($release)
+  $script:itemAttempts = 0
+  Invoke-MoveWithRetry { $script:itemAttempts++; Move-Item -LiteralPath $moveSource -Destination $moveDestination -ErrorAction Stop }
+  if (!(Test-Path -LiteralPath $moveDestination) -or $script:itemAttempts -lt 2) { throw 'locked Move-Item did not retry' }
+
+  $watch = [Diagnostics.Stopwatch]::StartNew(); $script:missingAttempts = 0
+  try { Invoke-MoveWithRetry { $script:missingAttempts++; [IO.File]::Move((Join-Path $base 'missing'), (Join-Path $base 'never')) }; throw 'FileNotFoundException was accepted' }
+  catch { if ($_.Exception -isnot [IO.FileNotFoundException] -and $_.Exception.InnerException -isnot [IO.FileNotFoundException]) { throw } }
+  if ($script:missingAttempts -ne 1 -or $watch.ElapsedMilliseconds -gt 1000) { throw 'FileNotFoundException was retried' }
+
+  $script:exhaustedAttempts = 0; $watch.Restart()
+  try { Invoke-MoveWithRetry { $script:exhaustedAttempts++; throw [IO.IOException]::new('locked until exhausted') }; throw 'retry exhaustion was accepted' }
+  catch { if ($_.Exception -isnot [IO.IOException] -or $_.Exception.Message -ne 'locked until exhausted') { throw } }
+  if ($script:exhaustedAttempts -ne 10 -or $watch.ElapsedMilliseconds -lt 2500) { throw 'retry budget did not exhaust after ten attempts' }
+
+  $marker = Join-Path $base 'v2-migrated.json'; $markerTemp = Join-Path $base 'marker-temp.json'; $markerBackup = Join-Path $base 'marker-backup.json'
+  [IO.File]::WriteAllText($marker, 'old'); [IO.File]::WriteAllText($markerTemp, 'new'); $script:markerAttempts = 0
+  Invoke-MoveWithRetry { $script:markerAttempts++; [IO.File]::Replace($markerTemp, $marker, $markerBackup) }
+  try { throw [IO.IOException]::new('simulated backup cleanup failure') } catch { }
+  if ($script:markerAttempts -ne 1 -or [IO.File]::ReadAllText($marker) -ne 'new') { throw 'marker cleanup retried a completed replacement' }
+} finally { Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue }
+`;
+    const encoded = Buffer.from(script, "utf16le").toString("base64");
+    const result = spawnSync(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { encoding: "utf8", env: testEnv, timeout: 20000 });
+    assert.equal(result.status, 0, `${executable} failed:\n${result.stdout}\n${result.stderr}`);
+  }
+});
+
 async function bundle(ref, folder) {
   mkdirSync(folder, { recursive: true });
   if (ref !== "current") {

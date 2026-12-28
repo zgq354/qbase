@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   classifyGuiManifestAvailability,
   guiExitCode,
@@ -8,10 +11,13 @@ import {
   decide,
   formatGuiStatusLines,
   guiLaunchEnvironment,
+  guiOperation,
   GuiNotPublishedOnChannelError,
   requireAutoGui,
   type GuiTransaction,
 } from "./gui.js";
+import { isLegacyPreviewRoot } from "./legacy-preview-compat.js";
+import type { InstallIdentity } from "./install-identity.js";
 import { codesignRequirement, hasArm64MachO, mac } from "./gui-native.js";
 import { component, project } from "./manifest-v2.js";
 import { resolveGuiUpdateFromManifest } from "@qbase/core/daemon-protocol";
@@ -31,6 +37,35 @@ test("live GUI manifest metadata resolves availability, notes and channel alignm
 test("GUI rollback is an unsuccessful CLI outcome", () => {
   assert.equal(guiExitCode({ state: "rolled_back" }), 1);
   assert.equal(guiExitCode({ state: "committed" }), 0);
+});
+
+test("legacy preview GUI install and update fail before network or host access", async t => {
+  const root = await mkdtemp(join(tmpdir(), "qbase-gui-legacy-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const legacyRoot = join(root, "preview");
+  await mkdir(legacyRoot);
+  assert.equal(isLegacyPreviewRoot(legacyRoot), true);
+  const id = { installRoot: legacyRoot, channel: "preview" } as InstallIdentity;
+  let downloads = 0;
+  let shellCalls = 0;
+  const host = {
+    isProcessAlive: () => "dead" as const,
+    shell: async () => { shellCalls += 1; return null; },
+  };
+  const services = {
+    ready: async () => "daemon",
+    download: async () => { downloads += 1; return Buffer.from("{}"); },
+  };
+  for (const action of ["install", "update"] as const) {
+    await assert.rejects(guiOperation(host, id, services, action), /legacy preview.*incompatible.*\.dmg.*--uninstall/i);
+  }
+  assert.equal(downloads, 0);
+  assert.equal(shellCalls, 0);
+  assert.equal(await guiOperation(host, id, services), undefined, "CLI update recovery hook remains a no-op without a pending transaction");
+  assert.equal(shellCalls, 0);
+  const status = await guiOperation(host, id, services, "status");
+  assert.equal((status as { running?: boolean } | undefined)?.running, false);
+  assert.equal(downloads, 1, "status remains a read-only manifest check");
 });
 
 test("GUI child launch scopes restore state to rollback launches", () => {
