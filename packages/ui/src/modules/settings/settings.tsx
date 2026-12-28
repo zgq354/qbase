@@ -86,8 +86,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
       block: selected === "about" ? "end" : "center",
     });
   };
-  const focusSettingsSection = (selected: SettingsSection) => {
-    const activeNonce = handledSectionNonce.current;
+  const revealSection = (selected: SettingsSection) => {
     requestAnimationFrame(() => {
       scrollSectionIntoView(selected);
       if (highlightTimer.current !== undefined) window.clearTimeout(highlightTimer.current);
@@ -98,17 +97,22 @@ export default function SettingsModule({ client, active, showHeader = true, them
       }, 1500);
       if (!desktop) onClearSection?.();
     });
+  };
+  const focusSettingsSection = (selected: SettingsSection) => {
+    const activeNonce = handledSectionNonce.current;
     if (selected === "about" && active && !pending.current && !busy && !executing && !updateCheck.isFetching && client.isActive()) {
       const req = updateCheck.refetch() as Promise<unknown> | undefined;
       if (req && typeof req.finally === "function") {
         void req.finally(() => {
           if (!mounted.current || handledSectionNonce.current !== activeNonce) return;
-          requestAnimationFrame(() => requestAnimationFrame(() => {
-            if (mounted.current && handledSectionNonce.current === activeNonce) scrollSectionIntoView("about");
-          }));
+          requestAnimationFrame(() => {
+            if (mounted.current && handledSectionNonce.current === activeNonce) revealSection("about");
+          });
         });
+        return;
       }
     }
+    revealSection(selected);
   };
   useEffect(() => {
     if (!sectionRequest || (sectionRequest.section !== "about" && sectionRequest.section !== "cli") ||
