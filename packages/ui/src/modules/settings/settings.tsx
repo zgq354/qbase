@@ -557,10 +557,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
             </Tooltip>
           </div>}
           {showAutoCheckRow && <div className="setting-row">
-            <div>
-              <div className="list-title">自动检查更新</div>
-              <p className="muted-copy">活跃使用时每 2 小时静默检查本地服务与桌面端更新，离线时自动跳过。</p>
-            </div>
+            <div className="list-title">自动检查更新</div>
             <button type="button" role="switch" aria-checked={autoCheckUpdates}
               aria-label="自动检查更新" className={autoCheckUpdates ? "switch-btn checked" : "switch-btn"}
               disabled={!active || client.scope !== "read_write" || !client.isActive() || savingAutoCheck}
