@@ -289,20 +289,24 @@ test("portable ZIP includes install.json and rejects kind, channel and self-refe
 
 test("new releases omit Windows portable while historical plans retain rollback support", async () => {
   const { objects, v1 } = legacyStore();
-  const portable = Buffer.from("historical portable object");
-  const legacy = { ...v1, "win32-x64-portable": sha256(portable) };
-  objects.set(`objects/${legacy["win32-x64-portable"]}.zip`, portable);
+  const legacy = { ...v1, "win32-x64-portable": "f".repeat(64) };
   const store = { read: key => objects.get(key) ?? null, write: (key, bytes) => objects.set(key, bytes) };
   validateManifest(legacy, "preview");
   assert.throws(() => validateManifest({ ...legacy, "win32-x64-portable": "bad" }, "preview"), /digest/);
-  const first = await (await publisher(store, "preview")).commit(legacy);
-  assert.ok(first.v2.components.platforms["win32-x64"].portable);
+  const imported = await publisher(store, "preview");
+  assert.equal(imported.active.release_plan_id, "fixture-plan");
+  const migrated = await imported.commit(null, new Map(), { rollback: "fixture-plan" });
+  assert.equal("v1" in migrated, false);
+  const first = await (await publisher(store, "preview")).commit(legacy, new Map(), { gitOnly: true });
+  assert.equal(first.v2.components.platforms["win32-x64"].portable, undefined);
+  assert.equal([...objects.keys()].some(key => key.startsWith("objects/")), false);
+  assert.equal(objects.has("channels/preview.json"), false);
   const next = { ...legacy, version: "0.1.0-preview.next" };
   delete next["win32-x64-portable"];
-  const published = await (await publisher(store, "preview")).commit(next);
+  const published = await (await publisher(store, "preview")).commit(next, new Map(), { gitOnly: true });
   assert.equal(published.v2.components.platforms["win32-x64"].portable, undefined);
   const rolledBack = await (await publisher(store, "preview")).commit(null, new Map(), { rollback: first.release_plan_id });
-  assert.ok(rolledBack.v2.components.platforms["win32-x64"].portable);
+  assert.equal(rolledBack.v2.components.platforms["win32-x64"].portable, undefined);
 });
 
 test("site installers use v2 blobs and validate full UI on first install", () => {
@@ -330,7 +334,7 @@ test("remoteStore originRead reads R2 via wrangler, distinguishes missing keys, 
       calls.push([cmd, args]);
       const key = args[3];
       const file = args[6];
-      if (key === "dl-qbase/channels/preview.json") {
+      if (key === "dl-qbase/channels/v2/preview.json") {
         writeFileSync(file, '{"ok":true}\n');
         return { status: 0, stdout: "", stderr: "" };
       }
@@ -348,9 +352,9 @@ test("remoteStore originRead reads R2 via wrangler, distinguishes missing keys, 
     },
   });
 
-  assert.equal((await store.read("channels/preview.json")).toString("utf8"), '{"ok":true}\n');
+  assert.equal((await store.read("channels/v2/preview.json")).toString("utf8"), '{"ok":true}\n');
   assert.equal(calls[0][0], "wrangler");
-  assert.deepEqual(calls[0][1].slice(0, 6), ["r2", "object", "get", "dl-qbase/channels/preview.json", "--remote", "--file"]);
+  assert.deepEqual(calls[0][1].slice(0, 6), ["r2", "object", "get", "dl-qbase/channels/v2/preview.json", "--remote", "--file"]);
   assert.equal(await store.read("channels/missing.json"), null);
   await assert.rejects(store.read("blobs/node/40/404deadbeef.tar.gz"), /Authentication error/);
   await assert.rejects(store.read("channels/oversize.json"), /Release conflict: channels\/oversize\.json/);
@@ -477,6 +481,10 @@ test("windows gui_installer publishes independent shell versions, survives CLI u
       /GUI installer metadata/,
     );
     published = await (await open()).commit(v1, new Map(), { gitOnly: true, guiInstaller: { ref, bytes: installerBytes } });
+    await (await open()).commit(v1, new Map(), { gitOnly: true, guiInstaller: { ref, bytes: installerBytes } });
+    const differentBytes = Buffer.from("different installer bytes");
+    const differentRef = { ...ref, sha256: sha256(differentBytes), size: differentBytes.length };
+    await assert.rejects((await open()).commit(v1, new Map(), { gitOnly: true, guiInstaller: { ref: differentRef, bytes: differentBytes } }), /Refusing to overwrite existing installer/);
   } finally {
     process.chdir(cwd);
   }

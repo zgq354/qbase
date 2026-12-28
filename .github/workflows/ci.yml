@@ -38,7 +38,7 @@ jobs:
         run: pnpm --filter @qbase/ui exec node bundle.mjs --verify
 
       - name: Verify release policy and packaging
-        run: node --test scripts/release/release.test.mjs scripts/release/sign-macos-git.test.mjs
+        run: node --test scripts/release/release.test.mjs scripts/release/sign-macos-git.test.mjs scripts/release/gc-r2.test.mjs
 
       - name: Check site sync drift
         run: |

@@ -1,0 +1,49 @@
+name: GC dl-qbase R2 Storage
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        type: boolean
+        default: true
+        description: "Dry run only (list deletable objects and freed MB without deleting)"
+      keep_canary_history:
+        type: string
+        default: "5"
+        description: "Number of recent canary history plans to keep (1-100)"
+
+permissions:
+  contents: read
+
+jobs:
+  gc:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: dl-qbase-r2-gc
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Validate retention input
+        env:
+          KEEP_CANARY_HISTORY: ${{ inputs.keep_canary_history }}
+        run: |
+          if ! [[ "$KEEP_CANARY_HISTORY" =~ ^[1-9][0-9]*$ ]] || (( KEEP_CANARY_HISTORY < 1 || KEEP_CANARY_HISTORY > 100 )); then
+            echo "keep_canary_history must be an integer from 1 to 100" >&2
+            exit 1
+          fi
+      - name: Plan or apply R2 cleanup
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          KEEP_CANARY_HISTORY: ${{ inputs.keep_canary_history }}
+        run: |
+          if [[ "$DRY_RUN" == "true" ]]; then
+            node scripts/release/gc-r2.mjs --dry-run --keep-canary-history "$KEEP_CANARY_HISTORY"
+          else
+            node scripts/release/gc-r2.mjs --apply --keep-canary-history "$KEEP_CANARY_HISTORY"
+          fi

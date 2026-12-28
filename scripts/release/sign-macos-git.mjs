@@ -8,7 +8,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const BASE_URL = "https://dl-qbase.zgq.me";
-export const CHANNEL_KEY = "channels/preview.json";
+export const CHANNEL_KEY = "channels/v2/preview.json";
 export const UPSTREAM_DUGITE = {
   version: "v2.56.1",
   url: "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v2.56.1-238326e-macOS-arm64.tar.gz",
@@ -22,6 +22,17 @@ export const REQUIRED_DARWIN_GIT_ENTRIES = [
   "git/bin/git-receive-pack",
   "git/bin/git-upload-pack",
 ];
+
+export function projectV2Manifest(v2) {
+  if (v2?.schema_version !== 2 || v2.channel !== "preview" || typeof v2.version !== "string" || !v2.components?.platforms) {
+    throw new Error("Invalid preview v2 manifest");
+  }
+  const manifest = { schema_version: 1, channel: v2.channel, version: v2.version, release_plan_id: v2.release_plan_id };
+  for (const platform of ["linux-x64", "darwin-arm64", "win32-x64"]) {
+    for (const part of ["node", "git", "cli"]) manifest[`${platform}-${part}`] = v2.components.platforms[platform]?.[part]?.sha256;
+  }
+  return manifest;
+}
 
 export const shaBytes = (buf) => createHash("sha256").update(buf).digest("hex");
 export const shaFile = (path) => shaBytes(readFileSync(path));
@@ -214,7 +225,7 @@ async function resolveCopyingFile(currentManifest, workDir) {
     throw new Error("Invalid remote darwin-arm64-git digest for COPYING extraction");
   }
   const existingTar = join(workDir, "existing-darwin-git.tar.gz");
-  const bytes = await fetchVerified(`${BASE_URL}/objects/${existingDigest}.tar.gz`, existingDigest);
+  const bytes = await fetchVerified(`${BASE_URL}/blobs/git/${existingDigest.slice(0,2)}/${existingDigest}.tar.gz`, existingDigest);
   writeFileSync(existingTar, bytes);
   const extractDir = join(workDir, "existing-git");
   mkdirSync(extractDir, { recursive: true });
@@ -232,7 +243,7 @@ async function verifyUpstreamNodeSignature(currentManifest, workDir) {
     throw new Error("Invalid remote darwin-arm64-node digest");
   }
   const nodeTar = join(workDir, "darwin-arm64-node.tar.gz");
-  const bytes = await fetchVerified(`${BASE_URL}/objects/${nodeDigest}.tar.gz`, nodeDigest);
+  const bytes = await fetchVerified(`${BASE_URL}/blobs/node/${nodeDigest.slice(0,2)}/${nodeDigest}.tar.gz`, nodeDigest);
   writeFileSync(nodeTar, bytes);
   const nodeDir = join(workDir, "node-check");
   mkdirSync(nodeDir, { recursive: true });
@@ -264,7 +275,7 @@ async function main() {
   const work = mkdtempSync(join(tmpdir(), "qbase-macos-git-"));
   try {
     const writer = publish && await gitPublisher(remoteStore(work));
-    const currentManifest = writer ? writer.base : JSON.parse(await fetchVerified(BASE_URL+"/"+CHANNEL_KEY));
+    const currentManifest = writer ? writer.base : projectV2Manifest(JSON.parse(await fetchVerified(BASE_URL+"/"+CHANNEL_KEY)));
     if (currentManifest.schema_version !== 1 || currentManifest.channel !== "preview") throw Error("Invalid preview manifest");
     // 1. Verify official upstream darwin-arm64-node signature (read-only check, never re-sign)
     await verifyUpstreamNodeSignature(currentManifest, work);
@@ -343,7 +354,7 @@ async function main() {
       return;
     }
 
-    const objectKey = `objects/${archiveSha}.tar.gz`;
+    const objectKey = `blobs/git/${archiveSha.slice(0,2)}/${archiveSha}.tar.gz`;
     await writer.commit(buildNextManifest(currentManifest,archiveSha),
       new Map([[objectKey,readFileSync(archivePath)]]),{gitOnly:true});
   } finally {

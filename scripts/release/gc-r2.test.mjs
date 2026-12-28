@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { encodeR2Key, parseGcArgs, planR2Gc } from "./gc-r2.mjs";
+
+function manifest(channel, id, refs = []) {
+  const platforms = {};
+  for (const platform of ["linux-x64", "darwin-arm64", "win32-x64"]) {
+    platforms[platform] = {};
+    for (const name of ["node", "git", "cli"]) platforms[platform][name] = { path: `blobs/${name}/${id.slice(0,2)}/${id}-${platform}-${name}.tar.gz` };
+  }
+  refs.forEach((path, i) => { platforms["darwin-arm64"][i ? "gui_installer" : "gui"] = { path }; });
+  return { schema_version: 2, channel, release_plan_id: id, components: { ui: { path: `blobs/ui/${id}.tar.gz` }, platforms } };
+}
+function setup() {
+  const v2Channels = { preview: manifest("preview", "p-active"), stable: manifest("stable", "s-active"), canary: manifest("canary", "c-0") };
+  const historyPlans = {};
+  for (const [channel, prefix, count] of [["preview", "p", 3], ["stable", "s", 2], ["canary", "c", 8]]) for (let i=0;i<count;i++) {
+    const id = `${prefix}-${i}`;
+    historyPlans[`channels/history/${channel}/${id}.json`] = { release_plan_id: id, v1: { legacy: true }, v2: { ...manifest(channel, id, [`installers/${channel}/${id}.exe`]), published_at: `2026-01-${String(i+1).padStart(2,"0")}T00:00:00Z` } };
+  }
+  historyPlans[`channels/history/canary/c-0.json`].v2 = manifest("canary", "c-0");
+  const keys = ["channels/v2/preview.json", "channels/v2/stable.json", "channels/v2/canary.json", ...Object.keys(historyPlans), "objects/old.tar.gz", "channels/preview.json", "blobs/cli/dead.zip", "blobs/cli/unused-portable.zip", "installers/canary/old.exe", "installers/preview/old.exe"];
+  for (const channel of Object.keys(v2Channels)) {
+    const m = v2Channels[channel]; keys.push(m.components.ui.path);
+    for (const parts of Object.values(m.components.platforms)) for (const part of ["node","git","cli","gui","gui_installer"]) if (parts[part]?.path) keys.push(parts[part].path);
+  }
+  for (const plan of Object.values(historyPlans)) {
+    keys.push(plan.v2.components.ui.path);
+    for (const parts of Object.values(plan.v2.components.platforms)) for (const part of ["node","git","cli","gui","gui_installer"]) if (parts[part]?.path) keys.push(parts[part].path);
+  }
+  return { v2Channels, historyPlans, objects: [...new Set(keys)].map(key => ({ key, size: 1024 })) };
+}
+
+test("GC args default dry-run and enforce retention and bucket values", () => {
+  assert.deepEqual(parseGcArgs([]), { mode: "--dry-run", dryRun: true, keepCanaryHistory: 5, bucket: "dl-qbase" });
+  assert.equal(parseGcArgs(["--apply", "--keep-canary-history", "1", "--bucket", "bucket-1"]).dryRun, false);
+  for (const args of [["--keep-canary-history", "0"], ["--keep-canary-history", "05"], ["--keep-canary-history", "101"], ["--keep-canary-history", "1.5"], ["--wat"], ["--bucket", "bad/name"]]) assert.throws(() => parseGcArgs(args));
+});
+
+test("R2 object key encoding preserves slash separators and encodes segment characters", () => {
+  assert.equal(encodeR2Key("channels/history/preview/plan id#.json"), "channels/history/preview/plan%20id%23.json");
+});
+
+test("GC keeps active channels, stable and preview history, and a bounded canary window", () => {
+  const input = setup();
+  const plan = planR2Gc({ ...input, keepCanaryHistory: 3 });
+  for (const key of ["channels/v2/preview.json", "channels/v2/stable.json", "channels/v2/canary.json", "channels/history/preview/p-0.json", "channels/history/preview/p-2.json", "channels/history/stable/s-0.json", "channels/history/stable/s-1.json", "channels/history/canary/c-0.json", "channels/history/canary/c-7.json", "channels/history/canary/c-6.json"]) assert.ok(!plan.deletions.some(item => item.key === key), key);
+  for (const key of ["channels/history/canary/c-4.json", "objects/old.tar.gz", "channels/preview.json", "blobs/cli/dead.zip", "blobs/cli/unused-portable.zip", "installers/canary/old.exe", "installers/preview/old.exe"]) assert.ok(plan.deletions.some(item => item.key === key), key);
+  assert.ok(plan.byPrefix["objects/"].deleteCount > 0);
+  assert.equal(plan.deleteCount, plan.deletions.length);
+});
+
+test("GC fails closed for corrupt active manifests and needs preview or canary", () => {
+  const input = setup();
+  assert.throws(() => planR2Gc({ ...input, v2Channels: { ...input.v2Channels, stable: { schema_version: 1 } } }), /Invalid active v2 manifest/);
+  assert.throws(() => planR2Gc({ ...input, v2Channels: { stable: input.v2Channels.stable } }), /preview or canary/);
+});
+
+test("manual workflow defaults to dry-run and is restricted to main", () => {
+  const workflow = readFileSync(".github/workflows/r2-gc.yml", "utf8");
+  assert.match(workflow, /dry_run:\s+type: boolean\s+default: true/);
+  assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/);
+  assert.match(workflow, /actions\/setup-node@v7/);
+  assert.match(workflow, /\^\[1-9\]\[0-9\]\*\$/);
+});

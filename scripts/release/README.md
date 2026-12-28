@@ -21,7 +21,7 @@ node scripts/release/verify.mjs
 node scripts/release/stage.mjs --local
 ```
 
-构建输出位于 `build/preview/`。只分发双清单引用的 `blobs/` 与 `objects/` 对象，勿上传整个目录。未提交构建带 `.local`，不能发布。`verify.mjs` 在 Linux 或 macOS 临时家目录验证首装、快照、镜像、拦截受管复装、失败保留旧版和缺失私有 Git 时拒绝回退。最后一条使用 Wrangler 本地 R2，逐件回读校验，最后写频道，不碰远端。
+构建输出位于 `build/preview/`。只分发 `channels/v2/` 清单引用的 `blobs/` 对象，勿上传整个目录。未提交构建带 `.local`，不能发布。`verify.mjs` 在 Linux 或 macOS 临时家目录验证首装、快照、镜像、拦截受管复装、失败保留旧版和缺失私有 Git 时拒绝回退。最后一条使用 Wrangler 本地 R2，逐件回读校验，最后写 v2 频道，不碰远端。
 
 内测试装目录保持 `channels/v2/` 和 `blobs/` 的相对位置。macOS / Linux 运行 `sh site/install.sh build/preview`，安装到 `~/.local/bin/qbase`。Windows 在允许脚本的标准用户会话运行 `./site/install.ps1 -SourceDir ./build/preview`，加 `-NoPath` 可跳过用户 PATH 修改。Windows 用户也可使用 NSIS 桌面安装器 `qbase-setup.exe`。禁止要求关闭系统防护。
 
@@ -48,15 +48,20 @@ HOME="$trial" "$trial/.local/bin/qbase" --version
 发布入口仅接受官方仓库 `main` 的对应 Actions 工作流、匹配的 HEAD 和干净的受跟踪文件。两条主轨按独立互斥组串行发布，本地只执行检查和 dry run：
 
 - **Canary 自动发布（`.github/workflows/release-canary.yml` 与 `.github/workflows/release-macos-shell.yml`，共用互斥组 `dl-qbase-canary-channel`）**：`main` 分支命中 CLI / UI / 发布脚本等路径的 push 后自动执行 `node scripts/release/publish-cli.mjs --publish --channel canary`（亦支持手动 `workflow_dispatch` 传入 `rollback_plan_id` 回滚或 `init_from` 首次建轨）；命中 `packages/shell-tauri/**` 或壳发布脚本的 push 会自动触发 `release-macos-shell.yml` 签名公证并串行执行 `node scripts/release/publish-shell.mjs --channel canary`，依赖仓库级变量 `QBASE_TEAM_ID` 作为客户端与发布端共同的 Apple Team ID 信任锚点，仅供开发与前沿自测；
-- **Preview 手动发布与回滚（`.github/workflows/release-preview.yml` 与 `.github/workflows/release-macos-shell.yml`，共用互斥组 `dl-qbase-preview-channel`）**：完全从 `main` push 解耦，仅接受手动 `workflow_dispatch` 执行 `node scripts/release/publish-cli.mjs --publish --channel preview`（或传 `rollback_plan_id` 回滚到历史双清单计划）及 `release-macos-shell.yml`（`publish=true`、`channel=preview`），作为对外默认主轨；
+- **Preview 手动发布与回滚（`.github/workflows/release-preview.yml` 与 `.github/workflows/release-macos-shell.yml`，共用互斥组 `dl-qbase-preview-channel`）**：完全从 `main` push 解耦，仅接受手动 `workflow_dispatch` 执行 `node scripts/release/publish-cli.mjs --publish --channel preview`（或传 `rollback_plan_id` 回滚到历史发布计划）及 `release-macos-shell.yml`（`publish=true`、`channel=preview`），作为对外默认主轨；
 - **完整构建与 macOS 原生签名**：完整构建的受审核发布命令为 `node scripts/release/stage.mjs --publish-reviewed-preview`；macOS 原生精简 Git 的自动签名与公证由独立工作流 `.github/workflows/release-macos-native.yml`（共用 `dl-qbase-preview-channel` 互斥组）经受保护的 `macos-signing` Environment 在 GitHub 官方托管 `macos-15` runner 上执行 `node scripts/release/sign-macos-git.mjs`，默认 `publish=false` 仅产待验收 Artifact，物理 Mac 保留 `com.apple.quarantine` 实测通过后再以 `publish=true` 更新清单。
 
-采用 **`schema_version: 2` 双清单发布**，且发布器在核验旧清单、历史计划与已有对象时经 `wrangler r2 object get` **直读 R2 origin**（避免经过 CDN 缓存读到陈旧清单）：不可变组件按模块分桶写入 `blobs/<module>/<aa>/<sha256>.<ext>`（同时为旧客户端保留 v1 `objects/<sha256>.tar.gz|zip` 引用），不可变发布计划写入 `channels/history/<channel>/<plan_id>.json`，逐件回读校验全部通过后再依次原子切换 v2 与平铺 v1 清单。回滚复用已校验历史计划与对象生成新计划，不写 `stable`。新发布省略 Windows portable；历史计划仍可验证和回滚。
+采用 **纯 `schema_version: 2` 发布**，且发布器在核验旧清单、历史计划与已有对象时经 `wrangler r2 object get` **直读 R2 origin**（避免经过 CDN 缓存读到陈旧清单）：不可变组件按模块分桶写入 `blobs/<module>/<aa>/<sha256>.<ext>`，不可变发布计划写入 `channels/history/<channel>/<plan_id>.json`，逐件回读校验全部通过后再切换 `channels/v2/<channel>.json` 指针。回滚复用已校验历史计划与 blob 生成新计划，不写 `stable`。新发布省略 Windows portable；历史 dual-manifest 计划仍可验证和回滚，但只使用其中的 v2 数据。相同 `installers/<channel>/...` 版本路径若已有不同字节会拒绝覆盖，以保持 immutable CDN 缓存稳定。
 
 安装脚本由 Pages 原生 Git 集成随主线合入发布，不手动覆盖站点。确认 `/install.sh` 和 `/install.ps1` 返回脚本而非 HTML 后，再在对应平台省略本地目录参数试装，核对 `qbase update check --json` 的三个组件均为 `current`。Skill 独立读取官网清单，不随 CLI 包发布。
 
 ## 4. 建轨与回归
 
-`node scripts/release/publish-cli.mjs --dry-run --channel preview` 只读目标轨（经 R2 origin 直读）。缺少清单会停止。新轨必须显式传入 `--init-from <仓库相对路径>`，基础清单须与已审查提交的内容一致，且目标明确返回 404。脚本检查所有平台摘要，校验沿用的对象，重打 CLI 与静态 UI，生成双清单与历史计划并改写通道。`canary` 已由 `release-canary.yml` 开放自动发布；`stable` 的公开写入仍需另行授权。
+`node scripts/release/publish-cli.mjs --dry-run --channel preview` 只读目标轨（经 R2 origin 直读）。缺少清单会停止。新轨必须显式传入 `--init-from <仓库相对路径>`，基础清单须与已审查提交的内容一致，且目标明确返回 404。脚本检查所有平台摘要，校验沿用的 blob，重打 CLI 与静态 UI，生成 v2 计划并更新 v2 通道指针。`canary` 已由 `release-canary.yml` 开放自动发布；`stable` 的公开写入仍需另行授权。
 
 完整历史 checkout 下运行 `node --test scripts/release/migration.test.mjs`。该测试在 Linux 和 Windows 使用固定摘要的公开运行时，构建历史提交的 CLI，隔离安装根与数据目录，使用本地清单执行迁移与双向切换。`node --test scripts/release/release.test.mjs` 在 Linux 检查发布策略与 ZIP 反例。
+
+
+## 5. R2 存储回收
+
+`node scripts/release/gc-r2.mjs` 默认只规划删除（`--dry-run`）；检查输出后显式传 `--apply` 才会删除。规划保留所有 active v2 channel、全部 stable/preview 历史，以及最近指定数量的 canary 历史（默认 5，并保留 active canary 计划）及其引用组件。它会清理旧 `objects/`、平铺 v1 channel、未引用 blobs、旧安装包和超出窗口的 canary 历史。需设置 `CLOUDFLARE_ACCOUNT_ID` 与 `CLOUDFLARE_API_TOKEN`。GitHub Actions 手动入口为 `.github/workflows/r2-gc.yml`，仅允许从 `main` 执行，默认 dry-run。

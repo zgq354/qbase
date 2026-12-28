@@ -10,16 +10,16 @@ if (!["--check", "--local", "--publish-reviewed-preview"].includes(mode)) throw 
 const remote = mode === "--publish-reviewed-preview";
 if (remote) authorizePublish("stage", "preview");
 const root = resolve("build/preview");
-const channel = "channels/preview.json";
+const channel = "channels/v2/preview.json";
 const staged=await publisher(directoryStore(root,true),"preview");
-if(!staged.active)throw Error("Rebuild the dual-manifest preview before staging");
+if(!staged.active)throw Error("Rebuild the preview before staging");
 const manifest=staged.base;
 delete manifest["win32-x64-portable"];
 if (manifest.schema_version !== 1 || manifest.channel !== "preview" || !/^\d+\.\d+\.\d+-preview\.[0-9a-f]+(\.local)?$/.test(manifest.version)) {
   throw new Error("Invalid preview manifest");
 }
 if (remote && !manifest.version.endsWith("." + execFileSync("git", ["rev-parse", "--short", "HEAD"]).toString().trim())) throw new Error("Refusing to publish an uncommitted build");
-const objects = new Set();
+const blobs = new Set();
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 
 for (const platform of ["linux-x64", "darwin-arm64", "win32-x64"]) {
@@ -27,14 +27,14 @@ for (const platform of ["linux-x64", "darwin-arm64", "win32-x64"]) {
   for (const component of ["node", "git", "cli"]) {
     const digest = manifest[`${platform}-${component}`];
     if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error(`Invalid digest: ${platform}-${component}`);
-    const key = `objects/${digest}.${windows ? "zip" : "tar.gz"}`;
+    const key = `blobs/${component}/${digest.slice(0,2)}/${digest}.${windows ? "zip" : "tar.gz"}`;
     if (hash(readFileSync(join(root, key))) !== digest) throw new Error(`Corrupt component: ${key}`);
     if (component === "git") checkGitPackage(platform, join(root, key), false, manifest);
-    objects.add(key);
+    blobs.add(key);
   }
 }
 if (mode === "--check") {
-  console.log(`${manifest.version}: ${objects.size} unique objects verified; slim Git on all three platforms`);
+  console.log(`${manifest.version}: ${blobs.size} unique objects verified; slim Git on all three platforms`);
   process.exit(0);
 }
 const work = mkdtempSync(join(tmpdir(), "qbase-stage-"));
@@ -61,7 +61,7 @@ const local = {
 try {
   const initFrom=!remote&&!local.read(channel)?"scripts/release/fixtures/e608a4c.json":undefined;
   const writer=await publisher(remote?remoteStore(work):local,"preview",initFrom);
-  const files={get:key=>objects.has(key)?readFileSync(join(root,key)):undefined};
+  const files={get:key=>blobs.has(key)?readFileSync(join(root,key)):undefined};
   await writer.commit(manifest,files,{stagedUi:staged.active.v2.components.ui});
 } finally {
   rmSync(work, { recursive: true, force: true });
