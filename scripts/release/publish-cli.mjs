@@ -33,7 +33,7 @@ export async function runPublishCli({ argv = process.argv.slice(2), entryPoint =
     if (rollback && (!publish || initFrom)) throw Error("Rollback needs --publish and an existing channel");
     const writerStore = suppliedStore ?? (publish ? remoteStore(work, { originRead: publish }) : dryRunStore(remoteStore(work, { originRead: publish })));
     const writer = await publisher(writerStore, channel, initFrom);
-    if (rollback) return writer.commit(null, new Map(), { rollback });
+    if (rollback) return await writer.commit(null, new Map(), { rollback });
 
     const currentManifest = writer.base;
     // 1. Bundle CLI with esbuild (matching scripts/release/build.mjs)

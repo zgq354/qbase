@@ -337,6 +337,56 @@ test("CLI publisher builds real archives and commits their v2 manifest", async t
   assert.ok(objects.has("channels/v2/preview.json"));
 });
 
+test("CLI rollback keeps its work directory until the async commit settles", async t => {
+  const { objects } = legacyStore();
+  const cwd = process.cwd();
+  const dir = mkdtempSync(join(tmpdir(), "qbase-publish-cli-rollback-test-"));
+  const savedEnv = Object.fromEntries(["GITHUB_ACTIONS", "GITHUB_REPOSITORY", "GITHUB_REF", "GITHUB_WORKFLOW_REF", "GITHUB_EVENT_NAME", "GITHUB_SHA"]
+    .map(key => [key, process.env[key]]));
+  t.after(() => {
+    process.chdir(cwd);
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trim();
+  git("init", "-q", dir);
+  writeFileSync(join(dir, "README.md"), "rollback auth fixture\n");
+  git("-C", dir, "add", "README.md");
+  git("-C", dir, "-c", "user.name=qbase", "-c", "user.email=qbase@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "test: rollback auth fixture");
+  process.chdir(dir);
+  Object.assign(process.env, {
+    GITHUB_ACTIONS: "true",
+    GITHUB_REPOSITORY: "zgq354/qbase",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF: "zgq354/qbase/.github/workflows/release-preview.yml@refs/heads/main",
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_SHA: git("rev-parse", "HEAD"),
+  });
+
+  let delayedReadSettled = false;
+  let historyReads = 0;
+  const plan = await runPublishCli({ argv: ["--publish", "--channel", "preview", "--rollback", "fixture-plan"],
+    store: {
+      read: async key => {
+        if (key === "channels/history/preview/fixture-plan.json" && ++historyReads === 2) {
+          const workDir = readdirSync(tmpdir()).find(name => name.startsWith("qbase-release-cli-"));
+          assert.ok(workDir, "rollback work directory exists while commit reads its plan");
+          await new Promise(resolve => setTimeout(resolve, 10));
+          assert.equal(existsSync(join(tmpdir(), workDir)), true, "rollback work directory remains until the delayed read settles");
+          delayedReadSettled = true;
+        }
+        return objects.get(key) ?? null;
+      },
+      write: async (key, bytes) => objects.set(key, bytes),
+    } });
+  assert.equal(delayedReadSettled, true);
+  assert.equal(plan.rollback_of, "fixture-plan");
+});
+
 test("bootstrap writer can initialize before generated blobs are supplied to commit", async () => {
   const stored = new Map();
   const store = { read: key => stored.get(key) ?? null, write: (key, bytes) => stored.set(key, bytes) };
