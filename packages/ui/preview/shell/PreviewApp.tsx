@@ -44,7 +44,9 @@ export function PreviewApp({ config }: PreviewAppProps) {
   const [preferences] = useState(() =>
     (window.frameElement as PreviewFrameElement | null)?.previewPreferences ?? createPreviewPreferences(config.theme));
   const [standalonePicker, setStandalonePicker] = useState(false);
-  const initialSettingsSection = parsePreviewSettingsSection(window.location.search);
+  const initialSettingsSection =
+    parsePreviewSettingsSection(window.location.search) ??
+    (config.scenario === "manual-gui-update" && config.surface === "settings" ? "about" : undefined);
   const pending = useRef<{ requestId: string; resolve: (path: string | null) => void } | null>(null);
 
   const queryClient = useMemo(() => createDaemonQueryClient(), []);

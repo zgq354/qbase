@@ -345,10 +345,15 @@ export function PreviewShell() {
   };
 
   const handleScenarioChange = (scenario: PreviewScenario) => {
-    if (scenario === "channel-skew") handleSurfaceChange("settings");
+    if (scenario === "channel-skew" || scenario === "manual-gui-update") handleSurfaceChange("settings");
     if (scenario === "zero-vault" || scenario === "onboarding-edge") handleSurfaceChange("main");
     setConfig((prev) => {
       const next: PreviewConfig = { ...prev, scenario };
+      if (scenario === "manual-gui-update") {
+        next.platform = "windows";
+        next.host = "desktop";
+        next.autostart = normalizeAutostartMode("windows", prev.autostart);
+      }
       if (scenario === "disconnected" && prev.host === "desktop") {
         next.host = "browser-rw";
       }

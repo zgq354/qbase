@@ -385,6 +385,14 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
 
   const previewCss = readFileSync(new URL("../preview/shell/preview.css", import.meta.url), "utf8");
   assert.match(previewCss, /\.os-window:not\(\.browser-window\) \.os-title\s*\{\s*border-bottom:\s*0;/);
+
+  const manualConfig = parsePreviewConfig("?scenario=manual-gui-update&platform=windows&surface=settings&viewport=settings");
+  assert.equal(manualConfig.scenario, "manual-gui-update");
+  assert.equal(manualConfig.platform, "windows");
+  const manualGui = resolveGuiUpdateForConfig(manualConfig);
+  assert.equal(manualGui.state, "available");
+  assert.equal(manualGui.delivery, "manual");
+  assert.equal(manualGui.downloadUrl, "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-0.2.0-preview.6.exe");
 });
 
 test("production dist contains zero preview/mock contamination and preview copy obeys public guardrails", () => {
