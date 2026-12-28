@@ -13,6 +13,7 @@ import {
   isKnownDaemonEventType,
   decodeOutcome,
   decodeUpdateCheck,
+  isAllowedGuiDownloadUrl,
   decodePassiveUpdateCheck,
   decodeVaultProbe,
   decodeVaultCreate,
@@ -186,8 +187,13 @@ function parseGuiUpdate(raw: unknown): GuiUpdate {
   ) {
     const available = typeof obj.available === "string" && obj.available.trim();
     const releaseNotes = parseReleaseNotes(obj.release_notes ?? obj.releaseNotes);
+    if (obj.delivery !== undefined && obj.delivery !== "auto" && obj.delivery !== "manual") return { state: "unavailable" };
+    const delivery = obj.delivery === "manual" || obj.delivery === "auto" ? obj.delivery : undefined;
+    const rawDownloadUrl = obj.download_url ?? obj.downloadUrl;
+    const downloadUrl = isAllowedGuiDownloadUrl(rawDownloadUrl) ? rawDownloadUrl : undefined;
+    if (delivery === "manual" && !downloadUrl || rawDownloadUrl !== undefined && !downloadUrl) return { state: "unavailable" };
     return { state: obj.state, ...(channel && { channel }), ...(available && { available }),
-      ...(releaseNotes && { releaseNotes }) };
+      ...(delivery && { delivery }), ...(downloadUrl && { downloadUrl }), ...(releaseNotes && { releaseNotes }) };
   }
   return { state: "unavailable" };
 }

@@ -36,6 +36,23 @@ export function isAllowedReleaseNotesUrl(value: unknown): value is string {
   return canonicalReleaseNotesUrl(value) !== undefined;
 }
 
+function canonicalGuiDownloadUrl(value: unknown): string | undefined {
+  if (typeof value !== "string" || !fitsUrlLimit(value) || value.includes("?") || value.includes("#")) return;
+  try {
+    const url = new URL(value);
+    if (url.href !== value || url.protocol !== "https:" || url.username || url.password || url.port ||
+        /%(?:2e|2f|5c)/i.test(url.pathname) || url.pathname.split("/").some(part => part === "..")) return;
+    const installer = url.hostname === "dl-qbase.zgq.me" &&
+      /^\/installers\/(?:canary|preview|stable)\/win32-x64\/[A-Za-z0-9._-]+\.exe$/.test(url.pathname);
+    const release = url.hostname === "github.com" && /^\/zgq354\/qbase\/releases\/.+/.test(url.pathname);
+    return installer || release ? value : undefined;
+  } catch { return; }
+}
+
+export function isAllowedGuiDownloadUrl(value: unknown): value is string {
+  return canonicalGuiDownloadUrl(value) !== undefined;
+}
+
 function validNoteText(value: unknown, limit: number): value is string {
   if (typeof value !== "string" || asciiControl.test(value) || loneSurrogate.test(value)) return false;
   const text = value.trim();

@@ -1,7 +1,19 @@
 name: Build Windows qbase tray (unsigned release)
 on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/shell-tauri/**"
+      - "scripts/release/resolve-shell-version.mjs"
+      - "scripts/release/release.mjs"
+      - "scripts/release/publish-windows-installer.mjs"
+      - ".github/workflows/release-windows-shell.yml"
   workflow_dispatch:
     inputs:
+      publish:
+        type: boolean
+        default: false
+        required: false
       channel:
         type: choice
         default: canary
@@ -10,14 +22,17 @@ on:
         type: string
         required: false
 concurrency:
-  group: windows-shell-release-build
+  group: ${{ github.event_name == 'push' && 'dl-qbase-canary-channel' || (inputs.publish && format('dl-qbase-{0}-channel', inputs.channel) || 'windows-shell-release-build') }}
   cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/desktop-v0' || github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
+    outputs:
+      gui_version: ${{ steps.build.outputs.value }}
+      installer_sha256: ${{ steps.build.outputs.installer_sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -26,10 +41,11 @@ jobs:
         with:
           node-version: 24
       - name: Build release NSIS installer and standalone executable
+        id: build
         working-directory: packages/shell-tauri
         shell: pwsh
         env:
-          TARGET_CHANNEL: ${{ inputs.channel }}
+          TARGET_CHANNEL: ${{ github.event_name == 'push' && 'canary' || inputs.channel }}
           EXPLICIT_VERSION: ${{ inputs.version }}
         run: |
           $ErrorActionPreference = "Stop"
@@ -39,6 +55,7 @@ jobs:
           $tauriConfig = Join-Path $env:RUNNER_TEMP "tauri-version.json"
           $guiVersion = node ../../scripts/release/resolve-shell-version.mjs --channel $channel @versionArgs --tauri-config $tauriConfig
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "value=$guiVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           $env:QBASE_GUI_VERSION = $guiVersion
           npx --yes @tauri-apps/cli@2 build --bundles nsis --config $tauriConfig -- --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -52,6 +69,8 @@ jobs:
           if ($bundled) { throw "Unexpected bundled runtime files: $($bundled.FullName -join ', ')" }
           New-Item -ItemType Directory -Force -Path "release-out" | Out-Null
           Copy-Item $setup.FullName "release-out/qbase-setup.exe"
+          $installerHash = (Get-FileHash -Algorithm SHA256 "release-out/qbase-setup.exe").Hash.ToLowerInvariant()
+          "installer_sha256=$installerHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Copy-Item $exe.FullName "release-out/qbase-tray.exe"
           $lines = foreach ($f in @("qbase-setup.exe", "qbase-tray.exe")) {
             $h = (Get-FileHash -Algorithm SHA256 (Join-Path "release-out" $f)).Hash.ToLowerInvariant()
@@ -65,3 +84,31 @@ jobs:
           name: qbase-tray-win32-x64-release
           path: packages/shell-tauri/release-out/
           if-no-files-found: error
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: qbase-tray-win32-x64-release
+          path: packages/shell-tauri/release-out
+      - name: Publish manual installer metadata
+        env:
+          TARGET_CHANNEL: ${{ github.event_name == 'push' && 'canary' || inputs.channel }}
+          QBASE_GUI_REVISION: ${{ github.sha }}
+          QBASE_GUI_VERSION: ${{ needs.build.outputs.gui_version }}
+          QBASE_WIN_INSTALLER_SHA256: ${{ needs.build.outputs.installer_sha256 }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npm install -g wrangler@4
+          PUBLISH_ARGS=(--channel "$TARGET_CHANNEL")
+          if [ "$TARGET_CHANNEL" = preview ]; then PUBLISH_ARGS+=(--version "$QBASE_GUI_VERSION"); fi
+          node scripts/release/publish-windows-installer.mjs "${PUBLISH_ARGS[@]}"

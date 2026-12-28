@@ -859,6 +859,19 @@ for (const key of ["release_notes", "releaseNotes"]) {
   });
 }
 
+test("desktop manual GUI hints retain only an allowed download URL", async t => {
+  const downloadUrl = "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-2.1.exe";
+  setupBrowserEnv(t, { desktopSession: { gui_update: { state: "available", available: "2.1", delivery: "manual", download_url: downloadUrl } } });
+  const { guiUpdate } = await import("../src/client.ts?manual-gui");
+  assert.deepEqual(guiUpdate, { state: "available", available: "2.1", delivery: "manual", downloadUrl });
+});
+
+test("desktop manual GUI hint with an invalid URL becomes unavailable", async t => {
+  setupBrowserEnv(t, { desktopSession: { gui_update: { state: "available", available: "2.1", delivery: "manual", download_url: "https://bad.example/setup.exe" } } });
+  const { guiUpdate } = await import("../src/client.ts?manual-gui-invalid");
+  assert.deepEqual(guiUpdate, { state: "unavailable" });
+});
+
 for (const wake of ["focus", "visible", "watchdog", "retry"]) {
   test("SSE keeps a healthy stream and resumes immediately on " + wake, { timeout: 3000 }, async t => {
     const env = setupBrowserEnv(t);

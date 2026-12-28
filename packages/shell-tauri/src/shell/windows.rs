@@ -815,7 +815,7 @@ impl Shell {
                     {
                         nav_control.send(Event::OpenSettings(section));
                     }
-                } else if allow_external_release_notes(surface, req_url.as_str()) {
+                } else if allow_external_settings_url(surface, req_url.as_str()) {
                     let _ = open::that_detached(req_url.as_str());
                 }
                 NewWindowResponse::Deny

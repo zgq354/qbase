@@ -75,13 +75,20 @@ export default function SettingsModule({ client, active, showHeader = true, them
   const [releaseExpanded, setReleaseExpanded] = useState(false);
   const [highlightedSection, setHighlightedSection] = useState<SettingsSection>();
   const handledSectionNonce = useRef(0);
+  const mounted = useRef(true);
   const highlightTimer = useRef<number | undefined>(undefined);
   const [copiedKey, setCopiedKey] = useState("");
-  const focusSettingsSection = (selected: SettingsSection) => {
+  const scrollSectionIntoView = (selected: SettingsSection) => {
+    const target = document.getElementById(selected === "about" ? "settings-about" : "settings-cli");
+    if (!target) return;
+    target.scrollIntoView({
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      block: selected === "about" ? "end" : "center",
+    });
+  };
+  const revealSection = (selected: SettingsSection) => {
     requestAnimationFrame(() => {
-      const target = document.getElementById(selected === "about" ? "settings-about" : "settings-cli");
-      if (!target) return;
-      target.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+      scrollSectionIntoView(selected);
       if (highlightTimer.current !== undefined) window.clearTimeout(highlightTimer.current);
       setHighlightedSection(selected);
       highlightTimer.current = window.setTimeout(() => {
@@ -90,9 +97,22 @@ export default function SettingsModule({ client, active, showHeader = true, them
       }, 1500);
       if (!desktop) onClearSection?.();
     });
+  };
+  const focusSettingsSection = (selected: SettingsSection) => {
+    const activeNonce = handledSectionNonce.current;
     if (selected === "about" && active && !pending.current && !busy && !executing && !updateCheck.isFetching && client.isActive()) {
-      void updateCheck.refetch();
+      const req = updateCheck.refetch() as Promise<unknown> | undefined;
+      if (req && typeof req.finally === "function") {
+        void req.finally(() => {
+          if (!mounted.current || handledSectionNonce.current !== activeNonce) return;
+          requestAnimationFrame(() => {
+            if (mounted.current && handledSectionNonce.current === activeNonce) revealSection("about");
+          });
+        });
+        return;
+      }
     }
+    revealSection(selected);
   };
   useEffect(() => {
     if (!sectionRequest || (sectionRequest.section !== "about" && sectionRequest.section !== "cli") ||
@@ -100,8 +120,12 @@ export default function SettingsModule({ client, active, showHeader = true, them
     handledSectionNonce.current = sectionRequest.nonce;
     focusSettingsSection(sectionRequest.section);
   }, [sectionRequest?.nonce]);
-  useEffect(() => () => {
-    if (highlightTimer.current !== undefined) window.clearTimeout(highlightTimer.current);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (highlightTimer.current !== undefined) window.clearTimeout(highlightTimer.current);
+    };
   }, []);
 
   const [autostart, setAutostart] = useState<AutostartStatus | null>(null);
@@ -307,6 +331,23 @@ export default function SettingsModule({ client, active, showHeader = true, them
         <StableCopyLabel copied={copiedKey === key} idleLabel="复制命令" />
       </button>
     </div>;
+    if (key === "gui" && isManualGuiUpdate && effectiveGuiUpdate.downloadUrl) return <div className="service-update" role="group" aria-label={title}>
+      <div className="update-action-row">
+        <div><div className="list-title">{title}</div><p className="muted-copy">{note}</p></div>
+        <div className="action-row">
+          {notes && <button type="button" className="mini-btn" onClick={event => { trigger.current = event.currentTarget; setNotesFor("gui"); }}>更新说明</button>}
+          <a className="mini-btn" href={effectiveGuiUpdate.downloadUrl} target="_blank" rel="noopener noreferrer">下载新版安装包</a>
+        </div>
+      </div>
+      <p className="muted-copy">下载后双击安装包即可覆盖更新，不影响本地知识库。</p>
+      <details>
+        <summary>无法直接打开下载？</summary>
+        <div className="action-row">
+          <code>{effectiveGuiUpdate.downloadUrl}</code>
+          <CopyTextButton text={effectiveGuiUpdate.downloadUrl} label="复制下载链接" />
+        </div>
+      </details>
+    </div>;
     return <div className="service-update" role="group" aria-label={title}>
       <div className="update-action-row">
         <div>
@@ -417,7 +458,9 @@ export default function SettingsModule({ client, active, showHeader = true, them
   // The shell hint is available at startup. Reveal it only with the manual check.
   const checked = Boolean(updateReport) || updateCheck.isError;
   const hasGuiUpdate = checked && effectiveGuiUpdate.state === "available";
-  const canUpdateAll = Boolean(desktop && lifecycle && host.serviceLifecycle.supportsUpdateAll && hasCoreUpdate && hasGuiUpdate);
+  const isManualGuiUpdate = hasGuiUpdate && effectiveGuiUpdate.delivery === "manual" && Boolean(effectiveGuiUpdate.downloadUrl);
+  const canAutoUpdateGui = hasGuiUpdate && !isManualGuiUpdate;
+  const canUpdateAll = Boolean(desktop && lifecycle && host.serviceLifecycle.supportsUpdateAll && hasCoreUpdate && canAutoUpdateGui);
   const guiStatus = {
     not_published_on_channel: "当前版本暂未提供",
     unavailable: "暂无法检查",
@@ -545,10 +588,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
             </Tooltip>
           </div>}
           {showAutoCheckRow && <div className="setting-row">
-            <div>
-              <div className="list-title">自动检查更新</div>
-              <p className="muted-copy">活跃使用时每 2 小时静默检查本地服务与桌面端更新，离线时自动跳过。</p>
-            </div>
+            <div className="list-title">自动检查更新</div>
             <button type="button" role="switch" aria-checked={autoCheckUpdates}
               aria-label="自动检查更新" className={autoCheckUpdates ? "switch-btn checked" : "switch-btn"}
               disabled={!active || client.scope !== "read_write" || !client.isActive() || savingAutoCheck}

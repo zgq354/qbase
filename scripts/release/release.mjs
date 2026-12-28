@@ -110,17 +110,18 @@ export function assertFullGitHistory(isShallow) {
 // Preview workflows share dl-qbase-preview-channel; canary CLI and macOS shell share dl-qbase-canary-channel.
 // Preview is manual-only (workflow_dispatch); canary CLI and macOS shell may publish on main push.
 export function authorizePublish(source, channel, env = process.env) {
-  const workflow = source === "shell" ? "release-macos-shell"
+  const workflow = source === "windows-installer" ? "release-windows-shell"
+    : source === "shell" ? "release-macos-shell"
     : source === "macos" ? "release-macos-native"
     : channel === "canary" ? "release-canary"
     : "release-preview";
   const ref = "refs/heads/main";
-  const channelAllowed = channel === "preview" || (channel === "canary" && (source === "cli" || source === "shell"));
+  const channelAllowed = channel === "preview" || (channel === "canary" && ["cli", "shell", "windows-installer"].includes(source));
   const eventAllowed = env.GITHUB_EVENT_NAME === "workflow_dispatch" ||
-    ((source === "cli" || source === "shell") && channel === "canary" && env.GITHUB_EVENT_NAME === "push");
+    (["cli", "shell", "windows-installer"].includes(source) && channel === "canary" && env.GITHUB_EVENT_NAME === "push");
   const expectedWorkflowRef = `zgq354/qbase/.github/workflows/${workflow}.yml@${ref}`;
   const reasons = [];
-  if (!["cli", "stage", "macos", "shell"].includes(source)) reasons.push(`source=${source}`);
+  if (!["cli", "stage", "macos", "shell", "windows-installer"].includes(source)) reasons.push(`source=${source}`);
   if (!channelAllowed) reasons.push(`channel=${source}:${channel}`);
   if (env.GITHUB_ACTIONS !== "true") reasons.push("not-actions");
   if (env.GITHUB_REPOSITORY !== "zgq354/qbase") reasons.push(`repo=${env.GITHUB_REPOSITORY ?? ""}`);
@@ -335,6 +336,17 @@ export async function publisher(store,channel,initFrom) {
         if (gui.release_notes !== undefined) validateReleaseNotes(gui.release_notes);
         refs.gui = gui;
       }
+      const installer = v2?.components.platforms[platform].gui_installer;
+      if (installer) {
+        check(platform === "win32-x64" && installer.format === "exe" && /^[a-f0-9]{64}$/.test(installer.sha256) &&
+          Number.isSafeInteger(installer.size) && installer.size > 0 && installer.size <= 96 * 1024 ** 2 &&
+          typeof installer.path === "string" && /^installers\/(?:canary|preview|stable)\/win32-x64\/qbase-setup-[A-Za-z0-9._-]+\.exe$/.test(installer.path) &&
+          installer.path.startsWith(`installers/${channel}/`) && !installer.path.includes("..") && installer.url === `https://dl-qbase.zgq.me/${installer.path}`, "GUI installer metadata");
+        if (installer.release_notes !== undefined) validateReleaseNotes(installer.release_notes);
+        const bytes = files?.get(installer.path) ?? await store.read(installer.path);
+        check(bytes && bytes.length === installer.size && sha256(bytes) === installer.sha256, installer.path);
+        refs.gui_installer = installer;
+      }
     }
     return result;
   }
@@ -382,10 +394,13 @@ export async function publisher(store,channel,initFrom) {
     base = await resolveBase(channel,initFrom,async()=>new Response(null,{status:404}));
     predecessor = {init_from:initFrom};
   }
-  return {base,active,async commit(next,files=new Map(),{gitOnly=false,rollback,gui,stagedUi,releaseNotes}={}) {
+  return {base,active,async commit(next,files=new Map(),{gitOnly=false,rollback,gui,guiInstaller,stagedUi,releaseNotes}={}) {
     if (releaseNotes !== undefined) releaseNotes = validateReleaseNotes(releaseNotes);
     if (gui?.ref?.release_notes !== undefined) {
       gui = {...gui, ref: {...gui.ref, release_notes: validateReleaseNotes(gui.ref.release_notes)}};
+    }
+    if (guiInstaller?.ref?.release_notes !== undefined) {
+      guiInstaller = {...guiInstaller, ref: {...guiInstaller.ref, release_notes: validateReleaseNotes(guiInstaller.ref.release_notes)}};
     }
     const source = rollback ? await load(rollback) : active;
     const release_plan_id = randomUUID();
@@ -395,6 +410,18 @@ export async function publisher(store,channel,initFrom) {
       authorizePublish("shell",channel);
       await put(gui.ref.path,gui.bytes);
       targets["darwin-arm64"].gui=gui.ref;
+    }
+    if (guiInstaller) {
+      authorizePublish("windows-installer", channel);
+      const installer = guiInstaller.ref;
+      check(typeof installer.gui_version === "string" && /^[A-Za-z0-9._-]+$/.test(installer.gui_version) &&
+        installer.format === "exe" && installer.path === `installers/${channel}/win32-x64/qbase-setup-${installer.gui_version}.exe` &&
+        installer.url === `https://dl-qbase.zgq.me/${installer.path}` && /^[a-f0-9]{64}$/.test(installer.sha256) &&
+        Number.isSafeInteger(installer.size) && installer.size > 0 && installer.size <= 96 * 1024 ** 2 &&
+        Buffer.isBuffer(guiInstaller.bytes) && guiInstaller.bytes.length === installer.size && sha256(guiInstaller.bytes) === installer.sha256,
+        "GUI installer metadata");
+      await put(installer.path, guiInstaller.bytes);
+      targets["win32-x64"].gui_installer = installer;
     }
     let ui = source?.v2.components.ui;
     if (!ui || (!rollback && !gitOnly)) {

@@ -150,6 +150,8 @@
 
 ## 7. 壳侧偏斜兼容与 `gui_update` 缓存失效
 
+Windows 未签名过渡期使用独立 `gui_installer` 清单字段。桌面壳只在设置窗的新窗口拦截中允许官方安装包直链由系统浏览器打开；主窗拒绝外链。此路径不增加 Tauri IPC，也不改变未签名 GUI 自动替换的 Authenticode 要求。
+
 - **协议区间与 UI 能力字段组合核验**：桌面壳在发现记录或 `health` 返回的 `ipc_protocol_version` 超出支持区间时 Fail-Closed 并给出明确升级指引，不依据通道名或 `semver` 猜测功能；壳侧对 `ui_mode`、`ui_version`、`api_compat`、`max_scope` 等 UI 能力字段执行组合核验，全部缺失时平滑回退兼容旧版只读注入。
 - **桌面端更新说明** 仅在 `gui_update.state` 为 `available` 时附带远端版本 `available`，并从当前平台的 `gui.release_notes` 按 [本地服务相同规则](runtime-and-ipc.md#43-关键只读聚合契约) 清洗可选的 `release_notes`。旧版缺少目标版本时保留原有展示。设置页检查更新后按组件显示说明入口，只读会话也可查看；正文只渲染纯文本，链接再次校验。原始 URL 和规范序列化结果均不得含 ASCII 控制字符或超过 512 个 UTF-8 字节。提示、弹窗与系统浏览器使用同一规范序列化地址。弹窗跟随对应组件的目标通道和当前检查结果；说明失效时关闭，原入口消失时焦点返回「检查更新」。沿用现有注入与窗口回调，无新增命令或权限。
 - **`gui_update` 缓存绑定与失效**：壳侧后台刷新缓存的 `gui_update` 提示必须匹配当前本地服务的 `(channel, release_id)`；发生 `(channel, release_id)` 失配、冷启动尚未刷新、缺少受管启动器，或网络、超时、清单与版本解析失败时统一归为 `unavailable`。
