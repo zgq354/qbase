@@ -340,6 +340,13 @@ export default function SettingsModule({ client, active, showHeader = true, them
         </div>
       </div>
       <p className="muted-copy">下载后双击安装包即可覆盖更新，不影响本地知识库。</p>
+      <details>
+        <summary>无法直接打开下载？</summary>
+        <div className="action-row">
+          <code>{effectiveGuiUpdate.downloadUrl}</code>
+          <CopyTextButton text={effectiveGuiUpdate.downloadUrl} label="复制下载链接" />
+        </div>
+      </details>
     </div>;
     return <div className="service-update" role="group" aria-label={title}>
       <div className="update-action-row">

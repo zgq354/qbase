@@ -719,6 +719,8 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   const manualGui = render("up_to_date");
   assert.match(manualGui, /下载新版安装包/);
   assert.match(manualGui, /下载后双击安装包即可覆盖更新，不影响本地知识库。/);
+  assert.match(manualGui, /无法直接打开下载？/);
+  assert.match(manualGui, /复制下载链接/);
   assert.doesNotMatch(manualGui, /全部更新/);
   assert.equal(manualGui.match(/或使用命令行更新/g).length, 1);
   assert.equal(manualGui.match(/aria-label="立即更新"/g).length, 1);
