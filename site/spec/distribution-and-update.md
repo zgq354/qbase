@@ -33,18 +33,16 @@
 
 ---
 
-## 3. 双清单发布与回滚
+## 3. 纯 v2 发布与回滚
 
 - **发布轨解耦**：
   - `main` push 自动串行发布 `canary`（`dl-qbase-canary-channel`）；
   - `preview` 仅通过手动 `workflow_dispatch` 串行发布与回滚（`dl-qbase-preview-channel`）。
-- **双清单结构**：
-  - 平铺 v1 `channels/<channel>.json` 保留 `objects/` 引用；
-  - v2 `channels/v2/<channel>.json` 按平台列出 Node、Git、CLI 与可选 GUI，共享静态 UI；组件存放于 `blobs/<module>/<aa>/<sha256>.<ext>`。新版本不再打包 Windows portable。
+- **纯 v2 清单结构**：发布器只读写 `channels/v2/<channel>.json`，按平台列出 Node、Git、CLI 与可选 GUI，共享静态 UI；组件存放于 `blobs/<module>/<aa>/<sha256>.<ext>`。历史 dual-manifest 计划只读取并验证 `v2`，忽略 `v1`。平铺 `channels/<channel>.json` 与 `objects/` 双写已退役。新版本不再打包 Windows portable。
   - Windows 未签名过渡期桌面安装包使用独立 `platforms["win32-x64"].gui_installer` 元数据，包含版本、EXE 格式、SHA-256、大小、路径、官方直链及可选更新说明；不改变签名 ZIP `gui` 字段。
 - **原子发布与回滚**：
-  - 发布器核验旧对象，上传并回读组件及不可变计划 `channels/history/<channel>/<release_plan_id>.json`，再依次切换 v2 与 v1 清单；两份清单共享计划 ID；
-  - 回滚复用已校验历史组件生成新计划；首次切换前的纯 v1 摘要不能用作计划 ID。
+  - 发布器核验 `blobs/` 组件，上传并回读不可变计划 `channels/history/<channel>/<release_plan_id>.json`，再切换 v2 指针；计划只写 `release_plan_id`、前驱/回滚元数据与 `v2`。
+  - 回滚复用已校验历史计划与 blob 生成新计划。`installers/<channel>/...` 路径按 GUI 版本固定；若同路径已有字节与新包大小或摘要不同，发布器拒绝覆盖。 R2 GC 仅删除至少达到配置年龄且不可达的对象；apply 前复读活跃 v2 指针，计划 ID 变化时中止。
 - **官网脚本首装**：`install.sh` 与 `install.ps1` 直接读取 `channels/v2/preview.json`，从 `blobs/` 下载 Node、Git、CLI 与完整 UI，并校验组件摘要和 UI manifest。首装写入 `release-v2.json`、兼容投影 `release.json` 与根级 `v2-migrated.json`。
 
 ---
@@ -52,7 +50,7 @@
 ## 4. 更新检查、切轨与两阶段清单迁移
 
 - **通道解析顺序**：`qbase update [check] [--channel <name>] [--json]` 按命令行参数、`QBASE_CHANNEL`、已装通道依次选择 `stable | preview | canary`，并在输出中报告通道来源。
-- **v2 优先与受控回退**：优先从 `https://dl-qbase.zgq.me` 读取目标通道 v2 清单；仅当明确返回 HTTP 404、当前 release 无 `release-v2.json` 且受管根无 `v2-migrated.json` 时允许回退 v1。清单损坏或字段冲突不得视为未迁移。
+- **v2 优先与受控回退**：优先从 `https://dl-qbase.zgq.me` 读取目标通道 v2 清单；发布只读取 v2 清单；旧客户端迁移兼容仍按其自身能力执行。清单损坏或字段冲突不得视为未迁移。
 - **更新触发与 Skill 提示**：通道、版本或本平台组件摘要变化均触发更新（版本仅比较相等性）。Skill 摘要与待同步客户端列表（`outdatedSkills`）独立报告，存在待同步 Skill 时在文本输出末尾给出同步提示。
 - **有界瞬时重试与失败分类**：清单与组件下载只对幂等 GET 的瞬时失败有界重试，默认最多 2 次（退避 300 ms 与 900 ms），范围为 `429`、`502`、`503`、`504` 与连接重置、DNS 抖动、超时等网络错误。
   `404`、其他 `4xx`、`500`、重定向拒绝、超出体积上限与 `SHA-256` 校验失败一律立即失败，不重试。每次重试前写入 `daemon.update` 的 `download_retry`（`WARN`），字段仅 `attempt` 与固定失败码，按 [diagnostics.md](diagnostics.md) §3 收敛为 `TIMEOUT`、`NETWORK_ERROR`、`HTTP_404`、`HTTP_429`、`HTTP_4XX`、`HTTP_5XX`、`REDIRECT_BLOCKED`、`SIZE_LIMIT`，不记录原始 URL 与异常文本。

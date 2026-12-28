@@ -317,7 +317,6 @@ export function dryRunStore({read}) {
 
 // All remote callers run in the protected channel concurrency group.
 export async function publisher(store,channel,initFrom) {
-  const one = "channels/"+channel+".json";
   const two = "channels/v2/"+channel+".json";
   const history = id => {
     check(typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id),"plan id");
@@ -336,26 +335,25 @@ export async function publisher(store,channel,initFrom) {
     check(bytes && bytes.length === ref.size && sha256(bytes) === ref.sha256,ref.path);
     return bytes;
   }
-  async function components(v1,v2,files) {
-    validateManifest(v1,channel);
+  async function components(next,v2,files) {
+    if (next.schema_version === 1) validateManifest(next,channel);
+    else check(next && next.channel === channel && typeof next.version === "string", "component manifest");
     const result = {};
     for (const platform of platforms) {
       const win = platform === "win32-x64";
       const format = win ? "zip" : "tar.gz";
       const refs = result[platform] = {};
-      for (const part of win ? ["node","git","cli",...(v1["win32-x64-portable"] ? ["portable"] : [])] : ["node","git","cli"]) {
-        const hash = v1[platform+"-"+part];
-        const key = "objects/"+hash+"."+format;
+      for (const part of ["node","git","cli"]) {
+        const hash = next[platform+"-"+part];
+        const key = `blobs/${part}/${hash?.slice(0,2)}/${hash}.${format}`;
         const bytes = files?.get(key) ?? await store.read(key);
         check(bytes && sha256(bytes) === hash,key);
-        const module = part === "portable" ? "cli" : part;
-        const ref = refs[part] = reference(module,bytes,format);
+        const ref = refs[part] = reference(part,bytes,format);
         if (files) {
-          await put(key,bytes);
           await put(ref.path,bytes);
         } else if (v2) {
           check(isDeepStrictEqual(v2.components.platforms[platform][part],ref),key);
-          await verifyRef(module,ref,format);
+          await verifyRef(part,ref,format);
         }
       }
       const gui = v2?.components.platforms[platform].gui;
@@ -382,42 +380,38 @@ export async function publisher(store,channel,initFrom) {
   async function load(id) {
     const key = history(id);
     const plan = JSON.parse(await store.read(key));
-    check(plan && plan.release_plan_id === id && plan.v1.release_plan_id === id && plan.v2.release_plan_id === id &&
-      plan.v2.channel === channel && plan.v2.schema_version === 2 && plan.v1.version === plan.v2.version,key);
+    check(plan && plan.release_plan_id === id && plan.v2?.release_plan_id === id &&
+      plan.v2.channel === channel && plan.v2.schema_version === 2 && typeof plan.v2.version === "string" &&
+      plan.v2.version.length > 0 && typeof plan.v2.published_at === "string" && !Number.isNaN(Date.parse(plan.v2.published_at)) &&
+      plan.v2.components?.ui && plan.v2.components.platforms && typeof plan.v2.components.platforms === "object",key);
     if (plan.v2.release_notes !== undefined) validateReleaseNotes(plan.v2.release_notes);
-    await components(plan.v1,plan.v2);
+    const digestMap = {schema_version:1,channel,version:plan.v2.version,release_plan_id:id};
+    for (const [platform,parts] of Object.entries(plan.v2.components.platforms)) for (const part of ["node","git","cli"])
+      digestMap[`${platform}-${part}`] = parts[part]?.sha256;
+    await components(digestMap,plan.v2);
     const ui = plan.v2.components.ui;
     check(/^[a-f0-9]{64}$/.test(ui.ui_manifest_sha256) && !!ui.ui_version,key);
     await verifyRef("ui",ui,"tar.gz");
     return plan;
   }
-  const raw = await store.read(one);
+  function writerBase(v2) {
+    const result = {schema_version:1,channel,version:v2.version,release_plan_id:v2.release_plan_id};
+    for (const [platform,parts] of Object.entries(v2.components.platforms)) for (const part of ["node","git","cli"])
+      result[`${platform}-${part}`] = parts[part].sha256;
+    return result;
+  }
   const raw2 = await store.read(two);
-  let base = raw && JSON.parse(raw);
+  let base;
   let active;
   let predecessor;
-  if (raw) validateManifest(base,channel);
   if (raw2) {
     const pointer = JSON.parse(raw2);
     active = await load(pointer.release_plan_id);
     check(isDeepStrictEqual(pointer,active.v2),two);
-    if (!isDeepStrictEqual(base,active.v1)) {
-      if (!raw) check(active.init_from && !active.previous_plan_id && !active.previous_v1_sha256,one);
-      else if ("release_plan_id" in base) {
-        check(active.previous_plan_id === base.release_plan_id &&
-          isDeepStrictEqual((await load(base.release_plan_id)).v1,base),one);
-      } else {
-        check(active.previous_v1_sha256 === sha256(raw),one);
-        await components(base);
-      }
-      await put(one,encode(active.v1),false);
-      base = active.v1;
-    }
+    base = {schema_version:1,channel,version:active.v2.version,release_plan_id:active.release_plan_id};
+    for (const [platform,parts] of Object.entries(active.v2.components.platforms)) for (const part of ["node","git","cli"])
+      base[`${platform}-${part}`] = parts[part].sha256;
     predecessor = {previous_plan_id:active.release_plan_id};
-  } else if (raw) {
-    check(!("release_plan_id" in base) && !initFrom,one);
-    await components(base);
-    predecessor = {previous_v1_sha256:sha256(raw)};
   } else {
     check(initFrom,"missing channel requires --init-from");
     base = await resolveBase(channel,initFrom,async()=>new Response(null,{status:404}));
@@ -433,7 +427,7 @@ export async function publisher(store,channel,initFrom) {
     }
     const source = rollback ? await load(rollback) : active;
     const release_plan_id = randomUUID();
-    const v1 = {...(rollback ? source.v1 : next),release_plan_id};
+    const v1 = rollback ? writerBase(source.v2) : next;
     const targets = await components(v1,source?.v2,files);
     if(gui){
       authorizePublish("shell",channel);
@@ -449,6 +443,10 @@ export async function publisher(store,channel,initFrom) {
         Number.isSafeInteger(installer.size) && installer.size > 0 && installer.size <= 96 * 1024 ** 2 &&
         Buffer.isBuffer(guiInstaller.bytes) && guiInstaller.bytes.length === installer.size && sha256(guiInstaller.bytes) === installer.sha256,
         "GUI installer metadata");
+      const existing = await store.read(installer.path);
+      if (existing !== null && (existing.length !== installer.size || sha256(existing) !== installer.sha256)) {
+        throw Error("Refusing to overwrite existing installer with different content: " + installer.path);
+      }
       await put(installer.path, guiInstaller.bytes);
       targets["win32-x64"].gui_installer = installer;
     }
@@ -460,13 +458,12 @@ export async function publisher(store,channel,initFrom) {
       await put(ui.path,packed.bytes);
     }
     const notes = rollback || (gitOnly && !releaseNotes) ? source?.v2.release_notes : releaseNotes;
-    const v2 = {schema_version:2,release_plan_id,channel,version:v1.version,published_at:new Date().toISOString(),
+    const v2 = {schema_version:2,release_plan_id,channel,version:rollback ? source.v2.version : v1.version,published_at:new Date().toISOString(),
       ...(notes && { release_notes: notes }), components:{ui,platforms:targets}};
-    const plan = {release_plan_id,...predecessor,...(rollback && {rollback_of:rollback}),v1,v2};
+    const plan = {release_plan_id,...predecessor,...(rollback && {rollback_of:rollback}),v2};
     await put(history(release_plan_id),encode(plan));
     await load(release_plan_id);
     await put(two,encode(v2),false);
-    await put(one,encode(v1),false);
     return plan;
   }};
 }

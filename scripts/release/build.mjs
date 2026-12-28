@@ -10,7 +10,7 @@ const input = resolve("build/preview-input");
 const fullMac = process.argv[2] === "--mac-full-git";
 if (process.argv.length > (fullMac ? 3 : 2)) throw new Error("Usage: node scripts/release/build.mjs [--mac-full-git]");
 const output = resolve(fullMac ? "build/preview-mac-full" : "build/preview");
-const objects = join(output, "objects");
+const blobs = join(output, "blobs");
 const revision = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
 const dirty = execFileSync("git", ["status", "--porcelain", "--", "packages", "scripts/release/build.mjs", "pnpm-lock.yaml"]).length > 0;
 const version = `${metadata.version}-preview.${revision}${fullMac ? ".full.local" : dirty ? ".local" : ""}`;
@@ -30,7 +30,7 @@ for (const [name, expected] of Object.entries(sources)) {
   if (fullMac && name !== "mac.tar.gz" && !name.includes("darwin-arm64")) continue;
   if (sha(resolve(input, name)) !== expected) throw new Error(`Unexpected preview input: ${name}`);
 }
-mkdirSync(objects, { recursive: true });
+mkdirSync(blobs, { recursive: true });
 mkdirSync(join(output, "channels"), { recursive: true });
 const work = mkdtempSync(join(output, ".stage-"));
 
@@ -45,7 +45,9 @@ function archive(platform, name, cwd, files) {
     execFileSync("tar", ["--sort=name", "--mtime=@0", "--owner=0", "--group=0", "-czf", file, ...files], { cwd });
   }
   const hash = sha(file);
-  renameSync(file, join(objects, `${hash}.${extension}`));
+  const target = join(blobs, name, hash.slice(0, 2), `${hash}.${extension}`);
+  mkdirSync(join(blobs, name, hash.slice(0, 2)), { recursive: true });
+  renameSync(file, target);
   manifest[`${platform}-${name}`] = hash;
 }
 
@@ -77,7 +79,7 @@ function prepareGit(platform, cwd) {
 
 try {
   const store=directoryStore(output);
-  const init=store.read("channels/preview.json") ? undefined : "scripts/release/fixtures/e608a4c.json";
+  const init=store.read("channels/v2/preview.json") ? undefined : "scripts/release/fixtures/e608a4c.json";
   const writer=!fullMac && await publisher(store,"preview",init);
   await build({
     entryPoints: ["packages/runtime-node/dist/cli.js"], outfile: join(work, "cli.mjs"),
@@ -108,8 +110,7 @@ try {
   if(writer) await writer.commit(manifest);
   else {
     // Standalone upstream Mac Git inspection never creates a channel plan.
-    writeFileSync(join(work, "channel.json"), JSON.stringify(manifest, null, 2) + "\n");
-    renameSync(join(work, "channel.json"), join(output, "channels/preview.json"));
+    writeFileSync(join(output, "inspection-manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   }
 } finally {
   rmSync(work, { recursive: true, force: true });

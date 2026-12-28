@@ -9,6 +9,7 @@ import {
   gitPublisher,
   packDeterministicTarGz,
   parseArgs,
+  projectV2Manifest,
   shaFile,
   verifyDarwinGitArchive,
 } from "./sign-macos-git.mjs";
@@ -19,6 +20,14 @@ test("parseArgs validates required mode and optional out-dir", () => {
   assert.throws(() => parseArgs([]), /Usage:/);
   assert.throws(() => parseArgs(["--dry-run", "--publish"]), /exactly one/);
   assert.throws(() => parseArgs(["--unknown"]), /Unknown argument/);
+});
+
+test("signing projects the v2 channel pointer into the publisher digest map", () => {
+  const pointer = JSON.parse(legacyStore().objects.get("channels/v2/preview.json"));
+  const projected = projectV2Manifest(pointer);
+  assert.equal(projected.schema_version, 1);
+  assert.equal(projected["darwin-arm64-git"], pointer.components.platforms["darwin-arm64"].git.sha256);
+  assert.throws(() => projectV2Manifest({ ...pointer, schema_version: 1 }), /v2 manifest/);
 });
 
 test("packDeterministicTarGz produces byte-identical archives and passes strict entry check", () => {
@@ -103,26 +112,26 @@ test("dry-run validates old objects and v2, including bootstrap and recovery wit
   const remote = { read: key => objects.get(key) ?? null, write() { writes++; } };
   const store = dryRunStore(remote);
   const open = () => publisher(store, "preview");
-  const key = "objects/" + v1["linux-x64-node"] + ".tar.gz";
+  const key = `blobs/node/${v1["linux-x64-node"].slice(0,2)}/${v1["linux-x64-node"]}.tar.gz`;
   const original = objects.get(key);
   objects.set(key, Buffer.from("bad"));
-  await assert.rejects(open(), /objects/);
+  await assert.rejects(open(), /blobs/);
   objects.set(key, original);
-  const plan = await (await open()).commit(v1);
-  await store.write(one, objects.get(one));
+  const plan = await (await open()).commit(v1, new Map(), { gitOnly: true });
   assert.deepEqual((await open()).active, plan);
-  assert.deepEqual(JSON.parse(await store.read(one)), plan.v1);
+  assert.deepEqual(JSON.parse(await store.read(one)), plan.v2);
+  assert.equal([...objects.keys()].some(key => key.startsWith("objects/")), false);
+  assert.equal(objects.has("channels/preview.json"), false);
   await store.write("channels/v2/preview.json", Buffer.from(JSON.stringify({ ...plan.v2, version: "bad" })));
   await assert.rejects(open(), /channels\/v2/);
   assert.equal(writes, 0);
 });
 
 test("macOS Git cannot bootstrap a legacy channel", async () => {
-  const { objects } = legacyStore();
-  await assert.rejects(gitPublisher({ read: key => objects.get(key) ?? null }), /requires an active v2 release plan/);
+  await assert.rejects(gitPublisher({ read: () => null }), /missing channel requires --init-from/);
 });
 
-test("recover interrupted legacy bootstrap, Git-only revision and rollback",async()=>{
+test("interrupted v2 pointer writes leave the active plan intact and rollback retries cleanly",async()=>{
   const { objects, v1, one } = legacyStore();
   let crash = true;
   const store = {read:key=>objects.get(key)??null, write(key,bytes){
@@ -130,29 +139,22 @@ test("recover interrupted legacy bootstrap, Git-only revision and rollback",asyn
     objects.set(key,bytes);
   }};
   const open = ()=>publisher(store,"preview");
-  await assert.rejects((await open()).commit(v1),/interrupted/);
+  await assert.rejects((await open()).commit(v1, new Map(), { gitOnly: true }),/interrupted/);
   crash = false;
   const first = await gitPublisher(store);
+  assert.equal(first.active.release_plan_id, "fixture-plan");
   const signed = Buffer.from("signed");
   const next = buildNextManifest(first.base,sha256(signed));
-  const second = await first.commit(next,new Map([["objects/"+sha256(signed)+".tar.gz",signed]]),{gitOnly:true});
+  const second = await first.commit(next,new Map([[`blobs/git/${sha256(signed).slice(0,2)}/${sha256(signed)}.tar.gz`,signed]]),{gitOnly:true});
   assert.deepEqual(second.v2.components.ui,first.active.v2.components.ui);
   crash = true;
   await assert.rejects((await open()).commit(null,new Map(),{rollback:first.active.release_plan_id}),/interrupted/);
   crash = false;
-  const recovered = await open();
-  assert.equal(recovered.active.previous_plan_id,second.release_plan_id);
-  assert.equal(recovered.active.rollback_of,first.active.release_plan_id);
-  assert.notEqual(recovered.active.release_plan_id,first.active.release_plan_id);
-  objects.delete(one);
-  await assert.rejects(open(),/conflict/);
-  objects.delete("channels/v2/preview.json");
-  await assert.rejects(open(),/init-from/);
-  const initial = await publisher(store,"preview","scripts/release/fixtures/e608a4c.json");
-  crash = true;
-  await assert.rejects(initial.commit(v1),/interrupted/);
-  crash = false;
-  assert.ok((await open()).active.init_from);
+  assert.equal((await open()).active.release_plan_id, second.release_plan_id);
+  const rollback = await (await open()).commit(null,new Map(),{rollback:first.active.release_plan_id});
+  assert.equal(rollback.previous_plan_id,second.release_plan_id);
+  assert.equal(rollback.rollback_of,first.active.release_plan_id);
+  assert.equal("v1" in rollback,false);
 });
 
 test("GUI publication survives pointer interruptions, CLI refresh and rollback", async t => {
@@ -208,32 +210,33 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
   const first = await publishGui("1.0.0");
   assert.deepEqual(first.v2.release_notes, releaseNotes);
   assert.deepEqual(gui(first).release_notes, { summary: "1.0.0" });
-  assert.deepEqual(first.v1, { ...initial.v1, release_plan_id: first.release_plan_id });
+  assert.equal("v1" in first, false);
   assert.deepEqual(first.v2.components.ui, initial.v2.components.ui);
   assert.equal(gui(first).gui_version, "1.0.0");
 
   const bytes = Buffer.from("new CLI");
   const digest = sha256(bytes);
-  const refresh = await (await open()).commit({ ...first.v1, "darwin-arm64-cli": digest },
-    new Map([["objects/" + digest + ".tar.gz", bytes]]), { releaseNotes: { summary: "再次更新" } });
+  const refreshWriter = await open();
+  const refresh = await refreshWriter.commit({ ...refreshWriter.base, "darwin-arm64-cli": digest },
+    new Map([[`blobs/cli/${digest.slice(0,2)}/${digest}.tar.gz`, bytes]]), { releaseNotes: { summary: "再次更新" } });
   assert.equal(refresh.v2.components.platforms["darwin-arm64"].cli.sha256, digest);
   assert.deepEqual(gui(refresh), gui(first));
 
   interrupt = "channels/v2/preview.json";
   await assert.rejects(publishGui("2.0.0"), /interrupted/);
   assert.deepEqual((await open()).active, refresh);
-  interrupt = one;
-  await assert.rejects(publishGui("2.0.0"), /interrupted/);
-  assert.deepEqual(JSON.parse(objects.get(one)), refresh.v1);
+
   interrupt = undefined;
   const recovered = (await open()).active;
-  assert.equal(gui(recovered).gui_version, "2.0.0");
-  assert.equal(recovered.previous_plan_id, refresh.release_plan_id);
-  assert.deepEqual(JSON.parse(objects.get(one)), recovered.v1);
+  assert.equal(gui(recovered).gui_version, "1.0.0");
+  const recoveredGui = await publishGui("2.0.0");
+  assert.equal(gui(recoveredGui).gui_version, "2.0.0");
+  assert.equal(recoveredGui.previous_plan_id, refresh.release_plan_id);
+
   const rollback = await (await open()).commit(null, new Map(), { rollback: refresh.release_plan_id });
   assert.deepEqual(rollback.v2.release_notes, { summary: "再次更新" });
   assert.deepEqual(gui(rollback).release_notes, { summary: "1.0.0" });
-  assert.equal(rollback.previous_plan_id, recovered.release_plan_id);
+  assert.equal(rollback.previous_plan_id, recoveredGui.release_plan_id);
   assert.equal(rollback.rollback_of, refresh.release_plan_id);
   assert.deepEqual((await open()).active.v2.components, refresh.v2.components);
 });

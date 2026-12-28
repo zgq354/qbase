@@ -60,9 +60,9 @@ async function migrate(t, root) {
     const digest = base[target + "-" + part];
     const name = digest + (target === "win32-x64" ? ".zip" : ".tar.gz");
     const file = join(objects, name);
-    const cache = resolve("build/preview/objects", name);
+    const cache = resolve("build/preview/blobs", part, digest.slice(0, 2), name);
     if (existsSync(cache)) copyFileSync(cache, file);
-    else execFileSync(win ? "curl.exe" : "curl", ["-fsS", "--connect-timeout", "10", "--max-time", "60", "--retry", "3", "https://dl-qbase.zgq.me/objects/" + name, "-o", file], { timeout: 270000 });
+    else execFileSync(win ? "curl.exe" : "curl", ["-fsS", "--connect-timeout", "10", "--max-time", "60", "--retry", "3", "https://dl-qbase.zgq.me/blobs/" + part + "/" + digest.slice(0, 2) + "/" + name, "-o", file], { timeout: 270000 });
     assert.equal(sha(file), digest);
   }
   const releases = {};

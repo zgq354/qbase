@@ -77,8 +77,8 @@ try {
 
   validateManifest(nextManifest, channel);
   const plan = await writer.commit(nextManifest, new Map([
-    [`objects/${unixCliHash}.tar.gz`, readFileSync(unixCliTar)],
-    [`objects/${winCliHash}.zip`, readFileSync(winCliZip)],
+    [`blobs/cli/${unixCliHash.slice(0,2)}/${unixCliHash}.tar.gz`, readFileSync(unixCliTar)],
+    [`blobs/cli/${winCliHash.slice(0,2)}/${winCliHash}.zip`, readFileSync(winCliZip)],
   ]), { releaseNotes });
   if (!publish) console.log(`[release-cli] DRY RUN OK for ${version}: ${plan.release_plan_id}`);
   }
