@@ -29,17 +29,34 @@ function setup() {
     keys.push(plan.v2.components.ui.path);
     for (const parts of Object.values(plan.v2.components.platforms)) for (const part of ["node","git","cli","gui","gui_installer"]) if (parts[part]?.path) keys.push(parts[part].path);
   }
-  return { v2Channels, historyPlans, objects: [...new Set(keys)].map(key => ({ key, size: 1024 })) };
+  return { v2Channels, historyPlans, objects: [...new Set(keys)].map(key => ({ key, size: 1024, last_modified: "2020-01-01T00:00:00.000Z" })) };
 }
 
 test("GC args default dry-run and enforce retention and bucket values", () => {
-  assert.deepEqual(parseGcArgs([]), { mode: "--dry-run", dryRun: true, keepCanaryHistory: 5, bucket: "dl-qbase" });
+  assert.deepEqual(parseGcArgs([]), { mode: "--dry-run", dryRun: true, keepCanaryHistory: 5, minAgeHours: 24, bucket: "dl-qbase" });
   assert.equal(parseGcArgs(["--apply", "--keep-canary-history", "1", "--bucket", "bucket-1"]).dryRun, false);
-  for (const args of [["--keep-canary-history", "0"], ["--keep-canary-history", "05"], ["--keep-canary-history", "101"], ["--keep-canary-history", "1.5"], ["--wat"], ["--bucket", "bad/name"]]) assert.throws(() => parseGcArgs(args));
+  assert.equal(parseGcArgs(["--min-age-hours", "720"]).minAgeHours, 720);
+  for (const args of [["--keep-canary-history", "0"], ["--keep-canary-history", "05"], ["--keep-canary-history", "101"], ["--keep-canary-history", "1.5"], ["--min-age-hours", "0"], ["--min-age-hours", "721"], ["--min-age-hours", "05"], ["--wat"], ["--bucket", "bad/name"]]) assert.throws(() => parseGcArgs(args));
 });
 
 test("R2 object key encoding preserves slash separators and encodes segment characters", () => {
   assert.equal(encodeR2Key("channels/history/preview/plan id#.json"), "channels/history/preview/plan%20id%23.json");
+});
+
+test("GC grace window protects recent and unknown modification times", () => {
+  const input = setup();
+  const now = Date.parse("2026-12-28T12:00:00.000Z");
+  const objects = [
+    { key: "blobs/recent.bin", size: 11, last_modified: "2026-12-28T11:30:00.000Z" },
+    { key: "objects/old.bin", size: 13, last_modified: "2026-12-27T11:59:59.000Z" },
+    { key: "installers/missing-time.exe", size: 17 },
+    { key: "channels/history/preview/bad-time.json", size: 19, last_modified: "not-a-date" },
+  ];
+  const plan = planR2Gc({ ...input, objects, minAgeHours: 24, now });
+  assert.ok(!plan.deletions.some(item => item.key === "blobs/recent.bin"));
+  assert.ok(plan.deletions.some(item => item.key === "objects/old.bin"));
+  assert.ok(!plan.deletions.some(item => item.key === "installers/missing-time.exe"));
+  assert.ok(!plan.deletions.some(item => item.key === "channels/history/preview/bad-time.json"));
 });
 
 test("GC keeps active channels, stable and preview history, and a bounded canary window", () => {
@@ -63,4 +80,6 @@ test("manual workflow defaults to dry-run and is restricted to main", () => {
   assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/);
   assert.match(workflow, /actions\/setup-node@v7/);
   assert.match(workflow, /\^\[1-9\]\[0-9\]\*\$/);
+  assert.match(workflow, /min_age_hours:\s+type: string\s+default: "24"/);
+  assert.match(workflow, /--min-age-hours "\$MIN_AGE_HOURS"/);
 });

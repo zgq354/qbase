@@ -42,7 +42,7 @@
   - Windows 未签名过渡期桌面安装包使用独立 `platforms["win32-x64"].gui_installer` 元数据，包含版本、EXE 格式、SHA-256、大小、路径、官方直链及可选更新说明；不改变签名 ZIP `gui` 字段。
 - **原子发布与回滚**：
   - 发布器核验 `blobs/` 组件，上传并回读不可变计划 `channels/history/<channel>/<release_plan_id>.json`，再切换 v2 指针；计划只写 `release_plan_id`、前驱/回滚元数据与 `v2`。
-  - 回滚复用已校验历史计划与 blob 生成新计划。`installers/<channel>/...` 路径按 GUI 版本固定；若同路径已有字节与新包大小或摘要不同，发布器拒绝覆盖。
+  - 回滚复用已校验历史计划与 blob 生成新计划。`installers/<channel>/...` 路径按 GUI 版本固定；若同路径已有字节与新包大小或摘要不同，发布器拒绝覆盖。 R2 GC 仅删除至少达到配置年龄且不可达的对象；apply 前复读活跃 v2 指针，计划 ID 变化时中止。
 - **官网脚本首装**：`install.sh` 与 `install.ps1` 直接读取 `channels/v2/preview.json`，从 `blobs/` 下载 Node、Git、CLI 与完整 UI，并校验组件摘要和 UI manifest。首装写入 `release-v2.json`、兼容投影 `release.json` 与根级 `v2-migrated.json`。
 
 ---

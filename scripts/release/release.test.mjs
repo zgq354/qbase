@@ -309,6 +309,28 @@ test("new releases omit Windows portable while historical plans retain rollback 
   assert.equal(rolledBack.v2.components.platforms["win32-x64"].portable, undefined);
 });
 
+test("bootstrap writer can initialize before generated blobs are supplied to commit", async () => {
+  const stored = new Map();
+  const store = { read: key => stored.get(key) ?? null, write: (key, bytes) => stored.set(key, bytes) };
+  const writer = await publisher(store, "preview", "scripts/release/fixtures/e608a4c.json");
+  assert.equal(stored.size, 0);
+  const next = { ...manifest, version: "0.1.0-preview.bootstrap-test" };
+  const files = new Map();
+  for (const platform of ["linux-x64", "darwin-arm64", "win32-x64"]) {
+    const extension = platform === "win32-x64" ? "zip" : "tar.gz";
+    for (const part of ["node", "git", "cli"]) {
+      const bytes = Buffer.from(`bootstrap ${platform} ${part}`);
+      const digest = sha256(bytes);
+      next[`${platform}-${part}`] = digest;
+      files.set(`blobs/${part}/${digest.slice(0, 2)}/${digest}.${extension}`, bytes);
+    }
+  }
+  const plan = await writer.commit(next, files);
+  assert.equal(plan.init_from, "scripts/release/fixtures/e608a4c.json");
+  assert.equal(JSON.parse(stored.get("channels/v2/preview.json")).release_plan_id, plan.release_plan_id);
+  assert.equal([...stored.keys()].some(key => key.startsWith("objects/")), false);
+});
+
 test("site installers use v2 blobs and validate full UI on first install", () => {
   const unix = readFileSync(resolve("site/install.sh"), "utf8");
   const windows = readFileSync(resolve("site/install.ps1"), "utf8");

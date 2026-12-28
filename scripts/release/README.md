@@ -47,11 +47,15 @@ HOME="$trial" "$trial/.local/bin/qbase" --version
 
 发布入口仅接受官方仓库 `main` 的对应 Actions 工作流、匹配的 HEAD 和干净的受跟踪文件。两条主轨按独立互斥组串行发布，本地只执行检查和 dry run：
 
-- **Canary 自动发布（`.github/workflows/release-canary.yml` 与 `.github/workflows/release-macos-shell.yml`，共用互斥组 `dl-qbase-canary-channel`）**：`main` 分支命中 CLI / UI / 发布脚本等路径的 push 后自动执行 `node scripts/release/publish-cli.mjs --publish --channel canary`（亦支持手动 `workflow_dispatch` 传入 `rollback_plan_id` 回滚或 `init_from` 首次建轨）；命中 `packages/shell-tauri/**` 或壳发布脚本的 push 会自动触发 `release-macos-shell.yml` 签名公证并串行执行 `node scripts/release/publish-shell.mjs --channel canary`，依赖仓库级变量 `QBASE_TEAM_ID` 作为客户端与发布端共同的 Apple Team ID 信任锚点，仅供开发与前沿自测；
+- **Canary 自动发布**：`.github/workflows/release-canary.yml` 与 `release-macos-shell.yml` 共用 `dl-qbase-canary-channel` 互斥组。
+  `main` 分支命中 CLI / UI / 发布脚本路径后执行 `node scripts/release/publish-cli.mjs --publish --channel canary`，也可手动传 `rollback_plan_id` 或 `init_from`。
+  桌面壳相关 push 触发签名公证并执行 `node scripts/release/publish-shell.mjs --channel canary`；`QBASE_TEAM_ID` 是客户端与发布端共同的 Apple Team ID 信任锚点。此轨仅供开发与前沿自测；
 - **Preview 手动发布与回滚（`.github/workflows/release-preview.yml` 与 `.github/workflows/release-macos-shell.yml`，共用互斥组 `dl-qbase-preview-channel`）**：完全从 `main` push 解耦，仅接受手动 `workflow_dispatch` 执行 `node scripts/release/publish-cli.mjs --publish --channel preview`（或传 `rollback_plan_id` 回滚到历史发布计划）及 `release-macos-shell.yml`（`publish=true`、`channel=preview`），作为对外默认主轨；
 - **完整构建与 macOS 原生签名**：完整构建的受审核发布命令为 `node scripts/release/stage.mjs --publish-reviewed-preview`；macOS 原生精简 Git 的自动签名与公证由独立工作流 `.github/workflows/release-macos-native.yml`（共用 `dl-qbase-preview-channel` 互斥组）经受保护的 `macos-signing` Environment 在 GitHub 官方托管 `macos-15` runner 上执行 `node scripts/release/sign-macos-git.mjs`，默认 `publish=false` 仅产待验收 Artifact，物理 Mac 保留 `com.apple.quarantine` 实测通过后再以 `publish=true` 更新清单。
 
-采用 **纯 `schema_version: 2` 发布**，且发布器在核验旧清单、历史计划与已有对象时经 `wrangler r2 object get` **直读 R2 origin**（避免经过 CDN 缓存读到陈旧清单）：不可变组件按模块分桶写入 `blobs/<module>/<aa>/<sha256>.<ext>`，不可变发布计划写入 `channels/history/<channel>/<plan_id>.json`，逐件回读校验全部通过后再切换 `channels/v2/<channel>.json` 指针。回滚复用已校验历史计划与 blob 生成新计划，不写 `stable`。新发布省略 Windows portable；历史 dual-manifest 计划仍可验证和回滚，但只使用其中的 v2 数据。相同 `installers/<channel>/...` 版本路径若已有不同字节会拒绝覆盖，以保持 immutable CDN 缓存稳定。
+采用 **纯 `schema_version: 2` 发布**。发布器经 `wrangler r2 object get` 直读 R2 origin，避免 CDN 返回陈旧数据。组件写入 `blobs/<module>/<aa>/<sha256>.<ext>`，计划写入 `channels/history/<channel>/<plan_id>.json`；逐件回读校验后切换 `channels/v2/<channel>.json`。
+
+回滚复用已校验历史计划与 blob 生成新计划，不写 `stable`。历史 dual-manifest 计划仍可验证和回滚，但只使用其中的 v2 数据。新发布省略 Windows portable。同一 `installers/<channel>/...` 版本路径已有不同字节时拒绝覆盖。
 
 安装脚本由 Pages 原生 Git 集成随主线合入发布，不手动覆盖站点。确认 `/install.sh` 和 `/install.ps1` 返回脚本而非 HTML 后，再在对应平台省略本地目录参数试装，核对 `qbase update check --json` 的三个组件均为 `current`。Skill 独立读取官网清单，不随 CLI 包发布。
 
@@ -64,4 +68,6 @@ HOME="$trial" "$trial/.local/bin/qbase" --version
 
 ## 5. R2 存储回收
 
-`node scripts/release/gc-r2.mjs` 默认只规划删除（`--dry-run`）；检查输出后显式传 `--apply` 才会删除。规划保留所有 active v2 channel、全部 stable/preview 历史，以及最近指定数量的 canary 历史（默认 5，并保留 active canary 计划）及其引用组件。它会清理旧 `objects/`、平铺 v1 channel、未引用 blobs、旧安装包和超出窗口的 canary 历史。需设置 `CLOUDFLARE_ACCOUNT_ID` 与 `CLOUDFLARE_API_TOKEN`。GitHub Actions 手动入口为 `.github/workflows/r2-gc.yml`，仅允许从 `main` 执行，默认 dry-run。
+`node scripts/release/gc-r2.mjs` 默认只规划删除（`--dry-run`）；传 `--apply` 才会删除。`--min-age-hours` 默认 24，范围 1–720。缺失或非法修改时间的对象受保护；apply 前复读活跃 v2 指针，计划 ID 变化即中止。
+
+回收保留 active v2 channel、全部 stable/preview 历史、最近指定数量的 canary 历史（默认 5，且保留 active 计划）及其引用组件。它会清理旧 `objects/`、平铺 v1 channel、未引用 blobs、旧安装包和超出窗口的 canary 历史。需设置 `CLOUDFLARE_ACCOUNT_ID` 与 `CLOUDFLARE_API_TOKEN`。`.github/workflows/r2-gc.yml` 仅允许从 `main` 手动执行，默认 dry-run。

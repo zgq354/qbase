@@ -415,7 +415,6 @@ export async function publisher(store,channel,initFrom) {
   } else {
     check(initFrom,"missing channel requires --init-from");
     base = await resolveBase(channel,initFrom,async()=>new Response(null,{status:404}));
-    await components(base);
     predecessor = {init_from:initFrom};
   }
   return {base,active,async commit(next,files=new Map(),{gitOnly=false,rollback,gui,guiInstaller,stagedUi,releaseNotes}={}) {

@@ -11,6 +11,10 @@ on:
         type: string
         default: "5"
         description: "Number of recent canary history plans to keep (1-100)"
+      min_age_hours:
+        type: string
+        default: "24"
+        description: "Minimum object age before deletion (1-720 hours)"
 
 permissions:
   contents: read
@@ -30,9 +34,14 @@ jobs:
       - name: Validate retention input
         env:
           KEEP_CANARY_HISTORY: ${{ inputs.keep_canary_history }}
+          MIN_AGE_HOURS: ${{ inputs.min_age_hours }}
         run: |
           if ! [[ "$KEEP_CANARY_HISTORY" =~ ^[1-9][0-9]*$ ]] || (( KEEP_CANARY_HISTORY < 1 || KEEP_CANARY_HISTORY > 100 )); then
             echo "keep_canary_history must be an integer from 1 to 100" >&2
+            exit 1
+          fi
+          if ! [[ "$MIN_AGE_HOURS" =~ ^[1-9][0-9]*$ ]] || (( MIN_AGE_HOURS < 1 || MIN_AGE_HOURS > 720 )); then
+            echo "min_age_hours must be an integer from 1 to 720" >&2
             exit 1
           fi
       - name: Plan or apply R2 cleanup
@@ -41,9 +50,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run }}
           KEEP_CANARY_HISTORY: ${{ inputs.keep_canary_history }}
+          MIN_AGE_HOURS: ${{ inputs.min_age_hours }}
         run: |
           if [[ "$DRY_RUN" == "true" ]]; then
-            node scripts/release/gc-r2.mjs --dry-run --keep-canary-history "$KEEP_CANARY_HISTORY"
+            node scripts/release/gc-r2.mjs --dry-run --keep-canary-history "$KEEP_CANARY_HISTORY" --min-age-hours "$MIN_AGE_HOURS"
           else
-            node scripts/release/gc-r2.mjs --apply --keep-canary-history "$KEEP_CANARY_HISTORY"
+            node scripts/release/gc-r2.mjs --apply --keep-canary-history "$KEEP_CANARY_HISTORY" --min-age-hours "$MIN_AGE_HOURS"
           fi
