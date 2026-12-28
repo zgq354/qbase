@@ -656,6 +656,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
       useIntegrationsStatusQuery: () => ({ data: undefined }),
     },
     "../../components/ActionLabel": { ActionLabel: ({ idle }) => idle },
+    "../../components/CopyTextButton": { CopyTextButton: ({ label }) => label },
     "../../components/ModuleSkeleton": { SkeletonRows, DelayedFallback: ({ children }) => children },
     "../../components/StableCopyLabel": { StableCopyLabel: () => null },
   })[id] ?? {});
