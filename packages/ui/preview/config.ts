@@ -232,20 +232,6 @@ export function serializePreviewConfig(config: PreviewConfig, includeNonce = fal
   if (config.scenario === "disconnected") {
     params.set("disconnectMode", config.disconnectMode);
   }
-  if (config.scenario === "manual-gui-update") {
-    return {
-      state: "available",
-      channel: "preview",
-      available: "0.2.0-preview.6",
-      delivery: "manual",
-      downloadUrl: "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-0.2.0-preview.6.exe",
-      releaseNotes: {
-        summary: "更新桌面端启动体验。",
-        items: ["支持应用内提示 Windows 安装包更新并一键下载。", "覆盖安装不影响本地知识库与既有设置。"],
-        url: "https://qbase.zgq.me/changelog.md",
-      },
-    };
-  }
   if (config.scenario === "channel-skew") {
     params.set("channelSkewMode", config.channelSkewMode);
   }
