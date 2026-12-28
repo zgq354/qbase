@@ -3218,6 +3218,11 @@ details > .action-row button {
 }
 .update-hint-btn:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); border-color: color-mix(in srgb, var(--ink) 18%, transparent); }
 .update-hint-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+#settings-about,
+#settings-cli {
+  scroll-margin-block: 24px;
+}
+
 .settings-anchor-highlight { animation: settings-anchor-pulse 1.5s ease-out; }
 @keyframes settings-anchor-pulse { 0%, 35% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 20%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
 @media (prefers-reduced-motion: reduce) { .settings-anchor-highlight { animation: none; outline: 2px solid color-mix(in srgb, var(--ink) 28%, transparent); outline-offset: 2px; } }

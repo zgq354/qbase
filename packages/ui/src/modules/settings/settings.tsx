@@ -75,13 +75,21 @@ export default function SettingsModule({ client, active, showHeader = true, them
   const [releaseExpanded, setReleaseExpanded] = useState(false);
   const [highlightedSection, setHighlightedSection] = useState<SettingsSection>();
   const handledSectionNonce = useRef(0);
+  const mounted = useRef(true);
   const highlightTimer = useRef<number | undefined>(undefined);
   const [copiedKey, setCopiedKey] = useState("");
+  const scrollSectionIntoView = (selected: SettingsSection) => {
+    const target = document.getElementById(selected === "about" ? "settings-about" : "settings-cli");
+    if (!target) return;
+    target.scrollIntoView({
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      block: selected === "about" ? "end" : "center",
+    });
+  };
   const focusSettingsSection = (selected: SettingsSection) => {
+    const activeNonce = handledSectionNonce.current;
     requestAnimationFrame(() => {
-      const target = document.getElementById(selected === "about" ? "settings-about" : "settings-cli");
-      if (!target) return;
-      target.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+      scrollSectionIntoView(selected);
       if (highlightTimer.current !== undefined) window.clearTimeout(highlightTimer.current);
       setHighlightedSection(selected);
       highlightTimer.current = window.setTimeout(() => {
@@ -91,7 +99,15 @@ export default function SettingsModule({ client, active, showHeader = true, them
       if (!desktop) onClearSection?.();
     });
     if (selected === "about" && active && !pending.current && !busy && !executing && !updateCheck.isFetching && client.isActive()) {
-      void updateCheck.refetch();
+      const req = updateCheck.refetch() as Promise<unknown> | undefined;
+      if (req && typeof req.finally === "function") {
+        void req.finally(() => {
+          if (!mounted.current || handledSectionNonce.current !== activeNonce) return;
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (mounted.current && handledSectionNonce.current === activeNonce) scrollSectionIntoView("about");
+          }));
+        });
+      }
     }
   };
   useEffect(() => {
@@ -100,8 +116,12 @@ export default function SettingsModule({ client, active, showHeader = true, them
     handledSectionNonce.current = sectionRequest.nonce;
     focusSettingsSection(sectionRequest.section);
   }, [sectionRequest?.nonce]);
-  useEffect(() => () => {
-    if (highlightTimer.current !== undefined) window.clearTimeout(highlightTimer.current);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (highlightTimer.current !== undefined) window.clearTimeout(highlightTimer.current);
+    };
   }, []);
 
   const [autostart, setAutostart] = useState<AutostartStatus | null>(null);

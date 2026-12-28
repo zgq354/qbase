@@ -878,12 +878,13 @@ test("settings rechecks updates after core and GUI failure recovery results", ()
   }
 });
 
-test("settings about anchor scrolls, highlights, and checks once; invalid anchors are ignored", () => {
-  let scrolls = 0;
+test("settings about anchor scrolls, highlights, and checks once; invalid anchors are ignored", async () => {
+  const scrollCalls = [];
   let highlights = 0;
   let refetches = 0;
+  let finishRefetch;
   globalThis.window = { addEventListener() {}, removeEventListener() {}, setTimeout() {} };
-  globalThis.document = { getElementById() { return { scrollIntoView() { scrolls++; } }; } };
+  globalThis.document = { getElementById() { return { scrollIntoView(opts) { scrollCalls.push(opts); } }; } };
   globalThis.location = { href: "http://localhost/#/settings?section=about", hash: "#/settings?section=about" };
   globalThis.history = { replaceState() {} };
   globalThis.requestAnimationFrame = callback => callback();
@@ -906,19 +907,32 @@ test("settings about anchor scrolls, highlights, and checks once; invalid anchor
     "../../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
     "../../data/queries": {
       useVaultsQuery: () => ({ data: [] }), useDaemonHealthQuery: () => ({ data: {} }),
-      useUpdateCheckQuery: () => ({ data: undefined, isFetching: false, refetch: () => { refetches++; } }),
+      useUpdateCheckQuery: () => ({
+        data: undefined,
+        isFetching: false,
+        refetch: () => {
+          refetches++;
+          return new Promise(resolve => { finishRefetch = resolve; });
+        },
+      }),
       useIntegrationsStatusQuery: () => ({ data: undefined }),
     },
   })[id] ?? {});
   const client = { isActive: () => true, scope: "read" };
   Settings({ active: true, desktop: false, client, guiUpdate: {}, sectionRequest: { section: "about", nonce: 1 } });
-  assert.equal(scrolls, 1);
+  assert.equal(scrollCalls.length, 1);
+  assert.equal(scrollCalls[0]?.block, "end");
   assert.equal(highlights, 1);
   assert.equal(refetches, 1);
-  scrolls = 0;
+  finishRefetch();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(scrollCalls.length, 2);
+  assert.equal(scrollCalls[1]?.block, "end");
+  scrollCalls.length = 0;
   refetches = 0;
   Settings({ active: true, desktop: false, client, guiUpdate: {}, sectionRequest: { section: "settings", nonce: 2 } });
-  assert.equal(scrolls, 0);
+  assert.equal(scrollCalls.length, 0);
   assert.equal(refetches, 0);
   delete globalThis.window;
   delete globalThis.document;
