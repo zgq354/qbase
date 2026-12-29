@@ -2,11 +2,11 @@
   "schema_version": 1,
   "name": "qbase",
   "protocol": "qbase/v0",
-  "channel": "dev",
-  "version": "0.1.0-dev",
-  "revision": "6d59515",
-  "build_id": "0.1.0-dev.6d59515",
-  "updated_at": "2026-12-29T07:37:43.377Z",
+  "channel": "preview",
+  "version": "0.1.0-beta.1",
+  "revision": "5ccaee7",
+  "build_id": "0.1.0-beta.1",
+  "updated_at": "2026-12-29T09:03:54.479Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -30,12 +30,12 @@
   "spec": {
     "version": "v0",
     "url": "https://qbase.zgq.me/spec/protocol-v0.md",
-    "sha256": "27c2495ac2ce16e26055814cac2606ba563c862055bc5635bbab578d6a7504e9",
+    "sha256": "e3be77e39f44b16e406bb1a323dfe8e30010b9a238aec7b837e8e8f733a5e385",
     "modules": [
       {
         "id": "protocol-v0",
         "url": "https://qbase.zgq.me/spec/protocol-v0.md",
-        "sha256": "27c2495ac2ce16e26055814cac2606ba563c862055bc5635bbab578d6a7504e9"
+        "sha256": "e3be77e39f44b16e406bb1a323dfe8e30010b9a238aec7b837e8e8f733a5e385"
       },
       {
         "id": "capability-and-compatibility",
@@ -71,11 +71,11 @@
   },
   "skill": {
     "name": "qbase-vault",
-    "channel": "dev",
-    "version": "0.1.0-dev",
-    "build_id": "0.1.0-dev.6d59515",
+    "channel": "preview",
+    "version": "0.1.0-beta.1",
+    "build_id": "0.1.0-beta.1",
     "url": "https://qbase.zgq.me/skills/qbase-vault/SKILL.md",
-    "sha256": "e4388ff2c28269b7d63ba30f9f14f5f60797e75076243d0825d3bc38cfd75988"
+    "sha256": "61ec28445a758635b8350a3b519d30ad48ce98b6fe821cfc9c9d09e0f8f82ff9"
   },
   "cli": {
     "version": "0.1.0",
@@ -83,8 +83,8 @@
     "quickstart_url": "https://qbase.zgq.me/quickstart"
   },
   "highlights": [
-    "v0.1-dev 最小自闭环：7 区目录 + LLM-Wiki (wiki/index.md & log.md) + 裸 Obsidian 零插件可读",
-    "qbase snapshot save 内置 Binary Guard 防二进制污染 Git，支持 --auto-ingest 与默认本地应用数据目录备份",
-    "站点文档以 docs/*.md 为单一 Markdown 真源自动渲染，支持 Agent 通过 manifest.json (sha256 + build_id) 持续感知更新"
+    "v0.1.0-beta.1 开放 macOS 与 Windows 桌面端，多源下载并提供 SHA-256 校验",
+    "CLI 与 qbase-vault Skill 协作记录和整理；Binary Guard 防止二进制污染 Git，并自动同步本地备份",
+    "站点由单源 Markdown 生成，manifest.json 提供版本、摘要与更新清单"
   ]
 }

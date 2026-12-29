@@ -26,6 +26,8 @@
 
 若当前 Agent 运行在带有沙箱或审批限制的桌面 / 编码客户端中（例如 ChatGPT / Codex 桌面端、Claude Code 等），在安装 `qbase`、写入客户端 Skill 目录或同步系统本机自动备份目录时，联网或访问当前目录之外的路径可能会被客户端安全策略拦截。
 
+**纯网页聊天 AI 兜底**：如果当前对话环境没有本机文件读写或终端执行能力（例如普通网页版聊天 AI），不要假装能探测本机，也不要让用户照着一串命令自行排障。请直接说明网页对话无法访问本机文件与安装工具，引导用户前往 [`https://qbase.zgq.me/download.html`](https://qbase.zgq.me/download.html) 下载桌面端；之后可搭配支持本地目录的 AI 客户端（如 Codex、WorkBuddy、Claude Code、Antigravity）一起使用。
+
 遇到拦截时，必须遵守以下原则：
 
 - **严禁直接甩终端命令**：不要把一大段 `curl`、`export PATH` 或 `~/.zshrc` 配置命令直接抛给非技术用户自行排障。
