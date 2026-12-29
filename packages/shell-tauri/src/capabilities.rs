@@ -7,6 +7,8 @@ pub const HOST_AUTOSTART: &str = "host.autostart";
 pub const HOST_CLI_LAUNCHER: &str = "host.cli_launcher";
 pub const HOST_SERVICE_LIFECYCLE: &str = "host.service_lifecycle";
 pub const HOST_DIRECTORY_PICKER: &str = "host.directory_picker";
+pub const HOST_SERVICE_UPDATE_ALL: &str = "host.service_update_all";
+pub const HOST_SETTINGS_SECTION_ANCHOR: &str = "host.settings_section_anchor";
 
 pub fn is_valid_capability_id(s: &str) -> bool {
     (1..=64).contains(&s.len())

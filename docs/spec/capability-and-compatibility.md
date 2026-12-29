@@ -90,6 +90,8 @@
 | `host.cli_launcher` | host | ui | settings |
 | `host.service_lifecycle` | host | ui | settings |
 | `host.directory_picker` | host | ui | main |
+| `host.service_update_all` | host | ui | settings |
+| `host.settings_section_anchor` | host | ui | main |
 | `open_vault` | connector | ui | — |
 | `install_skill` | connector | ui | — |
 | `copy_launch_command` | connector | ui | — |

@@ -202,5 +202,5 @@ test("download retry diagnostics keep only the fixed failure code", () => {
   diagnostic("daemon.update", "download_retry", "WARN", { attempt: 1, code: failureCode(error) });
   const [record] = readFileSync(join(logsPath(), "daemon.log"), "utf8").trimEnd().split("\n");
   assert.match(record!, /WARN \[daemon\.update\] download_retry attempt=1 code=HTTP_5XX$/);
-  assert.doesNotMatch(record!, /dl-qbase|blobs|private-note|token|503/);
+  assert.doesNotMatch(record!.replace(/^\S+\s+/, ""), /dl-qbase|blobs|private-note|token|503/);
 });

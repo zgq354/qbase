@@ -312,6 +312,59 @@ pub struct Session {
     pub shell_hint: Option<&'static str>,
     owner: Daemon,
 }
+fn verified_issuance_session(
+    previous: &Daemon,
+    current: &State,
+    session: &Session,
+    data: &Value,
+    browser: bool,
+    modern: bool,
+    writable: bool,
+    expected_scope: &str,
+) -> Option<Session> {
+    let State::Running(daemon) = current else {
+        return None;
+    };
+    let previous_mode = &previous.0["health"]["ui_mode"];
+    let current_mode = &daemon.0["health"]["ui_mode"];
+    let unchanged = current_mode == previous_mode;
+    let downgraded = previous_mode == "full"
+        && current_mode == "probe"
+        && daemon.0["health"]["ui_version"].is_null()
+        && session.scope == "read";
+    if !unchanged && !downgraded {
+        return None;
+    }
+    let expected_data_mode = if downgraded { current_mode } else { previous_mode };
+    let expected_data_version = if downgraded {
+        &daemon.0["health"]["ui_version"]
+    } else {
+        &previous.0["health"]["ui_version"]
+    };
+    let capability_matches = browser
+        || (capability(data).ok() == Some((modern, writable && !downgraded))
+            && data["ui_mode"] == *expected_data_mode
+            && data["ui_version"] == *expected_data_version);
+    let scope_matches = if downgraded {
+        session.scope == "read"
+    } else {
+        session.scope == "read" || session.scope == expected_scope
+    };
+    let same_issuer = daemon.0["instance_id"] == session.instance
+        && daemon.0["http_origin"] == session.origin
+        && daemon.0["token"] == previous.0["token"]
+        && daemon.0["pid"] == previous.0["pid"];
+    (same_issuer && scope_matches && capability_matches).then(|| Session {
+        origin: session.origin.clone(),
+        token: session.token.clone(),
+        instance: session.instance.clone(),
+        scope: session.scope.clone(),
+        shell_hint: session.shell_hint,
+        modern: session.modern,
+        owner: Daemon(daemon.0.clone()),
+    })
+}
+
 fn shell_hint(data: &serde_json::Value) -> Option<&'static str> {
     match data["shell_hint"].as_str()? {
         "welcome" => Some("welcome"),
@@ -482,21 +535,14 @@ impl Daemon {
             }
             .into());
         }
-        let valid = (session.scope == "read" || session.scope == scope)
-            && (browser
-                || (capability(&data).ok() == Some((modern, writable))
-                    && data["ui_mode"] == self.0["health"]["ui_mode"]
-                    && data["ui_version"] == self.0["health"]["ui_version"]))
-            && matches!(current, State::Running(d) if d.0["instance_id"] == session.instance
-                && d.0["http_origin"] == session.origin && d.0["token"] == self.0["token"]
-                && d.0["health"]["ui_mode"] == self.0["health"]["ui_mode"]
-                && d.0["pid"] == self.0["pid"]);
-        if !valid {
+        let Some(session) = verified_issuance_session(
+            self, &current, &session, &data, browser, modern, writable, scope,
+        ) else {
             if !browser {
                 unconfirmed(Some(session));
             }
             anyhow::bail!("session verification failed");
-        }
+        };
         Ok(session)
     }
     pub(crate) fn shutdown(&self) -> Result<()> {
@@ -544,6 +590,75 @@ fn quit_state(state: State) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn issuance_accepts_only_verified_full_to_probe_downgrade() {
+        let daemon = |mode: &str, version: Value, max_scope: &str| {
+            Daemon(json!({
+                "instance_id":"issuer", "http_origin":"http://127.0.0.1:4400",
+                "token":"b".repeat(64), "pid":42,
+                "health":{"ui_mode":mode,"ui_version":version,"max_scope":max_scope,"api_compat":1,"capabilities":[]}
+            }))
+        };
+        let response = |mode: &str, version: Value, max_scope: &str| json!({"ui_mode":mode,"ui_version":version,"max_scope":max_scope,"api_compat":1,"capabilities":[]});
+        let verify =
+            |previous: &Daemon, current: &Daemon, scope: &str, data: Value, writable: bool| {
+                let session = Session {
+                    origin: "http://127.0.0.1:4400".into(),
+                    token: "a".repeat(64),
+                    instance: "issuer".into(),
+                    scope: scope.into(),
+                    shell_hint: None,
+                    modern: true,
+                    owner: Daemon(previous.0.clone()),
+                };
+                let state = State::Running(Daemon(current.0.clone()));
+                verified_issuance_session(
+                    previous,
+                    &state,
+                    &session,
+                    &data,
+                    false,
+                    true,
+                    writable,
+                    if writable { "read_write" } else { "read" },
+                )
+            };
+
+        let full = daemon("full", json!("ui-v1"), "read_write");
+        let probe = daemon("probe", Value::Null, "read");
+        let session = verify(
+            &full,
+            &probe,
+            "read",
+            response("probe", Value::Null, "read"),
+            true,
+        )
+        .expect("a verified read-only downgrade is accepted");
+        assert_eq!(session.owner.0["health"]["ui_mode"], "probe");
+
+        let upgraded = daemon("full", json!("ui-v1"), "read_write");
+        assert!(verify(
+            &probe,
+            &upgraded,
+            "read",
+            response("full", json!("ui-v1"), "read"),
+            false
+        )
+        .is_none());
+        assert!(verify(
+            &full,
+            &probe,
+            "read_write",
+            response("probe", Value::Null, "read"),
+            true
+        )
+        .is_none());
+
+        let full_read = daemon("full", json!("ui-v1"), "read");
+        let mismatched = response("probe", Value::Null, "read");
+        assert!(verify(&full_read, &full_read, "read", mismatched, false).is_none());
+    }
 
     #[test]
     fn session_hint_allowlist() {

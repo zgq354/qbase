@@ -69,7 +69,8 @@
 
 - `qbase ui [--no-open] [--read-only]` 启动或发现兼容本地服务，打开或输出带一次性 `#ticket` 的地址；默认以 `api_compat: 1` 请求 `read_write`，传入 `--read-only` 时强制降权为 `read`。
 - 受管安装且完整受验 UI（`ui_mode === "full"`、`ui-manifest.json` 校验通过）下，`http.issue_ticket` 允许签发 `read_write` 票据。
-- 降级为只读探针（`probe`）或运行中静态 UI 完整性失效（含 5 秒定时巡检自动发现）时，硬锁 `read` 并立即撤销全部 `read_write` 会话（含桌面壳与浏览器会话）、待兑换写票据及关联 SSE 流。
+- 完整 UI 在启动期全量校验，并将静态资源锁入内存作为不可变字节；运行期完整性复核仅发生在入口与授权建立关键路径：根页面 `GET /`、浏览器票据兑换 `POST /v1/auth/exchange`、以及 `http.issue_session` / `http.issue_ticket` 签发会话或票据。
+- 普通读写 API、静态资源、SSE、IPC `health` 保活与 5 秒凭据过期清理定时器均不重复读取磁盘或重算 UI 哈希，因此闲置期间没有 UI 完整性检查磁盘 I/O。入口复核发现失效后，UI 永久降级为只读探针（`probe`），撤销全部活跃 `read_write` 会话与待兑换写票据并关闭关联 SSE；只读票据兑换和只读访问仍可用。
 - 开发态 `QBASE_UI_DIR` 默认维持 `max_scope: "read"`，仅在非受管且显式声明 `QBASE_UI_ALLOW_WRITE=1` 时放开写权限（受管安装与更新器拉起子进程时自动剔除该环境变量）。
 - 系统级特权动作（安装、更新、换壳、卸载等）绝不暴露至 Loopback HTTP。
 
@@ -79,7 +80,7 @@
 - 仅对经 `http.issue_ticket` 兑换的浏览器会话启用基于单调时钟（免疫系统墙钟回拨）的服务端双层 TTL；桌面壳经 `http.issue_session` 获取的会话豁免浏览器 TTL：
   - **滑动闲置 2 小时**：仅在路由、HTTP 方法、权限与准入均放行的业务执行与建立 `/v1/events` SSE 连接时刷新活跃计时（已通过准入的业务执行即便后续返回业务错误如 `404 BACKUP_TARGET_NOT_FOUND` 仍刷新计时）；准入前拒绝（`403/404/405/429`）与 SSE 心跳注释绝不续期；
   - **绝对上限 12 小时**：自签发时刻起算永不顺延；
-  - 超时立即撤销会话、返回 `401 UNAUTHORIZED` 并主动关闭全部关联 SSE 流（每次鉴权前与 5 秒巡检器共同强制）。
+  - 超时立即撤销会话、返回 `401 UNAUTHORIZED` 并主动关闭全部关联 SSE 流（每次鉴权前与 5 秒纯内存凭据清理器共同强制）。
 
 ### 3.3 服务端并发硬上限与浏览器端凭据隔离
 

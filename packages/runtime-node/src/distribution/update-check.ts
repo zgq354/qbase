@@ -57,7 +57,7 @@ export async function planUpdate(installDir: string, routing: ReturnType<typeof 
   const outdatedSkills: string[] = [];
   let skillSha256: string | undefined;
   try {
-    skillSha256 = await skillDigest();
+    skillSha256 = await skillDigest({ timeoutMs: 4000, retryDelaysMs: [] });
     const groups = await detected(name => { components[`skill:${name}`] = "unavailable"; });
     for (const [name, directories] of groups) {
       // Antigravity spreads one Skill over several homes, so its status is resolved centrally.

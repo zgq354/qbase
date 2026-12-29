@@ -145,10 +145,10 @@ fn host_capabilities(surface: &str, picker: bool, autostart: bool) -> serde_json
     serde_json::json!({
         (crate::capabilities::HOST_CLI_LAUNCHER.trim_start_matches("host.")): surface == "settings",
         (crate::capabilities::HOST_SERVICE_LIFECYCLE.trim_start_matches("host.")): surface == "settings",
-        "service_update_all": surface == "settings",
+        (crate::capabilities::HOST_SERVICE_UPDATE_ALL.trim_start_matches("host.")): surface == "settings",
         (crate::capabilities::HOST_AUTOSTART.trim_start_matches("host.")): surface == "settings" && autostart,
         (crate::capabilities::HOST_DIRECTORY_PICKER.trim_start_matches("host.")): surface == "main" && picker,
-        "settings_section_anchor": surface == "main"
+        (crate::capabilities::HOST_SETTINGS_SECTION_ANCHOR.trim_start_matches("host.")): surface == "main"
     })
 }
 

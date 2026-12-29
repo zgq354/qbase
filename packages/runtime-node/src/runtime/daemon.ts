@@ -778,8 +778,7 @@ export async function startDaemonServer(options?: {
             }
             if (req.op === "health") {
               try {
-                ipcResult(http.checkUi());
-                writeResponse(socket, { id: req.id, ok: true, data: health() });
+                writeResponse(socket, { id: req.id, ok: true, data: ipcResult(health()) });
               } catch (err) {
                 writeResponse(socket, ipcErrorResponse(req.id, err, "DAEMON_UNAVAILABLE", "Daemon unavailable"));
               }
