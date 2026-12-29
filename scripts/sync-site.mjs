@@ -527,10 +527,13 @@ const specModules = specFiles.map((file) => {
 const downloads = validateDownloads(JSON.parse(readFileSync(resolve(root, "docs/releases/downloads.json"), "utf8")));
 const { meta: skillMeta } = parseFrontmatter(readFileSync(skillSrc, "utf8"));
 const skillVersion = skillMeta.version || "0.1.0-dev";
-const channel = skillVersion.includes("-beta.") ? "preview" : skillVersion.includes("-") ? "dev" : "stable";
+const skillChannel = skillVersion.includes("-beta.") ? "preview" : skillVersion.includes("-") ? "dev" : "stable";
+const channel = downloads.channel;
+const siteVersion = downloads.version;
 const brandTag = downloads.version;
 const revision = resolveShortRevision();
-const buildId = channel === "dev" ? `${skillVersion}.${revision}` : skillVersion;
+const buildId = channel === "dev" ? `${siteVersion}.${revision}` : siteVersion;
+const skillBuildId = skillChannel === "dev" ? `${skillVersion}.${revision}` : skillVersion;
 
 const cssVersion = sha256File(resolve(siteDir, "assets/style.css")).slice(0, 8);
 const jsVersion = sha256File(resolve(siteDir, "assets/theme.js")).slice(0, 8);
@@ -706,7 +709,7 @@ const manifest = {
   name: "qbase",
   protocol: "qbase/v0",
   channel,
-  version: skillVersion,
+  version: siteVersion,
   revision,
   build_id: buildId,
   updated_at: new Date().toISOString(),
@@ -731,9 +734,9 @@ const manifest = {
   },
   skill: {
     name: "qbase-vault",
-    channel,
+    channel: skillChannel,
     version: skillVersion,
-    build_id: buildId,
+    build_id: skillBuildId,
     url: `${baseUrl}/skills/qbase-vault/SKILL.md`,
     sha256: sha256File(skillSrc),
   },
@@ -743,7 +746,7 @@ const manifest = {
     quickstart_url: `${baseUrl}/quickstart`,
   },
   highlights: [
-    "v0.1.0-beta.1 开放 macOS 与 Windows 桌面端，多源下载并提供 SHA-256 校验",
+    "开放 macOS 与 Windows 桌面端，多源下载并提供 SHA-256 校验",
     "CLI 与 qbase-vault Skill 协作记录和整理；Binary Guard 防止二进制污染 Git，并自动同步本地备份",
     "站点由单源 Markdown 生成，manifest.json 提供版本、摘要与更新清单",
   ],

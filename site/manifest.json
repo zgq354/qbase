@@ -4,9 +4,9 @@
   "protocol": "qbase/v0",
   "channel": "preview",
   "version": "0.1.0-beta.1",
-  "revision": "5ccaee7",
+  "revision": "604b4dc",
   "build_id": "0.1.0-beta.1",
-  "updated_at": "2026-12-29T09:03:54.479Z",
+  "updated_at": "2026-12-29T09:23:21.807Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -83,7 +83,7 @@
     "quickstart_url": "https://qbase.zgq.me/quickstart"
   },
   "highlights": [
-    "v0.1.0-beta.1 开放 macOS 与 Windows 桌面端，多源下载并提供 SHA-256 校验",
+    "开放 macOS 与 Windows 桌面端，多源下载并提供 SHA-256 校验",
     "CLI 与 qbase-vault Skill 协作记录和整理；Binary Guard 防止二进制污染 Git，并自动同步本地备份",
     "站点由单源 Markdown 生成，manifest.json 提供版本、摘要与更新清单"
   ]
