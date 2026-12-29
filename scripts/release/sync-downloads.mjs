@@ -138,18 +138,24 @@ export async function syncDownloads(options) {
   const manifest = await readManifest(options);
   const downloads = deriveDownloads(manifest, { version: options.version, publishedAt: options.publishedAt });
   const downloadsBytes = `${JSON.stringify(downloads, null, 2)}\n`;
+  const checksumsBytes = options.outChecksums ? renderChecksums(manifest, downloads.version) : undefined;
   const outDownloads = resolve(root, options.outDownloads);
+  const outChecksums = options.outChecksums ? resolve(root, options.outChecksums) : undefined;
   if (options.check) {
-    const existing = readFileSync(outDownloads, "utf8");
-    if (existing !== downloadsBytes) throw new Error(`${options.outDownloads} is out of sync`);
+    let existingDownloads;
+    try { existingDownloads = readFileSync(outDownloads, "utf8"); } catch { throw new Error(`${options.outDownloads} is missing or unreadable`); }
+    if (existingDownloads !== downloadsBytes) throw new Error(`${options.outDownloads} is out of sync`);
+    if (outChecksums) {
+      let existingChecksums;
+      try { existingChecksums = readFileSync(outChecksums, "utf8"); } catch { throw new Error(`${options.outChecksums} is missing or unreadable`); }
+      if (existingChecksums !== checksumsBytes) throw new Error(`${options.outChecksums} is out of sync`);
+    }
     return { downloads, checked: true };
   }
   writeFileSync(outDownloads, downloadsBytes, "utf8");
-  if (options.outChecksums) {
-    const checksums = renderChecksums(manifest, downloads.version);
-    const outChecksums = resolve(root, options.outChecksums);
+  if (outChecksums) {
     mkdirSync(dirname(outChecksums), { recursive: true });
-    writeFileSync(outChecksums, checksums, "utf8");
+    writeFileSync(outChecksums, checksumsBytes, "utf8");
   }
   if (options.syncSite) {
     const result = spawnSync("pnpm", ["site:sync"], { cwd: root, stdio: "inherit" });
