@@ -435,6 +435,21 @@ li {
 
 .checksum-row .copy-btn {
   flex: 0 0 auto;
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--ink-muted);
+}
+
+.checksum-row .copy-btn:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+  opacity: 1;
+}
+
+.checksum-row .copy-btn[data-copied="true"] {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand);
 }
 
 .download-card {
@@ -448,6 +463,10 @@ li {
 
 .checksum-box pre {
   margin: 0.75rem 0 0;
+  padding: 0.7rem 4rem 0.7rem 0.85rem;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .notice-box > :last-child {
