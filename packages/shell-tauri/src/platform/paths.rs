@@ -170,16 +170,20 @@ fn metadata(dir: &Path, name: &str) -> Result<Option<serde_json::Value>> {
 fn channel(
     receipt: Option<&serde_json::Value>,
     install: Option<&serde_json::Value>,
+    allow_legacy_preview: bool,
 ) -> Result<String> {
     let raw = receipt.and_then(|v| v.get("channel"));
     if let Some(explicit) = install.and_then(|v| v.get("channel")) {
         ensure!(Some(explicit) == raw);
     }
     match raw {
-        None => Ok("beta".into()),
+        None => Ok(if allow_legacy_preview { "preview" } else { "beta" }.into()),
         Some(v) => {
             let name = v.as_str().unwrap_or("");
-            ensure!(matches!(name, "beta" | "canary" | "stable"));
+            ensure!(
+                matches!(name, "beta" | "canary" | "stable")
+                    || (allow_legacy_preview && name == "preview")
+            );
             Ok(name.into())
         }
     }
@@ -244,6 +248,12 @@ pub fn launcher() -> Result<Launcher> {
     launcher_at(&managed_path()?)
 }
 pub(crate) fn launcher_at(root: &Path) -> Result<Launcher> {
+    launcher_at_with_policy(root, false)
+}
+pub(crate) fn retirement_launcher_at(root: &Path) -> Result<Launcher> {
+    launcher_at_with_policy(root, true)
+}
+fn launcher_at_with_policy(root: &Path, allow_legacy_preview: bool) -> Result<Launcher> {
     let root = dunce::canonicalize(root)?;
     match fs::symlink_metadata(root.join("bin")) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -328,7 +338,7 @@ pub(crate) fn launcher_at(root: &Path) -> Result<Launcher> {
                         .ok_or_else(|| anyhow::anyhow!("invalid release"))?,
                     64,
                 ),
-                channel: channel(receipt.as_ref(), install.as_ref())?,
+                channel: channel(receipt.as_ref(), install.as_ref(), allow_legacy_preview)?,
                 release_dir: dir,
             });
         }
@@ -385,12 +395,19 @@ mod tests {
     #[test]
     fn receipt_before_default() {
         let explicit = serde_json::json!({"channel":"beta"});
-        assert!(channel(None, Some(&explicit)).is_err());
-        assert!(channel(Some(&serde_json::json!({})), Some(&explicit)).is_err());
-        assert_eq!(channel(None, None).unwrap(), "beta");
+        let legacy = serde_json::json!({"channel":"preview"});
+        assert!(channel(None, Some(&explicit), false).is_err());
+        assert!(channel(Some(&serde_json::json!({})), Some(&explicit), false).is_err());
+        assert_eq!(channel(None, None, false).unwrap(), "beta");
+        assert_eq!(channel(None, None, true).unwrap(), "preview");
         assert_eq!(
-            channel(Some(&explicit), Some(&explicit)).unwrap(),
+            channel(Some(&explicit), Some(&explicit), false).unwrap(),
             "beta"
+        );
+        assert!(channel(Some(&legacy), Some(&legacy), false).is_err());
+        assert_eq!(
+            channel(Some(&legacy), Some(&legacy), true).unwrap(),
+            "preview"
         );
     }
     #[test]
