@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { IntegrationsStatus, VaultSummary } from "@qbase/core/daemon-protocol";
 import type { Client } from "../../client";
 import { CopyTextButton } from "../../components/CopyTextButton";
@@ -23,6 +23,7 @@ export function StarterChecklist({
 }: Props) {
   const install = useInstallSkillMutation(client, vaultKey);
   const open = useOpenVaultMutation(client, vaultKey);
+  const [justInstalledSkill, setJustInstalledSkill] = useState(false);
   const preferred = useAppStore(s => s.preferredAiLauncher);
   const started = useAppStore(s => s.aiStartedByVault[vaultKey]);
   const markStarted = () => useAppStore.getState().markVaultAiStarted(vaultKey);
@@ -35,14 +36,16 @@ export function StarterChecklist({
   const done = Number(Boolean(started)) + Number(added);
 
   function assistantSubtitle() {
-    if (started && action?.kind !== "copy") return "已开始首次对话";
+    if (started && action?.kind !== "copy" && action?.kind !== "open") return "已开始首次对话";
     if (!action) return detectionFailed ? "请重试上方的应用接入检测。" : "正在检测 AI 助手…";
     switch (action.kind) {
       case "copy": return `在 ${action.label} 中打开此目录并粘贴首句即可开始`;
       case "manual": return `请在应用接入中查看 ${action.label} 的 Skill 配置。`;
       case "install": return "安装 Skill，让助手了解知识库的整理规则";
-      case "open": return "与助手一起整理第一篇笔记";
-      case "none": return "未检测到助手。支持 Codex、WorkBuddy、Claude Code、Antigravity 等";
+      case "open": return justInstalledSkill
+        ? "已装好 Skill；若助手正在运行且未立即识别，新开一次会话即可。"
+        : started ? "已开始首次对话" : "与助手一起整理第一篇笔记";
+      case "none": return "暂未检测到已安装的 AI 助手。可先安装 Codex、WorkBuddy、Claude Code 或 Antigravity 任意一款，再到「应用接入」刷新一键配置。";
     }
   }
 
@@ -54,6 +57,7 @@ export function StarterChecklist({
           <button type="button" className="mini-btn btn-primary" disabled={!canOpen || install.isPending}
             aria-busy={install.isPending}
             onClick={() => install.mutate(action.target, {
+              onSuccess: () => setJustInstalledSkill(true),
               onError: () => toast.error("安装 Skill 失败，请在应用接入中检查安装状态。"),
             })}>
             {install.isPending ? "正在安装…" : `为 ${action.label} 安装 Skill`}
@@ -61,17 +65,20 @@ export function StarterChecklist({
         );
       case "open":
         return (
-          <button type="button" className="mini-btn btn-primary" disabled={!canOpen || open.isPending}
-            onClick={() => open.mutate(action.primary.supportsNewChat
-              ? { target: action.primary.id, mode: "new" } : action.primary.id, {
-              onSuccess() {
-                useAppStore.getState().setPreferredAiLauncher(action.primary.id);
-                markStarted();
-              },
-              onError: () => toast.error(`无法打开 ${action.label}，请检查应用是否就绪。`),
-            })}>
-            {open.isPending ? "正在打开…" : `用 ${action.label} 开始首次对话`}
-          </button>
+          <div className="action-row">
+            {!started && <button type="button" className="mini-btn btn-primary" disabled={!canOpen || open.isPending}
+              onClick={() => open.mutate(action.primary.supportsNewChat
+                ? { target: action.primary.id, mode: "new" } : action.primary.id, {
+                onSuccess() {
+                  useAppStore.getState().setPreferredAiLauncher(action.primary.id);
+                  markStarted();
+                },
+                onError: () => toast.error(`无法打开 ${action.label}，请检查应用是否就绪。`),
+              })}>
+              {open.isPending ? "正在打开…" : `用 ${action.label} 开始首次对话`}
+            </button>}
+            <CopyTextButton text={AI_STARTER_PROMPT} label="复制破冰首句" />
+          </div>
         );
       case "copy":
         return (
@@ -97,7 +104,7 @@ export function StarterChecklist({
       <div className="starter-step-row">
         <StepLabel number={1} done={Boolean(started)} title="AI 助手协作" subtitle={assistantSubtitle()} />
         {started && <span className="starter-pill">已完成</span>}
-        {(!started || action?.kind === "copy") && assistantActions()}
+        {(!started || action?.kind === "copy" || action?.kind === "open") && assistantActions()}
       </div>
       {(needsObsidian || added) && (
         <div className="starter-step-row">

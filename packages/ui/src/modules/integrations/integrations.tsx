@@ -370,8 +370,10 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
             ) : (
               <div className="integration-group">
                 <div className="integration-group-head">
-                  <p className="muted-copy">暂未检测到本机已安装的 AI 助手，安装支持的客户端后刷新即可一键接入。</p>
-                  {checkSkillUpdatesButton}
+                  <p className="muted-copy">暂未检测到本机已安装的 AI 助手。Codex、WorkBuddy、Antigravity 等桌面客户端和 Claude Code 等终端工具均可协作；任选一款安装后点击「刷新」，即可一键安装 qbase-vault Skill。</p>
+                  <button type="button" className="mini-btn" disabled={status.isFetching} onClick={() => void status.refetch()}>
+                    {status.isFetching ? "刷新中…" : "刷新"}
+                  </button>
                 </div>
               </div>
             )}
