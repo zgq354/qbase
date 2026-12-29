@@ -11,11 +11,11 @@
   - `qbase` CLI 全套基础命令：`init`、`snapshot`（含 Binary Guard 与私有精简 Git 隔离）、`backup`（跨平台双通道增量本地镜像）、`asset`（`add / path / ingest / checkout / commit`）、`workspace`（支持多设备路径映射）、`check`、`eject`、`daemon`、`vault`、`skill install`、`update`；
   - `qbase-vault` Agent Skill（适配 Codex、Claude Code、Antigravity、Pi、DSH、WorkBuddy，预留仓内 `AGENTS.md` + 可选 `docs/` 用户自定义演进层）；
   - 三平台（Linux x64 / macOS arm64 / Windows x64）免开发环境 `preview` 安装与增量自更新通道、单源文档站 [`qbase.zgq.me`](https://qbase.zgq.me)，以及 macOS 自动代码签名与公证工作流和 Windows 实机安装验收；
-  - 本机运行时与生命周期底座：单仓 OS 释放写锁与统一命令上下文、多仓跟踪列表与本地服务自动转发、带安装身份与更新锁的 7 步可回滚自更新状态机、多通道更新预埋与崩溃恢复，以及显式卸载与孤立 `preview` 安装拦截；
+  - 本机运行时与生命周期底座：单仓 OS 释放写锁与统一命令上下文、多仓跟踪列表与本地服务自动转发、带安装身份与更新锁的 7 步可回滚自更新状态机、多通道更新预埋与崩溃恢复，以及显式卸载与孤立旧安装拦截；
   - 受管目录有界清理：在持锁终态下常规至多保留 2 版 release 并自动修剪 `cache/` 悬空归档，防止受管安装目录随迭代无限膨胀。
 - **当前发布策略**：
   - 采用双轨解耦策略：对外面向普通内测用户统一以 **`preview`** 通道为准，由发布工作流手动触发发布与回滚；`main` 每次合入自动推送 `canary` 通道，仅供开发与前沿自测使用；
-  - 暂不急于切出 `stable` 通道；待核心 CLI 与桌面增强层稳定后再择机发布正式稳定通道与 GitHub Releases 镜像。
+  - `v0.1.0-beta.1` 已作为首个含桌面端的 `preview` 版本发布，并提供带合并 `SHA256SUMS.txt` 的 GitHub Pre-release 与 [`qbase.zgq.me/download.html`](https://qbase.zgq.me/download.html) 下载页；`stable` 通道待内测稳定后再择机开放。
 
 ## 阶段 2 · 本地服务与浏览器工作台
 
@@ -36,7 +36,7 @@
 
 ## 阶段 4 · 桌面端与应用接入
 
-桌面端构建覆盖 macOS（签名公证）与 Windows（x64），并可通过 `qbase gui` (experimental) 管理桌面端状态与更新。
+`v0.1.0-beta.1` 首个含桌面端的 `preview` 版本与官网下载页已开放；桌面端覆盖 macOS（签名公证）与 Windows（x64），并可通过 `qbase gui` (experimental) 管理桌面端状态与更新。
 
 - 可选开机自启。后台服务意外退出时会尝试恢复，更新期间或用户主动停服后不会抢先重启。
 - 托盘快捷菜单可直达常用操作。设置页统一管理偏好，可查看更新说明、修复或卸载本地服务、打开本地诊断日志目录。

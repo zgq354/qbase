@@ -1,6 +1,6 @@
 ---
 name: qbase-vault
-version: 0.1.0-dev
+version: 0.1.0-beta.1
 manifest_url: https://qbase.zgq.me/manifest.json
 description: >-
   在 qbase 仓库（包含 `.qbase/config.yaml` 的本地优先 Obsidian vault + Git + Agent 工作区）中协作时必须加载。
@@ -31,6 +31,10 @@ description: >-
    - `.qbase/data/assets/index.yaml` 中登记但本机缺失的 Blob；
    - 未保存改动积压过多（如 `>= 5` 个待提交文件）需确认存一版快照；
    - 已完成但尚未毕业回流或归档的外部 `workspace`。
+
+### 全新空仓破冰态
+
+若发现知识库刚初始化，且 `daily/`、`projects/`、`domains/`、`wiki/`、`inbox/` 都没有正文笔记，不要机械播报「0 个活跃项目、0 条待分流、体检正常」。用自然平实的中文告诉用户无需在意目录结构，直接说一件近期在想的事或发一张截图，Agent 会帮忙记下第一条并自动存档。
 
 ## 2. 七种标准交互模式
 
@@ -125,7 +129,7 @@ description: >-
 
 ## 6. 持续更新闭环（Skill + CLI 与 `qbase.zgq.me` 交互）
 
-先辨认安装方式。**旧 Windows portable 必须重新下载、校验并解压到新目录，禁止运行 `qbase update`**。尚未内置 `qbase update`（仅支持 `update check`）的早期版本走安装脚本覆盖升级。极早期受管预览版首次升级前，**先无条件执行 `qbase daemon stop`** 确认后台服务已退出后再升级；若升级后仍遇到本地服务未自动退出或健康检查超时，先核对实例并在写入完成后执行 `qbase daemon stop`，确认退出后再从当前入口重启。安装或进程身份不明时保留现场，禁止强制删锁或强行回切。
+先辨认安装方式。**旧版解压式 Windows 目录不支持 `qbase update`**；请前往 [`https://qbase.zgq.me/download.html`](https://qbase.zgq.me/download.html) 下载新版桌面端安装包，或运行 PowerShell 安装脚本重新安装。尚未内置 `qbase update`（仅支持 `update check`）的早期版本走安装脚本覆盖升级。极早期受管预览版首次升级前，**先无条件执行 `qbase daemon stop`** 确认后台服务已退出后再升级；若升级后仍遇到本地服务未自动退出或健康检查超时，先核对实例并在写入完成后执行 `qbase daemon stop`，确认退出后再从当前入口重启。安装或进程身份不明时保留现场，禁止强制删锁或强行回切。
 
 当用户要求「检查 qbase 有没有更新 / 升级 qbase / 看看最近改了什么」时，按以下 4 步完成安全升级：
 
