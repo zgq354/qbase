@@ -383,25 +383,26 @@ li {
   font-weight: 600;
 }
 
-.download-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem;
+.download-tabs {
   margin: 1.25rem 0 2rem;
 }
 
-.download-card,
-.checksum-box,
-.notice-box {
-  min-width: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 1.1rem 1.15rem;
+.download-tabs .os-tabpanel {
+  padding: 1.3rem 1.35rem;
 }
 
-.download-card-head h2 {
-  margin: 0 0 0.15rem;
+.download-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  margin-bottom: 0.55rem;
+}
+
+.download-panel-head h2 {
+  margin: 0;
+  padding: 0;
 }
 
 .download-meta,
@@ -414,17 +415,35 @@ li {
   overflow-wrap: anywhere;
 }
 
-.checksum-box {
+.download-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  margin: 0.9rem 0 0.85rem;
+}
+
+.download-cta-row .download-sources {
+  margin: 0;
+}
+
+.checksum-box,
+.notice-box {
+  min-width: 0;
   background: var(--surface-subtle);
-  padding: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1rem;
+  margin-top: 1rem;
 }
 
 .checksum-row {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  justify-content: space-between;
+  gap: 0.65rem;
   min-width: 0;
-  margin-top: 0.5rem;
+  margin-top: 0.45rem;
 }
 
 .checksum-hash {
@@ -452,34 +471,41 @@ li {
   color: var(--brand);
 }
 
-.download-card {
-  display: flex;
-  flex-direction: column;
-}
-
-.download-card .checksum-box {
-  margin-top: auto;
-}
-
 .checksum-box pre {
   margin: 0.75rem 0 0;
   padding: 0.7rem 4rem 0.7rem 0.85rem;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.notice-box h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.98rem;
 }
 
 .notice-box > :last-child {
   margin-bottom: 0;
 }
 
-.notice-box {
-  background: var(--surface-subtle);
+.download-alt {
+  margin-top: 1.25rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--border);
+}
+
+.download-alt h3 {
+  margin: 0 0 0.45rem;
+  font-size: 0.96rem;
+}
+
+.download-alt pre {
+  margin-bottom: 0;
 }
 
 @media (max-width: 760px) {
-  .download-grid {
-    grid-template-columns: minmax(0, 1fr);
+  .download-tabs .os-tabpanel {
+    padding: 1rem;
   }
   .checksum-row {
     align-items: flex-start;

@@ -555,22 +555,85 @@ for (const slug of ["methodology", "quickstart", "skill"]) {
 
 
 const bytesLabel = (bytes) => `${(bytes / 1_000_000).toFixed(1)} MB`;
-const downloadCards = downloads.platforms.map((platform) => {
+const macPlatform = downloads.platforms.find((platform) => platform.id === "darwin-arm64");
+const winPlatform = downloads.platforms.find((platform) => platform.id === "win32-x64");
+if (!macPlatform || !winPlatform) throw new Error("Invalid downloads.json: expected darwin-arm64 and win32-x64 platforms");
+
+function renderPlatformPanel(platform, extraHtml) {
   const primary = platform.sources.find((source) => source.primary);
-  return `<section class="download-card">
-  <div class="download-card-head"><div><h2>${escapeHtml(platform.name)}</h2><p class="download-meta">${escapeHtml(platform.arch)} · ${bytesLabel(platform.size_bytes)}</p></div></div>
+  return `<div class="download-panel-head">
+    <h2>${escapeHtml(platform.name)}</h2>
+    <span class="download-meta">${escapeHtml(platform.arch)} · ${bytesLabel(platform.size_bytes)}</span>
+  </div>
   <p>${escapeHtml(platform.signature_note)}</p>
-  <p><a class="btn btn-primary" href="${escapeHtml(primary.url)}" rel="noopener">下载 ${escapeHtml(platform.name)} 安装包（.${escapeHtml(platform.format)}）</a></p>
-  <p class="download-sources">下载源：${platform.sources.map((source) => `<a href="${escapeHtml(source.url)}" rel="noopener">${escapeHtml(source.label)}</a>`).join(" · ")}</p>
+  <div class="download-cta-row">
+    <a class="btn btn-primary" href="${escapeHtml(primary.url)}" rel="noopener">下载 ${escapeHtml(platform.name)} 安装包（.${escapeHtml(platform.format)}）</a>
+    <p class="download-sources">下载源：${platform.sources.map((source) => `<a href="${escapeHtml(source.url)}" rel="noopener">${escapeHtml(source.label)}</a>`).join(" · ")}</p>
+  </div>
   <p>${escapeHtml(platform.install_note)}</p>
-  <div class="checksum-box"><strong>${escapeHtml(platform.filename)}</strong><div class="checksum-row"><code class="checksum-hash">${platform.sha256}</code><button type="button" class="copy-btn" data-copy-button data-copy-text="${platform.sha256}">复制 SHA-256</button></div><pre><code>${escapeHtml(platform.verify_command)}</code></pre></div>
-</section>`;
-}).join("\n");
-const downloadMeta = { title: "下载 qbase", eyebrow: `DOWNLOAD · ${downloads.version} (${downloads.channel})`, description: `下载 qbase ${downloads.version} 桌面端安装包，适用于 macOS Apple Silicon 与 Windows x64。`, lead: "桌面端支持 macOS (Apple Silicon) 与 Windows (x64)，首次打开自动配置本地服务与命令行入口。Linux 及命令行用户可使用下方终端脚本。" };
-const downloadBody = `<div class="download-grid">${downloadCards}</div>
-<section><h2>Windows 安全提示与 SHA-256 校验</h2><div class="notice-box"><p>当前早期内测安装包尚未签发代码签名且初期下载量较少，浏览器下载与首次双击运行时可能先后触发 Microsoft Defender SmartScreen 保护提示。这是未签名新程序的常规信誉提示。</p><p>下载后在 PowerShell 运行上方 <code>Get-FileHash -Algorithm SHA256</code> 命令，并确认结果与本页及 <a href="${escapeHtml(downloads.checksums_url)}" rel="noopener">SHA256SUMS.txt</a> 一致，以核对安装包完整且未被篡改。</p><ol><li>浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」。</li><li>双击弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。</li></ol><p>也可通过下方 PowerShell 脚本安装，再运行 <code>qbase ui</code> (experimental) 打开浏览器工作台。</p></div></section>
-<section><h2>命令行脚本安装</h2><div class="os-tabs" data-tabs><div class="os-tablist" role="tablist"><button type="button" class="os-tab" role="tab" data-tab-index="0" data-os-hint="unix" aria-selected="true">macOS / Linux</button><button type="button" class="os-tab" role="tab" data-tab-index="1" data-os-hint="windows" aria-selected="false">Windows (PowerShell)</button></div><div class="os-tabpanel" role="tabpanel" data-tab-panel="0"><pre><code>curl -fsS https://qbase.zgq.me/install.sh -o qbase-install.sh &amp;&amp; sh qbase-install.sh</code></pre></div><div class="os-tabpanel" role="tabpanel" data-tab-panel="1" hidden><pre><code>Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qbase-install.ps1
-./qbase-install.ps1</code></pre></div></div></section>
+  <div class="checksum-box">
+    <strong>${escapeHtml(platform.filename)}</strong>
+    <div class="checksum-row">
+      <code class="checksum-hash">${platform.sha256}</code>
+      <button type="button" class="copy-btn" data-copy-button data-copy-text="${platform.sha256}">复制 SHA-256</button>
+    </div>
+    <pre><code>${escapeHtml(platform.verify_command)}</code></pre>
+  </div>
+${extraHtml}`;
+}
+
+const macCliFallback = `<div class="download-alt">
+  <h3>或使用命令行脚本安装</h3>
+  <pre><code>curl -fsS https://qbase.zgq.me/install.sh -o qbase-install.sh &amp;&amp; sh qbase-install.sh
+export PATH="$HOME/.local/bin:$PATH"</code></pre>
+</div>`;
+
+const winSafetyAndCli = `<div class="notice-box">
+  <h3>Windows 安全提示与 SHA-256 校验</h3>
+  <p>当前早期内测安装包尚未签发代码签名且初期下载量较少，浏览器下载与首次双击运行时可能先后触发 Microsoft Defender SmartScreen 保护提示。这是未签名新程序的常规信誉提示。</p>
+  <p>下载后在 PowerShell 运行上方 <code>Get-FileHash -Algorithm SHA256</code> 命令，并确认结果与本页及 <a href="${escapeHtml(downloads.checksums_url)}" rel="noopener">SHA256SUMS.txt</a> 一致，以核对安装包完整且未被篡改。</p>
+  <ol>
+    <li>浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」。</li>
+    <li>双击弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。</li>
+  </ol>
+</div>
+<div class="download-alt">
+  <h3>或使用 PowerShell 脚本安装（免安装包弹窗）</h3>
+  <p class="download-meta">安装后可运行 <code>qbase ui</code> (experimental) 在浏览器中打开本地工作台。</p>
+  <pre><code>Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qbase-install.ps1
+./qbase-install.ps1</code></pre>
+</div>`;
+
+const linuxPanel = `<div class="download-panel-head">
+  <h2>Linux</h2>
+  <span class="download-meta">x64 · 命令行与浏览器工作台</span>
+</div>
+<p>Linux 当前通过命令行脚本安装（自带隔离的 Node 与精简 Git 运行时，无需预装开发环境）。安装后可运行 <code>qbase ui</code> (experimental) 在浏览器中打开本地工作台。</p>
+<pre><code>curl -fsS https://qbase.zgq.me/install.sh -o qbase-install.sh &amp;&amp; sh qbase-install.sh
+export PATH="$HOME/.local/bin:$PATH"</code></pre>`;
+
+const downloadMeta = {
+  title: "下载 qbase",
+  eyebrow: `DOWNLOAD · ${downloads.version} (${downloads.channel})`,
+  description: `下载 qbase ${downloads.version} 桌面端安装包与命令行安装脚本，支持 macOS、Windows 与 Linux。`,
+  lead: "已按当前操作系统自动切换推荐安装方式；也可直接切换上方标签查看其他平台安装包、SHA-256 校验与命令行脚本。",
+};
+const downloadBody = `<div class="os-tabs download-tabs" data-tabs>
+  <div class="os-tablist" role="tablist" aria-label="选择操作系统">
+    <button type="button" class="os-tab" role="tab" data-tab-index="0" data-os-hint="macos" aria-selected="true">macOS</button>
+    <button type="button" class="os-tab" role="tab" data-tab-index="1" data-os-hint="windows" aria-selected="false">Windows</button>
+    <button type="button" class="os-tab" role="tab" data-tab-index="2" data-os-hint="linux" aria-selected="false">Linux</button>
+  </div>
+  <div class="os-tabpanel" role="tabpanel" data-tab-panel="0">
+${renderPlatformPanel(macPlatform, macCliFallback)}
+  </div>
+  <div class="os-tabpanel" role="tabpanel" data-tab-panel="1" hidden>
+${renderPlatformPanel(winPlatform, winSafetyAndCli)}
+  </div>
+  <div class="os-tabpanel" role="tabpanel" data-tab-panel="2" hidden>
+${linuxPanel}
+  </div>
+</div>
 <section><h2>发布信息与校验索引</h2><ul><li><a href="${escapeHtml(downloads.release_url)}" rel="noopener">GitHub Release v${escapeHtml(downloads.version)}</a></li><li><a href="${escapeHtml(downloads.checksums_url)}" rel="noopener">SHA256SUMS.txt</a></li><li><a href="/changelog.md">演进日志</a></li><li><a href="${escapeHtml(downloads.manifest_url)}" rel="noopener">Preview 频道清单</a></li><li><a href="/preview-sources.txt">第三方组件源码索引</a></li><li><a href="/quickstart.html">快速上手</a></li></ul></section>`;
 writeFileSync(resolve(siteDir, "download.html"), renderDocPage({ slug: "download", meta: downloadMeta, bodyHtml: downloadBody, brandTag, cssVersion, jsVersion }), "utf8");
 

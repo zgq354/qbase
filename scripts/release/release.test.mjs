@@ -40,6 +40,10 @@ test("download page source data and generated public endpoints stay in sync", ()
     assert.match(content, /删除 ▾ → 保留 → 显示详细信息 → 仍然保留/);
     assert.match(content, /更多信息 → 仍要运行/);
   }
+  for (const hint of ["macos", "windows", "linux"]) {
+    assert.ok(html.includes(`data-os-hint="${hint}"`), `missing ${hint} OS tab on download page`);
+  }
+  assert.ok(readFileSync("site/assets/theme.js", "utf8").includes('=== "linux"'));
   assert.ok(readFileSync("site/download.html", "utf8").includes("/docs/download.md"));
   assert.ok(readFileSync("site/docs/download.md", "utf8").length > 0);
 });

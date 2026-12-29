@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>下载 qbase — qbase</title>
-  <meta name="description" content="下载 qbase 0.1.0-beta.1 桌面端安装包，适用于 macOS Apple Silicon 与 Windows x64。" />
+  <meta name="description" content="下载 qbase 0.1.0-beta.1 桌面端安装包与命令行安装脚本，支持 macOS、Windows 与 Linux。" />
   <meta name="robots" content="index, follow" />
   <meta name="theme-color" content="#1F6E82" />
   <link rel="canonical" href="https://qbase.zgq.me/download.html" />
@@ -13,7 +13,7 @@
   <meta property="og:site_name" content="qbase" />
   <meta property="og:locale" content="zh_CN" />
   <meta property="og:title" content="下载 qbase — qbase" />
-  <meta property="og:description" content="下载 qbase 0.1.0-beta.1 桌面端安装包，适用于 macOS Apple Silicon 与 Windows x64。" />
+  <meta property="og:description" content="下载 qbase 0.1.0-beta.1 桌面端安装包与命令行安装脚本，支持 macOS、Windows 与 Linux。" />
   <meta property="og:url" content="https://qbase.zgq.me/download.html" />
   <meta property="og:image" content="https://qbase.zgq.me/assets/og-image.png" />
   <meta property="og:image:width" content="1200" />
@@ -21,12 +21,12 @@
   <meta property="og:image:alt" content="下载 qbase — qbase" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="下载 qbase — qbase" />
-  <meta name="twitter:description" content="下载 qbase 0.1.0-beta.1 桌面端安装包，适用于 macOS Apple Silicon 与 Windows x64。" />
+  <meta name="twitter:description" content="下载 qbase 0.1.0-beta.1 桌面端安装包与命令行安装脚本，支持 macOS、Windows 与 Linux。" />
   <meta name="twitter:image" content="https://qbase.zgq.me/assets/og-image.png" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"下载 qbase","description":"下载 qbase 0.1.0-beta.1 桌面端安装包，适用于 macOS Apple Silicon 与 Windows x64。","url":"https://qbase.zgq.me/download.html","inLanguage":"zh-CN","isPartOf":{"@type":"WebSite","name":"qbase","url":"https://qbase.zgq.me/"}}</script>
-  <link rel="stylesheet" href="/assets/style.css?v=c8fe7b98" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"下载 qbase","description":"下载 qbase 0.1.0-beta.1 桌面端安装包与命令行安装脚本，支持 macOS、Windows 与 Linux。","url":"https://qbase.zgq.me/download.html","inLanguage":"zh-CN","isPartOf":{"@type":"WebSite","name":"qbase","url":"https://qbase.zgq.me/"}}</script>
+  <link rel="stylesheet" href="/assets/style.css?v=236c881e" />
   <script>(function(){try{var t=localStorage.getItem("qbase-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
-  <script src="/assets/theme.js?v=b34e7991" defer></script>
+  <script src="/assets/theme.js?v=7f522284" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -59,27 +59,84 @@
   <main>
     <p class="eyebrow">DOWNLOAD · 0.1.0-beta.1 (preview)</p>
     <h1>下载 qbase</h1>
-    <p class="lead">桌面端支持 macOS (Apple Silicon) 与 Windows (x64)，首次打开自动配置本地服务与命令行入口。Linux 及命令行用户可使用下方终端脚本。</p>
+    <p class="lead">已按当前操作系统自动切换推荐安装方式；也可直接切换上方标签查看其他平台安装包、SHA-256 校验与命令行脚本。</p>
 
-<div class="download-grid"><section class="download-card">
-  <div class="download-card-head"><div><h2>macOS</h2><p class="download-meta">Apple Silicon (arm64) · 5.2 MB</p></div></div>
+<div class="os-tabs download-tabs" data-tabs>
+  <div class="os-tablist" role="tablist" aria-label="选择操作系统">
+    <button type="button" class="os-tab" role="tab" data-tab-index="0" data-os-hint="macos" aria-selected="true">macOS</button>
+    <button type="button" class="os-tab" role="tab" data-tab-index="1" data-os-hint="windows" aria-selected="false">Windows</button>
+    <button type="button" class="os-tab" role="tab" data-tab-index="2" data-os-hint="linux" aria-selected="false">Linux</button>
+  </div>
+  <div class="os-tabpanel" role="tabpanel" data-tab-panel="0">
+<div class="download-panel-head">
+    <h2>macOS</h2>
+    <span class="download-meta">Apple Silicon (arm64) · 5.2 MB</span>
+  </div>
   <p>已通过 Apple Developer ID 签名与公证</p>
-  <p><a class="btn btn-primary" href="https://dl-qbase.zgq.me/installers/preview/darwin-arm64/qbase-0.1.0-beta.1-arm64.dmg" rel="noopener">下载 macOS 安装包（.dmg）</a></p>
-  <p class="download-sources">下载源：<a href="https://dl-qbase.zgq.me/installers/preview/darwin-arm64/qbase-0.1.0-beta.1-arm64.dmg" rel="noopener">官方直链（推荐）</a> · <a href="https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.1/qbase-0.1.0-beta.1-arm64.dmg" rel="noopener">GitHub Releases 备源</a></p>
+  <div class="download-cta-row">
+    <a class="btn btn-primary" href="https://dl-qbase.zgq.me/installers/preview/darwin-arm64/qbase-0.1.0-beta.1-arm64.dmg" rel="noopener">下载 macOS 安装包（.dmg）</a>
+    <p class="download-sources">下载源：<a href="https://dl-qbase.zgq.me/installers/preview/darwin-arm64/qbase-0.1.0-beta.1-arm64.dmg" rel="noopener">官方直链（推荐）</a> · <a href="https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.1/qbase-0.1.0-beta.1-arm64.dmg" rel="noopener">GitHub Releases 备源</a></p>
+  </div>
   <p>打开 .dmg 将 qbase 拖入「应用程序」，首次启动按引导自动安装本地服务与命令行入口。</p>
-  <div class="checksum-box"><strong>qbase-0.1.0-beta.1-arm64.dmg</strong><div class="checksum-row"><code class="checksum-hash">b8f01aaa3ffe94af18b54d405c52719e3b1958b0b39d454d623a010104acb196</code><button type="button" class="copy-btn" data-copy-button data-copy-text="b8f01aaa3ffe94af18b54d405c52719e3b1958b0b39d454d623a010104acb196">复制 SHA-256</button></div><pre><code>shasum -a 256 qbase-0.1.0-beta.1-arm64.dmg</code></pre></div>
-</section>
-<section class="download-card">
-  <div class="download-card-head"><div><h2>Windows</h2><p class="download-meta">x64 (NSIS 安装包) · 4.2 MB</p></div></div>
+  <div class="checksum-box">
+    <strong>qbase-0.1.0-beta.1-arm64.dmg</strong>
+    <div class="checksum-row">
+      <code class="checksum-hash">b8f01aaa3ffe94af18b54d405c52719e3b1958b0b39d454d623a010104acb196</code>
+      <button type="button" class="copy-btn" data-copy-button data-copy-text="b8f01aaa3ffe94af18b54d405c52719e3b1958b0b39d454d623a010104acb196">复制 SHA-256</button>
+    </div>
+    <pre><code>shasum -a 256 qbase-0.1.0-beta.1-arm64.dmg</code></pre>
+  </div>
+<div class="download-alt">
+  <h3>或使用命令行脚本安装</h3>
+  <pre><code>curl -fsS https://qbase.zgq.me/install.sh -o qbase-install.sh &amp;&amp; sh qbase-install.sh
+export PATH="$HOME/.local/bin:$PATH"</code></pre>
+</div>
+  </div>
+  <div class="os-tabpanel" role="tabpanel" data-tab-panel="1" hidden>
+<div class="download-panel-head">
+    <h2>Windows</h2>
+    <span class="download-meta">x64 (NSIS 安装包) · 4.2 MB</span>
+  </div>
   <p>暂未签发代码签名，功能完整（详见下方安全与校验说明）</p>
-  <p><a class="btn btn-primary" href="https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-0.1.0-beta.1.exe" rel="noopener">下载 Windows 安装包（.exe）</a></p>
-  <p class="download-sources">下载源：<a href="https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-0.1.0-beta.1.exe" rel="noopener">官方直链（推荐）</a> · <a href="https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.1/qbase-setup-0.1.0-beta.1.exe" rel="noopener">GitHub Releases 备源</a></p>
+  <div class="download-cta-row">
+    <a class="btn btn-primary" href="https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-0.1.0-beta.1.exe" rel="noopener">下载 Windows 安装包（.exe）</a>
+    <p class="download-sources">下载源：<a href="https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-0.1.0-beta.1.exe" rel="noopener">官方直链（推荐）</a> · <a href="https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.1/qbase-setup-0.1.0-beta.1.exe" rel="noopener">GitHub Releases 备源</a></p>
+  </div>
   <p>双击安装器即可安装或覆盖更新；安装程序与运行数据独立存放，重装与升级均保留本地知识库。</p>
-  <div class="checksum-box"><strong>qbase-setup-0.1.0-beta.1.exe</strong><div class="checksum-row"><code class="checksum-hash">f788f817169d153d9406d52cdb7dc1cf916aa4b288d4acfb65f3ae59b88f057f</code><button type="button" class="copy-btn" data-copy-button data-copy-text="f788f817169d153d9406d52cdb7dc1cf916aa4b288d4acfb65f3ae59b88f057f">复制 SHA-256</button></div><pre><code>Get-FileHash -Algorithm SHA256 .\qbase-setup-0.1.0-beta.1.exe</code></pre></div>
-</section></div>
-<section><h2>Windows 安全提示与 SHA-256 校验</h2><div class="notice-box"><p>当前早期内测安装包尚未签发代码签名且初期下载量较少，浏览器下载与首次双击运行时可能先后触发 Microsoft Defender SmartScreen 保护提示。这是未签名新程序的常规信誉提示。</p><p>下载后在 PowerShell 运行上方 <code>Get-FileHash -Algorithm SHA256</code> 命令，并确认结果与本页及 <a href="https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.1/SHA256SUMS.txt" rel="noopener">SHA256SUMS.txt</a> 一致，以核对安装包完整且未被篡改。</p><ol><li>浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」。</li><li>双击弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。</li></ol><p>也可通过下方 PowerShell 脚本安装，再运行 <code>qbase ui</code> (experimental) 打开浏览器工作台。</p></div></section>
-<section><h2>命令行脚本安装</h2><div class="os-tabs" data-tabs><div class="os-tablist" role="tablist"><button type="button" class="os-tab" role="tab" data-tab-index="0" data-os-hint="unix" aria-selected="true">macOS / Linux</button><button type="button" class="os-tab" role="tab" data-tab-index="1" data-os-hint="windows" aria-selected="false">Windows (PowerShell)</button></div><div class="os-tabpanel" role="tabpanel" data-tab-panel="0"><pre><code>curl -fsS https://qbase.zgq.me/install.sh -o qbase-install.sh &amp;&amp; sh qbase-install.sh</code></pre></div><div class="os-tabpanel" role="tabpanel" data-tab-panel="1" hidden><pre><code>Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qbase-install.ps1
-./qbase-install.ps1</code></pre></div></div></section>
+  <div class="checksum-box">
+    <strong>qbase-setup-0.1.0-beta.1.exe</strong>
+    <div class="checksum-row">
+      <code class="checksum-hash">f788f817169d153d9406d52cdb7dc1cf916aa4b288d4acfb65f3ae59b88f057f</code>
+      <button type="button" class="copy-btn" data-copy-button data-copy-text="f788f817169d153d9406d52cdb7dc1cf916aa4b288d4acfb65f3ae59b88f057f">复制 SHA-256</button>
+    </div>
+    <pre><code>Get-FileHash -Algorithm SHA256 .\qbase-setup-0.1.0-beta.1.exe</code></pre>
+  </div>
+<div class="notice-box">
+  <h3>Windows 安全提示与 SHA-256 校验</h3>
+  <p>当前早期内测安装包尚未签发代码签名且初期下载量较少，浏览器下载与首次双击运行时可能先后触发 Microsoft Defender SmartScreen 保护提示。这是未签名新程序的常规信誉提示。</p>
+  <p>下载后在 PowerShell 运行上方 <code>Get-FileHash -Algorithm SHA256</code> 命令，并确认结果与本页及 <a href="https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.1/SHA256SUMS.txt" rel="noopener">SHA256SUMS.txt</a> 一致，以核对安装包完整且未被篡改。</p>
+  <ol>
+    <li>浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」。</li>
+    <li>双击弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。</li>
+  </ol>
+</div>
+<div class="download-alt">
+  <h3>或使用 PowerShell 脚本安装（免安装包弹窗）</h3>
+  <p class="download-meta">安装后可运行 <code>qbase ui</code> (experimental) 在浏览器中打开本地工作台。</p>
+  <pre><code>Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qbase-install.ps1
+./qbase-install.ps1</code></pre>
+</div>
+  </div>
+  <div class="os-tabpanel" role="tabpanel" data-tab-panel="2" hidden>
+<div class="download-panel-head">
+  <h2>Linux</h2>
+  <span class="download-meta">x64 · 命令行与浏览器工作台</span>
+</div>
+<p>Linux 当前通过命令行脚本安装（自带隔离的 Node 与精简 Git 运行时，无需预装开发环境）。安装后可运行 <code>qbase ui</code> (experimental) 在浏览器中打开本地工作台。</p>
+<pre><code>curl -fsS https://qbase.zgq.me/install.sh -o qbase-install.sh &amp;&amp; sh qbase-install.sh
+export PATH="$HOME/.local/bin:$PATH"</code></pre>
+  </div>
+</div>
 <section><h2>发布信息与校验索引</h2><ul><li><a href="https://github.com/zgq354/qbase/releases/tag/v0.1.0-beta.1" rel="noopener">GitHub Release v0.1.0-beta.1</a></li><li><a href="https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.1/SHA256SUMS.txt" rel="noopener">SHA256SUMS.txt</a></li><li><a href="/changelog.md">演进日志</a></li><li><a href="https://dl-qbase.zgq.me/channels/v2/preview.json" rel="noopener">Preview 频道清单</a></li><li><a href="/preview-sources.txt">第三方组件源码索引</a></li><li><a href="/quickstart.html">快速上手</a></li></ul></section>
 
 
