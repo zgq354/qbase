@@ -31,7 +31,12 @@ fn local() -> Result<PathBuf> {
 }
 
 fn managed_path() -> Result<PathBuf> {
-    Ok(local()?.join("qbase").join("managed"))
+    let base = local()?;
+    if cfg!(windows) {
+        Ok(base.join("Programs").join("qbase").join("managed"))
+    } else {
+        Ok(base.join("qbase").join("managed"))
+    }
 }
 
 pub fn managed() -> PathBuf {

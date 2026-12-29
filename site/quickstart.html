@@ -145,7 +145,7 @@ rm -rf &quot;$HOME/.local/share/qbase/managed&quot;</code></pre>
 
 <p>脚本不可用时，确认本地服务已退出、入口只调用同一 <code>managed/</code> 目录下的受管 Node 和 CLI 后，才可手工执行：</p>
 
-<pre><code>$managed = Join-Path $env:LOCALAPPDATA 'qbase\managed'
+<pre><code>$managed = Join-Path $env:LOCALAPPDATA 'Programs\qbase\managed'
 Remove-Item -LiteralPath $managed -Recurse -Force</code></pre>
 </div>
 </div>

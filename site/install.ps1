@@ -6,12 +6,12 @@ $ProgressPreference = 'SilentlyContinue'
 if (($env:PROCESSOR_ARCHITEW6432 + $env:PROCESSOR_ARCHITECTURE) -notmatch '^AMD64') {
     throw 'Unsupported qbase managed platform'
 }
-$managed = Join-Path $env:LOCALAPPDATA 'qbase\managed'
+$managed = Join-Path $env:LOCALAPPDATA 'Programs\qbase\managed'
 # --- legacy preview/ compat (removable) ---
 $legacy = Join-Path $env:LOCALAPPDATA 'qbase\preview'
 $legacyReceipt = 'preview.json'
-if (Get-Item -LiteralPath $legacy -Force -ErrorAction SilentlyContinue) {
-    if (!$Uninstall) { throw '旧安装请使用 qbase update，重装前请运行 -Uninstall。' }
+if (!$Uninstall -and (Get-Item -LiteralPath $legacy -Force -ErrorAction SilentlyContinue)) {
+    throw '旧安装请使用 qbase update，重装前请运行 -Uninstall。'
 }
 function Add-CompatibleReceipt {
     if (!$managedLayout) {
@@ -104,14 +104,16 @@ function Test-NodeSqlite($candidate) {
 }
 function Remove-Installations {
     $data = if ($env:QBASE_DATA_HOME) { $env:QBASE_DATA_HOME.Trim() } else { Join-Path $env:LOCALAPPDATA 'qbase' }
+    $roots = @($managed)
+    if ($legacyForUninstall) { $roots += $legacyForUninstall }
     Assert-PlainPath $data
-    foreach ($directory in $managed,$legacy) { Assert-PlainPath $directory }
+    foreach ($directory in $roots) { Assert-PlainPath $directory }
     $node = (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
     if ($node -and !(Test-NodeSqlite $node)) { $node = $null }
     $copy = $null
     try {
         if (!$node) {
-            foreach ($directory in $managed,$legacy) {
+            foreach ($directory in $roots) {
                 if (!(Test-Path -LiteralPath $directory)) { continue }
                 foreach ($version in Get-ChildItem -LiteralPath $directory -Directory -Filter 'release.*') {
                     $candidate = Join-Path $version.FullName 'node.exe'
@@ -141,7 +143,7 @@ function Remove-Installations {
                 if ($node) { break }
             }
             if (!$node) {
-                $empty = foreach ($directory in $managed,$legacy) {
+                $empty = foreach ($directory in $roots) {
                     if (!(Test-Path -LiteralPath $directory)) { continue }
                     if (![IO.Directory]::Exists($directory) -or [IO.Directory]::GetFileSystemEntries($directory).Length) {
                         throw '未找到支持 node:sqlite 的 Node.js，无法校验安装，请使用 Node 24 重试卸载。'
@@ -165,7 +167,8 @@ const { join, basename, dirname, relative, resolve, sep, isAbsolute } = require(
 const { createHash } = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 const { isDeepStrictEqual } = require("node:util");
-const [managed, old, oldReceipt, oldMarker] = process.argv.slice(2);
+const [managed, oldArg, oldReceipt, oldMarker] = process.argv.slice(2);
+const old = oldArg || "";
 const windows = process.platform === "win32";
 const platform = process.platform + "-" + process.arch;
 const external = windows ? null : join(process.env.HOME, ".local/bin/qbase");
@@ -463,7 +466,7 @@ function remove({ root, entries }, locks) {
   }
 }
 function uninstall() {
-  const inspect = (locked = false) => [managed, old].map(root => scan(root, locked)).filter(Boolean);
+  const inspect = (locked = false) => [managed, old].filter(Boolean).map(root => scan(root, locked)).filter(Boolean);
   const plans = inspect();
   if (external && stat(external) && !plans.some(p => p.active))
     throw Error("Cannot confirm launcher ownership");
@@ -552,7 +555,7 @@ const payload = [
 uninstall();
 // END generated uninstall
 '@
-        $program | & $node --input-type=commonjs - $managed $legacy $legacyReceipt 'unused'
+        $program | & $node --input-type=commonjs - $managed $legacyForUninstall $legacyReceipt 'unused'
         if ($LASTEXITCODE -ne 0) { throw '卸载校验失败，请等待更新结束，检查文件归属后重试。' }
     } finally {
         if ($copy) { [IO.File]::Delete($copy) }
@@ -566,7 +569,12 @@ $root = $managed
 $installLock = Open-InstallLock $managed
 try {
 if ($Uninstall) {
-    $legacyLock = Open-InstallLock $legacy
+    $legacyLock = $null
+    $legacyForUninstall = ''
+    if (Get-Item -LiteralPath $legacy -Force -ErrorAction SilentlyContinue) {
+        $legacyLock = Open-InstallLock $legacy
+        $legacyForUninstall = $legacy
+    }
     $options = $env:NODE_OPTIONS
     $modules = $env:NODE_PATH
     try {
@@ -576,7 +584,7 @@ if ($Uninstall) {
     } finally {
         $env:NODE_OPTIONS = $options
         $env:NODE_PATH = $modules
-        $legacyLock.Dispose()
+        if ($legacyLock) { $legacyLock.Dispose() }
     }
     return
 }

@@ -277,7 +277,7 @@ export function createPreviewHost({
   const cliStatus = (): Awaited<ReturnType<HostBridge["cliLauncher"]["getStatus"]>> =>
     !supported || state === "legacy" ? { supported: false } : {
       supported: true, state,
-      path: config.platform === "windows" ? "%LOCALAPPDATA%\\qbase\\preview\\bin\\qbase.cmd" : "~/.local/bin/qbase",
+      path: config.platform === "windows" ? "%LOCALAPPDATA%\\Programs\\qbase\\managed\\bin\\qbase.cmd" : "~/.local/bin/qbase",
       in_path: config.platform === "windows",
     };
 

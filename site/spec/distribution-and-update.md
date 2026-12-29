@@ -10,7 +10,7 @@
 
 ## 1. 安装身份、通道与收据
 
-- **程序目录与通道独立**。Unix 使用 `~/.local/share/qbase/managed/`，Windows 使用 `%LOCALAPPDATA%\qbase\managed\`。切轨不迁目录。Unix 内部入口标记为 `# qbase-managed`，外部入口标记为 `# qbase-managed-forwarder`，转发到 `$HOME/.local/share/qbase/managed/bin/qbase`。
+- **程序目录与通道独立**。Unix 使用 `~/.local/share/qbase/managed/`，Windows 使用 `%LOCALAPPDATA%\Programs\qbase\managed\`；Windows 桌面程序安装在 `%LOCALAPPDATA%\Programs\qbase\`，运行数据仍位于 `%LOCALAPPDATA%\qbase\`。切轨不迁目录。Unix 内部入口标记为 `# qbase-managed`，外部入口标记为 `# qbase-managed-forwarder`，转发到 `$HOME/.local/share/qbase/managed/bin/qbase`。
 - **旧版兼容**。仅当 `release.json` 缺席时读取旧收据。旧根原地升级继续持有 `preview.install.lock`，并为旧更新器保留同内容的 `preview.json`。安装脚本遇到旧根时提示先显式卸载。桌面首装、修复和 CLI 原地升级、切轨、回滚均先探测目标 CLI。旧版目标使用 `preview.json` 和 Unix 绝对路径 `# qbase-preview` 入口，新版目标使用 `release.json` 和 `# qbase-managed`。
   目标 CLI 未声明 `managed_layout: true` 时，脚本为该版本补写旧收据，Unix 用旧标记和绝对路径，避免旧 CLI 拒绝首次升级。
 - **不可变运行身份（权威定义）**：`install_id` 为规范化安装根的摘要，`release_id` 为规范化 release 目录的 SHA-256。本地服务启动后 `install_id`、`release_id` 与 `channel` 固定不变，发现元数据（`daemon.json`）与 IPC `health` 必须一致（CLI 写转发对版本与 `release_id` 的校验见 [runtime-and-ipc.md](runtime-and-ipc.md) §1.2）。
@@ -150,7 +150,7 @@
 - 保留集合始终包含：当前生效 release、上一可用回滚 release（若存在）以及当前存活本地服务的 release（常规至多保留 **2** 版）。
 - 同步修剪 `cache/` 中未被保留 release 的 `release.json` / `release-v2.json` 引用的悬空归档。
 - 仅当活动收据成功解析出有效 Node、Git 哈希时修剪 `runtime/`；保留集合来自所有存活 release 的两类收据。仅删除未引用的合法哈希目录和命名合法的 staging 残留。
-- 裁剪前以严格 `lstat` 和既有祖先 `realpath` 解析检查数据目录；允许标准 Linux/Windows 数据目录位于受管根父级，拒绝与待删 release、共享运行时或缓存目录相等或重叠的数据目录。解析异常或可疑链接时跳过裁剪。
+- 裁剪前以严格 `lstat` 和既有祖先 `realpath` 解析检查数据目录；允许 Linux 标准数据目录位于受管根父级，Windows 新受管根 `%LOCALAPPDATA%\Programs\qbase\managed\` 与数据目录 `%LOCALAPPDATA%\qbase\` 分置于不同分支，拒绝与待删 release、共享运行时或缓存目录相等或重叠的数据目录。解析异常或可疑链接时跳过裁剪。
 - 每个待删 release、共享运行时和 staging 目录均须通过递归载荷清单、收据与 UI 清单校验；仅接受平台已知文件及两个指向同级 Git 可执行文件的 Unix 辅助软链。未知或不完整 release 保留，并阻止基于不完整引用集合裁剪共享运行时和缓存。
 - 删除前复核目录与子项的文件身份，按已校验条目逐项移除；身份变化、未知文件或占用均保留现场并写脱敏 `prune_skipped` 诊断记录。
 - 主触发点为更新提交完成后，过渡期在检查无新版本时同步执行一次以收敛历史堆积；单条删除容错，遇文件占用不阻断更新。
@@ -164,7 +164,7 @@
 - `runtime/` 仅允许合法 SHA-256 命名的 Node / Git 普通目录，并逐文件核验平台白名单；Git 的两个 helper 软链必须精确指向同目录 `git`。未知条目、`.tmp-*`、软链或目录替换一律拒绝，禁止递归盲删。
 
 - **首装守卫**：受管入口丢失时，若 `managed/` 下仍存在 `release.*`、`update-state.json` 或任何 `runtime/` 目录条目（包括链接或非目录路径），首装必须拒绝并提示先执行卸载；仅残留 `cache/` 时允许重试。Windows 共享安装的 `bin/qbase.cmd` 是短 CRLF 尾调用 `release.<id>/run.cmd` 跳板（短于历史内嵌入口），release 启动器再调用共享 Node。
-- 脚本卸载先锁 `managed.install.lock`，再锁 `preview.install.lock`。用本地 Node 核对两根的数据目录、目录和文件类型、收据、缓存摘要与终态事务。已有 SQLite 更新锁须取得立即写事务。两根预检均通过后才停服，复扫一致后逐项删除，最后移除空目录。Windows 保留用户 PATH 的注册表类型与其他项原始变量引用。
+- 脚本卸载先锁 `managed.install.lock`；仅当历史 `%LOCALAPPDATA%\qbase\preview\` 存在时才取得 `preview.install.lock` 并核对旧根，否则旧根参数为空、不创建旧锁也不扫描旧根。用本地 Node 核对参与卸载的根的数据目录、目录和文件类型、收据、缓存摘要与终态事务。已有 SQLite 更新锁须取得立即写事务。所有参与根预检均通过后才停服，复扫一致后逐项删除，最后移除空目录。Windows 保留用户 PATH 的注册表类型与其他项原始变量引用。
 - **独立卸载入口**：`install.sh --uninstall` 与 `install.ps1 -Uninstall` 不依赖旧 CLI 可用。
 - **入口归属校验**：Unix 以完整的直接入口或转发脚本模板及 `0755` 权限、Windows 以受管单行 `qbase.cmd` 模板确认入口归属，遇软链或用户自定义入口拒绝删除。
 - **停服与残余运行态清理**：存在受管入口时限时尝试 `qbase daemon stop`。Unix 核对当前数据根下的 `runtime/daemon.json`，PID 存活时拒删并提示 PID 与手工停服命令（无法确认时保留现场）；确认陈旧后只清理该元数据和经 `lstat` 确认为 socket 的 `runtime/daemon.sock`。Windows 遇文件占用时提示停服后重试。

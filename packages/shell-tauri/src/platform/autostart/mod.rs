@@ -127,35 +127,35 @@ mod tests {
     #[test]
     fn executable_eligibility_rejects_trash_translocation_volumes_and_control_chars() {
         assert!(check_executable_eligibility(Path::new(
-            "/Applications/qbase.app/Contents/MacOS/qbase-tray"
+            "/Applications/qbase.app/Contents/MacOS/qbase"
         ))
         .is_ok());
         assert!(check_executable_eligibility(Path::new(
-            r"C:\Users\alice\AppData\Local\qbase\gui\qbase-tray.exe"
+            r"C:\Users\alice\AppData\Local\Programs\qbase\qbase.exe"
         ))
         .is_ok());
 
         assert!(check_executable_eligibility(Path::new(
-            "/Users/alice/.Trash/qbase.app/Contents/MacOS/qbase-tray"
+            "/Users/alice/.Trash/qbase.app/Contents/MacOS/qbase"
         ))
         .is_err());
         assert!(check_executable_eligibility(Path::new(
-            r"C:\$Recycle.Bin\S-1-5-21\qbase-tray.exe"
+            r"C:\$Recycle.Bin\S-1-5-21\qbase.exe"
         ))
         .is_err());
         assert!(check_executable_eligibility(Path::new(
-            "/private/var/folders/ab/cd/T/AppTranslocation/1234/d/qbase.app/Contents/MacOS/qbase-tray"
+            "/private/var/folders/ab/cd/T/AppTranslocation/1234/d/qbase.app/Contents/MacOS/qbase"
         ))
         .is_err());
         assert!(check_executable_eligibility(Path::new(
-            "/Volumes/qbase/qbase.app/Contents/MacOS/qbase-tray"
+            "/Volumes/qbase/qbase.app/Contents/MacOS/qbase"
         ))
         .is_err());
         assert!(
-            check_executable_eligibility(Path::new("/Applications/qbase\x07/qbase-tray")).is_err()
+            check_executable_eligibility(Path::new("/Applications/qbase\x07/qbase")).is_err()
         );
         assert!(
-            check_executable_eligibility(Path::new("/Applications/qbase\x1b/qbase-tray")).is_err()
+            check_executable_eligibility(Path::new("/Applications/qbase\x1b/qbase")).is_err()
         );
     }
 
@@ -426,24 +426,24 @@ mod tests {
 
     #[test]
     fn windows_run_command_formatting_length_and_separator() {
-        let exe = r"C:\Users\Alice Smith\AppData\Local\qbase\gui\qbase-tray.exe";
+        let exe = r"C:\Users\Alice Smith\AppData\Local\Programs\qbase\qbase.exe";
         let cmd = format_windows_run_command(exe).unwrap();
         assert_eq!(
             cmd,
-            r#""C:\Users\Alice Smith\AppData\Local\qbase\gui\qbase-tray.exe" --background"#
+            r#""C:\Users\Alice Smith\AppData\Local\Programs\qbase\qbase.exe" --background"#
         );
         assert!(windows_run_command_matches(&cmd, exe));
         assert!(windows_run_command_matches(
             &cmd,
-            r"c:\users\alice smith\appdata\local\qbase\gui\qbase-tray.exe"
+            r"c:\users\alice smith\appdata\local\programs\qbase\qbase.exe"
         ));
         // Missing whitespace separator between closing quote and --background must fail
         assert!(!windows_run_command_matches(
-            r#""C:\Users\Alice Smith\AppData\Local\qbase\gui\qbase-tray.exe"--background"#,
+            r#""C:\Users\Alice Smith\AppData\Local\Programs\qbase\qbase.exe"--background"#,
             exe
         ));
         // Over 260 UTF-16 code units must fail
-        let long_exe = format!(r"C:\{}\qbase-tray.exe", "a".repeat(250));
+        let long_exe = format!(r"C:\{}\qbase.exe", "a".repeat(250));
         assert!(format_windows_run_command(&long_exe).is_err());
         assert!(!windows_run_command_matches(
             &format!("\"{long_exe}\" --background"),

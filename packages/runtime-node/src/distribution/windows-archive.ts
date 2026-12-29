@@ -14,7 +14,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip=[IO.Compression.ZipFile]::OpenRead($env:QBASE_ZIP)
 try {
   $left=(@{node=192;git=128;cli=32;gui=128}[$env:QBASE_MODULE])*1MB
-  $allowed=@{node='^(node\.exe|node\.LICENSE)$';git='^git(/|$)';cli='^(cli\.mjs|LICENSE|yaml\.LICENSE)$';gui='^qbase-tray\.exe$'}
+  $allowed=@{node='^(node\.exe|node\.LICENSE)$';git='^git(/|$)';cli='^(cli\.mjs|LICENSE|yaml\.LICENSE)$';gui='^qbase\.exe$'}
   $seen=@{}
   if ($zip.Entries.Count -gt 4096) { throw 'too many ZIP entries' }
   foreach ($entry in $zip.Entries) {

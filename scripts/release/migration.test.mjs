@@ -217,7 +217,7 @@ async function migrate(t, root) {
   await t.test("current first install negotiates and removes a pure shared runtime layout", async scope => {
     const home = join(root, "shared-first-install");
     const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
-    const managed = join(home, win ? "qbase/managed" : ".local/share/qbase/managed");
+    const managed = join(home, win ? "Programs/qbase/managed" : ".local/share/qbase/managed");
     const launcher = win ? join(managed, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
     const internal = join(managed, "bin/qbase");
     publishV2("current");
@@ -283,7 +283,7 @@ async function migrate(t, root) {
     await t.test(`48c5b86 via ${currentInstaller ? "current" : "historical"} installer upgrades twice with v2 online`, async scope => {
       const home = join(root, currentInstaller ? "pages" : "legacy");
       const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
-      const managed = join(home, win ? "" : ".local/share", "qbase", currentInstaller ? "managed" : "preview");
+      const managed = join(home, win ? (currentInstaller ? "Programs/qbase/managed" : "qbase/preview") : join(".local/share/qbase", currentInstaller ? "managed" : "preview"));
       const launcher = win ? join(managed, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
       const run = (...command) => execFileSync(win ? "cmd.exe" : launcher,
         win ? ["/d", "/c", "call", launcher, ...command] : command,
@@ -433,7 +433,7 @@ async function migrate(t, root) {
       assert.match(spawnSync(installer, args, { env, encoding: "utf8" }).stderr, /-uninstall/i);
       execFileSync(installer, win ? [...args.slice(0, 3), "-Uninstall"] : [args[0], "--uninstall"], { env });
       assert.ok(!existsSync(managed));
-      managed = join(dirname(managed), "managed");
+      managed = join(home, win ? "Programs/qbase/managed" : ".local/share/qbase/managed");
       if (win) launcher = join(managed, "bin/qbase.cmd");
       const v2Pointer = publishV2("current");
       scope.after(() => rmSync(v2Pointer, { force: true }));

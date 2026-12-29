@@ -1205,14 +1205,23 @@ test("channel precedence, digest changes, corrupt metadata and independent Skill
 test("runSelfUpdate prunes stale release dirs and unreferenced cache archives safely", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "qbase-prune-"));
   const prevDataHome = process.env.QBASE_DATA_HOME;
-  process.env.QBASE_DATA_HOME = root;
+  const prevLocalAppData = process.env.LOCALAPPDATA;
+  const windowsHost = process.platform === "win32";
+  if (windowsHost) {
+    process.env.LOCALAPPDATA = root;
+    process.env.QBASE_DATA_HOME = join(root, "qbase");
+  } else {
+    process.env.QBASE_DATA_HOME = root;
+  }
   t.after(async () => {
     if (prevDataHome === undefined) delete process.env.QBASE_DATA_HOME;
     else process.env.QBASE_DATA_HOME = prevDataHome;
+    if (prevLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = prevLocalAppData;
     await rm(root, { recursive: true, force: true });
   });
 
-  const managedRoot = join(root, "managed");
+  const managedRoot = windowsHost ? join(root, "Programs/qbase/managed") : join(root, "managed");
   const cacheDir = join(managedRoot, "cache");
   const activeRelease = join(managedRoot, "release.active111111");
   const prevRelease = join(managedRoot, "release.prev22222222");

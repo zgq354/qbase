@@ -101,8 +101,12 @@ test("shell-tauri root keeps assets and scripts in their owned directories", () 
     .filter(entry => entry.isFile())
     .map(entry => entry.name);
   assert.deepEqual(rootFiles.filter(file => /\.(?:png|icns|ico|c|mjs)$/.test(file)), []);
+  assert.deepEqual(rootFiles.filter(file => file.endsWith(".nsi")), []);
   assert(existsSync(join(shellRoot, "assets/icons")));
   assert(existsSync(join(shellRoot, "native/macos/swap-helper.c")));
+  const installer = join(shellRoot, "native/windows/installer.nsi");
+  assert(existsSync(installer));
+  assert.match(readFileSync(installer, "utf8"), /\$LOCALAPPDATA\\Programs\\\$\{PRODUCTNAME\}/);
   assert(existsSync(join(shellRoot, "tests/smoke.mjs")));
 });
 

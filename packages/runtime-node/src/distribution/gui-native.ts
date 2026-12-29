@@ -13,7 +13,7 @@ const publisher = typeof QBASE_WINDOWS_PUBLISHER === "undefined" ? "" : QBASE_WI
 export const mac = process.platform === "darwin";
 export const signer = mac ? team : publisher;
 export const run = promisify(execFile);
-const id = "me.zgq.qbase.tray";
+export const guiBundleId = "me.zgq.app.qbase";
 export function guard(condition: unknown, message: string): asserts condition {
   if (!condition) throw Error(message);
 }
@@ -35,7 +35,7 @@ export async function guiTarget() {
       process.platform === "win32" && process.arch === "x64" && process.env.LOCALAPPDATA,
       "Unsupported GUI platform",
     );
-    return join(process.env.LOCALAPPDATA, "qbase/gui/qbase-tray.exe");
+    return windowsGuiPath(process.env.LOCALAPPDATA);
   }
   const user = join(homedir(), "Applications");
   const system = "/Applications";
@@ -45,7 +45,7 @@ export async function guiTarget() {
     for (const name of await readdir(dir)) {
       if (!name.endsWith(".app")) continue;
       const path = join(dir, name);
-      if ((await plist(path, "CFBundleIdentifier").catch(() => "")) === id) copies.push(path);
+      if ((await plist(path, "CFBundleIdentifier").catch(() => "")) === guiBundleId) copies.push(path);
     }
   }
   const shared = join(system, "qbase.app");
@@ -134,9 +134,9 @@ export async function inspect(path: string) {
   if (!(await present(path))) return null;
   guard(signer, "GUI publisher trust anchor unavailable in this build");
   if (mac) {
-    guard((await plist(path, "CFBundleIdentifier")) === id, "Wrong bundle");
+    guard((await plist(path, "CFBundleIdentifier")) === guiBundleId, "Wrong bundle");
     const binary = await plist(path, "CFBundleExecutable");
-    guard(binary === "qbase-tray", "Wrong executable");
+    guard(binary === "qbase", "Wrong executable");
     await codesign(join(path, "Contents/MacOS", binary));
     await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", path]);
     await run("/usr/sbin/spctl", ["--assess", "--type", "execute", "--verbose=2", path]);
@@ -155,10 +155,13 @@ export async function inspect(path: string) {
 export async function competitors() {
   if (mac) {
     const script =
-      'ObjC.import("AppKit"); $.NSRunningApplication.runningApplicationsWithBundleIdentifier("' + id + '").count';
+      'ObjC.import("AppKit"); $.NSRunningApplication.runningApplicationsWithBundleIdentifier("' + guiBundleId + '").count';
     return Number((await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", script])).stdout.trim());
   }
-  return Number(await powershell("@(Get-Process -Name qbase-tray -ErrorAction SilentlyContinue).Count"));
+  return Number(await powershell("@(Get-Process -Name qbase -ErrorAction SilentlyContinue).Count"));
+}
+export function windowsGuiPath(localAppData: string): string {
+  return join(localAppData, "Programs/qbase/qbase.exe");
 }
 export async function place(source: string, target: string, backup: string, first: boolean, verifiedNew: string) {
   if (mac) {

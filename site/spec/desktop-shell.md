@@ -6,6 +6,8 @@
 
 本规范定义 `qbase` 薄 Tauri v2 桌面托盘壳（`qbase gui (experimental)`）的职责边界、窄 OS 宿主胶水 ACL、窗口与纯内存会话管理、安全退出、跨平台开机自启、后台礼让保活及壳侧偏斜兼容契约。
 
+桌面应用标识统一为 `me.zgq.app.qbase`，Rust 包与可执行文件名为 `qbase`。Windows NSIS 默认安装到 `%LOCALAPPDATA%\Programs\qbase\`，受管 CLI 位于其 `managed\` 子目录；运行数据仍位于 `%LOCALAPPDATA%\qbase\`。macOS 包标识为 `me.zgq.app.qbase`，可执行文件为 `Contents/MacOS/qbase`。历史 LaunchAgent `me.zgq.qbase.tray` 仅用于旧登录项迁移探测，见 §6。
+
 ---
 
 ## 1. 薄托盘壳边界与窄 OS 宿主 ACL

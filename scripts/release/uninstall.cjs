@@ -4,7 +4,8 @@ const { join, basename, dirname, relative, resolve, sep, isAbsolute } = require(
 const { createHash } = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 const { isDeepStrictEqual } = require("node:util");
-const [managed, old, oldReceipt, oldMarker] = process.argv.slice(2);
+const [managed, oldArg, oldReceipt, oldMarker] = process.argv.slice(2);
+const old = oldArg || "";
 const windows = process.platform === "win32";
 const platform = process.platform + "-" + process.arch;
 const external = windows ? null : join(process.env.HOME, ".local/bin/qbase");
@@ -302,7 +303,7 @@ function remove({ root, entries }, locks) {
   }
 }
 function uninstall() {
-  const inspect = (locked = false) => [managed, old].map(root => scan(root, locked)).filter(Boolean);
+  const inspect = (locked = false) => [managed, old].filter(Boolean).map(root => scan(root, locked)).filter(Boolean);
   const plans = inspect();
   if (external && stat(external) && !plans.some(p => p.active))
     throw Error("Cannot confirm launcher ownership");
