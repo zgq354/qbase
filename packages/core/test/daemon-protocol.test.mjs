@@ -21,13 +21,13 @@ test("passive update response validates exact status envelope and report fields"
 });
 
 test("manual GUI delivery requires a whitelisted URL and resolves as available", () => {
-  const url = "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-1.exe";
+  const url = "https://dl-qbase.zgq.me/installers/beta/win32-x64/qbase-setup-1.exe";
   const info = { published: true, version: "1.0.1", delivery: "manual", downloadUrl: url };
-  assert.deepEqual(resolveGuiUpdateFromManifest(info, "preview", "1.0.0"), {
-    state: "available", channel: "preview", available: "1.0.1", delivery: "manual", downloadUrl: url,
+  assert.deepEqual(resolveGuiUpdateFromManifest(info, "beta", "1.0.0"), {
+    state: "available", channel: "beta", available: "1.0.1", delivery: "manual", downloadUrl: url,
   });
-  assert.throws(() => decodeUpdateCheck({ version: "1", available: "1", channel: "preview", needsUpdate: false,
+  assert.throws(() => decodeUpdateCheck({ version: "1", available: "1", channel: "beta", needsUpdate: false,
     outdatedSkills: [], gui: { ...info, downloadUrl: "https://evil.invalid/file.exe" } }));
-  assert.throws(() => decodeUpdateCheck({ version: "1", available: "1", channel: "preview", needsUpdate: false,
+  assert.throws(() => decodeUpdateCheck({ version: "1", available: "1", channel: "beta", needsUpdate: false,
     outdatedSkills: [], gui: { published: true, version: "1.0.1", delivery: "manual" } }));
 });

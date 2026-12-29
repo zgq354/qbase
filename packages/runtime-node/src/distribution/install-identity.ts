@@ -10,12 +10,12 @@ import metadata from "../../package.json" with { type: "json" };
 declare const QBASE_VERSION: string;
 export const version = typeof QBASE_VERSION === "undefined" ? metadata.version : QBASE_VERSION;
 
-export const channels = ["stable", "preview", "canary"] as const;
+export const channels = ["stable", "beta", "canary"] as const;
 export type Channel = typeof channels[number];
 
 export function parseChannel(value: unknown): Channel {
-  if (value === "stable" || value === "preview" || value === "canary") return value;
-  throw new Error("Invalid channel: expected stable, preview or canary");
+  if (value === "stable" || value === "beta" || value === "canary") return value;
+  throw new Error("Invalid channel: expected stable, beta or canary");
 }
 
 export type InstallKind = "managed" | "portable" | "source";
@@ -66,7 +66,7 @@ export function resolveInstallIdentity(installDir?: string): InstallIdentity {
     if (receipt?.schema_version !== 1 || typeof receipt.version !== "string") throw new Error("Invalid release receipt");
     if (receipt.channel !== undefined) receiptChannel = parseChannel(receipt.channel);
   }
-  const release = { releaseId, channel: receiptChannel ?? ("preview" as const) };
+  const release = { releaseId, channel: receiptChannel ?? ("beta" as const) };
 
   if (existsSync(metaPath)) {
     let parsed: unknown;

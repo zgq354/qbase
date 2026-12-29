@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const root = mkdtempSync(join(tmpdir(), "qbase-release-"));
-const source = resolve(process.argv[2] ?? "build/preview");
-const manifest = JSON.parse(readFileSync(join(source, "channels/v2/preview.json"), "utf8"));
+const source = resolve(process.argv[2] ?? "build/beta");
+const manifest = JSON.parse(readFileSync(join(source, "channels/v2/beta.json"), "utf8"));
 const platform = `${process.platform}-${process.arch}`;
 const home = join(root, "managed home");
 const launcher = join(home, ".local/bin/qbase");
@@ -35,14 +35,14 @@ try {
   assert.equal(JSON.parse(run(launcher, ["--verify-ui"])).ui_mode, "full");
   const init = JSON.parse(run(launcher, ["init", ".", "--json"]));
   assert.equal(init.backups[0].status, "synced");
-  writeFileSync(join(vault, "note.md"), "preview");
+  writeFileSync(join(vault, "note.md"), "beta");
   const saved = JSON.parse(run(launcher, ["snapshot", "save", "--json"]));
   assert.equal(saved.backups[0].status, "synced");
   const mirror = join(init.defaultBackupDir, "repo.git");
   assert.equal(readFileSync(join(mirror, "refs/heads/main"), "utf8").trim(), readFileSync(join(vault, ".git/refs/heads/main"), "utf8").trim());
   mkdirSync(join(root, "channels/v2"), { recursive: true });
   mkdirSync(join(root, "blobs"));
-  const index = join(root, "channels/v2/preview.json");
+  const index = join(root, "channels/v2/beta.json");
   writeFileSync(index, JSON.stringify(manifest, null, 2));
   run("sh", [installer, source], false);
   const previous = readFileSync(launcher, "utf8");

@@ -180,7 +180,7 @@ fn only_settings_can_open_official_release_notes_or_gui_downloads() {
     let official = "https://qbase.zgq.me/changelog.md";
     assert!(allow_external_settings_url(Surface::Settings, official));
     assert!(!allow_external_settings_url(Surface::Main, official));
-    let installer = format!("https://dl-qbase.zgq.me/installers/{}/win32-x64/qbase-setup-1.exe", "preview");
+    let installer = format!("https://dl-qbase.zgq.me/installers/{}/win32-x64/qbase-setup-1.exe", "beta");
     assert!(allow_external_settings_url(Surface::Settings, &installer));
     assert!(!allow_external_settings_url(Surface::Main, &installer));
     for surface in [Surface::Main, Surface::Settings] {

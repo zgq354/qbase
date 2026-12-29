@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { hasAnyUpdateNotice } from "../src/data/update-notice.ts";
 
-const currentGui = { state: "up_to_date", channel: "preview" };
-const coreReport = { version: "1.0.0", available: "1.1.0", channel: "preview", needsUpdate: true, outdatedSkills: [] };
+const currentGui = { state: "up_to_date", channel: "beta" };
+const coreReport = { version: "1.0.0", available: "1.1.0", channel: "beta", needsUpdate: true, outdatedSkills: [] };
 const guiReport = { ...coreReport, needsUpdate: false, gui: { published: true, version: "2.0.0-preview.4" } };
 
 test("main notice covers Core-only and GUI-only updates", () => {
@@ -13,7 +13,7 @@ test("main notice covers Core-only and GUI-only updates", () => {
 });
 
 test("manual desktop updates keep the main notice active", () => {
-  const manual = { ...coreReport, needsUpdate: false, gui: { published: true, version: "2.0.0", delivery: "manual", downloadUrl: "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-2.0.0.exe" } };
+  const manual = { ...coreReport, needsUpdate: false, gui: { published: true, version: "2.0.0", delivery: "manual", downloadUrl: "https://dl-qbase.zgq.me/installers/beta/win32-x64/qbase-setup-2.0.0.exe" } };
   assert.equal(hasAnyUpdateNotice(manual, currentGui, "1.9.0", true, true, true), true);
 });
 

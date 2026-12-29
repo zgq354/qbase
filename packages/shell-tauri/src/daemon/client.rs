@@ -257,7 +257,7 @@ fn discover(root: &std::path::Path) -> Result<State> {
         }
         ensure!(matches!(
             info["channel"].as_str(),
-            Some("preview" | "stable" | "canary")
+            Some("beta" | "stable" | "canary")
         ));
         ensure!(info["token"].as_str().is_some_and(secret));
         let pid = info["pid"].as_u64().unwrap_or(0);
@@ -717,7 +717,7 @@ mod tests {
     }
     #[test]
     fn health() {
-        let v = json!({"pid":22,"instance_id":"a","release_id":"b","channel":"preview","install_id":"i","daemon_version":"v","ipc_protocol_version":1,"draining":false});
+        let v = json!({"pid":22,"instance_id":"a","release_id":"b","channel":"beta","install_id":"i","daemon_version":"v","ipc_protocol_version":1,"draining":false});
         assert!(matches_health(&v, &v));
         for key in v.as_object().unwrap().keys() {
             let mut bad = v.clone();
@@ -1016,7 +1016,7 @@ mod tests {
         let socket = dir.join("ipc");
         let listener = UnixListener::bind(&socket)?;
         let info = json!({"ipc_path": socket, "instance_id":"issuer", "ipc_protocol_version":1,
-            "token":"ipc", "pid":42, "channel":"preview", "release_id":"r",
+            "token":"ipc", "pid":42, "channel":"beta", "release_id":"r",
             "install_id":"i", "daemon_version":"v", "draining":false});
         let session = Session {
             origin: String::new(),

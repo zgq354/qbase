@@ -22,7 +22,7 @@ on:
         default: canary
         options:
           - canary
-          - preview
+          - beta
       version:
         description: Preview desktop shell version (for example 0.1.0-beta.1)
         type: string
@@ -223,6 +223,6 @@ jobs:
           fi
           npm install -g wrangler@4
           PUBLISH_ARGS=(--channel "$TARGET_CHANNEL")
-          if [ "$TARGET_CHANNEL" = preview ] && [ -n "$EXPLICIT_VERSION" ]; then PUBLISH_ARGS+=(--version "$EXPLICIT_VERSION"); fi
+          if [ "$TARGET_CHANNEL" = beta ] && [ -n "$EXPLICIT_VERSION" ]; then PUBLISH_ARGS+=(--version "$EXPLICIT_VERSION"); fi
           if [ -n "$NOTES_FILE" ]; then PUBLISH_ARGS+=(--notes-file "$NOTES_FILE"); fi
           node scripts/release/publish-shell.mjs "${PUBLISH_ARGS[@]}"

@@ -23,7 +23,7 @@ test("parseArgs validates required mode and optional out-dir", () => {
 });
 
 test("signing projects the v2 channel pointer into the publisher digest map", () => {
-  const pointer = JSON.parse(legacyStore().objects.get("channels/v2/preview.json"));
+  const pointer = JSON.parse(legacyStore().objects.get("channels/v2/beta.json"));
   const projected = projectV2Manifest(pointer);
   assert.equal(projected.schema_version, 1);
   assert.equal(projected["darwin-arm64-git"], pointer.components.platforms["darwin-arm64"].git.sha256);
@@ -84,8 +84,8 @@ test("buildNextManifest updates only darwin-arm64-git and validates inputs", () 
   const digest = "a".repeat(64);
   const prev = {
     schema_version: 1,
-    channel: "preview",
-    version: "0.1.0-preview.264cd8c",
+    channel: "beta",
+    version: "0.1.0-beta.2",
     "darwin-arm64-node": "b".repeat(64),
     "darwin-arm64-git": "c".repeat(64),
     "darwin-arm64-cli": "d".repeat(64),
@@ -99,7 +99,7 @@ test("buildNextManifest updates only darwin-arm64-git and validates inputs", () 
   const signedLegacy = buildNextManifest(legacy, digest);
   assert.equal(signedLegacy["win32-x64-portable"], legacy["win32-x64-portable"]);
   assert.throws(() => buildNextManifest(prev, "not-a-sha"), /Invalid darwin-arm64-git digest/);
-  assert.throws(() => buildNextManifest({ ...prev, channel: "stable" }, digest), /Invalid remote preview manifest/);
+  assert.throws(() => buildNextManifest({ ...prev, channel: "stable" }, digest), /Invalid remote beta manifest/);
 });
 
 import {dryRunStore, publisher} from "./release.mjs";
@@ -111,7 +111,7 @@ test("dry-run validates old objects and v2, including bootstrap and recovery wit
   let writes = 0;
   const remote = { read: key => objects.get(key) ?? null, write() { writes++; } };
   const store = dryRunStore(remote);
-  const open = () => publisher(store, "preview");
+  const open = () => publisher(store, "beta");
   const key = `blobs/node/${v1["linux-x64-node"].slice(0,2)}/${v1["linux-x64-node"]}.tar.gz`;
   const original = objects.get(key);
   objects.set(key, Buffer.from("bad"));
@@ -121,8 +121,8 @@ test("dry-run validates old objects and v2, including bootstrap and recovery wit
   assert.deepEqual((await open()).active, plan);
   assert.deepEqual(JSON.parse(await store.read(one)), plan.v2);
   assert.equal([...objects.keys()].some(key => key.startsWith("objects/")), false);
-  assert.equal(objects.has("channels/preview.json"), false);
-  await store.write("channels/v2/preview.json", Buffer.from(JSON.stringify({ ...plan.v2, version: "bad" })));
+  assert.equal(objects.has("channels/beta.json"), false);
+  await store.write("channels/v2/beta.json", Buffer.from(JSON.stringify({ ...plan.v2, version: "bad" })));
   await assert.rejects(open(), /channels\/v2/);
   assert.equal(writes, 0);
 });
@@ -138,7 +138,7 @@ test("interrupted v2 pointer writes leave the active plan intact and rollback re
     if (crash && key===one) throw Error("interrupted");
     objects.set(key,bytes);
   }};
-  const open = ()=>publisher(store,"preview");
+  const open = ()=>publisher(store,"beta");
   await assert.rejects((await open()).commit(v1, new Map(), { gitOnly: true }),/interrupted/);
   crash = false;
   const first = await gitPublisher(store);
@@ -190,7 +190,7 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
       if (key === interrupt) throw Error("interrupted " + key);
       objects.set(key, bytes);
     },
-  }, "preview");
+  }, "beta");
   const gui = plan => plan.v2.components.platforms["darwin-arm64"].gui;
   const guiInstaller = plan => plan.v2.components.platforms["darwin-arm64"].gui_installer;
   async function publishGui(gui_version) {
@@ -198,7 +198,7 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
     const bytes = Buffer.from("tray " + gui_version);
     const ref = { ...reference("gui", bytes, "zip"), gui_version, release_notes: { summary: gui_version }, bundle_id: "me.zgq.app.qbase" };
     const dmgBytes = Buffer.from("dmg " + gui_version);
-    const path = `installers/preview/darwin-arm64/qbase-${gui_version}-arm64.dmg`;
+    const path = `installers/beta/darwin-arm64/qbase-${gui_version}-arm64.dmg`;
     const installer = { gui_version, format: "dmg", sha256: sha256(dmgBytes), size: dmgBytes.length, path,
       url: `https://dl-qbase.zgq.me/${path}`, mirrors: [{ id: "mirror-one", label: "Mirror", url: "https://mirror.example/qbase.dmg" }] };
     // Authorize against the same HEAD as the fixture SHA, independent of the PR checkout.
@@ -223,7 +223,7 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
   {
     const writer = await open();
     const dmgBytes = Buffer.from("orphan dmg");
-    const path = "installers/preview/darwin-arm64/qbase-2.0.0-arm64.dmg";
+    const path = "installers/beta/darwin-arm64/qbase-2.0.0-arm64.dmg";
     const ref = { gui_version: "2.0.0", format: "dmg", sha256: sha256(dmgBytes), size: dmgBytes.length, path,
       url: `https://dl-qbase.zgq.me/${path}` };
     const cwd = process.cwd();
@@ -254,7 +254,7 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
   assert.deepEqual(gui(refresh), gui(first));
   assert.deepEqual(guiInstaller(refresh), guiInstaller(first));
 
-  interrupt = "channels/v2/preview.json";
+  interrupt = "channels/v2/beta.json";
   await assert.rejects(publishGui("2.0.0"), /interrupted/);
   assert.deepEqual((await open()).active, refresh);
 

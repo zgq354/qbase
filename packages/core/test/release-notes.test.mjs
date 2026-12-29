@@ -33,18 +33,18 @@ test("lone surrogates are dropped while supplementary characters count once", ()
 
 test("GUI installer URLs accept only canonical official download paths", () => {
   for (const value of [
-    "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-1.2.3.exe",
+    "https://dl-qbase.zgq.me/installers/beta/win32-x64/qbase-setup-1.2.3.exe",
     "https://github.com/zgq354/qbase/releases/download/v1/qbase-setup.exe",
   ]) assert.equal(isAllowedGuiDownloadUrl(value), true, value);
   for (const value of [
-    "https://dl-qbase.zgq.me/installers/preview/win32-x64/setup.zip",
-    "https://dl-qbase.zgq.me/installers/preview/win32-x64/../setup.exe",
-    "https://dl-qbase.zgq.me:443/installers/preview/win32-x64/setup.exe",
+    "https://dl-qbase.zgq.me/installers/beta/win32-x64/setup.zip",
+    "https://dl-qbase.zgq.me/installers/beta/win32-x64/../setup.exe",
+    "https://dl-qbase.zgq.me:443/installers/beta/win32-x64/setup.exe",
     "https://user@github.com/zgq354/qbase/releases/download/v1/setup.exe",
     "https://github.com/zgq354/qbase/releases/download/v1/setup.exe?x=1",
     "https://github.com/zgq354/qbase/releases/download/v1/setup.exe#download",
     "https://github.com/zgq354/qbase/releases/download/%2e%2e/private.exe",
     "https://github.com/zgq354/qbase/releases/download%2f..%2fprivate.exe",
-    "https://example.org/installers/preview/win32-x64/setup.exe",
+    "https://example.org/installers/beta/win32-x64/setup.exe",
   ]) assert.equal(isAllowedGuiDownloadUrl(value), false, value);
 });

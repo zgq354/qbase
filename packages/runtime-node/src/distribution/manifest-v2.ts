@@ -71,7 +71,7 @@ export function project(manifest: any, channel: string, platform: string) {
     checksum(installer.sha256);
     if (installer.format !== "exe" || !Number.isSafeInteger(installer.size) || installer.size <= 0 || installer.size > 96 * 1024 ** 2 ||
         typeof installer.path !== "string" || !installer.path.startsWith(`installers/${channel}/`) || installer.path.includes("..") ||
-        !/^installers\/(?:canary|preview|stable)\/win32-x64\/qbase-setup-[A-Za-z0-9._-]+\.exe$/.test(installer.path) ||
+        !/^installers\/(?:canary|beta|stable)\/win32-x64\/qbase-setup-[A-Za-z0-9._-]+\.exe$/.test(installer.path) ||
         installer.url !== `${origin}/${installer.path}` || !isAllowedGuiDownloadUrl(installer.url)) throw Error("Invalid GUI installer reference");
     hasGui = true;
     const guiReleaseNotes = parseReleaseNotes(installer.release_notes);

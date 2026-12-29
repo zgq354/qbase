@@ -6,15 +6,15 @@ import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import metadata from "../../packages/runtime-node/package.json" with { type: "json" };
 
-const input = resolve("build/preview-input");
+const input = resolve("build/beta-input");
 const fullMac = process.argv[2] === "--mac-full-git";
 if (process.argv.length > (fullMac ? 3 : 2)) throw new Error("Usage: node scripts/release/build.mjs [--mac-full-git]");
-const output = resolve(fullMac ? "build/preview-mac-full" : "build/preview");
+const output = resolve(fullMac ? "build/beta-mac-full" : "build/beta");
 const blobs = join(output, "blobs");
 const revision = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
 const dirty = execFileSync("git", ["status", "--porcelain", "--", "packages", "scripts/release/build.mjs", "pnpm-lock.yaml"]).length > 0;
-const version = `${metadata.version}-preview.${revision}${fullMac ? ".full.local" : dirty ? ".local" : ""}`;
-const manifest = { schema_version: 1, channel: "preview", version };
+const version = `${metadata.version}-beta.${revision}${fullMac ? ".full.local" : dirty ? ".local" : ""}`;
+const manifest = { schema_version: 1, channel: "beta", version };
 const sha = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const sources = {
   "node-v24.22.1-linux-x64.tar.xz": "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6",
@@ -28,7 +28,7 @@ const sources = {
 };
 for (const [name, expected] of Object.entries(sources)) {
   if (fullMac && name !== "mac.tar.gz" && !name.includes("darwin-arm64")) continue;
-  if (sha(resolve(input, name)) !== expected) throw new Error(`Unexpected preview input: ${name}`);
+  if (sha(resolve(input, name)) !== expected) throw new Error(`Unexpected beta input: ${name}`);
 }
 mkdirSync(blobs, { recursive: true });
 mkdirSync(join(output, "channels"), { recursive: true });
@@ -79,8 +79,8 @@ function prepareGit(platform, cwd) {
 
 try {
   const store=directoryStore(output);
-  const init=store.read("channels/v2/preview.json") ? undefined : "scripts/release/fixtures/e608a4c.json";
-  const writer=!fullMac && await publisher(store,"preview",init);
+  const init=store.read("channels/v2/beta.json") ? undefined : "scripts/release/fixtures/beta-seed.json";
+  const writer=!fullMac && await publisher(store,"beta",init);
   await build({
     entryPoints: ["packages/runtime-node/dist/cli.js"], outfile: join(work, "cli.mjs"),
     platform: "node", target: "node24", format: "esm", bundle: true, minify: true,

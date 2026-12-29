@@ -57,7 +57,7 @@ function statusOf({ installed = ["codex", "claude"], connectors = true } = {}) {
 
 // ---------- module loading harness ----------
 
-function mountSettings({ status, health = { data: { pid: 42819, release_id: "preview-20261222", channel: "preview" } },
+function mountSettings({ status, health = { data: { pid: 42819, release_id: "preview-20261222", channel: "beta" } },
   autostart = { supported: true, enabled: false }, react = React, events = [], toasts = [],
   refetches = [], enabledArgs = [], client: clientOverrides = {}, host: hostOverrides = {} } = {}) {
   const dialogs = [];

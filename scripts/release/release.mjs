@@ -21,6 +21,7 @@ function hasLoneSurrogate(value) {
 }
 
 export function validateGuiInstallerRef(platform, channel, installer) {
+  check(["stable", "beta", "canary"].includes(channel), "GUI installer channel");
   const formats = {
     "win32-x64": ["exe", `installers/${channel}/win32-x64/qbase-setup-${installer?.gui_version}.exe`],
     "darwin-arm64": ["dmg", `installers/${channel}/darwin-arm64/qbase-${installer?.gui_version}-arm64.dmg`],
@@ -63,7 +64,7 @@ export function readReleaseNotesFile(path) {
   return validateReleaseNotes(JSON.parse(text));
 }
 
-const channels = ["preview", "stable", "canary"];
+const channels = ["beta", "stable", "canary"];
 export function parsePublishArgs(args) {
   const values = new Map();
   for (let i = 0; i < args.length; i++) {
@@ -74,17 +75,17 @@ export function parsePublishArgs(args) {
       values.set(key, args[++i]);
     } else throw new Error(`Invalid argument: ${key}`);
   }
-  if (values.has("--rollback") && (values.has("--notes-file") || values.has("--version"))) {
-    throw Error("--rollback cannot be combined with --notes-file or --version");
+  if (values.has("--rollback") && (values.has("--notes-file") || values.has("--version") || values.has("--init-from"))) {
+    throw Error("--rollback cannot be combined with --notes-file, --version or --init-from");
   }
-  const channel = values.get("--channel") ?? "preview";
+  const channel = values.get("--channel") ?? "beta";
   if (!channels.includes(channel) || values.has("--publish") === values.has("--dry-run")) {
     throw new Error("Expected one mode and a valid channel");
   }
   const explicitVersion = values.get("--version");
   if (explicitVersion !== undefined) {
     if (channel === "canary") throw Error("Canary version is derived from git");
-    const pattern = channel === "preview"
+    const pattern = channel === "beta"
       ? /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-beta\.[1-9]\d*$/
       : /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
     if (!pattern.test(explicitVersion)) throw Error(`Invalid ${channel} version`);
@@ -109,8 +110,8 @@ export function parseShellArgs(args) {
       throw new Error(`Invalid argument: ${args[i]}`);
     }
   }
-  const resolved = channel ?? "preview";
-  if (resolved !== "preview" && resolved !== "canary") {
+  const resolved = channel ?? "beta";
+  if (resolved !== "beta" && resolved !== "canary") {
     throw new Error(`Invalid shell publish channel: ${resolved}`);
   }
   if (resolved === "canary" && version !== undefined) throw new Error("Canary shell version is derived from git");
@@ -147,9 +148,9 @@ export function resolveCanaryVersion(baseOrPackageVersion, commitCount) {
 
 export function resolvePublishVersion(baseVersion, channel, revision, explicitVersion) {
   const base = readShellBaseVersion(baseVersion);
-  if (channel !== "preview" && channel !== "stable") throw new Error(`Invalid publish version channel: ${channel}`);
+  if (channel !== "beta" && channel !== "stable") throw new Error(`Invalid publish version channel: ${channel}`);
   if (explicitVersion !== undefined) {
-    const pattern = channel === "preview"
+    const pattern = channel === "beta"
       ? /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-beta\.[1-9]\d*$/
       : /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
     if (!pattern.test(explicitVersion) || explicitVersion.split(/[-.]/).slice(0, 3).join(".") !== base) {
@@ -157,6 +158,7 @@ export function resolvePublishVersion(baseVersion, channel, revision, explicitVe
     }
     return explicitVersion;
   }
+  if (channel === "beta") throw new Error("Beta publish requires an explicit numeric <base>-beta.<N> version");
   if (typeof revision !== "string" || !revision.trim() || revision.includes(" ")) throw new Error("Invalid publish revision");
   return `${base}-${channel}.${revision}`;
 }
@@ -167,10 +169,10 @@ export function resolveShellVersion({ cargoVersion, channel, commitCount, explic
     if (explicitVersion !== undefined) throw new Error("Canary shell version cannot be explicit");
     return resolveCanaryVersion(base, commitCount);
   }
-  if (channel === "preview") {
+  if (channel === "beta") {
     const version = explicitVersion ?? cargoVersion;
     const suffix = version.startsWith(`${base}-beta.`) ? version.slice(`${base}-beta.`.length) : "";
-    if (!/^[1-9]\d*$/.test(suffix)) throw new Error("Preview shell requires matching <base>-beta.<N>");
+    if (!/^[1-9]\d*$/.test(suffix)) throw new Error("Beta shell requires matching <base>-beta.<N>");
     return version;
   }
   if (channel === "stable" && (explicitVersion ?? cargoVersion) === base) return base;
@@ -181,16 +183,16 @@ export function assertFullGitHistory(isShallow) {
   if (isShallow !== "false") throw new Error("Cannot resolve canary version from a shallow repository");
 }
 
-// Preview workflows share dl-qbase-preview-channel; canary CLI and macOS shell share dl-qbase-canary-channel.
-// Preview is manual-only (workflow_dispatch); canary CLI and macOS shell may publish on main push.
+// Beta workflows share dl-qbase-beta-channel; canary CLI and macOS shell share dl-qbase-canary-channel.
+// Beta is manual-only (workflow_dispatch); canary CLI and macOS shell may publish on main push.
 export function authorizePublish(source, channel, env = process.env) {
   const workflow = source === "windows-installer" ? "release-windows-shell"
     : source === "shell" ? "release-macos-shell"
     : source === "macos" ? "release-macos-native"
     : channel === "canary" ? "release-canary"
-    : "release-preview";
+    : "release-beta";
   const ref = "refs/heads/main";
-  const channelAllowed = channel === "preview" || (channel === "canary" && ["cli", "shell", "windows-installer"].includes(source));
+  const channelAllowed = channel === "beta" || (channel === "canary" && ["cli", "shell", "windows-installer"].includes(source));
   const eventAllowed = env.GITHUB_EVENT_NAME === "workflow_dispatch" ||
     (["cli", "shell", "windows-installer"].includes(source) && channel === "canary" && env.GITHUB_EVENT_NAME === "push");
   const expectedWorkflowRef = `zgq354/qbase/.github/workflows/${workflow}.yml@${ref}`;
@@ -366,6 +368,8 @@ export function dryRunStore({read}) {
 
 // All remote callers run in the protected channel concurrency group.
 export async function publisher(store,channel,initFrom) {
+  const existingTarget = await store.read(`channels/v2/${channel}.json`);
+  if (existingTarget && initFrom) throw Error("--init-from cannot be used when the target channel already exists");
   const two = "channels/v2/"+channel+".json";
   const history = id => {
     check(typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id),"plan id");

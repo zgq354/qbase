@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Upload signed darwin-arm64-git to R2 dl-qbase and update channels/v2/preview.json (keep false for dry-run verification)"
+        description: "Upload signed darwin-arm64-git to R2 dl-qbase and update channels/v2/beta.json (keep false for dry-run verification)"
         type: boolean
         required: true
         default: false
 
 concurrency:
-  group: ${{ inputs.publish && 'dl-qbase-preview-channel' || 'release-macos-native-dry-run' }}
+  group: ${{ inputs.publish && 'dl-qbase-beta-channel' || 'release-macos-native-dry-run' }}
   cancel-in-progress: false
 
 permissions:

@@ -176,10 +176,10 @@ fn channel(
         ensure!(Some(explicit) == raw);
     }
     match raw {
-        None => Ok("preview".into()),
+        None => Ok("beta".into()),
         Some(v) => {
             let name = v.as_str().unwrap_or("");
-            ensure!(matches!(name, "preview" | "canary" | "stable"));
+            ensure!(matches!(name, "beta" | "canary" | "stable"));
             Ok(name.into())
         }
     }
@@ -384,13 +384,13 @@ mod tests {
     use super::*;
     #[test]
     fn receipt_before_default() {
-        let explicit = serde_json::json!({"channel":"preview"});
+        let explicit = serde_json::json!({"channel":"beta"});
         assert!(channel(None, Some(&explicit)).is_err());
         assert!(channel(Some(&serde_json::json!({})), Some(&explicit)).is_err());
-        assert_eq!(channel(None, None).unwrap(), "preview");
+        assert_eq!(channel(None, None).unwrap(), "beta");
         assert_eq!(
             channel(Some(&explicit), Some(&explicit)).unwrap(),
-            "preview"
+            "beta"
         );
     }
     #[test]
@@ -446,7 +446,7 @@ mod tests {
             fs::create_dir(home.join("bin"))?;
             fs::write(release.join("run.cmd"), crate::platform::windows_run_script(&hash))?;
             fs::write(release.join("release.json"), serde_json::json!({
-                "schema_version": 1, "version": "1.0.0", "channel": "preview", "win32-x64-node": hash.clone(),
+                "schema_version": 1, "version": "1.0.0", "channel": "beta", "win32-x64-node": hash.clone(),
             }).to_string())?;
             fs::write(runtime.join("node.exe"), b"node")?;
             fs::write(home.join("bin/qbase.cmd"), &text)?;
@@ -456,7 +456,7 @@ mod tests {
             assert!(matches_launcher(&home, "release.test", &text));
             assert_eq!(launcher_at(&home)?.release_dir, dunce::canonicalize(&release)?);
             fs::write(release.join("release.json"), serde_json::json!({
-                "schema_version": 1, "version": "1.0.0", "channel": "preview", "win32-x64-node": "b".repeat(64),
+                "schema_version": 1, "version": "1.0.0", "channel": "beta", "win32-x64-node": "b".repeat(64),
             }).to_string())?;
             assert!(launcher_at(&home).is_err());
             fs::remove_dir_all(home)?;

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { download, DownloadHttpError, MissingManifest } from "./distribution-io.js";
 
-const url = "https://dl-qbase.zgq.me/channels/v2/preview.json";
+const url = "https://dl-qbase.zgq.me/channels/v2/beta.json";
 const fastRetry = [1, 1];
 
 function socketHangUp() {

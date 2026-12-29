@@ -52,7 +52,7 @@ impl Installation {
     fn install(&self, name: &str, enable: bool, finish: impl FnOnce() -> Result<()>) -> Result<()> {
         let stage = self.home.join(nonce()?).join("stage");
         fs::create_dir_all(&stage)?;
-        let mut v1_receipt = json!({"schema_version":1,"version":"1.0.0","channel":"preview"});
+        let mut v1_receipt = json!({"schema_version":1,"version":"1.0.0","channel":"beta"});
         if let Ok(target) = platform(std::env::consts::OS, std::env::consts::ARCH) {
             for part in ["node", "git", "cli"] {
                 v1_receipt[format!("{target}-{part}")] = json!("a".repeat(64));
@@ -682,7 +682,7 @@ fn ui_requires_matching_receipt_and_complete_file_set() -> Result<()> {
     };
     reject();
     let part = "a".repeat(64);
-    let receipt = json!({"schema_version":2,"release_plan_id":"release.active","version":"1.0.0","channel":"preview",
+    let receipt = json!({"schema_version":2,"release_plan_id":"release.active","version":"1.0.0","channel":"beta",
         "node":part,"git":part,"cli":part,"ui_version":"1","ui_archive_sha256":part,"ui_manifest_sha256":hash(manifest.as_bytes())});
     fs::write(dir.join("release-v2.json"), receipt.to_string())?;
     reject();

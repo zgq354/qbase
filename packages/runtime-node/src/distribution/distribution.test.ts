@@ -44,7 +44,7 @@ test("testRelease uses one strict self-test process and cleanly falls back for o
     const payload = {
       schema_version: 1,
       version: mode === "wrong-version" ? "qbase wrong" : `qbase ${expected}`,
-      update_capabilities: ["stable", "preview", "canary"],
+      update_capabilities: ["stable", "beta", "canary"],
       distribution_capabilities: {
         schema_version: 1, manifest_versions: [1, 2], internal_launcher: true, managed_layout: true,
       },
@@ -56,7 +56,7 @@ test("testRelease uses one strict self-test process and cleanly falls back for o
 echo "$2" >> '${calls}'
 if [ "$2" = "--self-test" ]; then exit 1; fi
 if [ "$2" = "--version" ]; then echo 'qbase ${expected}'; exit 0; fi
-if [ "$2" = "--update-capabilities" ]; then echo '["stable","preview","canary"]'; exit 0; fi
+if [ "$2" = "--update-capabilities" ]; then echo '["stable","beta","canary"]'; exit 0; fi
 if [ "$2" = "--distribution-capabilities" ]; then echo '{"schema_version":1,"manifest_versions":[1,2],"internal_launcher":true,"managed_layout":true}'; exit 0; fi
 if [ "$2" = "init" ]; then mkdir -p "$3/.qbase"; echo '{}'; exit 0; fi
 exit 1
@@ -105,7 +105,7 @@ test("CLI single-process self-test reports capabilities and initializes a probe 
   const payload = JSON.parse(result);
   assert.equal(payload.schema_version, 1);
   assert.match(payload.version, /^qbase /);
-  assert.deepEqual(payload.update_capabilities, ["stable", "preview", "canary"]);
+  assert.deepEqual(payload.update_capabilities, ["stable", "beta", "canary"]);
   assert.deepEqual(payload.distribution_capabilities, {
     schema_version: 1, manifest_versions: [1, 2], ui_bundle: true, internal_launcher: true, managed_layout: true, shared_runtime_v1: true, gui_swap: true,
   });
@@ -143,9 +143,9 @@ test("Skill installs verify bytes, skip unchanged files and preserve local edits
       downloads++;
       return new Response(corrupt ? "wrong" : text);
     }
-    if (path === "https://dl-qbase.zgq.me/channels/preview.json") {
+    if (path === "https://dl-qbase.zgq.me/channels/beta.json") {
       const keys = ["cli", "git", "node"].map(name => [`${process.platform}-${process.arch}-${name}`, sha256]);
-      return Response.json({ schema_version: 1, channel: "preview", version: "0.1.0", ...Object.fromEntries(keys) });
+      return Response.json({ schema_version: 1, channel: "beta", version: "0.1.0", ...Object.fromEntries(keys) });
     }
     assert.equal(path, "https://qbase.zgq.me/manifest.json");
     return Response.json({ schema_version: 1, skill: { name: "qbase-vault", url, sha256 } });
@@ -307,7 +307,7 @@ test("qbase update reuses cached runtimes, verifies SHA-256, smoke-tests, and sw
 
   const fakeNodeScript = `#!/bin/sh
 if [ "$2" = "--version" ]; then echo "qbase 0.1.0-preview.newsha1"; exit 0; fi
-if [ "$2" = "--update-capabilities" ]; then echo '["stable","preview","canary"]'; exit 0; fi
+if [ "$2" = "--update-capabilities" ]; then echo '["stable","beta","canary"]'; exit 0; fi
 if [ "$2" = "init" ]; then echo '{"ok":true}'; exit 0; fi
 exit 1
 `;
@@ -321,7 +321,7 @@ exit 1
 
   const oldManifest = {
     schema_version: 1,
-    channel: "preview",
+    channel: "beta",
     version: "0.1.0-preview.oldsha0",
     [`${platform}-node`]: nodeArc.sha,
     [`${platform}-git`]: gitArc.sha,
@@ -329,7 +329,7 @@ exit 1
   };
   const newManifest = {
     schema_version: 1,
-    channel: "preview",
+    channel: "beta",
     version: "0.1.0-preview.newsha1",
     [`${platform}-node`]: nodeArc.sha,
     [`${platform}-git`]: gitArc.sha,
@@ -342,7 +342,7 @@ exit 1
   let serveOld = false;
   context.mock.method(globalThis, "fetch", async (url: string) => {
     if (url.includes("/channels/v2/")) return new Response(null,{status:404});
-    if (url === "https://dl-qbase.zgq.me/channels/preview.json") {
+    if (url === "https://dl-qbase.zgq.me/channels/beta.json") {
       return Response.json(serveOld ? oldManifest : newManifest);
     }
     if (url === `https://dl-qbase.zgq.me/objects/${cliArc.sha}.tar.gz`) {
@@ -460,15 +460,15 @@ test("managed updates stage CLI before Node, reuse shared runtimes, collect old 
     "cli.mjs": `import { mkdirSync } from "node:fs";\nconst [cmd, , vault] = process.argv.slice(2);\n` +
       `const dist = ${JSON.stringify(capability(shared))};\n` +
       `if (cmd === "--distribution-capabilities") console.log(JSON.stringify(dist));\n` +
-      `else if (cmd === "--self-test") { mkdirSync(vault + "/.qbase", { recursive: true }); console.log(JSON.stringify({ schema_version: 1, version: ${JSON.stringify(`qbase ${version}`)}, update_capabilities: ["stable", "preview", "canary"], distribution_capabilities: dist, init_ok: true })); }\n` +
+      `else if (cmd === "--self-test") { mkdirSync(vault + "/.qbase", { recursive: true }); console.log(JSON.stringify({ schema_version: 1, version: ${JSON.stringify(`qbase ${version}`)}, update_capabilities: ["stable", "beta", "canary"], distribution_capabilities: dist, init_ok: true })); }\n` +
       `else if (cmd === "--version") console.log(${JSON.stringify(`qbase ${version}`)});\n` +
-      `else if (cmd === "--update-capabilities") console.log('["stable","preview","canary"]');\n` +
+      `else if (cmd === "--update-capabilities") console.log('["stable","beta","canary"]');\n` +
       `else if (cmd === "init") console.log('{}');\n` +
       `else process.exit(1);\n`,
   });
   const legacyCliArchive = async (version: string) => realArchive({
     "cli.mjs": `const cmd = process.argv[2];\nif (cmd === "--version") console.log(${JSON.stringify(`qbase ${version}`)});\n` +
-      `else if (cmd === "--update-capabilities") console.log('["stable","preview","canary"]');\n` +
+      `else if (cmd === "--update-capabilities") console.log('["stable","beta","canary"]');\n` +
       `else if (cmd === "--distribution-capabilities" || cmd === "--self-test") process.exit(1);\n` +
       `else if (cmd === "init") console.log('{}');\nelse process.exit(1);\n`,
   });
@@ -480,20 +480,20 @@ test("managed updates stage CLI before Node, reuse shared runtimes, collect old 
   let cli = await cliArchive("0.1.0-preview.shared01", true);
   const archives = new Map<string, Buffer>([[git.sha, git.bytes], [node1.sha, node1.bytes], [cli.sha, cli.bytes]]);
   const oldReceipt = {
-    schema_version: 1, channel: "preview", version: "0.1.0-preview.old0001",
+    schema_version: 1, channel: "beta", version: "0.1.0-preview.old0001",
     [`${platform}-node`]: "1".repeat(64), [`${platform}-git`]: "2".repeat(64), [`${platform}-cli`]: "3".repeat(64),
   };
   await writeFile(join(oldRelease, "release.json"), JSON.stringify(oldReceipt));
-  await writeFile(join(oldRelease, "install.json"), formatInstallMetadata("managed", managedRoot, "preview"));
+  await writeFile(join(oldRelease, "install.json"), formatInstallMetadata("managed", managedRoot, "beta"));
   await writeFile(launcherPath, launcherFor(oldRelease), { mode: 0o755 });
   let manifest = {
-    schema_version: 1, channel: "preview", version: "0.1.0-preview.shared01",
+    schema_version: 1, channel: "beta", version: "0.1.0-preview.shared01",
     [`${platform}-node`]: node1.sha, [`${platform}-git`]: git.sha, [`${platform}-cli`]: cli.sha,
   };
   context.mock.method(globalThis, "fetch", async (input: string | URL) => {
     const url = String(input);
     if (url.includes("/channels/v2/")) return new Response(null, { status: 404 });
-    if (url === "https://dl-qbase.zgq.me/channels/preview.json") return Response.json(manifest);
+    if (url === "https://dl-qbase.zgq.me/channels/beta.json") return Response.json(manifest);
     const match = /\/objects\/([a-f0-9]{64})\.tar\.gz$/.exec(url);
     if (match) return new Response(new Uint8Array(archives.get(match[1]!) ?? new Uint8Array()), { status: archives.has(match[1]!) ? 200 : 404 });
     if (url === "https://qbase.zgq.me/manifest.json") return Response.json({ schema_version: 1, skill: { name: "qbase-vault", url: "https://qbase.zgq.me/skills/qbase-vault/SKILL.md", sha256: "a".repeat(64) } });
@@ -611,7 +611,7 @@ test("D1c install identity distinguishes managed, portable (explicit & legacy), 
   // 2. Explicit portable install.json
   const portableExplicit = join(root, "portable-explicit");
   await mkdir(portableExplicit, { recursive: true });
-  await writeFile(join(portableExplicit, "release.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
+  await writeFile(join(portableExplicit, "release.json"), JSON.stringify({ schema_version: 1, channel: "beta", version: "0.1.0" }));
   await writeFile(join(portableExplicit, "install.json"), formatInstallMetadata("portable"));
   assert.equal(resolveInstallIdentity(portableExplicit).kind, "portable");
   await assert.rejects(
@@ -626,7 +626,7 @@ test("D1c install identity distinguishes managed, portable (explicit & legacy), 
   // 3. Legacy Windows portable ZIP (release.json + qbase.cmd in same dir, no install.json)
   const portableLegacy = join(root, "release.misnamed-portable");
   await mkdir(portableLegacy, { recursive: true });
-  await writeFile(join(portableLegacy, "release.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
+  await writeFile(join(portableLegacy, "release.json"), JSON.stringify({ schema_version: 1, channel: "beta", version: "0.1.0" }));
   await writeFile(join(portableLegacy, "qbase.cmd"), '@"%~dp0node.exe" "%~dp0cli.mjs" %*\r\n');
   assert.equal(resolveInstallIdentity(portableLegacy).kind, "portable");
   await assert.rejects(
@@ -637,7 +637,7 @@ test("D1c install identity distinguishes managed, portable (explicit & legacy), 
   // 4. Legacy portable directory without release.* naming
   const portableDirName = join(root, "qbase-win-portable");
   await mkdir(portableDirName, { recursive: true });
-  await writeFile(join(portableDirName, "release.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
+  await writeFile(join(portableDirName, "release.json"), JSON.stringify({ schema_version: 1, channel: "beta", version: "0.1.0" }));
   assert.equal(resolveInstallIdentity(portableDirName).kind, "portable");
 
   // 5. Managed installs (legacy & explicit with UTF-8 BOM) share one installId across consecutive releases
@@ -646,8 +646,8 @@ test("D1c install identity distinguishes managed, portable (explicit & legacy), 
   const relB = join(managedRoot, "release.bbb444555666");
   await mkdir(relA, { recursive: true });
   await mkdir(relB, { recursive: true });
-  await writeFile(join(relA, "release.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.0" }));
-  await writeFile(join(relB, "release.json"), JSON.stringify({ schema_version: 1, channel: "preview", version: "0.1.1" }));
+  await writeFile(join(relA, "release.json"), JSON.stringify({ schema_version: 1, channel: "beta", version: "0.1.0" }));
+  await writeFile(join(relB, "release.json"), JSON.stringify({ schema_version: 1, channel: "beta", version: "0.1.1" }));
   await writeFile(join(relB, "install.json"), `\uFEFF${formatInstallMetadata("managed", managedRoot)}`);
 
   const idA = resolveInstallIdentity(relA);
@@ -763,7 +763,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
     return { bytes, sha };
   };
 
-  const fakeNodeScript = `#!/bin/sh\nif [ "$2" = "--version" ]; then echo "qbase 0.2.0-preview.newsha2"; exit 0; fi\nif [ "$2" = "--update-capabilities" ]; then echo '["stable","preview","canary"]'; exit 0; fi\nif [ "$2" = "init" ]; then echo '{"ok":true}'; exit 0; fi\nexit 1\n`;
+  const fakeNodeScript = `#!/bin/sh\nif [ "$2" = "--version" ]; then echo "qbase 0.2.0-preview.newsha2"; exit 0; fi\nif [ "$2" = "--update-capabilities" ]; then echo '["stable","beta","canary"]'; exit 0; fi\nif [ "$2" = "init" ]; then echo '{"ok":true}'; exit 0; fi\nexit 1\n`;
   const nodeArc = await packTar({ "bin/node": { content: fakeNodeScript, mode: 0o755 } });
   const gitArc = await packTar({ "git/COPYING": { content: "GPL-2\n" } });
   const cliArc = await packTar({ "cli.mjs": { content: "// updated cli v2\n" } });
@@ -773,7 +773,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
 
   const oldManifest = {
     schema_version: 1,
-    channel: "preview",
+    channel: "beta",
     version: "0.2.0-preview.oldsha1",
     [`${platform}-node`]: nodeArc.sha,
     [`${platform}-git`]: gitArc.sha,
@@ -781,7 +781,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
   };
   const newManifest = {
     schema_version: 1,
-    channel: "preview",
+    channel: "beta",
     version: "0.2.0-preview.newsha2",
     [`${platform}-node`]: nodeArc.sha,
     [`${platform}-git`]: gitArc.sha,
@@ -804,7 +804,7 @@ test("D1c 7-step daemon drain, foreign daemon isolation, drain failure abort, an
 
   context.mock.method(globalThis, "fetch", async (url: string) => {
     if (url.includes("/channels/v2/")) return new Response(null,{status:404});
-    if (url === "https://dl-qbase.zgq.me/channels/preview.json") return Response.json(newManifest);
+    if (url === "https://dl-qbase.zgq.me/channels/beta.json") return Response.json(newManifest);
     if (url === `https://dl-qbase.zgq.me/objects/${cliArc.sha}.tar.gz`) return new Response(cliArc.bytes);
     if (url === "https://qbase.zgq.me/manifest.json") {
       return Response.json({ schema_version: 1, skill: { name: "qbase-vault", url: "https://qbase.zgq.me/skills/qbase-vault/SKILL.md", sha256: "a".repeat(64) } });
@@ -1172,7 +1172,7 @@ test("channel precedence, digest changes, corrupt metadata and independent Skill
     if (url.includes("/channels/v2/")) return new Response(null,{status:404});
     calls++;
     if (url.endsWith("/manifest.json")) throw new Error("offline");
-    const channel = url.match(/channels\/(stable|preview|canary)\.json$/)?.[1];
+    const channel = url.match(/channels\/(stable|beta|canary)\.json$/)?.[1];
     assert.ok(channel);
     return Response.json({ ...original, ...hashes, channel: wrong ? "canary" : channel });
   });
@@ -1181,18 +1181,18 @@ test("channel precedence, digest changes, corrupt metadata and independent Skill
   assert.equal(calls, 0);
   const stable = await check();
   assert.equal(stable.channelSource, "QBASE_CHANNEL");
-  assert.equal(stable.currentChannel, "preview");
+  assert.equal(stable.currentChannel, "beta");
   assert.equal(stable.targetChannel, "stable");
   assert.equal(stable.needsUpdate, true);
   assert.equal(stable.components.skill, "unavailable");
-  assert.equal((await check("preview")).needsUpdate, false);
+  assert.equal((await check("beta")).needsUpdate, false);
   for (const key of Object.keys(hashes)) {
     hashes[key] = "2".repeat(64);
-    assert.equal((await check("preview")).needsUpdate, true);
+    assert.equal((await check("beta")).needsUpdate, true);
     hashes[key] = "1".repeat(64);
   }
   wrong = true;
-  await assert.rejects(check("preview"), /Invalid channel manifest/);
+  await assert.rejects(check("beta"), /Invalid channel manifest/);
   calls = 0;
   await writeFile(meta, formatInstallMetadata("managed", dir, "stable"));
   await writeFile(receipt, JSON.stringify({ ...original, channel: "canary" }));
@@ -1243,7 +1243,7 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
 
   const makeManifest = (version: string, hash: string) => ({
     schema_version: 1,
-    channel: "preview",
+    channel: "beta",
     version,
     [`${platform}-node`]: hash,
     [`${platform}-git`]: hash,
@@ -1252,11 +1252,11 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
 
   const activeManifest = makeManifest("0.1.0-preview.active", activeHash);
   await writeFile(join(activeRelease, "release.json"), JSON.stringify(activeManifest));
-  await writeFile(join(activeRelease, "install.json"), formatInstallMetadata("managed", managedRoot, "preview"));
+  await writeFile(join(activeRelease, "install.json"), formatInstallMetadata("managed", managedRoot, "beta"));
   await writeFile(join(prevRelease, "release.json"), JSON.stringify(makeManifest("0.1.0-preview.prev", prevHash)));
   await writeFile(join(prevRelease, "release-v2.json"), JSON.stringify({
     schema_version: 2,
-    channel: "preview",
+    channel: "beta",
     version: "0.1.0-preview.prev",
     release_plan_id: "plan-prev",
     ui_version: "0.1.0",
@@ -1406,7 +1406,7 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
         instance_id: "live-1",
         install_id: liveId.installId,
         release_id: liveId.releaseId,
-        channel: "preview",
+        channel: "beta",
         daemon_version: "0.1.0-preview.live",
         ipc_protocol_version: 1,
         capabilities: [],
@@ -1529,10 +1529,10 @@ test("CLI qbase update check prints skill sync hint and exposes outdatedSkills i
     `globalThis.fetch = async (url) => {
   const target = String(url);
   if (target.includes("/channels/v2/")) return new Response(null, { status: 404 });
-  if (target === "https://dl-qbase.zgq.me/channels/preview.json") {
+  if (target === "https://dl-qbase.zgq.me/channels/beta.json") {
     return Response.json({
       schema_version: 1,
-      channel: "preview",
+      channel: "beta",
       version: "0.1.0",
       "${platform}-node": "${dummyHash}",
       "${platform}-git": "${dummyHash}",
@@ -1691,7 +1691,7 @@ test("v2 qbase update reports UI download progress and reuses cached UI archive 
   const makeNodeScript = (ver: string) =>
     `#!/bin/sh
 if [ "$2" = "--version" ]; then echo "qbase ${ver}"; exit 0; fi
-if [ "$2" = "--update-capabilities" ]; then echo '["stable","preview","canary"]'; exit 0; fi
+if [ "$2" = "--update-capabilities" ]; then echo '["stable","beta","canary"]'; exit 0; fi
 if [ "$2" = "--distribution-capabilities" ]; then echo '{"schema_version":1,"manifest_versions":[1,2],"ui_bundle":true,"internal_launcher":true,"gui_swap":true}'; exit 0; fi
 if [ "$2" = "--verify-ui" ]; then echo '{"ui_mode":"full"}'; exit 0; fi
 if [ "$2" = "init" ]; then echo '{"ok":true}'; exit 0; fi
@@ -1709,7 +1709,7 @@ exit 1
 
   const oldManifest = {
     schema_version: 1,
-    channel: "preview",
+    channel: "beta",
     version: "0.1.0-preview.old0",
     [`${platform}-node`]: nodeArc1.sha,
     [`${platform}-git`]: gitArc.sha,
@@ -1732,7 +1732,7 @@ exit 1
   const makeV2Manifest = (ver: string, planId: string, nodeArc: typeof nodeArc1, cliArc: typeof cliArc1) => ({
     schema_version: 2,
     release_plan_id: planId,
-    channel: "preview",
+    channel: "beta",
     version: ver,
     published_at: "2026-12-20T00:00:00.000Z",
     components: {
@@ -1754,8 +1754,8 @@ exit 1
   let currentV2 = makeV2Manifest("0.1.0-preview.v2a", "plan-v2a", nodeArc1, cliArc1);
   const { project } = await import("./manifest-v2.js");
   const notes = { summary: "更新", items: ["修复"], url: "https://qbase.zgq.me/changelog.md" };
-  const readNotes = (release_notes: unknown) => project({ ...currentV2, release_notes }, "preview", platform).releaseNotes;
-  assert.equal(project(currentV2, "preview", platform).releaseNotes, undefined);
+  const readNotes = (release_notes: unknown) => project({ ...currentV2, release_notes }, "beta", platform).releaseNotes;
+  assert.equal(project(currentV2, "beta", platform).releaseNotes, undefined);
   assert.deepEqual(readNotes(notes), notes);
   assert.deepEqual(readNotes({ ...notes, url: "https://evil.org", items: [false] }), { summary: "更新" });
   assert.equal(readNotes({ url: "javascript:alert(1)" }), undefined);
@@ -1765,7 +1765,7 @@ exit 1
   const node2Path = ref("node", nodeArc2).path;
   const cli2Path = ref("cli", cliArc2).path;
   context.mock.method(globalThis, "fetch", async (url: string) => {
-    if (url === "https://dl-qbase.zgq.me/channels/v2/preview.json") {
+    if (url === "https://dl-qbase.zgq.me/channels/v2/beta.json") {
       return Response.json(currentV2);
     }
     if (url === `https://dl-qbase.zgq.me/${uiPath}`) {
@@ -1838,7 +1838,7 @@ exit 1
   });
   assert.equal(res4.updated, false);
   assert.equal(res4.guiCompatibilityNotice?.state, "not_published_on_channel");
-  assert.equal(res4.guiCompatibilityNotice?.channel, "preview");
+  assert.equal(res4.guiCompatibilityNotice?.channel, "beta");
   assert.match(res4.guiCompatibilityNotice?.message ?? "", /兼容模式/);
 
   // 4. Actual channel switch (preview -> canary without gui) updates release and preserves desktop shell with notice.
@@ -1865,7 +1865,7 @@ exit 1
     detectDesktopShell: async () => true,
   });
   assert.equal(res5.updated, true);
-  assert.equal(res5.currentChannel, "preview");
+  assert.equal(res5.currentChannel, "beta");
   assert.equal(res5.targetChannel, "canary");
   assert.equal(res5.guiCompatibilityNotice?.state, "not_published_on_channel");
   assert.equal(res5.guiCompatibilityNotice?.channel, "canary");
