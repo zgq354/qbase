@@ -1,16 +1,17 @@
 # Changelog
 
-## 未发布
+## [0.1.0-beta.1] - 2026-12-29
 
-以下改动已合入 `main`，首批桌面端体验将随 `preview` 开放。
+qbase 首个包含 macOS 与 Windows 桌面端的内测版本。
 
-- **桌面端与本地工作台**。可用 `qbase ui` (experimental) 在浏览器中管理知识库，或通过 `qbase gui` (experimental) 管理桌面端。桌面端支持托盘快捷菜单、开机自启、统一偏好和更新说明。后台服务意外退出时会尝试恢复，主动停服后不会自行重启。
-- **新建知识库与应用接入**。按界面引导即可新建知识库或接入已有文件夹，无需输入命令。可从跟踪列表打开 Obsidian 仓库，也可连接 Codex、WorkBuddy 等工具。
-- **安装、升级与卸载**。日常使用默认跟随 `preview`，开发自测可选 `canary`。更新只下载有变化的组件，中断后可重试。桌面端支持修复与安全卸载本地服务，默认保留知识库、备份、跟踪列表、偏好和 Skill，也可在卸载确认框中勾选一并卸载已安装的 Skill。旧版解压式 Windows 安装目录不支持原地更新，请先卸载再安装受管版本。
+- **桌面端与本地工作台**。支持 macOS（Apple Silicon）与 Windows（x64）桌面应用，也可用 `qbase ui` (experimental) 在浏览器中管理知识库或通过 `qbase gui` (experimental) 管理桌面端。桌面端提供托盘快捷切换、开机自启、统一偏好、窗口布局适配和更新说明；后台服务意外退出时会尝试恢复，主动停服后不会自行重启。
+- **新建知识库与应用接入**。按界面引导即可新建知识库或接入已有文件夹，无需输入命令。可从跟踪列表打开 Obsidian 仓库，也可连接 Codex、Antigravity、WorkBuddy、Claude Code 等工具并检查 `qbase-vault` Skill 更新。
+- **安装、升级与卸载**。日常使用默认跟随 `preview`，开发自测可选 `canary`。支持定时自动检查更新（可在设置中关闭）、新版本横幅直达更新区与组件级增量升级。Windows 安装程序与运行数据分置于 `%LOCALAPPDATA%\Programs\qbase` 和 `%LOCALAPPDATA%\qbase`；新版桌面端提供直达安装包的更新引导。桌面端支持修复与安全卸载本地服务，默认保留知识库、备份、跟踪列表、偏好和 Skill，也可在卸载确认框中勾选一并卸载已安装的 Skill。旧版解压式 Windows 安装目录不支持原地更新，请先卸载再安装新版。
 - **本地诊断**。设置页及安装、连接失败页均可打开日志目录。`qbase logs` 能离线查看最近的记录，`--source` 可选 `shell`、`daemon`、`cli`、`ui`。界面渲染异常时显示中性恢复卡，并把脱敏后的错误摘要写入本机 `ui.log`，不上传、不含笔记内容与路径。日志有容量上限，不随知识库备份或自动上传。
-- **协议与稳定性**。完善 `qbase/v0` 的素材与工作区记录校验，强化并发写入保护。工作台会根据本地服务支持的功能显示操作入口，减少版本不一致导致的失败。
+- **协议与稳定性**。完善 `qbase/v0` 的素材与工作区记录校验，强化并发写入保护与 Windows 隐藏子进程节制。工作台会根据本地服务支持的功能显示操作入口，减少版本不一致导致的失败。
+- **平台说明**。macOS（Apple Silicon）提供经 Apple Developer ID 签名与公证的 `.dmg` 拖拽安装包。Windows（x64）安装包 `qbase-setup-0.1.0-beta.1.exe` 暂未签发代码签名且初期下载量较少，通过浏览器下载与首次运行时可能先后触发两道 Microsoft Defender SmartScreen 提示：浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」；双击运行弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。也可先对照 GitHub Release 中的 `SHA256SUMS.txt` 核验摘要，或改用 PowerShell 安装脚本配合 `qbase ui` (experimental)。
 
-## [0.1.0] - 2026-12-13
+## [0.1.0-dev] - 2026-12-13
 
 ### 核心能力（v0.1 最小自闭环）
 - **7 区目录骨架与裸 Obsidian 零插件可读**：`qbase init` 默认生成 `raw / inbox / daily / projects / domains / wiki / works`、`AGENTS.md` 与 `wiki/index.md` + `wiki/log.md`（LLM-Wiki 轻量约定）。

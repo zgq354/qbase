@@ -339,7 +339,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
           <a className="mini-btn" href={effectiveGuiUpdate.downloadUrl} target="_blank" rel="noopener noreferrer">下载新版安装包</a>
         </div>
       </div>
-      <p className="muted-copy">下载后双击安装包即可覆盖更新，不影响本地知识库。</p>
+      <p className="muted-copy">下载后双击安装包即可覆盖更新，不影响本地知识库。若遇 Windows SmartScreen 拦截，下载时在浏览器选「保留 → 仍然保留」，运行时点「更多信息 → 仍要运行」。</p>
       <details>
         <summary>无法直接打开下载？</summary>
         <div className="action-row">
