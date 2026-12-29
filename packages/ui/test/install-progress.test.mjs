@@ -9,6 +9,10 @@ const snapshot = (stage, bytes) => ({
   stage, downloaded_bytes: bytes, total_bytes: 10_000_000,
 });
 
+test("install page explains first launch and preserves existing user data", () => {
+  assert.match(page("install.html"), /首次打开需要下载并配置本地服务组件，完成后即可开始使用；若此前已有笔记、备份或 Skill，均会完整保留。/);
+});
+
 function installer(t) {
   const window = new Window();
   t.after(() => window.close());

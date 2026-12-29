@@ -533,6 +533,9 @@ test("shell pages preserve the native sources except for the isolated preview tr
   for (const file of ["install.html", "wait.html", "retry.html", "upgrade.html"]) {
     const source = native(file);
     const html = emitted(file);
+    if (file === "install.html") {
+      assert.ok(source.includes("首次打开需要下载并配置本地服务组件，完成后即可开始使用；若此前已有笔记、备份或 Skill，均会完整保留。"));
+    }
     assert.match(source, /default-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self';/);
     assert.doesNotMatch(source, /<style| style=|<script(?! src="(?:install|window-fit)\.js")|桌面壳|视图层|Tauri|Loopback Web/);
     assert.match(source, /<svg class="brand-mark"/);
@@ -1900,9 +1903,18 @@ test("starter checklist installs inline and continues into a new desktop convers
   assert.ok(button("为 Codex 安装 Skill"), document.body.textContent);
   button("为 Codex 安装 Skill").click();
   const start = "用 Codex 开始首次对话";
+  const copyButton = label => [...document.querySelectorAll("button")].find(
+    b => [...b.querySelectorAll(".copy-label")].some(el => el.textContent === label),
+  );
   await t.waitFor(() => assert.ok(button(start)));
+  assert.ok(copyButton("复制破冰首句"), "open state should offer the starter sentence beside the launch action");
+  assert.match(document.body.textContent, /已装好 Skill；若助手正在运行且未立即识别，新开一次会话即可。/);
+  copyButton("复制破冰首句").click();
+  await t.waitFor(() => assert.ok(button(start), "copying the starter prompt before launching should keep the launch action visible"));
+  assert.ok(!useAppStore.getState().aiStartedByVault[vaultKey], "copying starter prompt in open state should not prematurely hide launch");
   button(start).click();
   await t.waitFor(() => assert.ok(button("收起引导")));
+  assert.ok(copyButton("复制破冰首句"), "starter sentence should remain available after opening the assistant");
   assert.equal(document.querySelector(".starter-pill").textContent, "2 / 2");
   assert.equal(document.querySelectorAll(".starter-badge.done").length, 2);
   assert.deepEqual(launches, ["codex:new"]);

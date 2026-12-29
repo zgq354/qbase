@@ -9,7 +9,7 @@ import type {
 export { PREFERRED_AI_LAUNCHER_STORAGE_KEY, readPreferredAiLauncher, writePreferredAiLauncher } from "../../data/launcher-cache.ts";
 
 export const AI_STARTER_PROMPT =
-  "请先阅读当前知识库的 AGENTS.md 了解目录结构与协作约定，然后帮我看看有哪些待整理的内容或记录今天的笔记。";
+  "请先阅读当前知识库的 AGENTS.md 了解约定；如果这是新建的知识库，直接带我记今天第一条想法；如果已有笔记，帮我看看有哪些待整理的内容。";
 
 export type AiAssistantViewItem = {
   id: string;
