@@ -501,6 +501,10 @@ li {
 
 .download-alt pre {
   margin-bottom: 0;
+  padding-right: 4rem;
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 760px) {
