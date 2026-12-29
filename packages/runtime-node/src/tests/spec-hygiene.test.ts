@@ -27,6 +27,39 @@ function listMarkdownFiles(dir: string): string[] {
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
+function listTreeFiles(dir: string, extensions: ReadonlySet<string>): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = resolve(dir, entry.name);
+    if (entry.isDirectory()) files.push(...listTreeFiles(path, extensions));
+    else if (entry.isFile() && extensions.has(entry.name.slice(entry.name.lastIndexOf(".")))) files.push(path);
+  }
+  return files;
+}
+
+test("public docs and distribution pointers do not reference retired v1 endpoints", () => {
+  const docsRoot = resolve(repoRoot, "docs");
+  const publicDocs = listTreeFiles(docsRoot, new Set([".md"]))
+    .filter((file) => relative(changesDir, file).startsWith(".."));
+  const siteChanges = resolve(siteDir, "spec/changes");
+  const publicSite = listTreeFiles(siteDir, new Set([".md", ".html", ".txt"]))
+    .filter((file) => relative(siteChanges, file).startsWith(".."));
+  const files = [
+    resolve(repoRoot, "README.md"),
+    ...publicDocs,
+    ...publicSite,
+    resolve(repoRoot, "scripts/sync-site.mjs"),
+    resolve(repoRoot, ".github/workflows/release-macos-native.yml"),
+  ];
+  const retiredChannel = /(?:https?:\/\/dl-qbase\.zgq\.me\/)?channels\/(?:preview|canary|stable)\.json/i;
+  const retiredObjects = /dl-qbase\.zgq\.me\/objects\//i;
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    assert.doesNotMatch(text, retiredChannel, relative(repoRoot, file));
+    assert.doesNotMatch(text, retiredObjects, relative(repoRoot, file));
+  }
+});
+
 function matchFenceOpen(line: string): { char: "`" | "~"; length: number } | null {
   const match = line.match(/^\s{0,3}(`{3,}|~{3,})/);
   if (!match) return null;

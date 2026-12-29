@@ -25,7 +25,7 @@ if [ -e "$legacy" ] || [ -L "$legacy" ]; then
   [ "$source_dir" = --uninstall ] || { echo '旧安装请使用 qbase update，重装前请运行 --uninstall。' >&2; exit 1; }
 fi
 prepare_launcher() {
-  if ! "$stage/bin/node" -e 'process.exit(JSON.parse(process.argv[1]).managed_layout === true ? 0 : 1)' "$capabilities" 2>/dev/null; then
+  if [ "$managed_layout" != 1 ]; then
     cp "$manifest" "$stage/preview.json"
     marker=qbase-preview
     destination=$(perl -e '$p=shift; $p =~ s/([\\\x22\x24\x60])/\\$1/g; print $p' "$stage")
@@ -601,8 +601,21 @@ for part in node git cli ui; do
 done
 [ "$(sha "$stage/ui/ui-manifest.json")" = "$ui_manifest_hash" ] || { echo 'UI manifest SHA-256 mismatch' >&2; exit 1; }
 
-step "6/6 校验版本、UI 与离线初始化自检..."
 unset NODE_OPTIONS NODE_PATH
+capabilities=''
+if capabilities=$("$stage/bin/node" "$stage/cli.mjs" --distribution-capabilities 2>/dev/null); then :; fi
+managed_layout=0
+internal_launcher=0
+shared_runtime=0
+if [ -n "$capabilities" ]; then
+  "$stage/bin/node" -e 'process.exit(JSON.parse(process.argv[1])?.managed_layout === true ? 0 : 1)' "$capabilities" 2>/dev/null && managed_layout=1 || true
+  "$stage/bin/node" -e 'process.exit(JSON.parse(process.argv[1])?.internal_launcher === true ? 0 : 1)' "$capabilities" 2>/dev/null && internal_launcher=1 || true
+  "$stage/bin/node" -e 'const c=JSON.parse(process.argv[1]);process.exit(c?.shared_runtime_v1 === true && c?.managed_layout === true ? 0 : 1)' "$capabilities" 2>/dev/null && shared_runtime=1 || true
+fi
+destination="\$HOME/.local/share/qbase/managed/${stage##*/}"
+prepare_launcher
+
+step "6/6 校验版本、UI 与离线初始化自检..."
 actual=$("$stage/bin/node" "$stage/cli.mjs" --version)
 [ "$actual" = "qbase $version" ] || { echo 'Version mismatch' >&2; exit 1; }
 QBASE_DATA_HOME="$stage/probe/data" "$stage/bin/node" "$stage/cli.mjs" init "$stage/probe/vault" --json >/dev/null
@@ -612,14 +625,6 @@ rm -rf "$stage/probe"
 "$stage/bin/node" -e 'process.stdout.write(JSON.stringify({schema_version:1,install_kind:"managed",channel:"preview",install_root:process.argv[1]},null,2)+"\n")' "$root" > "$stage/install.json"
 dir=$stage
 target=$bin
-capabilities=''
-if capabilities=$("$dir/bin/node" "$dir/cli.mjs" --distribution-capabilities 2>/dev/null); then :; fi
-internal_launcher=0
-shared_runtime=0
-if [ -n "$capabilities" ]; then
-  "$dir/bin/node" -e 'process.exit(JSON.parse(process.argv[1])?.internal_launcher === true ? 0 : 1)' "$capabilities" 2>/dev/null && internal_launcher=1 || true
-  "$dir/bin/node" -e 'const c=JSON.parse(process.argv[1]);process.exit(c?.shared_runtime_v1 === true && c?.managed_layout === true ? 0 : 1)' "$capabilities" 2>/dev/null && shared_runtime=1 || true
-fi
 if [ "$internal_launcher" = 1 ]; then target="$root/bin"; fi
 if [ "$shared_runtime" = 1 ]; then
   [ ! -L "$root/runtime" ] || { echo 'Unsafe runtime directory' >&2; exit 1; }
@@ -656,8 +661,6 @@ exec "\$root/runtime/node.$node_hash/bin/node" "\$root/${stage##*/}/cli.mjs" "\$
 EOF
 else
   # --- legacy embedded-runtime compat (removable) ---
-  destination="\$HOME/.local/share/qbase/managed/${stage##*/}"
-  prepare_launcher
   launcher=$(mktemp "$target/.qbase.XXXXXXXX")
   cat > "$launcher" <<EOF
 #!/bin/sh

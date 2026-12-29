@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, lstat, readlink, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -564,13 +564,23 @@ test("managed updates stage CLI before Node, reuse shared runtimes, collect old 
   state = JSON.parse(await readFile(join(managedRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
   active = state.to_release;
   const staleTemp = join(managedRoot, "runtime", `.tmp-node.${node1.sha}.deadbeef`);
-  await mkdir(staleTemp);
+  const unknownTemp = join(managedRoot, "runtime", `.tmp-node.${node1.sha}.unknown`);
+  const nodeSource = join(managedRoot, `runtime/node.${node1.sha}/bin/node`);
+  const nodeLicense = join(managedRoot, `runtime/node.${node1.sha}/node.LICENSE`);
+  for (const temporary of [staleTemp, unknownTemp]) {
+    await mkdir(join(temporary, "bin"), { recursive: true });
+    await writeFile(join(temporary, "bin/node"), await readFile(nodeSource));
+    await chmod(join(temporary, "bin/node"), 0o755);
+    await writeFile(join(temporary, "node.LICENSE"), await readFile(nodeLicense));
+  }
+  await writeFile(join(unknownTemp, "extra.txt"), "preserve unknown payload");
   cli = await cliArchive("0.1.0-preview.shared04", true);
   archives.set(cli.sha, cli.bytes);
   manifest = { ...manifest, version: "0.1.0-preview.shared04", [`${platform}-cli`]: cli.sha };
   await runSelfUpdate({ installDir: active, launcherPath });
   assert.equal(existsSync(join(managedRoot, `runtime/node.${node1.sha}`)), false);
   assert.equal(existsSync(staleTemp), false);
+  assert.equal(await readFile(join(unknownTemp, "extra.txt"), "utf8"), "preserve unknown payload");
 
   state = JSON.parse(await readFile(join(managedRoot, "update-state.json"), "utf8")) as UpdateTransactionState;
   active = state.to_release;
@@ -1195,7 +1205,7 @@ test("channel precedence, digest changes, corrupt metadata and independent Skill
 test("runSelfUpdate prunes stale release dirs and unreferenced cache archives safely", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "qbase-prune-"));
   const prevDataHome = process.env.QBASE_DATA_HOME;
-  process.env.QBASE_DATA_HOME = join(root, "data");
+  process.env.QBASE_DATA_HOME = root;
   t.after(async () => {
     if (prevDataHome === undefined) delete process.env.QBASE_DATA_HOME;
     else process.env.QBASE_DATA_HOME = prevDataHome;
@@ -1247,7 +1257,25 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
     git: prevHash,
     cli: prevHash,
   }));
+  const previousUi = join(prevRelease, "ui");
+  await mkdir(previousUi);
+  const previousHtml = Buffer.from("<!doctype html><title>previous</title>");
+  await writeFile(join(previousUi, "index.html"), previousHtml);
+  const previousUiManifest = Buffer.from(JSON.stringify({
+    schema_version: 1, entry: "index.html", ui_version: "0.1.0", files: [{ path: "index.html", sha256: createHash("sha256").update(previousHtml).digest("hex") }],
+  }));
+  await writeFile(join(previousUi, "ui-manifest.json"), previousUiManifest);
+  const previousReceipt = JSON.parse(await readFile(join(prevRelease, "release-v2.json"), "utf8"));
+  previousReceipt.ui_manifest_sha256 = createHash("sha256").update(previousUiManifest).digest("hex");
+  await writeFile(join(prevRelease, "release-v2.json"), JSON.stringify(previousReceipt));
   await writeFile(join(staleRelease, "release.json"), JSON.stringify(makeManifest("0.1.0-preview.stale", staleHash)));
+  if (process.platform !== "win32") {
+    await mkdir(join(staleRelease, "git", "bin"), { recursive: true });
+    await writeFile(join(staleRelease, "git", "bin", "git"), "git executable");
+    await symlink("git", join(staleRelease, "git", "bin", "git-upload-pack"));
+  } else {
+    await writeFile(join(staleRelease, "previous.cmd"), '@"%~dp0..\\release.prev22222222\\node.exe" "%~dp0..\\release.prev22222222\\cli.mjs" %*\r\n');
+  }
   await writeFile(join(runningRelease, "release.json"), JSON.stringify(makeManifest("0.1.0-preview.live", staleHash)));
 
   const launcherBody = process.platform === "win32"
@@ -1275,6 +1303,21 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
   await writeFile(join(cacheDir, `${staleHash}.${ext}`), "stale");
   await writeFile(join(cacheDir, `${uiHash}.tar.gz`), "ui");
   await writeFile(join(cacheDir, "keep-non-hash.txt"), "user");
+  const staleRuntime = join(managedRoot, "runtime", `node.${"f".repeat(64)}`);
+  await mkdir(process.platform === "win32" ? staleRuntime : join(staleRuntime, "bin"), { recursive: true });
+  await writeFile(join(staleRuntime, process.platform === "win32" ? "node.exe" : "bin/node"), "unused node");
+  await writeFile(join(staleRuntime, "node.LICENSE"), "license");
+  const staleGitRuntime = join(managedRoot, "runtime", `git.${"e".repeat(64)}`);
+  if (process.platform === "win32") {
+    await mkdir(join(staleGitRuntime, "git", "bin"), { recursive: true });
+    await writeFile(join(staleGitRuntime, "git", "bin", "git.exe"), "unused git");
+    await writeFile(join(staleGitRuntime, "git", "LICENSE.txt"), "license");
+  } else {
+    await mkdir(join(staleGitRuntime, "git", "bin"), { recursive: true });
+    await writeFile(join(staleGitRuntime, "git", "bin", "git"), "unused git");
+    await writeFile(join(staleGitRuntime, "git", "COPYING"), "license");
+    await symlink("git", join(staleGitRuntime, "git", "bin", "git-upload-pack"));
+  }
 
   t.mock.method(globalThis, "fetch", async (url: string) => {
     if (url.includes("/channels/v2/")) return new Response(null, { status: 404 });
@@ -1369,6 +1412,8 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
   assert.ok(existsSync(prevRelease));
   assert.ok(existsSync(runningRelease), "running daemon release must be preserved");
   assert.ok(!existsSync(staleRelease), "unreferenced stale release must be pruned");
+  assert.equal(existsSync(staleRuntime), false, "unreferenced shared Node runtime is pruned after recursive validation");
+  assert.equal(existsSync(staleGitRuntime), false, "unreferenced shared Git runtime is pruned after recursive validation");
   assert.ok(existsSync(join(cacheDir, `${staleHash}.${ext}`)), "cache referenced by surviving runningRelease must stay");
 
   // 3. Once daemon is absent, runningRelease and its now-unreferenced cache archive are pruned
@@ -1386,6 +1431,50 @@ test("runSelfUpdate prunes stale release dirs and unreferenced cache archives sa
   assert.ok(existsSync(join(cacheDir, `${uiHash}.tar.gz`)));
   assert.ok(existsSync(join(cacheDir, "keep-non-hash.txt")));
   assert.ok(!existsSync(join(cacheDir, `${staleHash}.${ext}`)), "unreferenced cache archive must be pruned");
+
+  const personalRelease = join(managedRoot, "release.personal");
+  const nestedRelease = join(managedRoot, "release.nested");
+  const uiOnlyRelease = join(managedRoot, "release.ui-only");
+  const invalidInstallRelease = join(managedRoot, "release.invalid-install");
+  const runtimeRoot = join(managedRoot, "runtime");
+  await mkdir(personalRelease);
+  await writeFile(join(personalRelease, "secret.txt"), "user data");
+  await mkdir(join(nestedRelease, "ui"), { recursive: true });
+  await writeFile(join(nestedRelease, "release.json"), JSON.stringify(makeManifest("0.1.0-preview.nested", staleHash)));
+  await writeFile(join(nestedRelease, "ui", "user-note.md"), "keep me");
+  await mkdir(join(uiOnlyRelease, "ui"), { recursive: true });
+  await writeFile(join(uiOnlyRelease, "release.json"), JSON.stringify(makeManifest("0.1.0-preview.ui-only", staleHash)));
+  await writeFile(join(uiOnlyRelease, "ui", "index.html"), "unreceipted ui");
+  await mkdir(invalidInstallRelease);
+  await writeFile(join(invalidInstallRelease, "release.json"), JSON.stringify(makeManifest("0.1.0-preview.invalid-install", staleHash)));
+  await writeFile(join(invalidInstallRelease, "install.json"), JSON.stringify({ schema_version: 2, install_kind: "managed" }));
+  await mkdir(join(runtimeRoot, `node.${staleHash}`), { recursive: true });
+  await writeFile(join(runtimeRoot, `node.${staleHash}`, "unexpected.txt"), "keep runtime");
+  await writeFile(join(cacheDir, `${staleHash}.${ext}`), "keep cache");
+  await update();
+  assert.equal(await readFile(join(personalRelease, "secret.txt"), "utf8"), "user data", "release without a receipt is retained");
+  assert.equal(await readFile(join(nestedRelease, "ui", "user-note.md"), "utf8"), "keep me", "unknown nested release payload is retained");
+  assert.ok(existsSync(uiOnlyRelease), "a UI directory without a v2 receipt is retained");
+  assert.ok(existsSync(invalidInstallRelease), "install metadata requires schema_version 1");
+  assert.equal(await readFile(join(runtimeRoot, `node.${staleHash}`, "unexpected.txt"), "utf8"), "keep runtime", "unsafe release blocks runtime pruning");
+  assert.equal(await readFile(join(cacheDir, `${staleHash}.${ext}`), "utf8"), "keep cache", "unsafe release blocks cache pruning");
+  await rm(personalRelease, { recursive: true, force: true });
+  await update();
+  assert.equal(await readFile(join(runtimeRoot, `node.${staleHash}`, "unexpected.txt"), "utf8"), "keep runtime", "unknown nested file alone blocks runtime pruning");
+  assert.equal(await readFile(join(cacheDir, `${staleHash}.${ext}`), "utf8"), "keep cache", "unknown nested file alone blocks cache pruning");
+
+  for (const [overlap, marker] of [
+    [join(managedRoot, "release.data"), join(managedRoot, "release.data", "sentinel")],
+    [join(runtimeRoot, `node.${staleHash}`, "sub"), join(runtimeRoot, `node.${staleHash}`, "sub", "sentinel")],
+    [join(cacheDir, "nested-data"), join(cacheDir, "nested-data", "sentinel")],
+  ] as const) {
+    await mkdir(overlap, { recursive: true });
+    await writeFile(marker, "preserve");
+    process.env.QBASE_DATA_HOME = overlap;
+    await update();
+    assert.equal(await readFile(marker, "utf8"), "preserve", `overlapping data home stays intact: ${basename(overlap)}`);
+  }
+  process.env.QBASE_DATA_HOME = root;
 
   // 4. Corrupt JSON or unreadable receipt (EISDIR) on a surviving release must not fail update and must skip cache pruning
   await writeFile(join(prevRelease, "release.json"), "{corrupt-json");
