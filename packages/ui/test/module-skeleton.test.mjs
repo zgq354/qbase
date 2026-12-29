@@ -720,6 +720,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   const manualGui = render("up_to_date");
   assert.match(manualGui, /下载新版安装包/);
   assert.match(manualGui, /下载后双击安装包即可覆盖更新，不影响本地知识库。/);
+  assert.match(manualGui, /若遇 Windows SmartScreen 拦截，下载时在浏览器选「保留 → 仍然保留」，运行时点「更多信息 → 仍要运行」。/);
   assert.match(manualGui, /无法直接打开下载？/);
   assert.match(manualGui, /复制下载链接/);
   assert.doesNotMatch(manualGui, /全部更新/);

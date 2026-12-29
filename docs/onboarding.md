@@ -77,7 +77,7 @@
   & "$env:TEMP\qbase-install.ps1"
   qbase --version
   ```
-  > 若 PowerShell 执行策略受限，切勿要求用户关闭系统防护；可改用 GitHub 发布页中的 `qbase-setup.exe` 安装器。
+  > 若 PowerShell 执行策略受限，切勿要求用户关闭系统防护；可改用 GitHub 发布页中的 `qbase-setup-<版本号>.exe` 安装器。
 
 ### 3.2 装入 `qbase-vault` Agent Skill
 

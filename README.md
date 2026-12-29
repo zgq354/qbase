@@ -42,7 +42,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 **Windows (PowerShell)**
 
-请在允许运行脚本的 PowerShell 中执行。Windows 用户也可从 GitHub 发布页下载安装包 `qbase-setup.exe`。
+请在允许运行脚本的 PowerShell 中执行。Windows 用户也可从 GitHub 发布页下载安装包 `qbase-setup-<版本号>.exe`。
 
 ```powershell
 Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qbase-install.ps1

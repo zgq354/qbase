@@ -1,0 +1,11 @@
+{
+  "summary": "qbase 首个包含 macOS 与 Windows 桌面端的内测版本。",
+  "items": [
+    "桌面端与本地工作台：支持 macOS（Apple Silicon）与 Windows（x64）轻量托盘应用，提供开机自启、托盘快捷切换、统一偏好与按需释放窗口内存。",
+    "零命令行管理知识库：支持界面新建与接入本地目录，内置快照保存、历史版本查看与自动本地备份。",
+    "Obsidian 与 AI 助手接入：支持从跟踪列表打开 Obsidian 仓库，并统一管理 Codex / Antigravity / WorkBuddy / Claude Code 等工具的 qbase-vault Skill。",
+    "本地服务、更新与排障：在设置页集中管理服务状态、定时自动检查更新、重启/修复/安全卸载（可选清理 Skill）与诊断日志目录。",
+    "平台说明：macOS 提供已签名公证的 .dmg 安装包；Windows 安装包暂未签发代码签名，浏览器下载拦截点「删除 ▾ → 保留 → 仍然保留」，首次运行弹窗点「更多信息 → 仍要运行」，可对照 Release 中 SHA256SUMS.txt 核验。"
+  ],
+  "url": "https://github.com/zgq354/qbase/releases/tag/v0.1.0-beta.1"
+}

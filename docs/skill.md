@@ -73,4 +73,4 @@ CLI 内置隔离的私有 Node 与精简原生 Git，不依赖用户系统 Git �
 
 仅用本地文件夹、CLI 和 Skill 就能完成日常协作。CLI 写入时会自动连接本地服务。服务未启动时，CLI 使用单仓写锁，已有知识库无需迁移。
 
-`qbase ui` (experimental) 在浏览器中打开本地工作台。`qbase gui` (experimental) 管理桌面端。首批桌面端将随 `preview` 开放，macOS 安装包经签名公证，Windows x64 安装包为未签名实验预览版。
+`qbase ui` (experimental) 在浏览器中打开本地工作台。`qbase gui` (experimental) 管理桌面端。首批桌面端将随 `preview` 开放，macOS 安装包经签名公证，Windows x64 安装包暂未签发代码签名（下载与首次运行说明见快速上手）。
