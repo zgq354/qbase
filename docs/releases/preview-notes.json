@@ -1,0 +1,9 @@
+{
+  "summary": "聚焦首次上手与 AI 协作体验的增量优化。",
+  "items": [
+    "起步清单直开桌面 AI 客户端旁新增「复制破冰首句」，内联装完 Skill 后提示新开会话生效。",
+    "未检测到本机 AI 助手时补充客户端选型说明与显式「刷新」按钮，并优化桌面端首次安装文案。",
+    "qbase-vault Skill 补齐空仓破冰引导，onboarding.md 补齐纯网页聊天 AI 兜底说明。"
+  ],
+  "url": "https://github.com/zgq354/qbase/releases/tag/v0.1.0-beta.2"
+}
