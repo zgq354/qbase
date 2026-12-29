@@ -1,15 +1,17 @@
 {
   "productName": "qbase",
-  "identifier": "me.zgq.qbase.tray",
+  "identifier": "me.zgq.app.qbase",
   "build": { "frontendDist": "pages" },
   "app": { "windows": [] },
   "bundle": {
     "active": true,
+    "publisher": "zgq",
     "icon": ["assets/icons/icon.png", "assets/icons/icon.icns", "assets/icons/icon.ico"],
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "installerIcon": "assets/icons/icon.ico"
+        "installerIcon": "assets/icons/icon.ico",
+        "template": "./native/windows/installer.nsi"
       }
     }
   }

@@ -151,20 +151,49 @@ jobs:
         run: |
           printf '{"version":"0.1.0-canary.42"}\n' > "$RUNNER_TEMP/tauri-version.json"
           export QBASE_GUI_VERSION=0.1.0-canary.42
-          npx --yes @tauri-apps/cli@2 build --debug --bundles ${{ matrix.bundle }} --config "$RUNNER_TEMP/tauri-version.json"
+          npx --yes @tauri-apps/cli@2.13.1 build --debug --bundles ${{ matrix.bundle }} --config "$RUNNER_TEMP/tauri-version.json"
           if [ "$RUNNER_OS" = macOS ]; then
             test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" target/debug/bundle/macos/qbase.app/Contents/Info.plist)" = "$QBASE_GUI_VERSION"
+            test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" target/debug/bundle/macos/qbase.app/Contents/Info.plist)" = "me.zgq.app.qbase"
+            test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" target/debug/bundle/macos/qbase.app/Contents/Info.plist)" = "qbase"
           fi
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          if ((Get-Item "target/debug/qbase-tray.exe").VersionInfo.ProductVersion -ne "0.1.0-canary.42") { throw "Unexpected shell ProductVersion" }
+          if ((Get-Item "target/debug/qbase.exe").VersionInfo.ProductVersion -ne "0.1.0-canary.42") { throw "Unexpected shell ProductVersion" }
+          $nsis = Get-ChildItem "target/debug/nsis" -Recurse -Filter "installer.nsi" | Select-Object -First 1
+          if (-not $nsis) { throw "Missing generated NSIS script" }
+          $script = Get-Content -LiteralPath $nsis.FullName -Raw
+          if ($script -notmatch '!define MANUFACTURER "zgq"' -or $script -notmatch '\$LOCALAPPDATA\\Programs\\\$\{PRODUCTNAME\}') { throw "NSIS identity or install layout mismatch" }
+          $setup = Get-ChildItem "target/debug/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "Missing NSIS installer" }
+          $installRoot = Join-Path $env:LOCALAPPDATA "Programs\qbase"
+          $managedSentinelDir = Join-Path $installRoot "managed"
+          $backupSentinelDir = Join-Path $env:LOCALAPPDATA "qbase\backups"
+          Remove-Item -LiteralPath $installRoot -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath $backupSentinelDir -Recurse -Force -ErrorAction SilentlyContinue
+          $installed = Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait -PassThru
+          if ($installed.ExitCode -ne 0) { throw "NSIS install failed: $($installed.ExitCode)" }
+          $app = Join-Path $installRoot "qbase.exe"
+          $uninstaller = Join-Path $installRoot "uninstall.exe"
+          if (!(Test-Path -LiteralPath $app) -or !(Test-Path -LiteralPath $uninstaller)) { throw "NSIS files missing from expected install root" }
+          New-Item -ItemType Directory -Force -Path $managedSentinelDir,$backupSentinelDir | Out-Null
+          Set-Content -LiteralPath (Join-Path $managedSentinelDir "sentinel.txt") -Value "managed-preserved"
+          Set-Content -LiteralPath (Join-Path $backupSentinelDir "sentinel.txt") -Value "backup-preserved"
+          $removed = Start-Process -FilePath $uninstaller -ArgumentList @("/S", "_?=$installRoot") -Wait -PassThru
+          if ($removed.ExitCode -ne 0) { throw "NSIS uninstall failed: $($removed.ExitCode)" }
+          if (Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\qbase") { throw "NSIS uninstall registry entry remains" }
+          if (Test-Path -LiteralPath $app) { throw "NSIS uninstall retained qbase.exe" }
+          if ((Get-Content -LiteralPath (Join-Path $managedSentinelDir "sentinel.txt") -Raw).Trim() -ne "managed-preserved") { throw "managed sentinel was changed or removed" }
+          if ((Get-Content -LiteralPath (Join-Path $backupSentinelDir "sentinel.txt") -Raw).Trim() -ne "backup-preserved") { throw "backup sentinel was changed or removed" }
+          Remove-Item -LiteralPath $installRoot -Recurse -Force
+          Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA "qbase\backups") -Recurse -Force
 
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
-          name: qbase-tray-win32-x64
-          path: packages/shell-tauri/target/debug/qbase-tray.exe
+          name: qbase-win32-x64
+          path: packages/shell-tauri/target/debug/qbase.exe
           if-no-files-found: error
       - if: runner.os == 'macOS'
         run: |

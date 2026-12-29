@@ -137,7 +137,7 @@ test("release workflow channel locks scope only R2 publish jobs and notes are va
   assert.match(sign, /gui_sha256: \$\{\{ steps\.sign\.outputs\.gui_sha256 \}\}/);
   assert.match(publish, /needs: sign/);
   assert.match(publish, /runs-on: macos-15/);
-  assert.match(publish, /actions\/download-artifact@[\s\S]*?qbase-tray-macos-arm64/);
+  assert.match(publish, /actions\/download-artifact@[\s\S]*?qbase-macos-arm64/);
   assert.match(publish, /publish-shell\.mjs/);
   assert.match(publish, /QBASE_GUI_SHA256: \$\{\{ needs\.sign\.outputs\.gui_sha256 \}\}/);
 
@@ -229,7 +229,7 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
   assert.match(workflow("release-windows-shell"), /\$channel = \$env:TARGET_CHANNEL/);
   const publishShell = readFileSync("scripts/release/publish-shell.mjs", "utf8");
   assert.match(publishShell, /'=anchor apple generic and certificate leaf\[subject\.OU\] = "/);
-  assert.match(publishShell, /execFileSync\("lipo", \[join\(app, "Contents\/MacOS\/qbase-tray"\), "-verify_arch", "arm64"\]\)/);
+  assert.match(publishShell, /execFileSync\("lipo", \[join\(app, "Contents\/MacOS\/qbase"\), "-verify_arch", "arm64"\]\)/);
 
   for (const [file, args] of [
     ["publish-shell", ["--channel", "canary"]],
@@ -677,8 +677,9 @@ test("dual-root removal validates all content, transactions and SQLite writers b
   const win = process.platform === "win32";
   const home = mkdtempSync(join(tmpdir(), "qbase-uninstall-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const parent = join(home, win ? "qbase" : ".local/share/qbase");
-  const current = join(parent, "managed"), old = join(parent, "preview");
+  const parent = join(home, win ? "Programs/qbase" : ".local/share/qbase");
+  const oldParent = join(home, win ? "qbase" : ".local/share/qbase");
+  const current = join(parent, "managed"), old = join(oldParent, "preview");
   const roots = [current, old];
   const env = { ...process.env, HOME: home, LOCALAPPDATA: home, USERPROFILE: home, QBASE_DATA_HOME: join(home, "data") };
   const remove = () => spawnSync(win ? "powershell.exe" : "sh", win
@@ -726,7 +727,7 @@ test("dual-root removal validates all content, transactions and SQLite writers b
 test("Windows uninstall falls back to bundled Node when PATH Node rejects the SQLite probe", { skip: process.platform !== "win32" }, t => {
   const home = mkdtempSync(join(tmpdir(), "qbase-node-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const root = join(home, "qbase/managed");
+  const root = join(home, "Programs/qbase/managed");
   const release = join(root, "release.active");
   mkdirSync(release, { recursive: true });
   writeFileSync(join(release, "release.json"), JSON.stringify(manifest));
@@ -746,14 +747,33 @@ test("Windows uninstall falls back to bundled Node when PATH Node rejects the SQ
   assert.ok(!existsSync(root));
 });
 
+test("Windows uninstall without a legacy root preserves sibling GUI files and creates no preview lock", { skip: process.platform !== "win32" }, t => {
+  const home = mkdtempSync(join(tmpdir(), "qbase-split-uninstall-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const installRoot = join(home, "Programs/qbase");
+  mkdirSync(installRoot, { recursive: true });
+  const app = join(installRoot, "qbase.exe");
+  const uninstaller = join(installRoot, "uninstall.exe");
+  writeFileSync(app, "desktop binary sentinel");
+  writeFileSync(uninstaller, "uninstaller sentinel");
+  const env = { ...process.env, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "qbase") };
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-File", "site/install.ps1", "-Uninstall"],
+    { env, timeout: 15000, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(app, "utf8"), "desktop binary sentinel");
+  assert.equal(readFileSync(uninstaller, "utf8"), "uninstaller sentinel");
+  assert.equal(existsSync(join(home, "qbase/preview.install.lock")), false);
+});
+
 test("an interrupted bootstrap with only an idle SQLite lock can retire alongside an old root", async t => {
   const { DatabaseSync } = await import("node:sqlite");
   const home = mkdtempSync(join(tmpdir(), "qbase-residue-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const win = process.platform === "win32";
-  const parent = join(home, win ? "qbase" : ".local/share/qbase");
+  const parent = join(home, win ? "Programs/qbase" : ".local/share/qbase");
+  const oldParent = join(home, win ? "qbase" : ".local/share/qbase");
   const current = join(parent, "managed");
-  const old = join(parent, "preview");
+  const old = join(oldParent, "preview");
   mkdirSync(current, { recursive: true });
   mkdirSync(join(old, "release.old"), { recursive: true });
   const receipt = join(old, "release.old/preview.json");

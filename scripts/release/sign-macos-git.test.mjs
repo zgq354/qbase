@@ -195,7 +195,7 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
   async function publishGui(gui_version) {
     const writer = await open();
     const bytes = Buffer.from("tray " + gui_version);
-    const ref = { ...reference("gui", bytes, "zip"), gui_version, release_notes: { summary: gui_version }, bundle_id: "me.zgq.qbase.tray" };
+    const ref = { ...reference("gui", bytes, "zip"), gui_version, release_notes: { summary: gui_version }, bundle_id: "me.zgq.app.qbase" };
     // Authorize against the same HEAD as the fixture SHA, independent of the PR checkout.
     const cwd = process.cwd();
     process.chdir(work);

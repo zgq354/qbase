@@ -54,3 +54,11 @@ test("legacy HOME launcher resolves a symlinked share directory", { skip: proces
 test("Windows preserves the old lock for case variants", { skip: process.platform !== "win32" }, () => {
   assert.equal(installLockPathForRoot(join(tmpdir(), "PREVIEW")), join(tmpdir(), "preview.install.lock"));
 });
+
+test("Windows split install and legacy parents keep their independent lock identities", { skip: process.platform !== "win32" }, () => {
+  const local = join(tmpdir(), "Local");
+  const managed = join(local, "Programs/qbase/managed");
+  const legacy = join(local, "qbase/preview");
+  assert.equal(installLockPathForRoot(managed), join(local, "Programs/qbase/managed.install.lock"));
+  assert.equal(installLockPathForRoot(legacy), join(local, "qbase/preview.install.lock"));
+});

@@ -93,7 +93,7 @@ rm -rf "$HOME/.local/share/qbase/managed"
 脚本不可用时，确认本地服务已退出、入口只调用同一 `managed/` 目录下的受管 Node 和 CLI 后，才可手工执行：
 
 ```powershell
-$managed = Join-Path $env:LOCALAPPDATA 'qbase\managed'
+$managed = Join-Path $env:LOCALAPPDATA 'Programs\qbase\managed'
 Remove-Item -LiteralPath $managed -Recurse -Force
 ```
 :::endtabs

@@ -31,7 +31,7 @@ try {
   if (sha256(bytes) !== digest) throw Error("Changed signed artifact");
   execFileSync("ditto", ["-x", "-k", archive, dir]);
   const app = join(dir, "qbase.app");
-  const bundle_id = "me.zgq.qbase.tray";
+  const bundle_id = "me.zgq.app.qbase";
   const requirement =
     '=anchor apple generic and certificate leaf[subject.OU] = "' +
     team +
@@ -52,7 +52,7 @@ try {
     join(app, "Contents/Helpers/qbase-swap-helper"),
   ]);
   execFileSync("xcrun", ["stapler", "validate", app]);
-  execFileSync("lipo", [join(app, "Contents/MacOS/qbase-tray"), "-verify_arch", "arm64"]);
+  execFileSync("lipo", [join(app, "Contents/MacOS/qbase"), "-verify_arch", "arm64"]);
   const gui_version = execFileSync(
     "/usr/libexec/PlistBuddy",
     ["-c", "Print :CFBundleShortVersionString", join(app, "Contents/Info.plist")],

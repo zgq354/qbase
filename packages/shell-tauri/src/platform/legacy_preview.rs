@@ -101,7 +101,56 @@ pub(crate) fn is_forwarder(root: &Path, text: &str, forwarder: &str) -> bool {
 }
 
 pub(crate) fn previous_root(managed: &Path) -> std::path::PathBuf {
+    if cfg!(windows)
+        && managed
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("managed"))
+        && managed
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("qbase"))
+        && managed
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("Programs"))
+    {
+        return managed
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            .expect("matched Windows managed layout")
+            .join("qbase")
+            .join("preview");
+    }
     managed.with_file_name("preview")
+}
+
+#[cfg(test)]
+mod previous_root_tests {
+    use super::previous_root;
+    use std::path::Path;
+
+    #[test]
+    fn previous_root_supports_isolated_test_layout() {
+        assert_eq!(previous_root(Path::new("/tmp/test/managed")), Path::new("/tmp/test/preview"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn previous_root_maps_programs_install_to_data_parent() {
+        assert_eq!(
+            previous_root(Path::new(r"C:\Users\Alice\AppData\Local\Programs\qbase\managed")),
+            Path::new(r"C:\Users\Alice\AppData\Local\qbase\preview")
+        );
+        assert_eq!(
+            previous_root(Path::new(r"C:\Users\Alice\AppData\Local\pRoGrAmS\QbAsE\MaNaGeD")),
+            Path::new(r"C:\Users\Alice\AppData\Local\qbase\preview")
+        );
+    }
 }
 
 #[cfg(all(test, unix))]

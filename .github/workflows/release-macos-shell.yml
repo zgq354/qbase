@@ -1,4 +1,4 @@
-name: Sign and notarize qbase tray
+name: Sign and notarize qbase desktop
 on:
   push:
     branches:
@@ -71,7 +71,7 @@ jobs:
           if [ -n "$EXPLICIT_VERSION" ]; then VERSION_ARGS=(--version "$EXPLICIT_VERSION"); fi
           GUI_VERSION="$(node ../../scripts/release/resolve-shell-version.mjs --channel "$TARGET_CHANNEL" "${VERSION_ARGS[@]}" --tauri-config "$RUNNER_TEMP/tauri-version.json")"
           export QBASE_GUI_VERSION="$GUI_VERSION"
-          npx --yes @tauri-apps/cli@2 build --bundles app --config "$RUNNER_TEMP/tauri-version.json" -- --locked
+          npx --yes @tauri-apps/cli@2.13.1 build --bundles app --config "$RUNNER_TEMP/tauri-version.json" -- --locked
           test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" target/release/bundle/macos/qbase.app/Contents/Info.plist)" = "$GUI_VERSION"
           mkdir image
           mv target/release/bundle/macos/qbase.app image/
@@ -163,7 +163,7 @@ jobs:
           notarize signed/qbase.dmg signed/qbase.dmg
       - uses: actions/upload-artifact@v7
         with:
-          name: qbase-tray-macos-arm64
+          name: qbase-macos-arm64
           path: packages/shell-tauri/signed/
           if-no-files-found: error
       - name: Clean up ephemeral keychain and credentials
@@ -190,7 +190,7 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v4
         with:
-          name: qbase-tray-macos-arm64
+          name: qbase-macos-arm64
           path: packages/shell-tauri/signed
       - name: Add verified shell to the active release plan
         env:

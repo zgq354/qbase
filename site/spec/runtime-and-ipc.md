@@ -250,7 +250,7 @@
 Windows 未签名桌面常驻进程若高频派生隐藏 `git.exe`，会放大 `CreateProcessW` 与 MinGW 启动延迟，也可能触发 Defender 实时扫描尖峰及安全软件启发式敏感。节制派生不得削弱仓库安全检查、Git 配置白名单或数据新鲜度。
 
 - 所有 Git 子进程继续使用隐藏窗口启动；配置校验仍由真实 `git config --file ... --no-includes --null --name-only --list` 完成，不以手写解析器替代。
-- Windows 子进程按界面类型区分：CUI 控制台工具（如 `git.exe`、`node.exe`、`powershell.exe`、`tasklist.exe`）必须使用 `windowsHide: true`（对应 `CREATE_NO_WINDOW`）；GUI 应用启动器（如 `explorer.exe`、`rundll32.exe`、`qbase-tray.exe` 与外部桌面应用）禁止传 `windowsHide: true`（对应 `SW_HIDE`，会隐藏 GUI 窗口）。`architecture-boundaries.test.ts` 双向检查 CUI 必隐藏、GUI 豁免必不隐藏，并将豁免文件限制在 GUI 启动白名单。
+- Windows 子进程按界面类型区分：CUI 控制台工具（如 `git.exe`、`node.exe`、`powershell.exe`、`tasklist.exe`）必须使用 `windowsHide: true`（对应 `CREATE_NO_WINDOW`）；GUI 应用启动器（如 `explorer.exe`、`rundll32.exe`、`qbase.exe` 与外部桌面应用）禁止传 `windowsHide: true`（对应 `SW_HIDE`，会隐藏 GUI 窗口）。`architecture-boundaries.test.ts` 双向检查 CUI 必隐藏、GUI 豁免必不隐藏，并将豁免文件限制在 GUI 启动白名单。
 - Windows 面向用户的展示路径保留原生盘符路径（例如 `C:\Users\...`），不使用 POSIX `~` 缩写；Unix 展示路径可将用户主目录折叠为 `~`。
 - `.git/config` 先经 `lstat` 确认普通文件。不超过 64 KiB 时按原始字节 SHA-256 命中进程内有界白名单缓存；更大的合法普通文件跳过缓存并照常交给真实 Git 校验。未命中执行 Git 校验；仅当校验后再次读取的字节哈希未变且校验通过时缓存。仓库每次仍检查目录、存储树、禁用元数据文件及 config 文件类型。
 - HEAD、loose ref 与 `packed-refs` 可由只读 Node 解析器在有界读取及拒绝软链条件下解析。无法确定时回退 Git 命令；空仓、reftable、超限和不支持的布局不得复用陈旧结果。
@@ -270,7 +270,7 @@ Windows 未签名桌面常驻进程若高频派生隐藏 `git.exe`，会放大 `
 | CUI（控制台/后台） | `tasklist.exe` | `windowsHide: true` | `runtime-node/src/integrations/connectors/obsidian-win32.ts` | 显式一键登记前探测 Obsidian 进程状态 |
 | GUI（图形应用启动器） | `explorer.exe` | 禁 `windowsHide: true`（`windows-hide-exempt`）；`/select,"<path>"` 走 `windowsVerbatimArguments: true` | `runtime-node/src/integrations/connectors/primitives.ts`、`vault/backup.ts` | 打开或选中知识库、备份与日志目录 |
 | GUI（图形应用启动器） | `rundll32.exe` | 禁 `windowsHide: true`（`windows-hide-exempt`） | `runtime-node/src/cli.ts`、`integrations/connectors/primitives.ts`、`integrations/connectors/obsidian-win32.ts` | `url.dll,FileProtocolHandler` 打开浏览器或在无标准 Obsidian 安装路径时回退打开 URI |
-| GUI（图形应用启动器） | `qbase-tray.exe` | 禁 `windowsHide: true`（`windows-hide-exempt`） | `runtime-node/src/distribution/gui.ts` | 升级或恢复后拉起桌面托盘壳 |
+| GUI（图形应用启动器） | `qbase.exe` | 禁 `windowsHide: true`（`windows-hide-exempt`） | `runtime-node/src/distribution/gui.ts` | 升级或恢复后拉起桌面客户端 |
 | GUI（图形应用启动器） | 外部桌面应用本体 | 禁 `windowsHide: true`（`windows-hide-exempt`） | `runtime-node/src/integrations/connectors/primitives.ts`、`integrations/connectors/workbuddy-win32.ts`、`integrations/connectors/obsidian-win32.ts` | 拉起 WorkBuddy、Obsidian、Codex 等桌面客户端；Codex MSIX alias 直接接收 `--single-argument <uri>` |
 | GUI（图形应用启动器） | 默认浏览器 | OS `ShellExecuteW`（`open::that_detached`） | `shell-tauri/src/shell/windows.rs` | 从桌面壳打开浏览器工作台 |
 

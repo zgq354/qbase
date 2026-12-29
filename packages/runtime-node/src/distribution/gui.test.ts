@@ -11,6 +11,7 @@ import {
   decide,
   formatGuiStatusLines,
   guiLaunchEnvironment,
+  guiExecutablePath,
   guiOperation,
   GuiNotPublishedOnChannelError,
   requireAutoGui,
@@ -18,7 +19,7 @@ import {
 } from "./gui.js";
 import { isLegacyPreviewRoot } from "./legacy-preview-compat.js";
 import type { InstallIdentity } from "./install-identity.js";
-import { codesignRequirement, hasArm64MachO, mac } from "./gui-native.js";
+import { codesignRequirement, guiBundleId, hasArm64MachO, mac, windowsGuiPath } from "./gui-native.js";
 import { component, project } from "./manifest-v2.js";
 import { resolveGuiUpdateFromManifest } from "@qbase/core/daemon-protocol";
 
@@ -37,6 +38,13 @@ test("live GUI manifest metadata resolves availability, notes and channel alignm
 test("GUI rollback is an unsuccessful CLI outcome", () => {
   assert.equal(guiExitCode({ state: "rolled_back" }), 1);
   assert.equal(guiExitCode({ state: "committed" }), 0);
+});
+
+test("desktop GUI identity and Windows installation target use qbase paths", () => {
+  assert.equal(guiBundleId, "me.zgq.app.qbase");
+  assert.equal(windowsGuiPath("C:\\Users\\Alice\\AppData\\Local"),
+    join("C:\\Users\\Alice\\AppData\\Local", "Programs/qbase/qbase.exe"));
+  assert.equal(guiExecutablePath("/Applications/qbase.app", true), "/Applications/qbase.app/Contents/MacOS/qbase");
 });
 
 test("legacy preview GUI install and update fail before network or host access", async t => {

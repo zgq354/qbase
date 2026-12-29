@@ -33,7 +33,7 @@ const env = {
   QBASE_DATA_HOME: join(home, "data"),
   QBASE_SMOKE: home,
 };
-const root = join(home, win ? "" : ".local/share", "qbase/managed");
+const root = join(home, win ? "Programs/qbase/managed" : ".local/share/qbase/managed");
 const dir = join(root, "release.smoke");
 const launcher = win ? join(root, "bin/qbase.cmd") : join(root, "bin/qbase");
 const cli = join(dir, "cli.mjs");
