@@ -383,6 +383,91 @@ li {
   font-weight: 600;
 }
 
+.download-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 1.25rem 0 2rem;
+}
+
+.download-card,
+.checksum-box,
+.notice-box {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.1rem 1.15rem;
+}
+
+.download-card-head h2 {
+  margin: 0 0 0.15rem;
+}
+
+.download-meta,
+.download-sources {
+  color: var(--ink-muted);
+  font-size: 0.88rem;
+}
+
+.download-sources {
+  overflow-wrap: anywhere;
+}
+
+.checksum-box {
+  background: var(--surface-subtle);
+  padding: 0.8rem;
+}
+
+.checksum-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  margin-top: 0.5rem;
+}
+
+.checksum-hash {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.checksum-row .copy-btn {
+  flex: 0 0 auto;
+}
+
+.download-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.download-card .checksum-box {
+  margin-top: auto;
+}
+
+.checksum-box pre {
+  margin: 0.75rem 0 0;
+}
+
+.notice-box > :last-child {
+  margin-bottom: 0;
+}
+
+.notice-box {
+  background: var(--surface-subtle);
+}
+
+@media (max-width: 760px) {
+  .download-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .checksum-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
 .stance-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));

@@ -9,6 +9,40 @@ import test from "node:test";
 import { legacyStore } from "./fixtures/release-store.mjs";
 import { publisher, readReleaseNotesFile, validateReleaseNotes, validateGuiInstallerRef, authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest, resolveShellVersion, resolveCanaryVersion, resolvePublishVersion, assertFullGitHistory, readShellBaseVersion } from "./release.mjs";
 import { sha256 } from "./ui.mjs";
+
+test("download page source data and generated public endpoints stay in sync", () => {
+  const data = JSON.parse(readFileSync("docs/releases/downloads.json", "utf8"));
+  assert.equal(data.schema_version, 1);
+  assert.match(data.version, /^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$/);
+  assert.equal(data.channel, "preview");
+  for (const url of [data.release_url, data.checksums_url, data.manifest_url]) assert.match(url, /^https:\/\//);
+  for (const platform of data.platforms) {
+    assert.match(platform.sha256, /^[a-f0-9]{64}$/);
+    assert.ok(Number.isInteger(platform.size_bytes) && platform.size_bytes > 0);
+    assert.ok(platform.sources.length > 0);
+    assert.equal(new Set(platform.sources.map(source => source.id)).size, platform.sources.length);
+    assert.equal(new Set(platform.sources.map(source => source.url)).size, platform.sources.length);
+    assert.equal(platform.sources.filter(source => source.primary === true).length, 1);
+    for (const source of platform.sources) assert.match(source.url, /^https:\/\//);
+  }
+  const html = readFileSync("site/download.html", "utf8");
+  const markdown = readFileSync("site/docs/download.md", "utf8");
+  for (const platform of data.platforms) {
+    const primary = platform.sources.find(source => source.primary);
+    const backup = platform.sources.find(source => !source.primary);
+    for (const content of [html, markdown]) {
+      assert.ok(content.includes(primary.url));
+      assert.ok(content.includes(backup.url));
+      assert.ok(content.includes(platform.sha256));
+    }
+  }
+  for (const content of [html, markdown]) {
+    assert.match(content, /删除 ▾ → 保留 → 显示详细信息 → 仍然保留/);
+    assert.match(content, /更多信息 → 仍要运行/);
+  }
+  assert.ok(readFileSync("site/download.html", "utf8").includes("/docs/download.md"));
+  assert.ok(readFileSync("site/docs/download.md", "utf8").length > 0);
+});
 import { runPublishCli } from "./publish-cli.mjs";
 import manifest from "./fixtures/e608a4c.json" with { type: "json" };
 

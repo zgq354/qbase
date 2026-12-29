@@ -9,6 +9,28 @@ syncInstallers(root);
 const siteDir = resolve(root, "site");
 const baseUrl = "https://qbase.zgq.me";
 
+export function validateDownloads(downloads) {
+  const fail = (message) => { throw new Error(`Invalid downloads.json: ${message}`); };
+  if (!downloads || downloads.schema_version !== 1) fail("schema_version must be 1");
+  if (typeof downloads.version !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(downloads.version)) fail("version is invalid");
+  if (!["preview", "canary", "stable"].includes(downloads.channel)) fail("channel is invalid");
+  for (const key of ["release_url", "checksums_url", "manifest_url"]) if (typeof downloads[key] !== "string" || !downloads[key].startsWith("https://")) fail(`${key} must use https`);
+  if (!Array.isArray(downloads.platforms) || downloads.platforms.length === 0) fail("platforms must be non-empty");
+  for (const platform of downloads.platforms) {
+    if (!/^[a-f0-9]{64}$/.test(platform.sha256)) fail(`${platform.id} sha256 is invalid`);
+    if (!Number.isInteger(platform.size_bytes) || platform.size_bytes <= 0) fail(`${platform.id} size_bytes must be a positive integer`);
+    if (!Array.isArray(platform.sources) || platform.sources.length === 0) fail(`${platform.id} sources must be non-empty`);
+    const ids = new Set(); const urls = new Set(); let primaryCount = 0;
+    for (const source of platform.sources) {
+      if (typeof source.id !== "string" || !source.id || ids.has(source.id)) fail(`${platform.id} source ids must be unique`);
+      if (typeof source.url !== "string" || !source.url.startsWith("https://") || urls.has(source.url)) fail(`${platform.id} source urls must be unique https URLs`);
+      ids.add(source.id); urls.add(source.url); if (source.primary === true) primaryCount += 1;
+    }
+    if (primaryCount !== 1) fail(`${platform.id} must have exactly one primary source`);
+  }
+  return downloads;
+}
+
 function sha256File(filePath) {
   return createHash("sha256").update(readFileSync(filePath)).digest("hex");
 }
@@ -328,6 +350,7 @@ function renderInfoFlowDiagram() {
 function renderDocPage({ slug, meta, bodyHtml, brandTag, cssVersion, jsVersion }) {
   const navItems = [
     { href: "/", label: "首页", key: "home" },
+    { href: "/download.html", label: "下载", key: "download" },
     { href: "/methodology.html", label: "方法论", key: "methodology" },
     { href: "/quickstart.html", label: "快速上手", key: "quickstart" },
     { href: "/skill.html", label: "CLI & Skill", key: "skill" },
@@ -437,6 +460,7 @@ ${ctaHtml}
         <a href="https://zgq.me" rel="noopener">zgq.me</a> ·
         <a href="https://0xffff.one" rel="noopener">0xFFFF</a> ·
         <a href="/">首页</a> ·
+        <a href="/download.html">下载</a> ·
         <a href="/methodology.html">方法论</a> ·
         <a href="/quickstart.html">快速上手</a> ·
         <a href="/skill.html">Skill</a>
@@ -500,10 +524,11 @@ const specModules = specFiles.map((file) => {
   };
 });
 
+const downloads = validateDownloads(JSON.parse(readFileSync(resolve(root, "docs/releases/downloads.json"), "utf8")));
 const { meta: skillMeta } = parseFrontmatter(readFileSync(skillSrc, "utf8"));
 const skillVersion = skillMeta.version || "0.1.0-dev";
 const channel = skillVersion.includes("-") ? "dev" : "stable";
-const brandTag = channel === "dev" ? "0.1-dev" : `v${skillVersion}`;
+const brandTag = downloads.version;
 const revision = resolveShortRevision();
 const buildId = channel === "dev" ? `${skillVersion}.${revision}` : skillVersion;
 
@@ -528,6 +553,88 @@ for (const slug of ["methodology", "quickstart", "skill"]) {
   writeFileSync(resolve(siteDir, `${slug}.html`), html, "utf8");
 }
 
+
+const bytesLabel = (bytes) => `${(bytes / 1_000_000).toFixed(1)} MB`;
+const downloadCards = downloads.platforms.map((platform) => {
+  const primary = platform.sources.find((source) => source.primary);
+  return `<section class="download-card">
+  <div class="download-card-head"><div><h2>${escapeHtml(platform.name)}</h2><p class="download-meta">${escapeHtml(platform.arch)} · ${bytesLabel(platform.size_bytes)}</p></div></div>
+  <p>${escapeHtml(platform.signature_note)}</p>
+  <p><a class="btn btn-primary" href="${escapeHtml(primary.url)}" rel="noopener">下载 ${escapeHtml(platform.name)} 安装包（.${escapeHtml(platform.format)}）</a></p>
+  <p class="download-sources">下载源：${platform.sources.map((source) => `<a href="${escapeHtml(source.url)}" rel="noopener">${escapeHtml(source.label)}</a>`).join(" · ")}</p>
+  <p>${escapeHtml(platform.install_note)}</p>
+  <div class="checksum-box"><strong>${escapeHtml(platform.filename)}</strong><div class="checksum-row"><code class="checksum-hash">${platform.sha256}</code><button type="button" class="copy-btn" data-copy-button data-copy-text="${platform.sha256}">复制 SHA-256</button></div><pre><code>${escapeHtml(platform.verify_command)}</code></pre></div>
+</section>`;
+}).join("\n");
+const downloadMeta = { title: "下载 qbase", eyebrow: `DOWNLOAD · ${downloads.version} (${downloads.channel})`, description: `下载 qbase ${downloads.version} 桌面端安装包，适用于 macOS Apple Silicon 与 Windows x64。`, lead: "桌面端支持 macOS (Apple Silicon) 与 Windows (x64)，首次打开自动配置本地服务与命令行入口。Linux 及命令行用户可使用下方终端脚本。" };
+const downloadBody = `<div class="download-grid">${downloadCards}</div>
+<section><h2>Windows 安全提示与 SHA-256 校验</h2><div class="notice-box"><p>当前早期内测安装包尚未签发代码签名且初期下载量较少，浏览器下载与首次双击运行时可能先后触发 Microsoft Defender SmartScreen 保护提示。这是未签名新程序的常规信誉提示。</p><p>下载后在 PowerShell 运行上方 <code>Get-FileHash -Algorithm SHA256</code> 命令，并确认结果与本页及 <a href="${escapeHtml(downloads.checksums_url)}" rel="noopener">SHA256SUMS.txt</a> 一致，以核对安装包完整且未被篡改。</p><ol><li>浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」。</li><li>双击弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。</li></ol><p>也可通过下方 PowerShell 脚本安装，再运行 <code>qbase ui</code> (experimental) 打开浏览器工作台。</p></div></section>
+<section><h2>命令行脚本安装</h2><div class="os-tabs" data-tabs><div class="os-tablist" role="tablist"><button type="button" class="os-tab" role="tab" data-tab-index="0" data-os-hint="unix" aria-selected="true">macOS / Linux</button><button type="button" class="os-tab" role="tab" data-tab-index="1" data-os-hint="windows" aria-selected="false">Windows (PowerShell)</button></div><div class="os-tabpanel" role="tabpanel" data-tab-panel="0"><pre><code>curl -fsS https://qbase.zgq.me/install.sh -o qbase-install.sh &amp;&amp; sh qbase-install.sh</code></pre></div><div class="os-tabpanel" role="tabpanel" data-tab-panel="1" hidden><pre><code>Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qbase-install.ps1
+./qbase-install.ps1</code></pre></div></div></section>
+<section><h2>发布信息与校验索引</h2><ul><li><a href="${escapeHtml(downloads.release_url)}" rel="noopener">GitHub Release v${escapeHtml(downloads.version)}</a></li><li><a href="${escapeHtml(downloads.checksums_url)}" rel="noopener">SHA256SUMS.txt</a></li><li><a href="/changelog.md">演进日志</a></li><li><a href="${escapeHtml(downloads.manifest_url)}" rel="noopener">Preview 频道清单</a></li><li><a href="/preview-sources.txt">第三方组件源码索引</a></li><li><a href="/quickstart.html">快速上手</a></li></ul></section>`;
+writeFileSync(resolve(siteDir, "download.html"), renderDocPage({ slug: "download", meta: downloadMeta, bodyHtml: downloadBody, brandTag, cssVersion, jsVersion }), "utf8");
+
+const downloadMarkdown = `# 下载 qbase
+
+版本：${downloads.version}（${downloads.channel}） · 发布日期：${downloads.published_at}
+
+桌面端支持 macOS (Apple Silicon) 与 Windows (x64)，首次打开自动配置本地服务与命令行入口。Linux 及命令行用户可使用终端脚本。
+
+## 桌面端安装包
+
+${downloads.platforms.map((p) => `### ${p.name} · ${p.arch} · ${bytesLabel(p.size_bytes)}
+
+${p.signature_note}
+
+文件：\`${p.filename}\`
+
+SHA-256：\`${p.sha256}\`
+
+校验命令：
+
+\`\`\`${p.id.startsWith("win") ? "powershell" : "sh"}
+${p.verify_command}
+\`\`\`
+
+${p.install_note}
+
+${p.sources.map((source) => `- [${source.label}](${source.url})${source.primary ? "（主下载源）" : ""}`).join("\n")}`).join("\n\n")}
+
+## Windows 安全提示与校验
+
+当前早期内测安装包尚未签发代码签名且初期下载量较少，浏览器下载与首次双击运行时可能先后触发 Microsoft Defender SmartScreen 保护提示，这是未签名新程序的常规信誉提示。下载后在 PowerShell 运行上方 \`Get-FileHash -Algorithm SHA256\` 命令，并确认结果与本页及 [SHA256SUMS.txt](${downloads.checksums_url}) 一致。
+
+1. 浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」。
+2. 双击弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。
+
+也可使用 PowerShell 脚本安装后运行 \`qbase ui\` (experimental) 打开浏览器工作台。
+
+## 命令行安装
+
+macOS / Linux：
+
+\`\`\`sh
+curl -fsS https://qbase.zgq.me/install.sh -o qbase-install.sh && sh qbase-install.sh
+\`\`\`
+
+Windows (PowerShell)：
+
+\`\`\`powershell
+Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qbase-install.ps1
+./qbase-install.ps1
+\`\`\`
+
+## 发布信息与校验索引
+
+- [GitHub Release v${downloads.version}](${downloads.release_url})
+- [SHA256SUMS.txt](${downloads.checksums_url})
+- [演进日志](${baseUrl}/changelog.md)
+- [Preview 频道清单](${downloads.manifest_url})
+- [第三方组件源码索引](${baseUrl}/preview-sources.txt)
+- [快速上手](${baseUrl}/quickstart.html)
+`;
+writeFileSync(resolve(siteDir, "docs/download.md"), downloadMarkdown, "utf8");
+
 const cliPkg = JSON.parse(readFileSync(cliPkgPath, "utf8"));
 const cliVersion = typeof cliPkg.version === "string" ? cliPkg.version : "0.1.0";
 
@@ -545,10 +652,13 @@ const manifest = {
   llms_txt_url: `${baseUrl}/llms.txt`,
   onboarding_url: `${baseUrl}/onboarding.md`,
   changelog_url: `${baseUrl}/changelog.md`,
+  download_url: `${baseUrl}/download.html`,
+  downloads: { channel: downloads.channel, version: downloads.version, published_at: downloads.published_at, release_url: downloads.release_url, checksums_url: downloads.checksums_url, manifest_url: downloads.manifest_url },
   docs: {
     methodology: `${baseUrl}/docs/methodology.md`,
     quickstart: `${baseUrl}/docs/quickstart.md`,
     skill: `${baseUrl}/docs/skill.md`,
+    download: `${baseUrl}/docs/download.md`,
   },
   spec: {
     version: "v0",
@@ -583,6 +693,7 @@ const today = new Date().toISOString().slice(0, 10);
 const sitemapEntries = [
   { loc: `${baseUrl}/`, priority: "1.0", changefreq: "weekly" },
   { loc: `${baseUrl}/methodology.html`, priority: "0.9", changefreq: "weekly" },
+  { loc: `${baseUrl}/download.html`, priority: "0.95", changefreq: "weekly" },
   { loc: `${baseUrl}/quickstart.html`, priority: "0.9", changefreq: "weekly" },
   { loc: `${baseUrl}/skill.html`, priority: "0.8", changefreq: "weekly" },
 ];
@@ -617,6 +728,7 @@ const indexMd = `# qbase — 本地优先、AI 友好的个人知识库框架
 | 帮用户安装与初始化 qbase | [\`/onboarding.md\`](${baseUrl}/onboarding.md) · [\`/docs/quickstart.md\`](${baseUrl}/docs/quickstart.md) | 交互式引导脚本（首选）或快速上手原文（默认 \`preview\` 轨） |
 | 查已安装命令、Skill 与协议 | [\`/docs/skill.md\`](${baseUrl}/docs/skill.md) · [\`/skills/qbase-vault/SKILL.md\`](${baseUrl}/skills/qbase-vault/SKILL.md) · [\`/spec/protocol-v0.md\`](${baseUrl}/spec/protocol-v0.md) | 完整 CLI 命令、标准 Skill 正文与 \`qbase/v0\` 协议总览（含运行态、桌面端、分发、UI 与跨版本兼容子规范路由） |
 | 排查本地故障 | [本地诊断与可观测性](${baseUrl}/spec/diagnostics.md) | 日志读取、隐私边界与恢复入口 |
+| 获取桌面端安装包 | [\`/download.html\`](${baseUrl}/download.html) · [\`/docs/download.md\`](${baseUrl}/docs/download.md) | 多源下载、SHA-256 校验与安装说明 |
 | 查设计方法论与版本更新 | [\`/docs/methodology.md\`](${baseUrl}/docs/methodology.md) · [\`/manifest.json\`](${baseUrl}/manifest.json) · [\`/changelog.md\`](${baseUrl}/changelog.md) | 核心方法论、SHA-256 更新清单与演进日志 |
 
 ---
@@ -636,6 +748,8 @@ const indexMd = `# qbase — 本地优先、AI 友好的个人知识库框架
 
 ## 文档与入口
 
+- **下载 qbase**：桌面端安装包、多源下载、SHA-256 校验与 CLI 安装脚本。
+  - Markdown 原文：[${baseUrl}/docs/download.md](${baseUrl}/docs/download.md) · 网页版：[${baseUrl}/download.html](${baseUrl}/download.html)
 - **快速上手**：支持复制一句话交给你的 AI 自动装好，也可以按 4 步手动完成 CLI 安装、Skill 装入与目录初始化。
   - 交互式 Agent 引导：[${baseUrl}/onboarding.md](${baseUrl}/onboarding.md)
   - Markdown 原文：[${baseUrl}/docs/quickstart.md](${baseUrl}/docs/quickstart.md) · 网页版：[${baseUrl}/quickstart.html](${baseUrl}/quickstart.html)
@@ -682,8 +796,9 @@ Spec Index:  ${specModules.filter(m => m.id !== "protocol-v0").map(m => m.url).j
 Manifest:    ${baseUrl}/manifest.json
 \`\`\`
 
+- **桌面端下载**：[${baseUrl}/download.html](${baseUrl}/download.html) · Markdown：[${baseUrl}/docs/download.md](${baseUrl}/docs/download.md)
 - **安装脚本（默认 \`preview\` 轨）**：macOS / Linux [${baseUrl}/install.sh](${baseUrl}/install.sh) · Windows [${baseUrl}/install.ps1](${baseUrl}/install.ps1) · Preview 频道清单 [https://dl-qbase.zgq.me/channels/v2/preview.json](https://dl-qbase.zgq.me/channels/v2/preview.json)
-- **当前状态（\`0.1.0-dev\`）**：处于早期自用与小范围内测阶段，对外默认推荐 \`preview\` 轨，CLI、Skill 与文档高频迭代；Agent 可通过 [\`manifest.json\`](${baseUrl}/manifest.json) 随时检查更新。
+- **当前状态（\`${downloads.version}\`）**：已开放 macOS Apple Silicon 与 Windows x64 桌面端内测安装包，对外默认推荐 \`preview\` 轨；Agent 可通过 [\`manifest.json\`](${baseUrl}/manifest.json) 随时检查更新。
 - **更多链接**：[网页首页](${baseUrl}/) · [演进日志](${baseUrl}/changelog.md) · [GitHub (zgq354/qbase)](https://github.com/zgq354/qbase)
 `;
 writeFileSync(resolve(siteDir, "index.md"), indexMd, "utf8");
@@ -698,6 +813,7 @@ const llmsTxt = `# qbase
 - [首页 Markdown 版 (index.md)](${baseUrl}/index.md): 首页核心内容纯文本版与面向 AI Agent 的意图路由表。
 - [Agent 交互式上手指南 (onboarding.md)](${baseUrl}/onboarding.md): 面向 AI Agent 的一站式引导脚本——向用户介绍 qbase，探测环境，交互式完成 CLI 安装、Skill 装入与首次初始化。
 - [核心方法论](${baseUrl}/docs/methodology.md): 从自我管理体系走向个人数字基建：个体有限性下的三个聚焦、Page 粒度、五区 + 纯人类空间与 LLM-Wiki 轻量闭环。
+- [下载说明](${baseUrl}/docs/download.md): 桌面端安装包、多源下载、SHA-256 校验与 CLI 安装脚本。
 - [快速上手](${baseUrl}/docs/quickstart.md): 安装 qbase CLI 与 qbase-vault Skill，初始化目录并跑通人 + Agent 协作闭环。
 - [CLI & Skill 参考](${baseUrl}/docs/skill.md): qbase-vault Agent Skill 交互模式、Skill 驱动的自更新闭环，以及全部确定性 CLI 命令。
 

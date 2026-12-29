@@ -9,7 +9,7 @@
 - **不绑定模型与 Agent**：通过标准 `AGENTS.md` 与 `qbase-vault` Agent Skill，兼容 Codex、Claude Code、Antigravity (`agy`)、Pi、DSH、WorkBuddy 等客户端，随时切换最新最强 Agent 协同工作；
 - **可扩展为个人应用底座**：支持在个人工作台与自建小应用中消费同一套目录上下文，外部应用持久化数据可通过 `path` / `command` 契约接入统一备份。
 
-> 官网与文档：[qbase.zgq.me](https://qbase.zgq.me)（[核心方法论](https://qbase.zgq.me/methodology.html) · [快速上手](https://qbase.zgq.me/quickstart.html) · [CLI & Skill](https://qbase.zgq.me/skill.html)）  
+> 官网与文档：[qbase.zgq.me](https://qbase.zgq.me)（[下载页](https://qbase.zgq.me/download.html) · [核心方法论](https://qbase.zgq.me/methodology.html) · [快速上手](https://qbase.zgq.me/quickstart.html) · [CLI & Skill](https://qbase.zgq.me/skill.html)）  
 > 方法论溯源：[《从知识管理到个人数字基建》](https://zgq.me/posts/personal-digital-infrastructure/) · [0xFFFF Wiki · 自我管理体系的建立](https://wiki.0xffff.one/getting-started/self-management)  
 > 讨论社区：[0xFFFF](https://0xffff.one)
 
@@ -42,7 +42,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 **Windows (PowerShell)**
 
-请在允许运行脚本的 PowerShell 中执行。Windows 用户也可从 GitHub 发布页下载安装包 `qbase-setup-<版本号>.exe`。
+请在允许运行脚本的 PowerShell 中执行。Windows 用户也可从[官网下载页](https://qbase.zgq.me/download.html)或 GitHub 发布页下载安装包 `qbase-setup-<版本号>.exe`。
 
 ```powershell
 Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qbase-install.ps1
