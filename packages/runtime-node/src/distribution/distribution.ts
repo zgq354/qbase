@@ -1,5 +1,5 @@
 import { diagnostic, failureCode } from "../vault/diagnostics-log.js";
-import { prepareRollbackReceipt, readReleaseReceiptPath, writeReleaseReceipt, forwarderForRoot } from "./legacy-preview-compat.js";
+import { prepareRollbackReceipt, readReleaseReceiptPath, writeReleaseReceipt, forwarderForRoot, otherReleaseReceiptPath, releaseReceiptNames } from "./legacy-preview-compat.js";
 import type { DaemonInfo, UpdateHost } from "./update-host.js";
 import { cliDirectory } from "./cli-directory.js";
 import { guiOperation, guiStatusReadOnly } from "./gui.js";
@@ -13,9 +13,9 @@ import { forwarder as forward, legacyDirectLauncher, ownedFile } from "./managed
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { chmod, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import {
@@ -538,6 +538,158 @@ async function pruneManagedRoot(
   launcher: string,
   discover: () => Promise<Awaited<ReturnType<UpdateHost["getDaemonStatus"]>>>,
 ): Promise<void> {
+  const skipped = () => diagnostic("daemon.update", "prune_skipped", "WARN", { reason: "unsafe_or_unknown_content" });
+  const strictPath = async (input: string) => {
+    const absolute = resolve(input);
+    let current = absolute;
+    const tail: string[] = [];
+    while (true) {
+      try {
+        const info = await lstat(current);
+        if (!tail.length && info.isSymbolicLink()) throw Error("linked path");
+        return resolve(await realpath(current), ...tail.reverse());
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        const parent = dirname(current);
+        if (parent === current || parent === parse(current).root) throw error;
+        tail.push(basename(current));
+        current = parent;
+      }
+    }
+  };
+  const dataHomeRaw = process.env.QBASE_DATA_HOME?.trim() ||
+    (windowsHost ? join(process.env.LOCALAPPDATA ?? homedir(), "qbase") :
+      process.platform === "darwin" ? join(homedir(), "Library/Application Support/qbase") :
+        join(process.env.XDG_DATA_HOME?.trim() || join(homedir(), ".local/share"), "qbase"));
+  let dataHome: string;
+  try { dataHome = await strictPath(dataHomeRaw); }
+  catch { skipped(); return; }
+  const assertManagedPathHasNoLinks = async (target: string) => {
+    const root = resolve(managedRoot);
+    const destination = resolve(target);
+    const within = relative(root, destination);
+    if (within === ".." || within.startsWith(".." + sep) || isAbsolute(within)) throw Error("outside managed root");
+    let current = root;
+    for (const path of ["", ...within.split(sep).filter(Boolean)]) {
+      if (path) current = join(current, path);
+      const info = await lstatOptional(current);
+      if (info?.isSymbolicLink()) throw Error("linked managed path");
+    }
+  };
+  const overlapsDataHome = async (target: string) => {
+    await assertManagedPathHasNoLinks(target);
+    const resolvedTarget = await strictPath(target);
+    const rel = relative(resolvedTarget, dataHome);
+    return rel === "" || (!rel.startsWith(".." + sep) && rel !== ".." && !isAbsolute(rel));
+  };
+  const rememberTree = async (root: string, allowed: ReadonlySet<string>, options: { symlinkPaths?: ReadonlySet<string>; previousCmd?: boolean; nodeHash?: string } = {}) => {
+    const snapshots = new Map<string, { dev: number; ino: number; kind: "dir" | "file" | "link" }>();
+    const walk = async (dir: string, prefix: string): Promise<void> => {
+      const info = await lstat(dir);
+      if (!info.isDirectory() || info.isSymbolicLink()) throw Error("unexpected directory");
+      snapshots.set(dir, { dev: info.dev, ino: info.ino, kind: "dir" });
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const full = join(dir, entry.name);
+        const item = await lstat(full);
+        if (options.symlinkPaths?.has(rel) && item.isSymbolicLink()) {
+          if (await readlink(full) !== "git") throw Error("unexpected link");
+          const sibling = await lstat(join(dirname(full), "git"));
+          if (!sibling.isFile() || sibling.isSymbolicLink()) throw Error("unexpected git link target");
+          snapshots.set(full, { dev: item.dev, ino: item.ino, kind: "link" });
+          continue;
+        }
+        if (allowed.has(rel)) {
+          if (!item.isFile() || item.isSymbolicLink()) throw Error("unexpected file");
+          if (options.previousCmd && rel === "previous.cmd") {
+            if (item.size > 16384) throw Error("invalid previous launcher");
+            const text = await readFile(full, "utf8");
+            if (!/^@"%~dp0\.\.\\release\.[\w-]+\\(?:node\.exe" "%~dp0\.\.\\release\.[\w-]+\\cli\.mjs" %\*|run\.cmd" %\*)\r\n$/.test(text)) throw Error("invalid previous launcher");
+          }
+          if (options.nodeHash && rel === "run.cmd" && await readFile(full, "utf8") !== `@"%~dp0..\\runtime\\node.${options.nodeHash}\\node.exe" "%~dp0cli.mjs" %*\r\n`) throw Error("invalid shared launcher");
+          snapshots.set(full, { dev: item.dev, ino: item.ino, kind: "file" });
+          continue;
+        }
+        if (!Array.from(allowed).some((value) => value.startsWith(rel + "/"))) throw Error("unknown payload");
+        if (!item.isDirectory() || item.isSymbolicLink()) throw Error("unexpected path type");
+        await walk(full, rel);
+      }
+    };
+    await walk(root, "");
+    return snapshots;
+  };
+  const removeValidated = async (root: string, snapshots: ReadonlyMap<string, { dev: number; ino: number; kind: "dir" | "file" | "link" }>) => {
+    const paths = [...snapshots.keys()].filter((path) => path === root || path.startsWith(root + sep))
+      .sort((a, b) => b.length - a.length);
+    for (const path of paths) {
+      const expected = snapshots.get(path)!;
+      const current = await lstatOptional(path);
+      if (!current || current.dev !== expected.dev || current.ino !== expected.ino || current.isSymbolicLink() !== (expected.kind === "link") ||
+          (expected.kind === "dir" && !current.isDirectory()) || (expected.kind === "file" && !current.isFile())) throw Error("changed payload");
+      if (expected.kind === "dir") await rmdir(path);
+      else await unlink(path);
+    }
+  };
+  const runtimeFiles = process.platform === "win32"
+    ? { node: new Set(["node.exe", "node.LICENSE"]), git: new Set(["git/LICENSE.txt", "git/bin/git.exe", "git/bin/git-receive-pack.exe", "git/bin/git-upload-pack.exe", "git/bin/busybox.exe", "git/bin/sh.exe", "git/bin/libiconv-2.dll", "git/bin/libintl-8.dll", "git/bin/libpcre2-8-0.dll", "git/bin/libz-1.dll", "git/ucrt64/share/licenses/brotli/LICENSE", "git/ucrt64/share/licenses/curl/LICENSE", "git/ucrt64/share/licenses/docx2txt-rs/COPYING", "git/ucrt64/share/licenses/expat/COPYING", "git/ucrt64/share/licenses/gettext-runtime/COPYING", "git/ucrt64/share/licenses/gettext-runtime/intl/COPYING.LIB", "git/ucrt64/share/licenses/gettext-runtime/libasprintf/COPYING", "git/ucrt64/share/licenses/gettext-runtime/libasprintf/COPYING.LIB", "git/ucrt64/share/licenses/libffi/LICENSE", "git/ucrt64/share/licenses/libgcc/COPYING.RUNTIME", "git/ucrt64/share/licenses/libgcc/COPYING3", "git/ucrt64/share/licenses/libiconv/COPYING", "git/ucrt64/share/licenses/libiconv/COPYING.LIB", "git/ucrt64/share/licenses/libiconv/libcharset/COPYING.LIB", "git/ucrt64/share/licenses/libiconv/README", "git/ucrt64/share/licenses/libpsl/COPYING", "git/ucrt64/share/licenses/libssh2/COPYING", "git/ucrt64/share/licenses/libstdc++/COPYING.RUNTIME", "git/ucrt64/share/licenses/libstdc++/COPYING3", "git/ucrt64/share/licenses/libtasn1/COPYING", "git/ucrt64/share/licenses/libtasn1/COPYING.LESSERv2", "git/ucrt64/share/licenses/libunistring/LICENSE", "git/ucrt64/share/licenses/libunistring/LICENSE.LIB", "git/ucrt64/share/licenses/libwinpthread/COPYING", "git/ucrt64/share/licenses/nghttp2/COPYING", "git/ucrt64/share/licenses/openssl/LICENSE", "git/ucrt64/share/licenses/pcre2/COPYING", "git/ucrt64/share/licenses/pcre2/LICENCE.md", "git/ucrt64/share/licenses/zlib/LICENSE", "git/ucrt64/share/licenses/zstd/LICENSE"]) }
+    : { node: new Set(["bin/node", "node.LICENSE"]), git: new Set(["git/COPYING", "git/bin/git", "git/bin/git-upload-pack", "git/bin/git-receive-pack", ...(process.platform === "linux" ? ["git/git.copyright", "git/libpcre2-8-0.copyright", "git/zlib1g.copyright", "git/lib/libpcre2-8.so.0", "git/lib/libz.so.1"] : [])]) };
+  const validateReleaseTree = async (dir: string) => {
+    const receiptPath = readReleaseReceiptPath(dir);
+    const receiptInfo = await lstat(receiptPath);
+    if (!receiptInfo.isFile() || receiptInfo.isSymbolicLink() || receiptInfo.size > 65536) throw Error("invalid receipt");
+    const raw = await readFile(receiptPath);
+    const receipt = JSON.parse(raw.toString("utf8").replace(/^\uFEFF/, "")) as Record<string, unknown>;
+    const channel = receipt.channel;
+    if (receipt.schema_version !== 1 || typeof receipt.version !== "string" || !receipt.version.trim() || !["preview", "canary", "stable"].includes(String(channel))) throw Error("invalid receipt");
+    const platform = `${process.platform}-${process.arch}`;
+    const hashes = Object.fromEntries(["node", "git", "cli"].map(part => [part, receipt[`${platform}-${part}`]]));
+    if (!Object.values(hashes).every(value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value))) throw Error("invalid receipt hashes");
+    const other = await lstatOptional(otherReleaseReceiptPath(dir, receiptPath));
+    if (other) {
+      const otherPath = otherReleaseReceiptPath(dir, receiptPath);
+      if (!other.isFile() || other.isSymbolicLink() || other.size > 65536 || !(await readFile(otherPath)).equals(raw)) throw Error("conflicting receipts");
+    }
+    const allowed = new Set([...releaseReceiptNames(), "release-v2.json", "install.json", "cli.mjs", "LICENSE", "yaml.LICENSE", "run.cmd", "previous.cmd", ...runtimeFiles.node, ...runtimeFiles.git]);
+    const v2Path = join(dir, "release-v2.json");
+    const v2Info = await lstatOptional(v2Path);
+    const uiInfo = await lstatOptional(join(dir, "ui"));
+    if (v2Info || uiInfo) {
+      if (!v2Info) throw Error("missing v2 receipt");
+      if (!v2Info.isFile() || v2Info.isSymbolicLink() || v2Info.size > 65536) throw Error("invalid v2 receipt");
+      if (!uiInfo?.isDirectory() || uiInfo.isSymbolicLink()) throw Error("invalid UI directory");
+      const v2 = JSON.parse((await readFile(v2Path)).toString("utf8").replace(/^\uFEFF/, "")) as Record<string, unknown>;
+      if (v2.schema_version !== 2 || v2.channel !== channel || v2.version !== receipt.version || typeof v2.release_plan_id !== "string" || !v2.release_plan_id.trim() ||
+          v2.node !== hashes.node || v2.git !== hashes.git || v2.cli !== hashes.cli || typeof v2.ui_archive_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(v2.ui_archive_sha256) ||
+          typeof v2.ui_manifest_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(v2.ui_manifest_sha256) || typeof v2.ui_version !== "string" || !v2.ui_version.trim()) throw Error("invalid v2 receipt fields");
+      const manifestPath = join(dir, "ui/ui-manifest.json");
+      const manifestInfo = await lstat(manifestPath);
+      if (!manifestInfo.isFile() || manifestInfo.isSymbolicLink() || manifestInfo.size > 1048576 || digest(await readFile(manifestPath)) !== v2.ui_manifest_sha256) throw Error("invalid UI manifest");
+      const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as { schema_version?: unknown; entry?: unknown; ui_version?: unknown; files?: unknown };
+      if (manifest.schema_version !== 1 || manifest.entry !== "index.html" || manifest.ui_version !== v2.ui_version || !Array.isArray(manifest.files)) throw Error("invalid UI manifest fields");
+      allowed.add("ui/ui-manifest.json");
+      for (const item of manifest.files as Array<{ path?: unknown; sha256?: unknown }>) {
+        if (typeof item.path !== "string" || typeof item.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(item.sha256) ||
+            (item.path !== "index.html" && item.path !== `assets/${item.sha256}.js` && item.path !== `assets/${item.sha256}.css`)) throw Error("invalid UI file list");
+        const path = join(dir, "ui", item.path);
+        const fileInfo = await lstat(path);
+        if (!fileInfo.isFile() || fileInfo.isSymbolicLink() || digest(await readFile(path)) !== item.sha256) throw Error("invalid UI asset");
+        allowed.add(`ui/${item.path}`);
+      }
+      if (!allowed.has("ui/index.html")) throw Error("missing UI entry");
+    }
+    const installPath = join(dir, "install.json");
+    const installInfo = await lstatOptional(installPath);
+    if (installInfo) {
+      if (!installInfo.isFile() || installInfo.isSymbolicLink() || installInfo.size > 65536) throw Error("invalid install metadata");
+      const install = JSON.parse(await readFile(installPath, "utf8")) as Record<string, unknown>;
+      if (install.schema_version !== 1 || install.install_kind !== "managed") throw Error("invalid install metadata");
+    }
+    return rememberTree(dir, allowed, {
+      symlinkPaths: process.platform === "win32" ? new Set() : new Set(["git/bin/git-upload-pack", "git/bin/git-receive-pack"]),
+      previousCmd: process.platform === "win32",
+      nodeHash: hashes.node as string,
+    });
+  };
   const keepDirs = new Set<string>([canonicalPath(activeRelease)]);
   try {
     const stateRaw = await readOptional(join(managedRoot, "update-state.json"));
@@ -559,22 +711,42 @@ async function pruneManagedRoot(
     return;
   }
 
+  try { if (await overlapsDataHome(managedRoot)) { skipped(); return; } } catch { skipped(); return; }
   const entries = await readdir(managedRoot, { withFileTypes: true }).catch(() => null);
   if (!entries) return;
   const survivingReleases: string[] = [];
   for (const entry of entries) {
-    if (!entry.isDirectory() || !/^release\.[\w-]+$/.test(entry.name)) continue;
+    if (!/^release\.[\w-]+$/.test(entry.name)) continue;
     const fullPath = join(managedRoot, entry.name);
+    if (!entry.isDirectory() || entry.isSymbolicLink()) {
+      survivingReleases.push(fullPath);
+      skipped();
+      continue;
+    }
     const canon = canonicalPath(fullPath);
     if (keepDirs.has(canon) || (runningReleaseId && digest(Buffer.from(canon)) === runningReleaseId)) {
       survivingReleases.push(fullPath);
       continue;
     }
     try {
-      await rm(fullPath, { recursive: true, force: true });
+      if (await overlapsDataHome(fullPath)) throw Error("data overlap");
+      const treeSnapshots = await validateReleaseTree(fullPath);
+      await removeValidated(fullPath, treeSnapshots);
     } catch {
       // Best-effort: retain busy/locked release (e.g. Windows EBUSY) and its cache refs for next update.
       survivingReleases.push(fullPath);
+      skipped();
+    }
+  }
+
+  let allSurvivorsValid = true;
+  for (const release of survivingReleases) {
+    try {
+      if (await overlapsDataHome(release)) throw Error("data overlap");
+      await validateReleaseTree(release);
+    } catch {
+      allSurvivorsValid = false;
+      skipped();
     }
   }
 
@@ -587,6 +759,7 @@ async function pruneManagedRoot(
       const raw = await readOptional(receiptPath);
       if (!raw) return undefined;
       const receipt = JSON.parse(raw.toString("utf8").replace(/^\uFEFF/, ""));
+      if (receipt.schema_version !== 1 || !["preview", "canary", "stable"].includes(String(receipt.channel)) || typeof receipt.version !== "string" || !receipt.version.trim()) return undefined;
       const node = receipt[`${runtimePlatform}-node`];
       const git = receipt[`${runtimePlatform}-git`];
       if (typeof node !== "string" || !/^[a-f0-9]{64}$/.test(node) || typeof git !== "string" || !/^[a-f0-9]{64}$/.test(git)) return undefined;
@@ -596,7 +769,9 @@ async function pruneManagedRoot(
       const v2Raw = await readOptional(v2Path);
       if (v2Raw) {
         const v2 = JSON.parse(v2Raw.toString("utf8").replace(/^\uFEFF/, ""));
-        if (![v2.node, v2.git].every(value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value)) || v2.node !== node || v2.git !== git) return undefined;
+        if (v2.schema_version !== 2 || v2.channel !== receipt.channel || v2.version !== receipt.version || ![v2.node, v2.git, v2.cli].every(value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value)) || v2.node !== node || v2.git !== git || v2.cli !== receipt[`${runtimePlatform}-cli`]) return undefined;
+        const manifest = join(dir, "ui/ui-manifest.json");
+        if (digest(await readFile(manifest)) !== v2.ui_manifest_sha256) return undefined;
       }
       return { node, git };
     } catch { return undefined; }
@@ -604,7 +779,7 @@ async function pruneManagedRoot(
   const activeHashes = await releaseHashes(activeRelease);
   if (activeHashes) {
     const keepRuntimes = new Set<string>();
-    let safeToPrune = true;
+    let safeToPrune = allSurvivorsValid;
     for (const release of survivingReleases) {
       const hashes = await releaseHashes(release);
       if (!hashes) { safeToPrune = false; break; }
@@ -612,18 +787,28 @@ async function pruneManagedRoot(
       keepRuntimes.add(`git.${hashes.git}`);
     }
     const runtimeDir = join(managedRoot, "runtime");
-    try { if (safeToPrune) {
+    try { if (safeToPrune && !(await overlapsDataHome(join(managedRoot, "runtime")))) {
       await rejectLinks(runtimeDir);
       const info = await lstatOptional(runtimeDir);
       if (info?.isDirectory()) for (const entry of await readdir(runtimeDir, { withFileTypes: true })) {
         const shared = /^(?:node|git)\.[a-f0-9]{64}$/.test(entry.name);
-        const staleTemp = /^\.tmp-(?:node|git)\.[a-f0-9]{64}\.[a-f0-9-]+$/.test(entry.name);
+        const staleTemp = /^\.tmp-(?:node|git)\.[a-f0-9]{64}\.[\w-]+$/.test(entry.name);
         if (!entry.isDirectory() || (!staleTemp && (!shared || keepRuntimes.has(entry.name)))) continue;
-        try { await rm(join(runtimeDir, entry.name), { recursive: true, force: true }); }
+        try {
+          const runtimePath = join(runtimeDir, entry.name);
+          if (await overlapsDataHome(runtimePath)) throw Error("data overlap");
+          const type = entry.name.startsWith("node.") || entry.name.startsWith(".tmp-node.") ? "node" : "git";
+          const treeSnapshots = await rememberTree(runtimePath, runtimeFiles[type], {
+            symlinkPaths: process.platform === "win32" ? new Set() : new Set(["git/bin/git-upload-pack", "git/bin/git-receive-pack"]),
+          });
+          await removeValidated(runtimePath, treeSnapshots);
+        }
         catch { /* retain a locked runtime for a later update */ }
       }
     } } catch { /* leave an unsafe runtime root untouched */ }
   }
+
+  if (!allSurvivorsValid) return;
 
   const keepArchives = new Set<string>();
   try {
@@ -637,6 +822,7 @@ async function pruneManagedRoot(
     return;
   }
   const cacheDir = join(managedRoot, "cache");
+  try { if (await overlapsDataHome(cacheDir)) { skipped(); return; } } catch { skipped(); return; }
   await checkCache(cacheDir);
   const cacheEntries = await readdir(cacheDir, { withFileTypes: true }).catch(() => null);
   if (!cacheEntries) return;

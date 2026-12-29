@@ -21,7 +21,7 @@ cta_secondary_href: "/methodology.html"
 
 ## 1. 安装 `qbase` CLI
 
-preview 仅供内测，组件版本与摘要见[频道清单](https://dl-qbase.zgq.me/channels/preview.json)，第三方源码与构建说明见[组件索引](/preview-sources.txt)。
+preview 仅供内测，组件版本与摘要见[频道清单](https://dl-qbase.zgq.me/channels/v2/preview.json)，第三方源码与构建说明见[组件索引](/preview-sources.txt)。
 
 :::tabs
 :::tab macOS / Linux

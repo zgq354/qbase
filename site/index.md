@@ -77,6 +77,6 @@ Spec Index:  https://qbase.zgq.me/spec/capability-and-compatibility.md | https:/
 Manifest:    https://qbase.zgq.me/manifest.json
 ```
 
-- **安装脚本（默认 `preview` 轨）**：macOS / Linux [https://qbase.zgq.me/install.sh](https://qbase.zgq.me/install.sh) · Windows [https://qbase.zgq.me/install.ps1](https://qbase.zgq.me/install.ps1) · Preview 频道清单 [https://dl-qbase.zgq.me/channels/preview.json](https://dl-qbase.zgq.me/channels/preview.json)
+- **安装脚本（默认 `preview` 轨）**：macOS / Linux [https://qbase.zgq.me/install.sh](https://qbase.zgq.me/install.sh) · Windows [https://qbase.zgq.me/install.ps1](https://qbase.zgq.me/install.ps1) · Preview 频道清单 [https://dl-qbase.zgq.me/channels/v2/preview.json](https://dl-qbase.zgq.me/channels/v2/preview.json)
 - **当前状态（`0.1.0-dev`）**：处于早期自用与小范围内测阶段，对外默认推荐 `preview` 轨，CLI、Skill 与文档高频迭代；Agent 可通过 [`manifest.json`](https://qbase.zgq.me/manifest.json) 随时检查更新。
 - **更多链接**：[网页首页](https://qbase.zgq.me/) · [演进日志](https://qbase.zgq.me/changelog.md) · [GitHub (zgq354/qbase)](https://github.com/zgq354/qbase)

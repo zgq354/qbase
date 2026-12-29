@@ -14,11 +14,7 @@ if (Get-Item -LiteralPath $legacy -Force -ErrorAction SilentlyContinue) {
     if (!$Uninstall) { throw '旧安装请使用 qbase update，重装前请运行 -Uninstall。' }
 }
 function Add-CompatibleReceipt {
-    # Windows PowerShell 5.1 treats stderr from old CLIs as an error record.
-    $ErrorActionPreference = 'Continue'
-    $caps = & $node $cli --distribution-capabilities 2>$null
-    $ErrorActionPreference = 'Stop'
-    if ($LASTEXITCODE -ne 0 -or !($caps | ConvertFrom-Json).managed_layout) {
+    if (!$managedLayout) {
         [IO.File]::Copy($index, (Join-Path $stage $legacyReceipt))
     }
 }
@@ -633,6 +629,39 @@ function Get-ReleaseFile($Key, $Destination) {
     }
 }
 
+function Invoke-MoveWithRetry([scriptblock]$Move) {
+    for ($attempt = 1; $attempt -le 10; $attempt++) {
+        try {
+            & $Move
+            return
+        } catch {
+            $caught = $_
+            $pending = [Collections.Generic.Queue[object]]::new()
+            $seen = [Collections.Generic.HashSet[object]]::new()
+            if ($caught.Exception) { $pending.Enqueue($caught.Exception) }
+            if ($caught.ErrorRecord -and $caught.ErrorRecord.Exception) { $pending.Enqueue($caught.ErrorRecord.Exception) }
+            $retryable = $false
+            $deterministic = $false
+            for ($depth = 0; $pending.Count -gt 0 -and $depth -lt 12; $depth++) {
+                $item = $pending.Dequeue()
+                if ($null -eq $item -or !$seen.Add($item)) { continue }
+                if ($item -is [IO.FileNotFoundException] -or $item -is [IO.DirectoryNotFoundException] -or
+                    $item -is [IO.PathTooLongException] -or $item -is [IO.DriveNotFoundException]) {
+                    $deterministic = $true
+                }
+                if ($item -is [IO.IOException] -or $item -is [UnauthorizedAccessException]) { $retryable = $true }
+                if ($item -is [Management.Automation.ErrorRecord] -and $item.Exception) { $pending.Enqueue($item.Exception) }
+                if ($item -is [Exception] -and $item.InnerException) { $pending.Enqueue($item.InnerException) }
+                if ($item -is [Management.Automation.ActionPreferenceStopException] -and $item.ErrorRecord -and $item.ErrorRecord.Exception) {
+                    $pending.Enqueue($item.ErrorRecord.Exception)
+                }
+            }
+            if (!$retryable -or $deterministic -or $attempt -eq 10) { throw }
+            Start-Sleep -Milliseconds ([Math]::Min(70 * $attempt, 600))
+        }
+    }
+}
+
 $activated = $false
 $runtimeTemps = [Collections.Generic.List[string]]::new()
 $createdRuntimes = [Collections.Generic.List[string]]::new()
@@ -645,7 +674,8 @@ try {
     if ($manifest.schema_version -ne 2 -or $manifest.channel -cne 'preview' -or
         $manifest.version -isnot [string] -or !$manifest.version.Trim() -or
         $manifest.release_plan_id -isnot [string] -or !$manifest.release_plan_id.Trim() -or
-        $manifest.published_at -isnot [string] -or !$manifest.published_at.Trim()) { throw 'Invalid preview manifest' }
+        (($manifest.published_at -isnot [string]) -and ($manifest.published_at -isnot [DateTime])) -or
+        [string]::IsNullOrWhiteSpace([string]$manifest.published_at)) { throw 'Invalid preview manifest' }
     $platform = $manifest.components.platforms.'win32-x64'
     if (!$platform) { throw 'Missing win32-x64 components' }
     $refs = @{}
@@ -687,7 +717,7 @@ try {
             $temporary = Join-Path $stage "download.$extension"
             Get-ReleaseFile $ref.path $temporary
             if ((Get-FileHash -LiteralPath $temporary).Hash -ne $hash) { throw "$part SHA-256 mismatch" }
-            Move-Item -LiteralPath $temporary -Destination $archive -Force
+            Invoke-MoveWithRetry { Move-Item -LiteralPath $temporary -Destination $archive -Force -ErrorAction Stop }
             Write-Step "$idx/6 校验 $part SHA-256 通过，正在解压..."
         } else {
             Write-Step "$idx/6 命中本地缓存 $part ($shortHash)，正在解压..."
@@ -700,11 +730,17 @@ try {
         } else { Expand-Archive -LiteralPath $archive -DestinationPath $stage -Force }
     }
     if ((Get-FileHash -LiteralPath (Join-Path $stage 'ui\ui-manifest.json') -Algorithm SHA256).Hash -ine $ui.ui_manifest_sha256) { throw 'UI manifest SHA-256 mismatch' }
-    Write-Step '6/6 校验版本、UI 与离线初始化自检...'
     $node = Join-Path $stage 'node.exe'
     $cli = Join-Path $stage 'cli.mjs'
     $actual = & $node $cli --version
     if ($LASTEXITCODE -ne 0 -or $actual -cne "qbase $($manifest.version)") { throw 'Version mismatch' }
+    $ErrorActionPreference = 'Continue'
+    try { $capsText = & $node $cli --distribution-capabilities 2>$null } catch { $capsText = $null }
+    $ErrorActionPreference = 'Stop'
+    try { $caps = ($capsText -join "`n") | ConvertFrom-Json -ErrorAction Stop } catch { $caps = $null }
+    $managedLayout = $null -ne $caps -and $caps.managed_layout -ceq $true
+    if (!$managedLayout) { Add-CompatibleReceipt }
+    Write-Step '6/6 校验版本、UI 与离线初始化自检...'
     $oldData = $env:QBASE_DATA_HOME
     try {
         $env:QBASE_DATA_HOME = Join-Path $stage 'probe\data'
@@ -719,28 +755,7 @@ try {
     Remove-Item -LiteralPath (Join-Path $stage 'probe') -Recurse -Force
     $installMeta = (@{ schema_version = 1; install_kind = 'managed'; channel = 'preview'; install_root = $root } | ConvertTo-Json) + "`n"
     [IO.File]::WriteAllText((Join-Path $stage 'install.json'), $installMeta, [Text.UTF8Encoding]::new($false))
-    $caps = $null
-    $ErrorActionPreference = 'Continue'
-    try { $capsText = & $node $cli --distribution-capabilities 2>$null } catch { $capsText = $null }
-    $ErrorActionPreference = 'Stop'
-    try { $caps = ($capsText -join "`n") | ConvertFrom-Json -ErrorAction Stop } catch { $caps = $null }
     $sharedRuntime = $null -ne $caps -and $caps.shared_runtime_v1 -ceq $true -and $caps.managed_layout -ceq $true
-    function Invoke-MoveWithRetry([scriptblock]$Move) {
-        for ($attempt = 1; $attempt -le 8; $attempt++) {
-            try {
-                & $Move
-                return
-            } catch [Management.Automation.ActionPreferenceStopException] {
-                $cause = $_.Exception.ErrorRecord.Exception
-                if ($cause -isnot [IO.IOException] -and $cause -isnot [UnauthorizedAccessException]) { throw }
-                if ($attempt -eq 8) { throw $cause }
-                Start-Sleep -Milliseconds ([Math]::Min(50 * $attempt, 400))
-            } catch [IO.IOException], [UnauthorizedAccessException] {
-                if ($attempt -eq 8) { throw }
-                Start-Sleep -Milliseconds ([Math]::Min(50 * $attempt, 400))
-            }
-        }
-    }
     if ($sharedRuntime) {
         $runtimeRoot = Join-Path $root 'runtime'
         Assert-PlainPath $runtimeRoot
@@ -768,8 +783,8 @@ try {
                 if (!(Test-Path -LiteralPath $runtimeTarget -PathType Container) -or !(Test-Path -LiteralPath $expectedRuntimePath -PathType Leaf)) { throw "Invalid existing $part runtime" }
                 Remove-Item -LiteralPath $temporaryRuntime -Recurse -Force
             } else {
-                $createdRuntimes.Add($runtimeTarget)
                 Invoke-MoveWithRetry { [IO.Directory]::Move($temporaryRuntime, $runtimeTarget) }
+                $createdRuntimes.Add($runtimeTarget)
             }
         }
         $runContent = '@"%~dp0..\runtime\node.' + $nodeHash + '\node.exe" "%~dp0cli.mjs" %*' + "`r`n"
@@ -782,28 +797,16 @@ try {
         [IO.File]::WriteAllText($pending, $pendingContent, [Text.UTF8Encoding]::new($false))
     } else {
         # --- legacy embedded-runtime compat (removable) ---
-        Add-CompatibleReceipt
         $pendingContent = '@"%~dp0..\' + $release + '\node.exe" "%~dp0..\' + $release + '\cli.mjs" %*' + "`r`n"
         [IO.File]::WriteAllText($pending, $pendingContent, [Text.UTF8Encoding]::new($false))
         # --- end embedded compat ---
     }
-    $swapped = $false
-    for ($attempt = 1; $attempt -le 8; $attempt++) {
-        try {
-            if (Test-Path -LiteralPath $launcher) {
-                if ((Get-Content -LiteralPath $launcher -Raw) -notlike '@"%~dp0..\release.*') { throw 'Unmanaged qbase.cmd' }
-                [IO.File]::Replace($pending, $launcher, (Join-Path $stage 'previous.cmd'))
-            } else {
-                [IO.File]::Move($pending, $launcher)
-            }
-            $swapped = $true
-            break
-        } catch [IO.IOException], [UnauthorizedAccessException] {
-            if ($attempt -eq 8) { throw }
-            Start-Sleep -Milliseconds ([Math]::Min(50 * $attempt, 400))
-        }
+    if (Test-Path -LiteralPath $launcher) {
+        if ((Get-Content -LiteralPath $launcher -Raw) -notlike '@"%~dp0..\release.*') { throw 'Unmanaged qbase.cmd' }
+        Invoke-MoveWithRetry { [IO.File]::Replace($pending, $launcher, (Join-Path $stage 'previous.cmd')) }
+    } else {
+        Invoke-MoveWithRetry { [IO.File]::Move($pending, $launcher) }
     }
-    if (!$swapped) { throw 'Failed to replace qbase.cmd' }
     $activated = $true
     $markerTemp = Join-Path $root ('.v2-migrated.' + [guid]::NewGuid().ToString('N'))
     $markerPath = Join-Path $root 'v2-migrated.json'
@@ -814,11 +817,11 @@ try {
         Invoke-MoveWithRetry {
             if (Test-Path -LiteralPath $markerPath) {
                 [IO.File]::Replace($markerTemp, $markerPath, $markerBackup)
-                if ([IO.File]::Exists($markerBackup)) { [IO.File]::Delete($markerBackup) }
             } else {
                 [IO.File]::Move($markerTemp, $markerPath)
             }
         }
+        if ([IO.File]::Exists($markerBackup)) { [IO.File]::Delete($markerBackup) }
     } finally {
         Remove-Item -LiteralPath $markerTemp,$markerBackup -Force -ErrorAction SilentlyContinue
     }

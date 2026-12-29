@@ -682,7 +682,7 @@ Spec Index:  ${specModules.filter(m => m.id !== "protocol-v0").map(m => m.url).j
 Manifest:    ${baseUrl}/manifest.json
 \`\`\`
 
-- **安装脚本（默认 \`preview\` 轨）**：macOS / Linux [${baseUrl}/install.sh](${baseUrl}/install.sh) · Windows [${baseUrl}/install.ps1](${baseUrl}/install.ps1) · Preview 频道清单 [https://dl-qbase.zgq.me/channels/preview.json](https://dl-qbase.zgq.me/channels/preview.json)
+- **安装脚本（默认 \`preview\` 轨）**：macOS / Linux [${baseUrl}/install.sh](${baseUrl}/install.sh) · Windows [${baseUrl}/install.ps1](${baseUrl}/install.ps1) · Preview 频道清单 [https://dl-qbase.zgq.me/channels/v2/preview.json](https://dl-qbase.zgq.me/channels/v2/preview.json)
 - **当前状态（\`0.1.0-dev\`）**：处于早期自用与小范围内测阶段，对外默认推荐 \`preview\` 轨，CLI、Skill 与文档高频迭代；Agent 可通过 [\`manifest.json\`](${baseUrl}/manifest.json) 随时检查更新。
 - **更多链接**：[网页首页](${baseUrl}/) · [演进日志](${baseUrl}/changelog.md) · [GitHub (zgq354/qbase)](https://github.com/zgq354/qbase)
 `;
@@ -707,7 +707,7 @@ const llmsTxt = `# qbase
 - [Protocol v0 协议主入口](${baseUrl}/spec/protocol-v0.md): qbase/v0 目录协议、数据面边界、Binary Guard、备份、外部应用契约与子规范路由。
 - [本地运行态、IPC 与 HTTP/SSE 规范](${baseUrl}/spec/runtime-and-ipc.md): CLI 与单实例多仓本地服务、私有 IPC、按需 Loopback HTTP/SSE、浏览器会话安全、知识库引导与外部应用 Connector。
 - [桌面端规范](${baseUrl}/spec/desktop-shell.md): Tauri v2 托盘应用边界、窄 OS 宿主 ACL、命名窗口与纯内存会话、开机自启、礼让保活与跨通道偏斜兼容。
-- [多通道分发与原子自更新规范](${baseUrl}/spec/distribution-and-update.md): 双清单发布、安装身份与收据、命令行入口、原子自更新事务与崩溃恢复、目录所有权与卸载守卫。
+- [多通道分发与原子自更新规范](${baseUrl}/spec/distribution-and-update.md): v2 清单发布、安装身份与收据、命令行入口、原子自更新事务与崩溃恢复、目录所有权与卸载守卫。
 - [本地诊断与可观测性](${baseUrl}/spec/diagnostics.md): 日志轮转、隐私与排障入口。
 - [能力协商与跨版本兼容](${baseUrl}/spec/capability-and-compatibility.md): 四层能力交换、通道兼容边界与契约测试。
 - [Web UI 架构与体验原则](${baseUrl}/spec/ui-principles.md): 滚动容器与布局边界、单入口无环分包预算、本地优先离线可用、页面保活与非破坏性降级。
@@ -718,7 +718,7 @@ const llmsTxt = `# qbase
 - [演进日志 (changelog.md)](${baseUrl}/changelog.md): 最新功能与协议变更记录。
 - [macOS / Linux 安装脚本](${baseUrl}/install.sh): 预置 Node 与精简 Git 运行时的 preview 安装引导脚本。
 - [Windows 安装脚本](${baseUrl}/install.ps1): Windows PowerShell preview 安装引导脚本。
-- [Preview 频道清单](https://dl-qbase.zgq.me/channels/preview.json): 三端运行时与 CLI 组件的 SHA-256 分发清单。
+- [Preview 频道清单](https://dl-qbase.zgq.me/channels/v2/preview.json): 三端运行时与 CLI 组件的 SHA-256 分发清单。
 
 ## Optional
 

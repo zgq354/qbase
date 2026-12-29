@@ -16,7 +16,7 @@
 - [Protocol v0 协议主入口](https://qbase.zgq.me/spec/protocol-v0.md): qbase/v0 目录协议、数据面边界、Binary Guard、备份、外部应用契约与子规范路由。
 - [本地运行态、IPC 与 HTTP/SSE 规范](https://qbase.zgq.me/spec/runtime-and-ipc.md): CLI 与单实例多仓本地服务、私有 IPC、按需 Loopback HTTP/SSE、浏览器会话安全、知识库引导与外部应用 Connector。
 - [桌面端规范](https://qbase.zgq.me/spec/desktop-shell.md): Tauri v2 托盘应用边界、窄 OS 宿主 ACL、命名窗口与纯内存会话、开机自启、礼让保活与跨通道偏斜兼容。
-- [多通道分发与原子自更新规范](https://qbase.zgq.me/spec/distribution-and-update.md): 双清单发布、安装身份与收据、命令行入口、原子自更新事务与崩溃恢复、目录所有权与卸载守卫。
+- [多通道分发与原子自更新规范](https://qbase.zgq.me/spec/distribution-and-update.md): v2 清单发布、安装身份与收据、命令行入口、原子自更新事务与崩溃恢复、目录所有权与卸载守卫。
 - [本地诊断与可观测性](https://qbase.zgq.me/spec/diagnostics.md): 日志轮转、隐私与排障入口。
 - [能力协商与跨版本兼容](https://qbase.zgq.me/spec/capability-and-compatibility.md): 四层能力交换、通道兼容边界与契约测试。
 - [Web UI 架构与体验原则](https://qbase.zgq.me/spec/ui-principles.md): 滚动容器与布局边界、单入口无环分包预算、本地优先离线可用、页面保活与非破坏性降级。
@@ -27,7 +27,7 @@
 - [演进日志 (changelog.md)](https://qbase.zgq.me/changelog.md): 最新功能与协议变更记录。
 - [macOS / Linux 安装脚本](https://qbase.zgq.me/install.sh): 预置 Node 与精简 Git 运行时的 preview 安装引导脚本。
 - [Windows 安装脚本](https://qbase.zgq.me/install.ps1): Windows PowerShell preview 安装引导脚本。
-- [Preview 频道清单](https://dl-qbase.zgq.me/channels/preview.json): 三端运行时与 CLI 组件的 SHA-256 分发清单。
+- [Preview 频道清单](https://dl-qbase.zgq.me/channels/v2/preview.json): 三端运行时与 CLI 组件的 SHA-256 分发清单。
 
 ## Optional
 
