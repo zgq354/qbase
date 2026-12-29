@@ -67,7 +67,7 @@
 - **对外文档口径以 `preview` 为准（全仓文档口径同步原则）**：
   - 所有对外文档（`README.md`、`docs/`、`skills/qbase-vault/SKILL.md`、`CHANGELOG.md` 等）统一以 `preview` 为默认主轨口径；
   - `canary` 仅作为面向开发与前沿自测的自动构建轨如实说明，不作为普通用户默认推荐；
-  - `qbase ui` / `qbase gui` 须与 CLI `--help` 一致标注为 `(experimental)`，不提前向普通用户主推桌面壳；
+  - `qbase ui` / `qbase gui` 命令行子命令须与 CLI `--help` 一致标注为 `(experimental)`；`preview` 轨自 `0.1.0-beta.1` 起已正式开放 macOS / Windows 桌面端安装包，对外文档与引导可提供桌面端与 CLI 双轨入口（不强绑桌面端，CLI 与 Skill 始终保持独立完整可用）；
   - 后续涉及命令面、分发通道、目录结构或阶段状态的变更，须在同 PR 或紧随的收口 PR 中同步维护全仓文档口径一致，并在修改 `docs/`、`skills/` 或 `CHANGELOG.md` 后运行 `pnpm site:sync`。
 - **对外文档禁混内部阶段与方案代号**：
   - 面向外部用户的 `README.md`、`docs/*.md`、`skills/qbase-vault/SKILL.md` 与 `site/` 不得出现 `D1a–D4`、`R0/S0`、`T1–T4`、`形态 A`、`Option B` 等内部里程碑或方案缩写，须使用外部用户可理解的产品与行为表述（仅 `docs/spec/changes/` 内部变更单除外）。

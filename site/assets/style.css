@@ -383,6 +383,140 @@ li {
   font-weight: 600;
 }
 
+.download-tabs {
+  margin: 1.25rem 0 2rem;
+}
+
+.download-tabs .os-tabpanel {
+  padding: 1.3rem 1.35rem;
+}
+
+.download-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  margin-bottom: 0.55rem;
+}
+
+.download-panel-head h2 {
+  margin: 0;
+  padding: 0;
+}
+
+.download-meta,
+.download-sources {
+  color: var(--ink-muted);
+  font-size: 0.88rem;
+}
+
+.download-sources {
+  overflow-wrap: anywhere;
+}
+
+.download-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  margin: 0.9rem 0 0.85rem;
+}
+
+.download-cta-row .download-sources {
+  margin: 0;
+}
+
+.checksum-box,
+.notice-box {
+  min-width: 0;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1rem;
+  margin-top: 1rem;
+}
+
+.checksum-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  min-width: 0;
+  margin-top: 0.45rem;
+}
+
+.checksum-hash {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.checksum-row .copy-btn {
+  flex: 0 0 auto;
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--ink-muted);
+}
+
+.checksum-row .copy-btn:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+  opacity: 1;
+}
+
+.checksum-row .copy-btn[data-copied="true"] {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.checksum-box pre {
+  margin: 0.75rem 0 0;
+  padding: 0.7rem 4rem 0.7rem 0.85rem;
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.notice-box h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.98rem;
+}
+
+.notice-box > :last-child {
+  margin-bottom: 0;
+}
+
+.download-alt {
+  margin-top: 1.25rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--border);
+}
+
+.download-alt h3 {
+  margin: 0 0 0.45rem;
+  font-size: 0.96rem;
+}
+
+.download-alt pre {
+  margin-bottom: 0;
+  padding-right: 4rem;
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .download-tabs .os-tabpanel {
+    padding: 1rem;
+  }
+  .checksum-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
 .stance-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));

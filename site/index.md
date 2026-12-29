@@ -12,6 +12,7 @@
 | 帮用户安装与初始化 qbase | [`/onboarding.md`](https://qbase.zgq.me/onboarding.md) · [`/docs/quickstart.md`](https://qbase.zgq.me/docs/quickstart.md) | 交互式引导脚本（首选）或快速上手原文（默认 `preview` 轨） |
 | 查已安装命令、Skill 与协议 | [`/docs/skill.md`](https://qbase.zgq.me/docs/skill.md) · [`/skills/qbase-vault/SKILL.md`](https://qbase.zgq.me/skills/qbase-vault/SKILL.md) · [`/spec/protocol-v0.md`](https://qbase.zgq.me/spec/protocol-v0.md) | 完整 CLI 命令、标准 Skill 正文与 `qbase/v0` 协议总览（含运行态、桌面端、分发、UI 与跨版本兼容子规范路由） |
 | 排查本地故障 | [本地诊断与可观测性](https://qbase.zgq.me/spec/diagnostics.md) | 日志读取、隐私边界与恢复入口 |
+| 获取桌面端安装包 | [`/download.html`](https://qbase.zgq.me/download.html) · [`/docs/download.md`](https://qbase.zgq.me/docs/download.md) | 多源下载、SHA-256 校验与安装说明 |
 | 查设计方法论与版本更新 | [`/docs/methodology.md`](https://qbase.zgq.me/docs/methodology.md) · [`/manifest.json`](https://qbase.zgq.me/manifest.json) · [`/changelog.md`](https://qbase.zgq.me/changelog.md) | 核心方法论、SHA-256 更新清单与演进日志 |
 
 ---
@@ -31,6 +32,8 @@
 
 ## 文档与入口
 
+- **下载 qbase**：桌面端安装包、多源下载、SHA-256 校验与 CLI 安装脚本。
+  - Markdown 原文：[https://qbase.zgq.me/docs/download.md](https://qbase.zgq.me/docs/download.md) · 网页版：[https://qbase.zgq.me/download.html](https://qbase.zgq.me/download.html)
 - **快速上手**：支持复制一句话交给你的 AI 自动装好，也可以按 4 步手动完成 CLI 安装、Skill 装入与目录初始化。
   - 交互式 Agent 引导：[https://qbase.zgq.me/onboarding.md](https://qbase.zgq.me/onboarding.md)
   - Markdown 原文：[https://qbase.zgq.me/docs/quickstart.md](https://qbase.zgq.me/docs/quickstart.md) · 网页版：[https://qbase.zgq.me/quickstart.html](https://qbase.zgq.me/quickstart.html)
@@ -77,6 +80,7 @@ Spec Index:  https://qbase.zgq.me/spec/capability-and-compatibility.md | https:/
 Manifest:    https://qbase.zgq.me/manifest.json
 ```
 
+- **桌面端下载**：[https://qbase.zgq.me/download.html](https://qbase.zgq.me/download.html) · Markdown：[https://qbase.zgq.me/docs/download.md](https://qbase.zgq.me/docs/download.md)
 - **安装脚本（默认 `preview` 轨）**：macOS / Linux [https://qbase.zgq.me/install.sh](https://qbase.zgq.me/install.sh) · Windows [https://qbase.zgq.me/install.ps1](https://qbase.zgq.me/install.ps1) · Preview 频道清单 [https://dl-qbase.zgq.me/channels/v2/preview.json](https://dl-qbase.zgq.me/channels/v2/preview.json)
-- **当前状态（`0.1.0-dev`）**：处于早期自用与小范围内测阶段，对外默认推荐 `preview` 轨，CLI、Skill 与文档高频迭代；Agent 可通过 [`manifest.json`](https://qbase.zgq.me/manifest.json) 随时检查更新。
+- **当前状态（`0.1.0-beta.1`）**：已开放 macOS Apple Silicon 与 Windows x64 桌面端内测安装包，对外默认推荐 `preview` 轨；Agent 可通过 [`manifest.json`](https://qbase.zgq.me/manifest.json) 随时检查更新。
 - **更多链接**：[网页首页](https://qbase.zgq.me/) · [演进日志](https://qbase.zgq.me/changelog.md) · [GitHub (zgq354/qbase)](https://github.com/zgq354/qbase)

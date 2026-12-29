@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "channel": "preview",
+  "version": "0.1.0-beta.1",
+  "published_at": "2026-12-29",
+  "release_url": "https://github.com/zgq354/qbase/releases/tag/v0.1.0-beta.1",
+  "checksums_url": "https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.1/SHA256SUMS.txt",
+  "manifest_url": "https://dl-qbase.zgq.me/channels/v2/preview.json",
+  "platforms": [
+    {
+      "id": "darwin-arm64",
+      "os_hint": "macos",
+      "name": "macOS",
+      "arch": "Apple Silicon (arm64)",
+      "format": "dmg",
+      "filename": "qbase-0.1.0-beta.1-arm64.dmg",
+      "size_bytes": 5222600,
+      "sha256": "b8f01aaa3ffe94af18b54d405c52719e3b1958b0b39d454d623a010104acb196",
+      "signature_note": "已通过 Apple Developer ID 签名与公证",
+      "install_note": "打开 .dmg 将 qbase 拖入「应用程序」，首次启动按引导自动安装本地服务与命令行入口。",
+      "verify_command": "shasum -a 256 qbase-0.1.0-beta.1-arm64.dmg",
+      "sources": [
+        {
+          "id": "r2",
+          "label": "官方直链（推荐）",
+          "url": "https://dl-qbase.zgq.me/installers/preview/darwin-arm64/qbase-0.1.0-beta.1-arm64.dmg",
+          "primary": true
+        },
+        {
+          "id": "github",
+          "label": "GitHub Releases 备源",
+          "url": "https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.1/qbase-0.1.0-beta.1-arm64.dmg",
+          "primary": false
+        }
+      ]
+    },
+    {
+      "id": "win32-x64",
+      "os_hint": "windows",
+      "name": "Windows",
+      "arch": "x64 (NSIS 安装包)",
+      "format": "exe",
+      "filename": "qbase-setup-0.1.0-beta.1.exe",
+      "size_bytes": 4200717,
+      "sha256": "f788f817169d153d9406d52cdb7dc1cf916aa4b288d4acfb65f3ae59b88f057f",
+      "signature_note": "暂未签发代码签名，功能完整（详见下方安全与校验说明）",
+      "install_note": "双击安装器即可安装或覆盖更新；安装程序与运行数据独立存放，重装与升级均保留本地知识库。",
+      "verify_command": "Get-FileHash -Algorithm SHA256 .\\qbase-setup-0.1.0-beta.1.exe",
+      "sources": [
+        {
+          "id": "r2",
+          "label": "官方直链（推荐）",
+          "url": "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-0.1.0-beta.1.exe",
+          "primary": true
+        },
+        {
+          "id": "github",
+          "label": "GitHub Releases 备源",
+          "url": "https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.1/qbase-setup-0.1.0-beta.1.exe",
+          "primary": false
+        }
+      ]
+    }
+  ]
+}

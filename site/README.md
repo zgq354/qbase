@@ -7,6 +7,7 @@
 - `methodology.html` — 核心方法论（单源：`docs/methodology.md`）
 - `quickstart.html` — 快速上手步骤（单源：`docs/quickstart.md`）
 - `skill.html` — CLI & Skill 使用参考（单源：`docs/skill.md`）
+- `download.html` / `docs/download.md` — 多源桌面端下载与校验说明（单源：`docs/releases/downloads.json`）
 - `favicon.svg` / `assets/og-image.png` — 站点 SVG 图标与 Open Graph / Twitter 社交分享图（1200×630）
 - `robots.txt` / `sitemap.xml` / `llms.txt` — 搜索引擎抓取规则、站点地图与 LLM 索引入口（`sitemap.xml` 与 `llms.txt` 由 `pnpm site:sync` 自动生成）
 - `install.sh` / `install.ps1` — macOS / Linux 与 Windows preview 安装引导脚本

@@ -4,18 +4,28 @@
   "protocol": "qbase/v0",
   "channel": "dev",
   "version": "0.1.0-dev",
-  "revision": "2ec8b5a",
-  "build_id": "0.1.0-dev.2ec8b5a",
-  "updated_at": "2026-12-29T06:20:25.348Z",
+  "revision": "6d59515",
+  "build_id": "0.1.0-dev.6d59515",
+  "updated_at": "2026-12-29T07:37:43.377Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
   "onboarding_url": "https://qbase.zgq.me/onboarding.md",
   "changelog_url": "https://qbase.zgq.me/changelog.md",
+  "download_url": "https://qbase.zgq.me/download.html",
+  "downloads": {
+    "channel": "preview",
+    "version": "0.1.0-beta.1",
+    "published_at": "2026-12-29",
+    "release_url": "https://github.com/zgq354/qbase/releases/tag/v0.1.0-beta.1",
+    "checksums_url": "https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.1/SHA256SUMS.txt",
+    "manifest_url": "https://dl-qbase.zgq.me/channels/v2/preview.json"
+  },
   "docs": {
     "methodology": "https://qbase.zgq.me/docs/methodology.md",
     "quickstart": "https://qbase.zgq.me/docs/quickstart.md",
-    "skill": "https://qbase.zgq.me/docs/skill.md"
+    "skill": "https://qbase.zgq.me/docs/skill.md",
+    "download": "https://qbase.zgq.me/docs/download.md"
   },
   "spec": {
     "version": "v0",
@@ -63,7 +73,7 @@
     "name": "qbase-vault",
     "channel": "dev",
     "version": "0.1.0-dev",
-    "build_id": "0.1.0-dev.2ec8b5a",
+    "build_id": "0.1.0-dev.6d59515",
     "url": "https://qbase.zgq.me/skills/qbase-vault/SKILL.md",
     "sha256": "e4388ff2c28269b7d63ba30f9f14f5f60797e75076243d0825d3bc38cfd75988"
   },

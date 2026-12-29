@@ -36,7 +36,9 @@
     });
 
     // OS / platform tab switchers
-    var isWindows = /Windows/i.test(navigator.userAgent || "");
+    var ua = navigator.userAgent || "";
+    var isWindows = /Windows/i.test(ua);
+    var isLinux = !isWindows && /Linux/i.test(ua) && !/Android/i.test(ua);
     document.querySelectorAll("[data-tabs]").forEach(function (group) {
       var tabs = Array.prototype.slice.call(group.querySelectorAll("[data-tab-index]"));
       var panels = Array.prototype.slice.call(group.querySelectorAll("[data-tab-panel]"));
@@ -62,6 +64,11 @@
           return t.getAttribute("data-os-hint") === "windows";
         });
         if (winIdx >= 0) activate(winIdx);
+      } else if (isLinux) {
+        var linuxIdx = tabs.findIndex(function (t) {
+          return t.getAttribute("data-os-hint") === "linux";
+        });
+        if (linuxIdx >= 0) activate(linuxIdx);
       }
     });
 

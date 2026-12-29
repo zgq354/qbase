@@ -39,7 +39,7 @@ Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qba
 ./qbase-install.ps1
 ```
 
-Windows 用户也可从[发布页](https://github.com/zgq354/qbase/releases)下载安装包 `qbase-setup-<版本号>.exe`。
+Windows 用户也可从[下载页](/download.html)或[发布页](https://github.com/zgq354/qbase/releases)下载安装包 `qbase-setup-<版本号>.exe`。
 :::tab 源码开发
 另需 Node.js 24、pnpm 和 Git：
 
@@ -56,10 +56,10 @@ qbase --help
 
 ### 桌面端安装与恢复（可选）
 
-桌面端安装包开放后，可从[官网](https://qbase.zgq.me/)或[发布页](https://github.com/zgq354/qbase/releases)下载：
+桌面端安装包可从[下载页](/download.html)或[发布页](https://github.com/zgq354/qbase/releases)获取：
 
 - **macOS（Apple Silicon）** 打开经签名公证的 `.dmg`，将 qbase 拖入「应用程序」。首次打开时按引导自动安装本地服务和命令行入口，随后就能新建或接入知识库，全程无需输入命令。
-- **Windows（x64）** 安装包暂未签发代码签名，通过浏览器下载与首次运行时可能先后触发两道 Microsoft Defender SmartScreen 提示：浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」，双击运行弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。可对照[发布页](https://github.com/zgq354/qbase/releases)中的 `SHA256SUMS.txt` 校验摘要，或通过上方 PowerShell 脚本安装后运行 `qbase ui` (experimental) 打开浏览器工作台。
+- **Windows（x64）** 安装包暂未签发代码签名，通过浏览器下载与首次运行时可能先后触发两道 Microsoft Defender SmartScreen 提示：浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」，双击运行弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。可在[下载页](/download.html)查看 SHA-256 校验说明及[发布页](https://github.com/zgq354/qbase/releases)中的 `SHA256SUMS.txt`，或通过上方 PowerShell 脚本安装后运行 `qbase ui` (experimental) 打开浏览器工作台。
 
 在桌面端「设置」中可以一键重启、修复或安全卸载本地服务。卸载默认保留知识库、备份、跟踪列表、偏好与 Skill，也可在确认框里勾选一并卸载已安装的 AI 助手 Skill。需要排障时，点「打开日志目录」。安装或连接失败时也能从失败页打开目录。只要命令行入口仍在，即使服务未启动，也能用 `qbase logs` 离线查看本地诊断日志。
 
