@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   classifyGuiManifestAvailability,
+  classifyGuiUpdateGuard,
+  GuiUpdateGuardError,
   guiExitCode,
   compareStrictSemver,
   compareGuiVersionForChannel,
@@ -38,6 +40,22 @@ test("live GUI manifest metadata resolves availability, notes and channel alignm
 test("GUI rollback is an unsuccessful CLI outcome", () => {
   assert.equal(guiExitCode({ state: "rolled_back" }), 1);
   assert.equal(guiExitCode({ state: "committed" }), 0);
+});
+
+test("desktop update guard classifies all stable blocking reasons", () => {
+  const cases = [
+    [{ target: "/Applications/qbase.app", competitors: 0 }, "target_missing"],
+    [{ oldVersion: "1", hasCurrent: true, target: "/Applications/qbase.app", currentPath: "/Volumes/qbase.app", currentVersion: "1", competitors: 0 }, "alternate_or_mounted_running"],
+    [{ oldVersion: "1", hasCurrent: true, target: "/Applications/qbase.app", competitors: 0 }, "alternate_or_mounted_running"],
+    [{ oldVersion: "2", hasCurrent: true, target: "/Applications/qbase.app", currentPath: "/Applications/qbase.app", currentVersion: "1", competitors: 0 }, "version_mismatch"],
+    [{ oldVersion: "2", hasCurrent: true, target: "/Applications/qbase.app", currentPath: "/Applications/qbase.app", competitors: 0 }, "version_mismatch"],
+    [{ oldVersion: "1", hasCurrent: false, target: "/Applications/qbase.app", competitors: 2 }, "duplicate_app"],
+    [{ oldVersion: "1", hasCurrent: true, target: "/Applications/qbase.app", currentPath: "/Applications/qbase.app", currentVersion: "1", competitors: 0 }, undefined],
+    [{ oldVersion: "1", hasCurrent: false, target: "/Applications/qbase.app", competitors: 0 }, undefined],
+  ] as const;
+  for (const [input, code] of cases) assert.equal(classifyGuiUpdateGuard(input), code);
+  const error = new GuiUpdateGuardError("target_missing", "missing");
+  assert.equal(error.code, "target_missing");
 });
 
 test("desktop GUI identity and Windows installation target use qbase paths", () => {

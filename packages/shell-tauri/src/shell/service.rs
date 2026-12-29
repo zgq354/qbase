@@ -11,7 +11,7 @@ use crate::{
 use std::time::Duration;
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::Child,
     sync::{atomic::Ordering, mpsc},
@@ -228,10 +228,10 @@ fn is_update_swapping_line(line: &str) -> bool {
 fn wait_for_update(
     control: Control,
     mut done: Completion,
-    wait: impl FnOnce(&Control) -> bool + Send + 'static,
+    wait: impl FnOnce(&Control) -> (bool, Option<&'static str>) + Send + 'static,
 ) {
     thread::spawn(move || {
-        done.success = wait(&control);
+        (done.success, done.gui_error_code) = wait(&control);
         control.send(Event::UpdateFinished(done));
     });
 }
@@ -249,6 +249,57 @@ fn wait_for_core_update(mut child: Child, control: &Control) -> bool {
         }
     }
     child.wait().is_ok_and(|status| status.success())
+}
+
+const GUI_UPDATE_ERROR_LIMIT: usize = 16 * 1024;
+fn gui_update_code(code: &str) -> Option<&'static str> {
+    match code {
+        "alternate_or_mounted_running" => Some("alternate_or_mounted_running"),
+        "target_missing" => Some("target_missing"),
+        "version_mismatch" => Some("version_mismatch"),
+        "duplicate_app" => Some("duplicate_app"),
+        _ => None,
+    }
+}
+fn gui_update_error(code: &str) -> Option<&'static str> {
+    match code {
+        "alternate_or_mounted_running" => Some("当前运行的是磁盘映像或其他目录中的副本。请先退出 qbase 并推出 DMG 映像，再从「应用程序」重新打开后重试更新。"),
+        "target_missing" => Some("未在「应用程序」目录找到 qbase。请先将 qbase 拖入「应用程序」，退出当前窗口并从「应用程序」打开后再试。"),
+        "version_mismatch" => Some("当前运行的桌面端版本与「应用程序」目录中的版本不一致。请先完全退出 qbase，再从「应用程序」重新打开后重试更新。"),
+        "duplicate_app" => Some("检测到多个 qbase 桌面端副本。请仅保留「应用程序」目录中的一份，退出其他副本后重试更新。"),
+        _ => None,
+    }
+}
+fn gui_update_result(code: Option<&str>) -> &'static str {
+    match code {
+        Some("alternate_or_mounted_running") => "update_all_gui_alternate_or_mounted_running",
+        Some("target_missing") => "update_all_gui_target_missing",
+        Some("version_mismatch") => "update_all_gui_version_mismatch",
+        Some("duplicate_app") => "update_all_gui_duplicate_app",
+        _ => "update_all_gui_failed",
+    }
+}
+fn parse_gui_update_error_code(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.is_empty() || bytes.len() > GUI_UPDATE_ERROR_LIMIT {
+        return None;
+    }
+    let value = serde_json::from_slice::<Value>(bytes).ok()?;
+    if value.get("ok").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    value.get("code").and_then(Value::as_str).and_then(gui_update_code)
+}
+
+fn wait_for_gui_update(mut child: Child) -> (bool, Option<&'static str>) {
+    let mut bytes = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        let _ = stdout.take((GUI_UPDATE_ERROR_LIMIT + 1) as u64).read_to_end(&mut bytes);
+    }
+    let status = child.wait().is_ok_and(|status| status.success());
+    if status {
+        return (true, None);
+    }
+    (false, parse_gui_update_error_code(&bytes))
 }
 
 fn current(issuer: &str, session: Option<&Session>, daemon: &daemon::Daemon) -> bool {
@@ -379,7 +430,7 @@ impl Shell {
                 let args: &[&str] = if action == Action::UpdateCore {
                     &["update"]
                 } else {
-                    &["gui", "update"]
+                    &["gui", "update", "--json"]
                 };
                 let start = maintenance::guarded(&paths::managed(), || {
                     let file = verified_launcher()?;
@@ -387,27 +438,24 @@ impl Shell {
                     Ok(file)
                 })
                 .and_then(|file| {
-                    if action == Action::UpdateCore {
-                        paths::launch_piped_stdout(file, args)
-                    } else {
-                        paths::launch(file, args)
-                    }
+                    paths::launch_piped_stdout(file, args)
                 });
                 match start {
-                    Ok(mut child) => {
+                    Ok(child) => {
                         self.updating = true;
                         let done = Completion {
                             action,
                             success: false,
                             core_updated: false,
+                            gui_error_code: None,
                             issuer: job.issuer,
                             reply: job.reply,
                         };
                         wait_for_update(self.control.clone(), done, move |control| {
                             if action == Action::UpdateCore {
-                                wait_for_core_update(child, control)
+                                (wait_for_core_update(child, control), None)
                             } else {
-                                child.wait().is_ok_and(|s| s.success())
+                                wait_for_gui_update(child)
                             }
                         });
                         return;
@@ -430,6 +478,7 @@ impl Shell {
                             action: Action::UpdateAll,
                             success: false,
                             core_updated: false,
+                            gui_error_code: None,
                             issuer: job.issuer,
                             reply: job.reply,
                         };
@@ -441,10 +490,13 @@ impl Shell {
                                 control
                                     .update_all_gui_phase
                                     .store(true, Ordering::SeqCst);
-                                done.success = verified_launcher()
-                                    .and_then(|file| paths::launch(file, &["gui", "update"]))
-                                    .and_then(|mut child| child.wait().map_err(Into::into))
-                                    .is_ok_and(|status| status.success());
+                                let result = verified_launcher()
+                                    .and_then(|file| paths::launch_piped_stdout(file, &["gui", "update", "--json"]))
+                                    .map(wait_for_gui_update);
+                                if let Ok((success, code)) = result {
+                                    done.success = success;
+                                    done.gui_error_code = code;
+                                }
                             }
                             control.send(Event::UpdateFinished(done));
                         });
@@ -523,7 +575,7 @@ impl Shell {
                 self.service_result = Some(if done.success {
                     "update_core"
                 } else if done.core_updated {
-                    "update_all_gui_failed"
+                    gui_update_result(done.gui_error_code)
                 } else {
                     "failed"
                 });
@@ -539,12 +591,13 @@ impl Shell {
                 self.control.send(Event::ReopenSurface(surface, label));
             }
         }
+        let gui_message = done.gui_error_code.and_then(gui_update_error);
         let _ = done.reply.send(if done.success {
             Ok(json!({"completed":true}))
         } else if done.action == Action::UpdateGui {
-            Err("桌面端更新失败，请稍后重试。".into())
+            Err(gui_message.unwrap_or("桌面端更新失败，请稍后重试。").into())
         } else if done.action == Action::UpdateAll && done.core_updated {
-            Err("本地服务已更新，桌面端更新失败，请稍后重试。".into())
+            Err(gui_message.map(|message| format!("本地服务已更新。{message}")).unwrap_or_else(|| "本地服务已更新，桌面端更新失败，请稍后重试。".into()))
         } else {
             Err("本地服务更新失败，请稍后重试。".into())
         });
@@ -727,10 +780,11 @@ fn update_wait_does_not_block_close_and_completion_survives_cancellation() {
         issuer: "original".into(),
         success: false,
         core_updated: false,
+        gui_error_code: None,
         reply,
     };
     wait_for_update(control.clone(), done, move |_| {
-        blocked.recv_timeout(Duration::from_secs(3)).is_ok()
+        (blocked.recv_timeout(Duration::from_secs(3)).is_ok(), None)
     });
     control.send(Event::Close(WindowTarget::Surface(
         Surface::Main,
@@ -746,6 +800,25 @@ fn update_wait_does_not_block_close_and_completion_survives_cancellation() {
         event,
         Event::UpdateFinished(Completion { success: true, .. })
     ));
+}
+
+#[test]
+fn gui_update_error_mapping_is_stable_and_unknown_codes_fall_back() {
+    assert!(gui_update_error("target_missing").unwrap().contains("应用程序"));
+    assert!(gui_update_error("alternate_or_mounted_running").unwrap().contains("推出 DMG"));
+    assert!(gui_update_error("version_mismatch").unwrap().contains("完全退出"));
+    assert!(gui_update_error("duplicate_app").unwrap().contains("多个 qbase"));
+    assert_eq!(gui_update_error("future_code"), None);
+    assert_eq!(gui_update_result(Some("duplicate_app")), "update_all_gui_duplicate_app");
+    assert_eq!(gui_update_result(None), "update_all_gui_failed");
+    assert_eq!(
+        parse_gui_update_error_code(br#"{"ok":false,"code":"alternate_or_mounted_running","error":"blocked"}"#),
+        Some("alternate_or_mounted_running")
+    );
+    assert_eq!(parse_gui_update_error_code(br#"{"ok":true,"code":"target_missing"}"#), None);
+    assert_eq!(parse_gui_update_error_code(br#"{"ok":false,"code":"future_code"}"#), None);
+    assert_eq!(parse_gui_update_error_code(b"Quit the alternate or mounted application first"), None);
+    assert_eq!(parse_gui_update_error_code(&vec![b' '; GUI_UPDATE_ERROR_LIMIT + 1]), None);
 }
 
 #[test]

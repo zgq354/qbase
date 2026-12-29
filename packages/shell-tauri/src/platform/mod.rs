@@ -154,6 +154,42 @@ pub fn check_executable_eligibility(path: &std::path::Path) -> std::result::Resu
     Ok(())
 }
 
+pub fn classify_runtime_location(path: &std::path::Path) -> Option<&'static str> {
+    let components: Vec<_> = path.components().filter_map(|part| part.as_os_str().to_str()).collect();
+    if components.iter().any(|part| *part == "AppTranslocation") {
+        return Some("app_translocation");
+    }
+    if components.first() == Some(&"/") && components.get(1) == Some(&"Volumes") {
+        return Some("mounted_volume");
+    }
+    None
+}
+
+#[cfg(test)]
+mod runtime_location_tests {
+    use super::classify_runtime_location;
+    use std::path::Path;
+
+    #[test]
+    fn classifies_only_exact_path_components() {
+        assert_eq!(classify_runtime_location(Path::new("/Volumes/QBase/qbase.app/Contents/MacOS/qbase")), Some("mounted_volume"));
+        assert_eq!(classify_runtime_location(Path::new("/private/var/folders/x/AppTranslocation/ABC/d/qbase")), Some("app_translocation"));
+        assert_eq!(classify_runtime_location(Path::new("/Applications/qbase.app/Contents/MacOS/qbase")), None);
+        assert_eq!(classify_runtime_location(Path::new("/Users/test/Applications/qbase.app/Contents/MacOS/qbase")), None);
+        assert_eq!(classify_runtime_location(Path::new("/tmp/notVolumes/qbase")), None);
+        assert_eq!(classify_runtime_location(Path::new("/tmp/AppTranslocation-copy/qbase")), None);
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn runtime_location() -> Option<&'static str> {
+    let path = current_canonical_exe().ok()?;
+    classify_runtime_location(&path)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn runtime_location() -> Option<&'static str> { None }
+
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn current_canonical_exe() -> std::result::Result<PathBuf, String> {
     let raw = std::env::current_exe().map_err(|_| "无法定位当前应用可执行文件".to_string())?;

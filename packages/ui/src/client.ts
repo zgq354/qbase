@@ -71,9 +71,10 @@ type Grant = {
   shell_hint?: ShellHint;
   gui_update?: GuiUpdate;
   gui_version?: string;
+  runtime_location?: "app_translocation" | "mounted_volume";
   surface?: Surface;
   settings_section?: string;
-  service_result?: "restart" | "update_core" | "update_all_gui_failed" | "failed";
+  service_result?: "restart" | "update_core" | "update_all_gui_failed" | "update_all_gui_alternate_or_mounted_running" | "update_all_gui_target_missing" | "update_all_gui_version_mismatch" | "update_all_gui_duplicate_app" | "failed";
   host_capabilities?: HostCapabilities;
 };
 
@@ -243,6 +244,8 @@ async function yieldNativeForeground(isDesktop = desktop, invoke = window.__TAUR
 }
 export const guiVersion = typeof injected === "object" && typeof injected?.gui_version === "string"
   ? injected.gui_version.trim() || undefined : undefined;
+export const runtimeLocation = typeof injected === "object" && (injected?.runtime_location === "app_translocation" || injected?.runtime_location === "mounted_volume")
+  ? injected.runtime_location : undefined;
 export const guiUpdate: GuiUpdate =
   typeof injected === "object" ? parseGuiUpdate(injected?.gui_update) : { state: "unavailable" };
 export const serviceResult = typeof injected === "object" && injected?.surface === "settings"

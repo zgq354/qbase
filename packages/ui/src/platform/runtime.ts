@@ -20,7 +20,7 @@ export type HostCliLauncherBridge = {
 };
 
 export type HostServiceLifecycleBridge = {
-  readonly result?: "restart" | "update_core" | "update_all_gui_failed" | "failed" | undefined;
+  readonly result?: "restart" | "update_core" | "update_all_gui_failed" | "update_all_gui_alternate_or_mounted_running" | "update_all_gui_target_missing" | "update_all_gui_version_mismatch" | "update_all_gui_duplicate_app" | "failed" | undefined;
   readonly supported: boolean;
   readonly supportsUpdateAll?: boolean;
   readonly run: (action: ServiceAction) => Promise<{ supported: boolean; started?: boolean }>;
@@ -63,6 +63,7 @@ export type HostBridge = {
   readonly initialSettingsSection?: SettingsSection | undefined;
   readonly guiUpdate: GuiUpdate;
   readonly guiVersion?: string;
+  readonly runtimeLocation?: "app_translocation" | "mounted_volume";
   readonly expiredMessage: string;
   readonly openSurface: (surface: Surface, options?: { section?: SettingsSection }) => void;
   readonly syncWindowTheme?: (theme: ThemeMode) => void;

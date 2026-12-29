@@ -7,6 +7,7 @@ import {
   getAutostartStatus,
   guiUpdate,
   guiVersion,
+  runtimeLocation,
   hostCapabilities,
   initialSurface,
   initialSettingsSection,
@@ -25,6 +26,7 @@ export function createProductionHost(): HostBridge {
     ...(initialSettingsSection && { initialSettingsSection }),
     guiUpdate,
     ...(guiVersion && { guiVersion }),
+    ...(runtimeLocation && { runtimeLocation }),
     expiredMessage: expired,
     openSurface,
     syncWindowTheme: (theme: ThemeMode) => {

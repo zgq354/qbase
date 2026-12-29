@@ -232,6 +232,19 @@ test("settings skeleton labels the service card instead of a bare run state", ()
   assert.doesNotMatch(html, /正在加载运行状态/);
 });
 
+test("settings renders mounted-volume runtime guidance and preserves mapped update failures", () => {
+  const harness = mountSettings({ status: statusOf(), host: { runtimeLocation: "mounted_volume" } });
+  const html = renderToStaticMarkup(React.createElement(harness.Settings, harness.props));
+  assert.match(html, /当前正从磁盘映像或外置卷运行/);
+  assert.match(html, /推出磁盘映像后再从「应用程序」打开/);
+  const settingsSource = source("modules/settings/settings.tsx");
+  for (const phrase of ["alternate_or_mounted_running", "target_missing", "version_mismatch", "duplicate_app"]) {
+    assert.ok(settingsSource.includes(phrase), phrase);
+  }
+  assert.match(settingsSource, /当前运行在系统临时隔离目录/);
+  assert.doesNotMatch(settingsSource, /<style\b/);
+});
+
 // ---------- 2. removable Skill negotiation ----------
 
 test("removableSkills requires the modern connector capability before offering removal", () => {

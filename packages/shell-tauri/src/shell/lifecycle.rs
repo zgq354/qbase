@@ -169,6 +169,7 @@ pub fn script(
             "surface": surface,
             "gui_update": crate::bootstrap::hint(),
             "gui_version": env!("QBASE_GUI_VERSION"),
+            "runtime_location": crate::platform::runtime_location(),
             "host_capabilities": host_capabilities(
                 surface,
                 crate::platform::picker::is_supported(),
@@ -182,7 +183,7 @@ pub fn script(
         if let Some(section @ ("about" | "cli")) = settings_section {
             grant["settings_section"] = serde_json::json!(section);
         }
-        if let Some(result @ ("restart" | "update_core" | "update_all_gui_failed" | "failed")) =
+        if let Some(result @ ("restart" | "update_core" | "update_all_gui_failed" | "update_all_gui_alternate_or_mounted_running" | "update_all_gui_target_missing" | "update_all_gui_version_mismatch" | "update_all_gui_duplicate_app" | "failed")) =
             service_result
         {
             grant["service_result"] = serde_json::json!(result);

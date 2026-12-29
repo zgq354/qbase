@@ -287,6 +287,7 @@ export function createPreviewHost({
     initialSurface: config.surface === "settings" ? "settings" : "main",
     ...(initialSettingsSection && { initialSettingsSection }),
     guiUpdate,
+    ...(isDesktop && config.scenario === "manual-gui-update" && { runtimeLocation: "mounted_volume" as const }),
     ...(isDesktop && config.cli !== "legacy" && { guiVersion: config.scenario === "channel-skew" ? "0.2.0" : "0.2.0-preview.3" }),
     expiredMessage: isDesktop ? "会话失效，等待桌面端重新连接" : "会话失效，请重新运行 qbase ui",
     openSurface(surface: Surface, options?: { section?: "about" | "cli" }) {

@@ -4,6 +4,7 @@ import { DEFAULT_SKELETON_REVEAL_DELAY_MS, ModuleSkeleton } from "../../componen
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Outcome, Vault, VaultOpenMode, VaultSummary } from "@qbase/core/daemon-protocol";
 import type { Client } from "../../client";
+import { useHostBridge } from "../../platform/runtime";
 import { StableCopyLabel } from "../../components/StableCopyLabel";
 import { toast } from "../../components/Toaster";
 import { Tooltip } from "../../components/Tooltip";
@@ -118,6 +119,7 @@ export default function OverviewHealthModule({
   onNavigateBackupSync,
   onNavigateIntegrations,
 }: OverviewHealthProps) {
+  const host = useHostBridge();
   const sessionExpired = useAppStore((s) => s.sessionExpired);
   const connection = useAppStore((s) => (s.sessionExpired ? "已断开" : s.connection));
   const saving = useAppStore((s) => Boolean(s.pendingWrites[vault.vaultKey]));
@@ -548,6 +550,19 @@ export default function OverviewHealthModule({
             </button>
           </div>
         </output>
+      )}
+
+      {host.runtimeLocation && (
+        <div className="status-banner banner-warn" role="status">
+          <div className="banner-body">
+            <strong className="banner-title">当前运行位置提示</strong>
+            <div className="banner-detail">
+              {host.runtimeLocation === "mounted_volume"
+                ? "当前正从磁盘映像或外置卷运行。建议先将 qbase 拖入「应用程序」、推出磁盘映像后再从「应用程序」打开，以正常使用开机自启与应用内更新。"
+                : "当前运行在系统临时隔离目录。建议将 qbase 复制到「应用程序」后重新打开。"}
+            </div>
+          </div>
+        </div>
       )}
 
       <section className="card accumulation-card" aria-label="知识沉淀摘要">
