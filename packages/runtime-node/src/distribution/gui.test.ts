@@ -7,6 +7,7 @@ import {
   classifyGuiManifestAvailability,
   classifyGuiUpdateGuard,
   GuiUpdateGuardError,
+  resolveGuiTargetForAction,
   guiExitCode,
   compareStrictSemver,
   compareGuiVersionForChannel,
@@ -21,7 +22,7 @@ import {
 } from "./gui.js";
 import { isLegacyPreviewRoot } from "./legacy-preview-compat.js";
 import type { InstallIdentity } from "./install-identity.js";
-import { codesignRequirement, guiBundleId, hasArm64MachO, mac, windowsGuiPath } from "./gui-native.js";
+import { codesignRequirement, DuplicateOrRelocatedGuiError, guiBundleId, hasArm64MachO, mac, windowsGuiPath } from "./gui-native.js";
 import { component, project } from "./manifest-v2.js";
 import { resolveGuiUpdateFromManifest } from "@qbase/core/daemon-protocol";
 
@@ -56,6 +57,21 @@ test("desktop update guard classifies all stable blocking reasons", () => {
   for (const [input, code] of cases) assert.equal(classifyGuiUpdateGuard(input), code);
   const error = new GuiUpdateGuardError("target_missing", "missing");
   assert.equal(error.code, "target_missing");
+});
+
+test("duplicate installed applications map to structured duplicate_app guard on update", async () => {
+  await assert.rejects(
+    resolveGuiTargetForAction("update", async () => {
+      throw new DuplicateOrRelocatedGuiError();
+    }),
+    (err: unknown) => err instanceof GuiUpdateGuardError && err.code === "duplicate_app",
+  );
+  await assert.rejects(
+    resolveGuiTargetForAction("install", async () => {
+      throw new DuplicateOrRelocatedGuiError();
+    }),
+    (err: unknown) => err instanceof DuplicateOrRelocatedGuiError && !(err instanceof GuiUpdateGuardError),
+  );
 });
 
 test("desktop GUI identity and Windows installation target use qbase paths", () => {

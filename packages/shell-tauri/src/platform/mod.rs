@@ -155,11 +155,18 @@ pub fn check_executable_eligibility(path: &std::path::Path) -> std::result::Resu
 }
 
 pub fn classify_runtime_location(path: &std::path::Path) -> Option<&'static str> {
-    let components: Vec<_> = path.components().filter_map(|part| part.as_os_str().to_str()).collect();
-    if components.iter().any(|part| *part == "AppTranslocation") {
+    let mut components = path.components();
+    let first = components.next();
+    let second = components.next();
+    if path
+        .components()
+        .any(|part| matches!(part, std::path::Component::Normal(name) if name == "AppTranslocation"))
+    {
         return Some("app_translocation");
     }
-    if components.first() == Some(&"/") && components.get(1) == Some(&"Volumes") {
+    if matches!(first, Some(std::path::Component::RootDir))
+        && matches!(second, Some(std::path::Component::Normal(name)) if name == "Volumes")
+    {
         return Some("mounted_volume");
     }
     None

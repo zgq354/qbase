@@ -8,7 +8,7 @@ export { parseStrictSemver, compareStrictSemver, compareGuiVersionForChannel } f
 import type { ShellHost } from "./update-host.js";
 import type { InstallIdentity } from "./install-identity.js";
 import { component, origin, project, checksum, label } from "./manifest-v2.js";
-import { competitors, guard, guiTarget, inspect, mac, place, present, run, signer } from "./gui-native.js";
+import { competitors, DuplicateOrRelocatedGuiError, guard, guiTarget, inspect, mac, place, present, run, signer } from "./gui-native.js";
 import { unzip } from "./windows-archive.js";
 import { isLegacyPreviewRoot } from "./legacy-preview-compat.js";
 
@@ -33,6 +33,20 @@ export class GuiUpdateGuardError extends Error {
   constructor(readonly code: GuiUpdateGuardCode, message: string) {
     super(message);
     this.name = "GuiUpdateGuardError";
+  }
+}
+
+export async function resolveGuiTargetForAction(
+  action: "install" | "update",
+  resolveTarget: () => Promise<string> = guiTarget,
+): Promise<string> {
+  try {
+    return await resolveTarget();
+  } catch (err) {
+    if (action === "update" && err instanceof DuplicateOrRelocatedGuiError) {
+      throw new GuiUpdateGuardError("duplicate_app", err.message);
+    }
+    throw err;
   }
 }
 
@@ -382,7 +396,7 @@ export async function guiOperation(host: ShellHost, id: InstallIdentity, service
   const projected = project(manifest, id.channel, platform);
   requireAutoGui(projected, id.channel, platform);
   const gui = manifest.components.platforms[platform].gui;
-  const target = await guiTarget();
+  const target = await resolveGuiTargetForAction(action);
   guard(signer, "No trusted GUI publisher configured");
   const old = await inspect(target);
   if (action === "update" && !old) throw new GuiUpdateGuardError("target_missing", "No desktop application was found at the update target");
