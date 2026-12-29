@@ -1,4 +1,7 @@
 import { syncInstallers } from "./release/sync-installers.mjs";
+import { validateDownloads } from "./release/downloads-schema.mjs";
+import { renderHomeTemplate } from "./release/home-template.mjs";
+export { validateDownloads } from "./release/downloads-schema.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
@@ -8,28 +11,6 @@ const root = resolve(import.meta.dirname, "..");
 syncInstallers(root);
 const siteDir = resolve(root, "site");
 const baseUrl = "https://qbase.zgq.me";
-
-export function validateDownloads(downloads) {
-  const fail = (message) => { throw new Error(`Invalid downloads.json: ${message}`); };
-  if (!downloads || downloads.schema_version !== 1) fail("schema_version must be 1");
-  if (typeof downloads.version !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(downloads.version)) fail("version is invalid");
-  if (!["preview", "beta", "canary", "stable"].includes(downloads.channel)) fail("channel is invalid");
-  for (const key of ["release_url", "checksums_url", "manifest_url"]) if (typeof downloads[key] !== "string" || !downloads[key].startsWith("https://")) fail(`${key} must use https`);
-  if (!Array.isArray(downloads.platforms) || downloads.platforms.length === 0) fail("platforms must be non-empty");
-  for (const platform of downloads.platforms) {
-    if (!/^[a-f0-9]{64}$/.test(platform.sha256)) fail(`${platform.id} sha256 is invalid`);
-    if (!Number.isInteger(platform.size_bytes) || platform.size_bytes <= 0) fail(`${platform.id} size_bytes must be a positive integer`);
-    if (!Array.isArray(platform.sources) || platform.sources.length === 0) fail(`${platform.id} sources must be non-empty`);
-    const ids = new Set(); const urls = new Set(); let primaryCount = 0;
-    for (const source of platform.sources) {
-      if (typeof source.id !== "string" || !source.id || ids.has(source.id)) fail(`${platform.id} source ids must be unique`);
-      if (typeof source.url !== "string" || !source.url.startsWith("https://") || urls.has(source.url)) fail(`${platform.id} source urls must be unique https URLs`);
-      ids.add(source.id); urls.add(source.url); if (source.primary === true) primaryCount += 1;
-    }
-    if (primaryCount !== 1) fail(`${platform.id} must have exactly one primary source`);
-  }
-  return downloads;
-}
 
 function sha256File(filePath) {
   return createHash("sha256").update(readFileSync(filePath)).digest("hex");
@@ -538,12 +519,10 @@ const skillBuildId = skillChannel === "dev" ? `${skillVersion}.${revision}` : sk
 const cssVersion = sha256File(resolve(siteDir, "assets/style.css")).slice(0, 8);
 const jsVersion = sha256File(resolve(siteDir, "assets/theme.js")).slice(0, 8);
 
-// Keep site/index.html asset query versions synced too
-const indexPath = resolve(siteDir, "index.html");
-const indexHtml = readFileSync(indexPath, "utf8")
-  .replace(/\/assets\/style\.css(?:\?v=[a-f0-9]+)?/g, `/assets/style.css?v=${cssVersion}`)
-  .replace(/\/assets\/theme\.js(?:\?v=[a-f0-9]+)?/g, `/assets/theme.js?v=${jsVersion}`);
-writeFileSync(indexPath, indexHtml, "utf8");
+const templatePath = resolve(root, "docs/index.template.html");
+const template = readFileSync(templatePath, "utf8");
+const indexHtml = renderHomeTemplate(template, { version: siteVersion, channel, cssVersion, jsVersion });
+writeFileSync(resolve(siteDir, "index.html"), indexHtml, "utf8");
 
 // Render docs/*.md -> site/*.html + raw site/docs/*.md
 for (const slug of ["methodology", "quickstart", "skill"]) {
