@@ -8,7 +8,7 @@ export { parseStrictSemver, compareStrictSemver, compareGuiVersionForChannel } f
 import type { ShellHost } from "./update-host.js";
 import type { InstallIdentity } from "./install-identity.js";
 import { component, origin, project, checksum, label } from "./manifest-v2.js";
-import { competitors, guard, guiTarget, inspect, mac, place, present, run, signer } from "./gui-native.js";
+import { competitors, DuplicateOrRelocatedGuiError, guard, guiTarget, inspect, mac, place, present, run, signer } from "./gui-native.js";
 import { unzip } from "./windows-archive.js";
 import { isLegacyPreviewRoot } from "./legacy-preview-compat.js";
 
@@ -25,6 +25,48 @@ export class GuiNotPublishedOnChannelError extends Error {
     this.channel = channel;
     this.platform = platform;
   }
+}
+
+export type GuiUpdateGuardCode = "target_missing" | "alternate_or_mounted_running" | "version_mismatch" | "duplicate_app";
+
+export class GuiUpdateGuardError extends Error {
+  constructor(readonly code: GuiUpdateGuardCode, message: string) {
+    super(message);
+    this.name = "GuiUpdateGuardError";
+  }
+}
+
+export async function resolveGuiTargetForAction(
+  action: "install" | "update",
+  resolveTarget: () => Promise<string> = guiTarget,
+): Promise<string> {
+  try {
+    return await resolveTarget();
+  } catch (err) {
+    if (action === "update" && err instanceof DuplicateOrRelocatedGuiError) {
+      throw new GuiUpdateGuardError("duplicate_app", err.message);
+    }
+    throw err;
+  }
+}
+
+export function classifyGuiUpdateGuard(input: {
+  oldVersion?: string;
+  hasCurrent?: boolean;
+  currentPath?: string;
+  currentVersion?: string;
+  target: string;
+  competitors: number;
+}): GuiUpdateGuardCode | undefined {
+  if (!input.oldVersion) return "target_missing";
+  const running = input.hasCurrent ?? (input.currentPath !== undefined || input.currentVersion !== undefined);
+  if (running) {
+    if (input.currentPath !== input.target) return "alternate_or_mounted_running";
+    if (input.currentVersion !== input.oldVersion) return "version_mismatch";
+    return undefined;
+  }
+  if (input.competitors > 0) return "duplicate_app";
+  return undefined;
 }
 
 export function requireAutoGui(projected: ReturnType<typeof project>, channel: string, platform: string) {
@@ -354,20 +396,27 @@ export async function guiOperation(host: ShellHost, id: InstallIdentity, service
   const projected = project(manifest, id.channel, platform);
   requireAutoGui(projected, id.channel, platform);
   const gui = manifest.components.platforms[platform].gui;
-  const target = await guiTarget();
+  const target = await resolveGuiTargetForAction(action);
   guard(signer, "No trusted GUI publisher configured");
   const old = await inspect(target);
-  guard(
-    action === "install" ? !old : !!old,
-    "Choose gui install for a missing target or gui update for an existing application",
-  );
+  if (action === "update" && !old) throw new GuiUpdateGuardError("target_missing", "No desktop application was found at the update target");
+  guard(action === "install" ? !old : !!old, "Choose gui install for a missing target or gui update for an existing application");
   const current = await shell(id);
-  if (current)
-    guard(
-      old && current.status.canonical_path === target && current.status.gui_version === old.version,
-      "Quit the alternate or mounted application first",
-    );
-  else guard((await competitors()) === 0, "Quit the older shell manually and retry");
+  const competitorCount = current ? 0 : await competitors();
+  if (action === "install") {
+    if (current) guard(false, "Quit the alternate or mounted application first");
+    else guard(competitorCount === 0, "Quit the older shell manually and retry");
+  } else {
+    const guardCode = classifyGuiUpdateGuard({
+      ...(old && { oldVersion: old.version }),
+      hasCurrent: Boolean(current),
+      target,
+      ...(current && typeof current.status.canonical_path === "string" && { currentPath: current.status.canonical_path }),
+      ...(current && typeof current.status.gui_version === "string" && { currentVersion: current.status.gui_version }),
+      competitors: competitorCount,
+    });
+    if (guardCode) throw new GuiUpdateGuardError(guardCode, `Desktop update blocked: ${guardCode}`);
+  }
   const ref = component("gui", gui, "zip");
   const bytes = await services.download(origin + "/" + ref.path, ref.size, 180000);
   guard(

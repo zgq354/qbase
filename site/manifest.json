@@ -4,9 +4,9 @@
   "protocol": "qbase/v0",
   "channel": "preview",
   "version": "0.1.0-beta.2",
-  "revision": "ecf0dd0",
+  "revision": "11feae2",
   "build_id": "0.1.0-beta.2",
-  "updated_at": "2026-12-29T13:21:05.194Z",
+  "updated_at": "2026-12-29T17:40:17.807Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -30,12 +30,12 @@
   "spec": {
     "version": "v0",
     "url": "https://qbase.zgq.me/spec/protocol-v0.md",
-    "sha256": "e3be77e39f44b16e406bb1a323dfe8e30010b9a238aec7b837e8e8f733a5e385",
+    "sha256": "b60e74de256f3e73ac8b402fe81907a5cc49ed35dfd13b7cdd454ab6af4a81b2",
     "modules": [
       {
         "id": "protocol-v0",
         "url": "https://qbase.zgq.me/spec/protocol-v0.md",
-        "sha256": "e3be77e39f44b16e406bb1a323dfe8e30010b9a238aec7b837e8e8f733a5e385"
+        "sha256": "b60e74de256f3e73ac8b402fe81907a5cc49ed35dfd13b7cdd454ab6af4a81b2"
       },
       {
         "id": "capability-and-compatibility",
@@ -45,7 +45,7 @@
       {
         "id": "desktop-shell",
         "url": "https://qbase.zgq.me/spec/desktop-shell.md",
-        "sha256": "d85954387f9d6ca790af22622dc3dab272a8db1e9f813af1633a2342fab6b090"
+        "sha256": "012e1ed8561292941cecfcedbef4edd3d2ba6dfb58ae9fdd26898a8e791fc93b"
       },
       {
         "id": "diagnostics",
@@ -55,12 +55,12 @@
       {
         "id": "distribution-and-update",
         "url": "https://qbase.zgq.me/spec/distribution-and-update.md",
-        "sha256": "114b8dcb3d79b3d8e26494eb28649dcad502cb62d9e9be214e7a9748f249b9b8"
+        "sha256": "c35f0fef46f8be2711a6c3bc0993cf92e31af22de8fdbacfb8895f2bd334c263"
       },
       {
         "id": "runtime-and-ipc",
         "url": "https://qbase.zgq.me/spec/runtime-and-ipc.md",
-        "sha256": "356b4a0c73e9cd883d89c3f0b3d92edf7c3cf13f72e0d5836a5b84f36c96438c"
+        "sha256": "e7c564a74d8ab504185706225802118cef36c0dac6a71c904bd8925f2b56b75b"
       },
       {
         "id": "ui-principles",

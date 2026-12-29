@@ -171,8 +171,14 @@ export default function SettingsModule({ client, active, showHeader = true, them
       toast.success("本地服务已更新");
       void updateCheck.refetch();
     }
-    if (result === "update_all_gui_failed") {
-      toast.error("本地服务已更新，桌面端更新失败，请稍后重试。");
+    if (result?.startsWith("update_all_gui_")) {
+      const notices = {
+        update_all_gui_alternate_or_mounted_running: "当前运行的是磁盘映像或其他目录中的副本。请先退出 qbase 并推出 DMG 映像，再从「应用程序」重新打开后重试更新。",
+        update_all_gui_target_missing: "未在「应用程序」目录找到 qbase。请先将 qbase 拖入「应用程序」，退出当前窗口并从「应用程序」打开后再试。",
+        update_all_gui_version_mismatch: "当前运行的桌面端版本与「应用程序」目录中的版本不一致。请先完全退出 qbase，再从「应用程序」重新打开后重试更新。",
+        update_all_gui_duplicate_app: "检测到多个 qbase 桌面端副本。请仅保留「应用程序」目录中的一份，退出其他副本后重试更新。",
+      } as const;
+      toast.error(result in notices ? `本地服务已更新。${notices[result as keyof typeof notices]}` : "本地服务已更新，桌面端更新失败，请稍后重试。");
       void updateCheck.refetch();
     }
   }, [result, updateCheck.refetch]);
@@ -305,7 +311,8 @@ export default function SettingsModule({ client, active, showHeader = true, them
       void health.refetch();
       if (action === "update_core" || action === "update_all") void updateCheck.refetch();
     } catch (error) {
-      toast.error(typeof error === "string" ? error : "操作未完成，请稍后重试。");
+      toast.error(typeof error === "string" ? error : error instanceof Error && error.message !== "未收到操作结果"
+        ? error.message : "操作未完成，请稍后重试。");
     } finally {
       setExecuting(undefined);
       finish();
@@ -727,6 +734,15 @@ export default function SettingsModule({ client, active, showHeader = true, them
             </button>
           </div>
         </div>
+
+        {host.runtimeLocation && <div className="status-banner banner-warn" role="status">
+          <div className="banner-body">
+            <strong className="banner-title">当前运行位置提示</strong>
+            <div className="banner-detail">{host.runtimeLocation === "mounted_volume"
+              ? "当前正从磁盘映像或外置卷运行。建议先将 qbase 拖入「应用程序」、推出磁盘映像后再从「应用程序」打开，以正常使用开机自启与应用内更新。"
+              : "当前运行在系统临时隔离目录。建议将 qbase 复制到「应用程序」后重新打开。"}</div>
+          </div>
+        </div>}
 
         {updateCheck.isError && (
           <div className="status-banner banner-error">

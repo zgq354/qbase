@@ -14,6 +14,12 @@ export const mac = process.platform === "darwin";
 export const signer = mac ? team : publisher;
 export const run = promisify(execFile);
 export const guiBundleId = "me.zgq.app.qbase";
+export class DuplicateOrRelocatedGuiError extends Error {
+  constructor(message = "Resolve duplicate or relocated qbase applications first") {
+    super(message);
+    this.name = "DuplicateOrRelocatedGuiError";
+  }
+}
 export function guard(condition: unknown, message: string): asserts condition {
   if (!condition) throw Error(message);
 }
@@ -50,10 +56,9 @@ export async function guiTarget() {
   }
   const shared = join(system, "qbase.app");
   const target = (await present(shared)) ? shared : join(user, "qbase.app");
-  guard(
-    copies.length <= 1 && (!copies.length || copies[0] === target),
-    "Resolve duplicate or relocated qbase applications first",
-  );
+  if (!(copies.length <= 1 && (!copies.length || copies[0] === target))) {
+    throw new DuplicateOrRelocatedGuiError();
+  }
   return target;
 }
 async function hashFile(path: string) {

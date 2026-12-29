@@ -25,7 +25,7 @@
 
 ### 1.2 无常驻 CLI 与转发语义
 
-- CLI 命令集包含 `init`、`snapshot`、`backup`、`asset`、`workspace`、`check`、`eject`、`daemon`、`vault`、`skill`、`update`，以及实验性入口 `ui (experimental)`、`gui (experimental)`。
+- CLI 命令集包含 `init`、`snapshot`、`backup`、`asset`、`workspace`、`check`、`eject`、`daemon`、`vault`、`skill`、`update`，以及内置工作台与桌面壳入口 `ui`、`gui`（不强绑桌面端，CLI 与 Skill 保持独立完整可用）。
 - 控制类命令（`daemon`、`vault`、`update`、`skill install`、`skill uninstall`）与 `init` 固定走本地入口。
 - 仓库命令按读写分离：读命令不获取仓写锁；写命令在最外层统一命令边界获取一次单仓互斥权（内部嵌套写调用经执行上下文复用锁防自死锁，超时返回 `LOCK_BUSY`）。
 - CLI 转发发现经 `readDaemonInfo()` 探测用户级 `<DATA_HOME>/runtime/daemon.json`（区别于更新器严格四态探测 [distribution-and-update.md](distribution-and-update.md) §7.1 与桌面壳归属确认 [desktop-shell.md](desktop-shell.md) §2）：
@@ -65,7 +65,7 @@
 
 ## 3. 浏览器引导、可写权门禁与会话生命周期
 
-### 3.1 `qbase ui (experimental)` 与可写权门禁
+### 3.1 `qbase ui` 与可写权门禁
 
 - `qbase ui [--no-open] [--read-only]` 启动或发现兼容本地服务，打开或输出带一次性 `#ticket` 的地址；默认以 `api_compat: 1` 请求 `read_write`，传入 `--read-only` 时强制降权为 `read`。
 - 受管安装且完整受验 UI（`ui_mode === "full"`、`ui-manifest.json` 校验通过）下，`http.issue_ticket` 允许签发 `read_write` 票据。

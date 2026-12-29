@@ -49,6 +49,7 @@ pub(super) struct Completion {
     pub(super) action: Action,
     pub(super) success: bool,
     pub(super) core_updated: bool,
+    pub(super) gui_error_code: Option<&'static str>,
     pub(super) issuer: String,
     pub(super) reply: Sender<Result<Value, String>>,
 }

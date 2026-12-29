@@ -4,7 +4,7 @@
 - **Applies To**: `packages/shell-tauri/**`、`packages/ui/**`（宿主能力注入与窗口表面边界）
 - **Related**: [能力协商与跨版本兼容](capability-and-compatibility.md)（跨层演进规则）、[protocol-v0.md](protocol-v0.md)（协议总览）、[runtime-and-ipc.md](runtime-and-ipc.md)（本地运行态与 IPC/HTTP）、[distribution-and-update.md](distribution-and-update.md)（分发、换壳与自更新）、[ui-principles.md](ui-principles.md)（UI 原则）
 
-本规范定义 `qbase` 薄 Tauri v2 桌面托盘壳（`qbase gui (experimental)`）的职责边界、窄 OS 宿主胶水 ACL、窗口与纯内存会话管理、安全退出、跨平台开机自启、后台礼让保活及壳侧偏斜兼容契约。
+本规范定义 `qbase` 薄 Tauri v2 桌面托盘壳（`qbase gui`）的职责边界、窄 OS 宿主胶水 ACL、窗口与纯内存会话管理、安全退出、跨平台开机自启、后台礼让保活及壳侧偏斜兼容契约。
 
 桌面应用标识统一为 `me.zgq.app.qbase`，Rust 包与可执行文件名为 `qbase`。Windows NSIS 默认安装到 `%LOCALAPPDATA%\Programs\qbase\`，受管 CLI 位于其 `managed\` 子目录；运行数据仍位于 `%LOCALAPPDATA%\qbase\`。macOS 包标识为 `me.zgq.app.qbase`，可执行文件为 `Contents/MacOS/qbase`。历史 LaunchAgent `me.zgq.qbase.tray` 仅用于旧登录项迁移探测，见 §6。
 
@@ -40,9 +40,10 @@
 - 鉴权知识库列表可返回登记路径 `path`，异常库同样展示。鉴权应用接入状态可返回 `cliLauncherState`，桌面主窗仅在缺失或冲突时提示跳转设置。两项缺省均不显示，主窗不增加维护权限。「本地服务」卡片以「运行状态」行展示服务状态与 Release ID，操作按钮为「重启服务」「修复服务」「卸载服务…」，确认弹窗保留「重启本地服务」「修复本地服务」「卸载本地服务」全名防误操作。仅浏览器模式另列「打开方式」为「浏览器」。关于按组件展示版本和更新结果，通道只标一次。命令行折叠区独立置于主行下方。
 - 服务操作只接受 `{ request: { action } }`。各层拒绝未知字段、显式空值、数组和类型错误。路径、参数和通道由宿主或已安装程序确定。所有维护命令均不提供仓库业务能力。
 - 变更入队时绑定设置窗标签、来源与签发实例，执行前复核活跃槽位和当前服务会话。工作线程串行处理请求。`restart`、`repair`、`uninstall` 拒绝外来或无法确认的服务；预检通过后先保存几何并关闭仍在屏的业务窗，再撤销会话、按实例请求排空并确认进程退出，避免停服期间出现断连横幅。重启使用已验证的内部入口，服务就绪后按保存几何恢复仍在屏的窗口。显式关闭的窗口保持关闭，无法恢复会话的窗口销毁。重启只刷新服务状态，不发起更新检查。重启、修复和卸载均须先经确认弹窗；修复和卸载关闭业务窗后仅打开本地 `install.html`，由原安装流程负责校验、发布、重试与重新连接。卸载确认框在既有只读应用接入状态可用时附加默认不勾选的「同时卸载已安装的 AI 助手 Skill」：仅当服务声明 `connectors`、对应连接器声明 `supportsUninstallSkill` 且未链接外部目录时列出。确认后先进入执行态，再按序逐个调用既有 `integrations/skill/uninstall` 接口；任一失败即刷新接入状态、提示并中止，不再关闭开机自启或停服。全部成功后依次关闭开机自启、调用服务卸载。
-- `update_core` 通过内部入口执行固定参数 `update`；更新器进入停止与换版阶段前先关闭仍在屏的业务窗，避免断连横幅，并在新服务就绪后按保存几何恢复这些窗口。重建的设置窗可从一次性内存授权的 `service_result` 得知 `restart`、`update_core`、`update_all_gui_failed` 或 `failed`。`update_gui` 经用户确认后独立启动 `gui update`，保留工作线程响应 `quit_for_update`。
-- 支持 `service_update_all` 的设置窗在本地服务与桌面端均有更新时只显示「全部更新」。该动作先执行核心 `qbase update`，在 4/7 换版阶段停放业务窗；核心成功后通过新安装的 CLI 执行 `qbase gui update`。停放窗口计入 `quit_for_update` 的 `had_window`，使替换后的桌面端可见启动。若 GUI 更新失败而核心已成功，恢复停放窗口并以 `update_all_gui_failed` 告知设置页；设置页自动重新检查，使桌面端更新仍可重试。核心未成功则两组件维持原版本并恢复窗口。
+- `update_core` 通过内部入口执行固定参数 `update`；更新器进入停止与换版阶段前先关闭仍在屏的业务窗，避免断连横幅，并在新服务就绪后按保存几何恢复这些窗口。重建的设置窗可从一次性内存授权的 `service_result` 得知 `restart`、`update_core`、`update_all_gui_failed`、四类结构化失败结果（`update_all_gui_alternate_or_mounted_running`、`update_all_gui_target_missing`、`update_all_gui_version_mismatch`、`update_all_gui_duplicate_app`）或 `failed`。`update_gui` 经用户确认后通过受限管道启动 `gui update --json`，保留工作线程响应 `quit_for_update`；若失败退出则有界解析（上限 16 KiB）标准输出中的结构化错误码并映射为可操作中文提示，旧 CLI 无 JSON 输出或未知错误码均回退通用中文提示。
+- 支持 `service_update_all` 的设置窗在本地服务与桌面端均有更新时只显示「全部更新」。该动作先执行核心 `qbase update`，在 4/7 换版阶段停放业务窗；核心成功后通过新安装的 CLI 管道执行 `qbase gui update --json`。停放窗口计入 `quit_for_update` 的 `had_window`，使替换后的桌面端可见启动。若 GUI 更新失败而核心已成功，恢复停放窗口并按解析到的错误码以对应 `update_all_gui_*`（或兜底 `update_all_gui_failed`）告知设置页；设置页自动重新检查，使桌面端更新仍可重试。核心未成功则两组件维持原版本并恢复窗口。
 - 核心更新成功后进入 GUI 阶段时，桌面端在接受携带 GUI `transaction_id` 的 `quit_for_update` 前，将恢复意图原子写入私有 runtime 目录的 `update-all-handoff.json`，不触碰受管安装目录。新壳验证启动保留该记录；若 GUI 更新回滚，带相同事务 ID 的恢复启动消费并删除记录，按原存活窗口恢复主窗和设置窗，并向设置窗交付 `update_all_gui_failed`。事务不匹配、普通启动或损坏记录均清理为旧记录。
+- macOS 桌面端在会话注入时可附带可选只读字段 `runtime_location`（严格按路径组件匹配：`AppTranslocation` → `"app_translocation"`，根目录 `/Volumes/...` → `"mounted_volume"`；正常安装目录、非 macOS 或路径不可用时不注入）。前端在概览与设置「关于」区展示温和非阻断提示条，引导将应用移至「应用程序」后重新打开，不阻断启动，亦不改变开机自启资格校验。
 - 更新动作均先检查更新互斥，再释放预检锁交由原更新器取锁并执行事务。后台线程等待子进程并将完成事件送回工作线程。等待期间拒绝并发维护，继续处理关窗和退出。回滚更换实例时，失败提示保留至新设置窗取得授权并显示。
 
 ---
@@ -105,7 +106,7 @@
 
 1. 用户启动桌面端，或系统登录时静默自启桌面端。
 2. 用户从托盘打开窗口、选择恢复重试，或桌面端确认崩溃后按 §6 保活拉起。
-3. 用户执行 `qbase daemon start` 或 `qbase ui`（experimental）。
+3. 用户执行 `qbase daemon start` 或 `qbase ui`。
 4. 重启本地服务、核心更新切换版本或回滚时，按操作意图拉起目标版本。
 
 普通 CLI 仓库写命令不强制启动常驻进程。优先复用已核验的活跃实例；服务未启动，或确认请求尚未发出且旧进程已退出时，才可获取单仓写锁就地执行。结果不明时不得重复写入，详见 [运行态与 IPC 规范](runtime-and-ipc.md) §1。

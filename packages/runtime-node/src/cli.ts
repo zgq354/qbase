@@ -68,7 +68,7 @@ Usage:
   qbase skill uninstall [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>] [--force]
   qbase skill install [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>]
   qbase logs [--source shell|daemon|cli|ui|all] [--lines <n>] [--path] [--json]
-  qbase gui install | update | status [--json] (experimental)
+  qbase gui install | update | status [--json]
   qbase update [--channel <name>] [--json]
   qbase update check [--channel <name>] [--json]
   qbase init [dir] [--name <name>] [--skip-git] [--skip-backup]
@@ -90,7 +90,7 @@ Usage:
   qbase backup sync [--target <name>] [--json]
   qbase check [--fix] [--clean-junk] [--json]
   qbase eject <out-dir> [--json]
-  qbase ui [--no-open] [--read-only] (experimental)
+  qbase ui [--no-open] [--read-only]
   qbase daemon start [--foreground] [--json]
   qbase daemon stop [--json]
   qbase daemon status [--json]
@@ -204,7 +204,7 @@ async function main(): Promise<void> {
       throw Error("Usage: qbase gui install | update | status [--json]");
     const json = rest.includes("--json");
     const { gui } = await import("./runtime/updates.js");
-    const { guiExitCode, formatGuiStatusLines, GuiNotPublishedOnChannelError } = await import("./distribution/gui.js");
+    const { guiExitCode, formatGuiStatusLines, GuiNotPublishedOnChannelError, GuiUpdateGuardError } = await import("./distribution/gui.js");
     let result: unknown;
     try {
       result = await gui(action);
@@ -224,6 +224,12 @@ async function main(): Promise<void> {
             2,
           ),
         );
+        process.exitCode = 1;
+        return;
+      }
+      if (json && err instanceof GuiUpdateGuardError) {
+        diagnostic("cli.gui", "update_guard", "ERROR", { code: err.code });
+        console.log(JSON.stringify({ ok: false, code: err.code, error: err.message }, null, 2));
         process.exitCode = 1;
         return;
       }
