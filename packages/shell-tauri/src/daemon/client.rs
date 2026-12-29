@@ -1134,19 +1134,27 @@ mod tests {
     #[test]
     fn retirement_discovery_allows_legacy_preview_while_active_discovery_rejects_it() -> Result<()> {
         let dir = std::env::temp_dir().join(format!(
-            "qbase-retire-preview-{}-{}",
+            "qbase-retire-legacy-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
         ));
-        let root = dir.join("preview");
+        let root = dir.join("legacy-root");
         let runtime = dir.join("data/runtime");
         fs::create_dir_all(&root)?;
         fs::create_dir_all(&runtime)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700))?;
+        }
+        #[cfg(windows)]
+        crate::platform::win_ipc::secure_private_dir(&runtime)?;
         let res = (|| -> Result<()> {
-            let install_id = paths::install_at(&root)?.ok_or_else(|| anyhow::anyhow!("missing install id"))?;
+            let install_id =
+                paths::install_at(&root)?.ok_or_else(|| anyhow::anyhow!("missing install id"))?;
             let endpoint = paths::endpoint(&runtime)?;
             let daemon = json!({
                 "ipc_protocol_version": 1,
@@ -1159,9 +1167,18 @@ mod tests {
                 "token": "b".repeat(64),
                 "pid": i32::MAX
             });
-            fs::write(runtime.join("daemon.json"), daemon.to_string())?;
+            let record = runtime.join("daemon.json");
+            fs::write(&record, daemon.to_string())?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&record, fs::Permissions::from_mode(0o600))?;
+            }
             assert!(discover_in(&root, &runtime, false).is_err());
-            assert!(matches!(discover_in(&root, &runtime, true)?, State::ConfirmedDead));
+            assert!(matches!(
+                discover_in(&root, &runtime, true)?,
+                State::ConfirmedDead
+            ));
             Ok(())
         })();
         fs::remove_dir_all(&dir)?;
