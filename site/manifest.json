@@ -3,10 +3,10 @@
   "name": "qbase",
   "protocol": "qbase/v0",
   "channel": "preview",
-  "version": "0.1.0-beta.1",
-  "revision": "604b4dc",
-  "build_id": "0.1.0-beta.1",
-  "updated_at": "2026-12-29T09:23:21.807Z",
+  "version": "0.1.0-beta.2",
+  "revision": "d21a38e",
+  "build_id": "0.1.0-beta.2",
+  "updated_at": "2026-12-29T09:48:47.644Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -15,10 +15,10 @@
   "download_url": "https://qbase.zgq.me/download.html",
   "downloads": {
     "channel": "preview",
-    "version": "0.1.0-beta.1",
+    "version": "0.1.0-beta.2",
     "published_at": "2026-12-29",
-    "release_url": "https://github.com/zgq354/qbase/releases/tag/v0.1.0-beta.1",
-    "checksums_url": "https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.1/SHA256SUMS.txt",
+    "release_url": "https://github.com/zgq354/qbase/releases/tag/v0.1.0-beta.2",
+    "checksums_url": "https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.2/SHA256SUMS.txt",
     "manifest_url": "https://dl-qbase.zgq.me/channels/v2/preview.json"
   },
   "docs": {
