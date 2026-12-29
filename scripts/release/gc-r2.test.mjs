@@ -13,14 +13,14 @@ function manifest(channel, id, refs = []) {
   return { schema_version: 2, channel, release_plan_id: id, components: { ui: { path: `blobs/ui/${id}.tar.gz` }, platforms } };
 }
 function setup() {
-  const v2Channels = { preview: manifest("preview", "p-active"), stable: manifest("stable", "s-active"), canary: manifest("canary", "c-0") };
+  const v2Channels = { beta: manifest("beta", "p-active"), stable: manifest("stable", "s-active"), canary: manifest("canary", "c-0") };
   const historyPlans = {};
-  for (const [channel, prefix, count] of [["preview", "p", 3], ["stable", "s", 2], ["canary", "c", 8]]) for (let i=0;i<count;i++) {
+  for (const [channel, prefix, count] of [["beta", "p", 3], ["stable", "s", 2], ["canary", "c", 8]]) for (let i=0;i<count;i++) {
     const id = `${prefix}-${i}`;
     historyPlans[`channels/history/${channel}/${id}.json`] = { release_plan_id: id, v1: { legacy: true }, v2: { ...manifest(channel, id, [`installers/${channel}/${id}.exe`]), published_at: `2026-01-${String(i+1).padStart(2,"0")}T00:00:00Z` } };
   }
   historyPlans[`channels/history/canary/c-0.json`].v2 = manifest("canary", "c-0");
-  const keys = ["channels/v2/preview.json", "channels/v2/stable.json", "channels/v2/canary.json", ...Object.keys(historyPlans), "objects/old.tar.gz", "channels/preview.json", "blobs/cli/dead.zip", "blobs/cli/unused-portable.zip", "installers/canary/old.exe", "installers/preview/old.exe"];
+  const keys = ["channels/v2/beta.json", "channels/v2/stable.json", "channels/v2/canary.json", ...Object.keys(historyPlans), "objects/old.tar.gz", "channels/beta.json", "blobs/cli/dead.zip", "blobs/cli/unused-portable.zip", "installers/canary/old.exe", "installers/beta/old.exe"];
   for (const channel of Object.keys(v2Channels)) {
     const m = v2Channels[channel]; keys.push(m.components.ui.path);
     for (const parts of Object.values(m.components.platforms)) for (const part of ["node","git","cli","gui","gui_installer"]) if (parts[part]?.path) keys.push(parts[part].path);
@@ -40,7 +40,7 @@ test("GC args default dry-run and enforce retention and bucket values", () => {
 });
 
 test("R2 object key encoding preserves slash separators and encodes segment characters", () => {
-  assert.equal(encodeR2Key("channels/history/preview/plan id#.json"), "channels/history/preview/plan%20id%23.json");
+  assert.equal(encodeR2Key("channels/history/beta/plan id#.json"), "channels/history/beta/plan%20id%23.json");
 });
 
 test("GC grace window protects recent and unknown modification times", () => {
@@ -50,28 +50,28 @@ test("GC grace window protects recent and unknown modification times", () => {
     { key: "blobs/recent.bin", size: 11, last_modified: "2026-12-28T11:30:00.000Z" },
     { key: "objects/old.bin", size: 13, last_modified: "2026-12-27T11:59:59.000Z" },
     { key: "installers/missing-time.exe", size: 17 },
-    { key: "channels/history/preview/bad-time.json", size: 19, last_modified: "not-a-date" },
+    { key: "channels/history/beta/bad-time.json", size: 19, last_modified: "not-a-date" },
   ];
   const plan = planR2Gc({ ...input, objects, minAgeHours: 24, now });
   assert.ok(!plan.deletions.some(item => item.key === "blobs/recent.bin"));
   assert.ok(plan.deletions.some(item => item.key === "objects/old.bin"));
   assert.ok(!plan.deletions.some(item => item.key === "installers/missing-time.exe"));
-  assert.ok(!plan.deletions.some(item => item.key === "channels/history/preview/bad-time.json"));
+  assert.ok(!plan.deletions.some(item => item.key === "channels/history/beta/bad-time.json"));
 });
 
 test("GC retains referenced Darwin DMGs and applies age protection to unreferenced DMGs", () => {
   const input = setup();
-  const active = input.v2Channels.preview.components.platforms["darwin-arm64"];
-  active.gui_installer = { path: "installers/preview/darwin-arm64/qbase-2.0.0-arm64.dmg" };
-  const retained = input.historyPlans["channels/history/preview/p-2.json"].v2.components.platforms["darwin-arm64"];
-  retained.gui_installer = { path: "installers/preview/darwin-arm64/qbase-1.0.0-arm64.dmg" };
+  const active = input.v2Channels.beta.components.platforms["darwin-arm64"];
+  active.gui_installer = { path: "installers/beta/darwin-arm64/qbase-2.0.0-arm64.dmg" };
+  const retained = input.historyPlans["channels/history/beta/p-2.json"].v2.components.platforms["darwin-arm64"];
+  retained.gui_installer = { path: "installers/beta/darwin-arm64/qbase-1.0.0-arm64.dmg" };
   const old = Date.parse("2026-12-20T00:00:00.000Z");
   const recent = Date.parse("2026-12-29T00:30:00.000Z");
   const objects = [
-    { key: "installers/preview/darwin-arm64/qbase-2.0.0-arm64.dmg", size: 100, last_modified: new Date(old).toISOString() },
-    { key: "installers/preview/darwin-arm64/qbase-1.0.0-arm64.dmg", size: 100, last_modified: new Date(old).toISOString() },
-    { key: "installers/preview/darwin-arm64/qbase-dead-old-arm64.dmg", size: 100, last_modified: new Date(old).toISOString() },
-    { key: "installers/preview/darwin-arm64/qbase-dead-recent-arm64.dmg", size: 100, last_modified: new Date(recent).toISOString() },
+    { key: "installers/beta/darwin-arm64/qbase-2.0.0-arm64.dmg", size: 100, last_modified: new Date(old).toISOString() },
+    { key: "installers/beta/darwin-arm64/qbase-1.0.0-arm64.dmg", size: 100, last_modified: new Date(old).toISOString() },
+    { key: "installers/beta/darwin-arm64/qbase-dead-old-arm64.dmg", size: 100, last_modified: new Date(old).toISOString() },
+    { key: "installers/beta/darwin-arm64/qbase-dead-recent-arm64.dmg", size: 100, last_modified: new Date(recent).toISOString() },
   ];
   const plan = planR2Gc({ ...input, objects, minAgeHours: 24, now: Date.parse("2026-12-29T01:00:00.000Z") });
   const deleted = new Set(plan.deletions.map(item => item.key));
@@ -81,19 +81,54 @@ test("GC retains referenced Darwin DMGs and applies age protection to unreferenc
   assert.ok(!deleted.has(objects[3].key));
 });
 
-test("GC keeps active channels, stable and preview history, and a bounded canary window", () => {
+test("GC keeps active channels, stable and beta history, and a bounded canary window", () => {
   const input = setup();
   const plan = planR2Gc({ ...input, keepCanaryHistory: 3 });
-  for (const key of ["channels/v2/preview.json", "channels/v2/stable.json", "channels/v2/canary.json", "channels/history/preview/p-0.json", "channels/history/preview/p-2.json", "channels/history/stable/s-0.json", "channels/history/stable/s-1.json", "channels/history/canary/c-0.json", "channels/history/canary/c-7.json", "channels/history/canary/c-6.json"]) assert.ok(!plan.deletions.some(item => item.key === key), key);
-  for (const key of ["channels/history/canary/c-4.json", "objects/old.tar.gz", "channels/preview.json", "blobs/cli/dead.zip", "blobs/cli/unused-portable.zip", "installers/canary/old.exe", "installers/preview/old.exe"]) assert.ok(plan.deletions.some(item => item.key === key), key);
+  for (const key of ["channels/v2/beta.json", "channels/v2/stable.json", "channels/v2/canary.json", "channels/history/beta/p-0.json", "channels/history/beta/p-2.json", "channels/history/stable/s-0.json", "channels/history/stable/s-1.json", "channels/history/canary/c-0.json", "channels/history/canary/c-7.json", "channels/history/canary/c-6.json"]) assert.ok(!plan.deletions.some(item => item.key === key), key);
+  for (const key of ["channels/history/canary/c-4.json", "objects/old.tar.gz", "channels/beta.json", "blobs/cli/dead.zip", "blobs/cli/unused-portable.zip", "installers/canary/old.exe", "installers/beta/old.exe"]) assert.ok(plan.deletions.some(item => item.key === key), key);
   assert.ok(plan.byPrefix["objects/"].deleteCount > 0);
   assert.equal(plan.deleteCount, plan.deletions.length);
 });
 
-test("GC fails closed for corrupt active manifests and needs preview or canary", () => {
+test("GC protects the six immutable migration Node and Git blobs and prints every deletion", () => {
+  const input = setup();
+  const fixture = JSON.parse(readFileSync("scripts/release/fixtures/e608a4c.json", "utf8"));
+  const objects = ["linux-x64", "darwin-arm64", "win32-x64"].flatMap(platform => ["node", "git"].map(part => {
+    const hash = fixture[`${platform}-${part}`];
+    const ext = platform === "win32-x64" ? "zip" : "tar.gz";
+    return { key: `blobs/${part}/${hash.slice(0, 2)}/${hash}.${ext}`, size: 100, last_modified: "2025-01-01T00:00:00Z" };
+  }));
+  const plan = planR2Gc({ ...input, objects, now: Date.parse("2026-12-29T00:00:00Z"), minAgeHours: 24 });
+  assert.equal(plan.deleteCount, 0);
+  assert.match(readFileSync("scripts/release/gc-r2.mjs", "utf8"), /deletions: plan\.deletions\.map/);
+});
+
+test("GC keeps live preview pointer, history, and installers protected during beta cutover transition", () => {
+  const input = setup();
+  const previewManifest = manifest("preview", "prev-live", ["installers/preview/darwin-arm64/qbase-0.1.0-beta.2-arm64.dmg"]);
+  const v2Channels = { ...input.v2Channels, preview: previewManifest };
+  const historyKey = "channels/history/preview/prev-live.json";
+  const historyPlans = { ...input.historyPlans, [historyKey]: { release_plan_id: "prev-live", v2: previewManifest } };
+  const previewKeys = [
+    "channels/v2/preview.json",
+    historyKey,
+    previewManifest.components.ui.path,
+    "installers/preview/darwin-arm64/qbase-0.1.0-beta.2-arm64.dmg",
+    ...Object.values(previewManifest.components.platforms).flatMap(parts => ["node", "git", "cli"].map(part => parts[part].path)),
+  ];
+  const objects = [
+    ...input.objects,
+    ...previewKeys.map(key => ({ key, size: 1024, last_modified: "2020-01-01T00:00:00.000Z" })),
+  ];
+  const plan = planR2Gc({ objects, v2Channels, historyPlans, keepCanaryHistory: 3 });
+  const deleted = new Set(plan.deletions.map(item => item.key));
+  for (const key of previewKeys) assert.ok(!deleted.has(key), `expected transitional preview object protected: ${key}`);
+});
+
+test("GC fails closed for corrupt active manifests and needs beta or canary", () => {
   const input = setup();
   assert.throws(() => planR2Gc({ ...input, v2Channels: { ...input.v2Channels, stable: { schema_version: 1 } } }), /Invalid active v2 manifest/);
-  assert.throws(() => planR2Gc({ ...input, v2Channels: { stable: input.v2Channels.stable } }), /preview or canary/);
+  assert.throws(() => planR2Gc({ ...input, v2Channels: { stable: input.v2Channels.stable } }), /beta or canary/);
 });
 
 test("manual workflow defaults to dry-run and is restricted to main", () => {

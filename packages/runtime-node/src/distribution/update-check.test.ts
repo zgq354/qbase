@@ -11,7 +11,7 @@ test("a hanging optional Skill check is aborted once without losing release data
   });
   const format = platform === "win32-x64" ? "zip" : "tar.gz";
   const manifest = {
-    schema_version: 2, channel: "preview", version: "0.1.0-beta.1", release_plan_id: "plan-beta1",
+    schema_version: 2, channel: "beta", version: "0.1.0-beta.1", release_plan_id: "plan-beta1",
     published_at: "2026-12-28T00:00:00Z", release_notes: { summary: "主版本说明" },
     components: {
       ui: { ...ref("ui", "tar.gz"), ui_version: "ui-beta1", ui_manifest_sha256: sha },
@@ -25,7 +25,7 @@ test("a hanging optional Skill check is aborted once without losing release data
   let aborted = false;
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
-    if (url === `${distributionBase}/channels/v2/preview.json`) return new Response(JSON.stringify(manifest));
+    if (url === `${distributionBase}/channels/v2/beta.json`) return new Response(JSON.stringify(manifest));
     skillRequests++;
     return await new Promise<Response>((_resolve, reject) => {
       const signal = init?.signal;
@@ -37,7 +37,7 @@ test("a hanging optional Skill check is aborted once without losing release data
     });
   });
   const started = Date.now();
-  const result = await planUpdate("/qbase-update-check-test-no-install", route("preview"));
+  const result = await planUpdate("/qbase-update-check-test-no-install", route("beta"));
   assert.ok(Date.now() - started < 7000);
   assert.equal(skillRequests, 1);
   assert.equal(aborted, true);

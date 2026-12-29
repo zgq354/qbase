@@ -96,7 +96,7 @@ try {
   });
   writeFileSync(join(dir, "install.json"), JSON.stringify({ schema_version: 1, install_kind: "managed" }));
   const manifest = readFileSync(join(dir, "ui/ui-manifest.json"));
-  const v1Receipt = { schema_version: 1, version: "1.0.0", channel: "preview" };
+  const v1Receipt = { schema_version: 1, version: "1.0.0", channel: "beta" };
   const receipt = {
     ...v1Receipt, schema_version: 2, release_plan_id: "smoke",
     ui_version: JSON.parse(manifest).ui_version,

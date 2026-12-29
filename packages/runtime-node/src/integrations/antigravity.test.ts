@@ -33,9 +33,9 @@ async function fixture(t: TestContext) {
   const url = "https://qbase.zgq.me/skills/qbase-vault/SKILL.md";
   t.mock.method(globalThis, "fetch", async (path: string) => {
     if (path.includes("/channels/v2/")) return new Response(null, { status: 404 });
-    if (path.endsWith("/channels/preview.json")) {
+    if (path.endsWith("/channels/beta.json")) {
       const hashes = ["cli", "git", "node"].map(name => [`${process.platform}-${process.arch}-${name}`, sha()]);
-      return Response.json({ schema_version: 1, channel: "preview", version: "0.1.0", ...Object.fromEntries(hashes) });
+      return Response.json({ schema_version: 1, channel: "beta", version: "0.1.0", ...Object.fromEntries(hashes) });
     }
     return path === url ? new Response(content)
       : Response.json({ schema_version: 1, skill: { name: "qbase-vault", url, sha256: sha() } });
@@ -46,7 +46,7 @@ async function fixture(t: TestContext) {
   return {
     home, ctx, shared, legacyDirs,
     probe: () => probeSkillClient("agy", ctx, { version: null, sha256: sha() }),
-    report: () => checkUpdates({ installDir: home, channel: "preview" }),
+    report: () => checkUpdates({ installDir: home, channel: "beta" }),
     receipts: () => readdir(join(home, "data", "skills")).then(files => files.length),
     upgrade: () => { content = "second"; },
   };
@@ -210,7 +210,7 @@ test("an inaccessible Antigravity path does not hide Codex during discovery or u
   await installSkill(["--target", "codex"]);
   assert.ok((await detected()).some(([name]) => name === "codex"));
   upgrade();
-  const report = await checkUpdates({ installDir: home, channel: "preview" });
+  const report = await checkUpdates({ installDir: home, channel: "beta" });
   assert.equal(report.components["skill:agy"], "unavailable");
   assert.equal(report.components["skill:codex"], "different");
   assert.ok(report.outdatedSkills.includes("codex"));

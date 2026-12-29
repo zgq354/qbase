@@ -6,17 +6,17 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const mode = process.argv[2];
-if (!["--check", "--local", "--publish-reviewed-preview"].includes(mode)) throw new Error("Specify --check, --local or --publish-reviewed-preview");
-const remote = mode === "--publish-reviewed-preview";
-if (remote) authorizePublish("stage", "preview");
-const root = resolve("build/preview");
-const channel = "channels/v2/preview.json";
-const staged=await publisher(directoryStore(root,true),"preview");
-if(!staged.active)throw Error("Rebuild the preview before staging");
+if (!["--check", "--local", "--publish-reviewed-beta"].includes(mode)) throw new Error("Specify --check, --local or --publish-reviewed-beta");
+const remote = mode === "--publish-reviewed-beta";
+if (remote) authorizePublish("stage", "beta");
+const root = resolve("build/beta");
+const channel = "channels/v2/beta.json";
+const staged=await publisher(directoryStore(root,true),"beta");
+if(!staged.active)throw Error("Rebuild the beta before staging");
 const manifest=staged.base;
 delete manifest["win32-x64-portable"];
-if (manifest.schema_version !== 1 || manifest.channel !== "preview" || !/^\d+\.\d+\.\d+-preview\.[0-9a-f]+(\.local)?$/.test(manifest.version)) {
-  throw new Error("Invalid preview manifest");
+if (manifest.schema_version !== 1 || manifest.channel !== "beta" || !/^\d+\.\d+\.\d+-beta\.[0-9a-f]+(\.local)?$/.test(manifest.version)) {
+  throw new Error("Invalid beta manifest");
 }
 if (remote && !manifest.version.endsWith("." + execFileSync("git", ["rev-parse", "--short", "HEAD"]).toString().trim())) throw new Error("Refusing to publish an uncommitted build");
 const blobs = new Set();
@@ -59,8 +59,8 @@ const local = {
   }
 };
 try {
-  const initFrom=!remote&&!local.read(channel)?"scripts/release/fixtures/e608a4c.json":undefined;
-  const writer=await publisher(remote?remoteStore(work):local,"preview",initFrom);
+  const initFrom=!remote&&!local.read(channel)?"scripts/release/fixtures/beta-seed.json":undefined;
+  const writer=await publisher(remote?remoteStore(work):local,"beta",initFrom);
   const files={get:key=>blobs.has(key)?readFileSync(join(root,key)):undefined};
   await writer.commit(manifest,files,{stagedUi:staged.active.v2.components.ui});
 } finally {

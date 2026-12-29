@@ -44,7 +44,7 @@ fn fetch(path: &str, seconds: u64) -> Result<impl Read> {
     Ok(response.into_reader())
 }
 fn manifest(channel: &str) -> Result<Value> {
-    ensure!(matches!(channel, "preview" | "canary" | "stable"));
+    ensure!(matches!(channel, "beta" | "canary" | "stable"));
     let mut data = vec![];
     fetch(&format!("channels/v2/{channel}.json"), 10)?
         .take(1048577)
@@ -165,7 +165,7 @@ fn compare_versions_for_channel(remote: &str, current: &str, channel: &str) -> &
     let track = |version: &semver::Version| match version.pre.as_str().split('.').next() {
         None | Some("") => Some("stable"),
         Some("canary") => Some("canary"),
-        Some("beta") | Some("preview") => Some("preview"),
+        Some("beta") => Some("beta"),
         _ => None,
     };
     let remote_track = track(&v);
@@ -221,7 +221,7 @@ fn canonical_gui_download_url(raw: &str) -> Option<String> {
     let allowed = match url.host_str() {
         Some("dl-qbase.zgq.me") => {
             let path = url.path();
-            ["canary", "preview", "stable"].iter().any(|channel| {
+            ["canary", "beta", "stable"].iter().any(|channel| {
                 path.strip_prefix(&format!("/installers/{channel}/win32-x64/"))
                     .is_some_and(|name| {
                         !name.contains('/')
@@ -385,14 +385,14 @@ mod hint_tests {
     fn cached_hint_expires_at_ttl() {
         assert!(is_hint_fresh("canary", "r1", HINT_TTL - Duration::from_secs(1), "canary", "r1"));
         assert!(!is_hint_fresh("canary", "r1", HINT_TTL, "canary", "r1"));
-        assert!(!is_hint_fresh("canary", "r1", Duration::ZERO, "preview", "r1"));
+        assert!(!is_hint_fresh("canary", "r1", Duration::ZERO, "beta", "r1"));
         assert!(!is_hint_fresh("canary", "r1", Duration::ZERO, "canary", "r2"));
     }
 
     #[test]
     fn disabled_auto_check_clears_hint_and_skips_refresh_action() {
         *HINT.lock().unwrap() = Some(CachedHint {
-            channel: "preview".into(),
+            channel: "beta".into(),
             release_id: "r1".into(),
             value: json!({"state": "available"}),
             fetched_at: std::time::Instant::now(),
@@ -407,7 +407,7 @@ mod hint_tests {
         assert!(HINT.lock().unwrap().is_none());
 
         *HINT.lock().unwrap() = Some(CachedHint {
-            channel: "preview".into(),
+            channel: "beta".into(),
             release_id: "r1".into(),
             value: json!({"state": "available"}),
             fetched_at: std::time::Instant::now(),
@@ -599,7 +599,7 @@ fn unpack(part: &str, file: File, dir: &Path) -> Result<()> {
     Ok(())
 }
 pub(crate) fn validate_channel(channel: &str) -> Result<(), InstallProgress> {
-    if matches!(channel, "preview" | "canary" | "stable") {
+    if matches!(channel, "beta" | "canary" | "stable") {
         return Ok(());
     }
     crate::platform::diagnostics::log("WARN", "install", "invalid_channel");
@@ -997,7 +997,7 @@ mod tests {
 
     #[test]
     fn gui_download_url_allowlist_is_strict() {
-        let installer = format!("https://dl-qbase.zgq.me/installers/{}/win32-x64/qbase-setup-1.exe", "preview");
+        let installer = format!("https://dl-qbase.zgq.me/installers/{}/win32-x64/qbase-setup-1.exe", "beta");
         assert!(is_allowed_gui_download_url(&installer));
         for url in [
             "https://github.com/zgq354/qbase/releases/download/v1/qbase-setup.exe",
@@ -1017,7 +1017,7 @@ mod tests {
     #[test]
     fn rejection_exposes_only_the_final_snapshot() {
         let mut events = Vec::new();
-        for channel in ["preview", "canary", "stable"] {
+        for channel in ["beta", "canary", "stable"] {
             assert!(validate_channel(channel).is_ok());
         }
         assert!(validate_channel("preview\nprivate").is_err());
@@ -1187,7 +1187,7 @@ mod tests {
         let git_hash = "b".repeat(64);
         let target_platform = platform(std::env::consts::OS, std::env::consts::ARCH)?;
         fs::write(stage.join("release.json"), json!({
-            "schema_version": 1, "version": "1.0.0", "channel": "preview",
+            "schema_version": 1, "version": "1.0.0", "channel": "beta",
             (format!("{target_platform}-node")): node_hash,
             (format!("{target_platform}-git")): git_hash,
             (format!("{target_platform}-cli")): "c".repeat(64),
@@ -1317,20 +1317,20 @@ mod tests {
             assert!(!trusted("install", url));
         }
         assert!(!trusted("view-1", "tauri://localhost/install.html"));
-        assert_eq!(compare_versions_for_channel("1.0.0-beta.1", "0.1.0", "preview"), "available");
-        assert_eq!(compare_versions_for_channel("0.0.1", "0.1.0", "preview"), "up_to_date");
-        assert_eq!(compare_versions_for_channel("1.2", "0.1.0", "preview"), "unavailable");
+        assert_eq!(compare_versions_for_channel("1.0.0-beta.1", "0.1.0", "beta"), "available");
+        assert_eq!(compare_versions_for_channel("0.0.1", "0.1.0", "beta"), "up_to_date");
+        assert_eq!(compare_versions_for_channel("1.2", "0.1.0", "beta"), "unavailable");
         for (remote, current, channel, expected) in [
             ("0.1.0-canary.191", "0.1.0-canary.190", "canary", "available"),
             ("0.1.0-canary.190", "0.1.0-canary.191", "canary", "up_to_date"),
             ("0.1.0-canary.191", "0.1.0-canary.190.gc93eb47", "canary", "available"),
             ("0.1.0-canary.190.gc93eb47", "0.1.0-canary.191", "canary", "up_to_date"),
-            ("0.1.0-beta.10", "0.1.0-beta.2", "preview", "available"),
-            ("0.1.0-beta.1", "0.1.0-beta.2", "preview", "up_to_date"),
+            ("0.1.0-beta.10", "0.1.0-beta.2", "beta", "available"),
+            ("0.1.0-beta.1", "0.1.0-beta.2", "beta", "up_to_date"),
             ("0.1.0", "0.2.0", "stable", "up_to_date"),
-            ("0.1.0-beta.1", "0.1.0-canary.190", "preview", "available"),
+            ("0.1.0-beta.1", "0.1.0-canary.190", "beta", "available"),
             ("0.1.0-canary.190", "0.1.0-beta.1", "canary", "available"),
-            ("0.1.0-beta.1", "0.1.0", "preview", "available"),
+            ("0.1.0-beta.1", "0.1.0", "beta", "available"),
             ("0.1.0-canary.190", "0.1.0", "canary", "available"),
             ("0.1.0-canary.462+meta", "0.1.0", "canary", "unavailable"),
         ] { assert_eq!(compare_versions_for_channel(remote, current, channel), expected); }
@@ -1402,19 +1402,19 @@ mod tests {
             json!({"state": "up_to_date", "channel": "canary"})
         );
 
-        let mut windows = make_manifest("preview", None);
+        let mut windows = make_manifest("beta", None);
         let mut win_platform = serde_json::Map::new();
         win_platform.insert("node".into(), comp("node", "zip"));
         win_platform.insert("git".into(), comp("git", "zip"));
         win_platform.insert("cli".into(), comp("cli", "zip"));
-        let path = format!("installers/{}/win32-x64/qbase-setup-0.3.0.exe", "preview");
+        let path = format!("installers/{}/win32-x64/qbase-setup-0.3.0.exe", "beta");
         win_platform.insert("gui_installer".into(), json!({
             "gui_version":"0.3.0", "format":"exe", "sha256":sha, "size":1024,
             "path":path, "url":format!("https://dl-qbase.zgq.me/{path}"), "release_notes":{"summary":"Windows 更新"}
         }));
         windows["components"]["platforms"]["win32-x64"] = Value::Object(win_platform);
-        assert_eq!(evaluate_gui_hint(&windows, "preview", "win32-x64", "0.2.0"), json!({
-            "state":"available", "channel":"preview", "available":"0.3.0", "delivery":"manual",
+        assert_eq!(evaluate_gui_hint(&windows, "beta", "win32-x64", "0.2.0"), json!({
+            "state":"available", "channel":"beta", "available":"0.3.0", "delivery":"manual",
             "download_url":format!("https://dl-qbase.zgq.me/{path}"), "release_notes":{"summary":"Windows 更新"}
         }));
 
@@ -1434,29 +1434,29 @@ mod tests {
         // Missing gui key or explicit null on valid v2 manifest -> not_published_on_channel
         assert_eq!(
             evaluate_gui_hint(
-                &make_manifest("preview", None),
-                "preview",
+                &make_manifest("beta", None),
+                "beta",
                 "darwin-arm64",
                 "0.1.0"
             ),
-            json!({"state": "not_published_on_channel", "channel": "preview"})
+            json!({"state": "not_published_on_channel", "channel": "beta"})
         );
         assert_eq!(
             evaluate_gui_hint(
-                &make_manifest("preview", Some(Value::Null)),
-                "preview",
+                &make_manifest("beta", Some(Value::Null)),
+                "beta",
                 "darwin-arm64",
                 "0.1.0"
             ),
-            json!({"state": "not_published_on_channel", "channel": "preview"})
+            json!({"state": "not_published_on_channel", "channel": "beta"})
         );
 
         // Malformed falsy gui values (false, 0, "") -> unavailable (NOT not_published_on_channel)
         for bad_gui in [json!(false), json!(0), json!("")] {
             assert_eq!(
                 evaluate_gui_hint(
-                    &make_manifest("preview", Some(bad_gui)),
-                    "preview",
+                    &make_manifest("beta", Some(bad_gui)),
+                    "beta",
                     "darwin-arm64",
                     "0.1.0"
                 ),
@@ -1478,11 +1478,11 @@ mod tests {
         // Incomplete v2 manifest missing required components -> unavailable
         let incomplete = json!({
             "schema_version": 2,
-            "channel": "preview",
+            "channel": "beta",
             "components": { "platforms": { "darwin-arm64": {} } }
         });
         assert_eq!(
-            evaluate_gui_hint(&incomplete, "preview", "darwin-arm64", "0.1.0"),
+            evaluate_gui_hint(&incomplete, "beta", "darwin-arm64", "0.1.0"),
             json!({"state": "unavailable"})
         );
 

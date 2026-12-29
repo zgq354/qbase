@@ -47,7 +47,7 @@ const pathCommand = 'export PATH="$HOME/.local/bin:$PATH"';
 function formatChannelLabel(channel: string): string {
   switch (channel) {
     case "stable": return "稳定版";
-    case "preview": return "内测版";
+    case "beta": return "内测版";
     case "canary": return "开发版";
     default: return channel;
   }

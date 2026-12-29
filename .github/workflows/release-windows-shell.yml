@@ -17,7 +17,7 @@ on:
       channel:
         type: choice
         default: canary
-        options: [canary, preview]
+        options: [canary, beta]
       version:
         type: string
         required: false
@@ -123,6 +123,6 @@ jobs:
           fi
           npm install -g wrangler@4
           PUBLISH_ARGS=(--channel "$TARGET_CHANNEL")
-          if [ "$TARGET_CHANNEL" = preview ]; then PUBLISH_ARGS+=(--version "$QBASE_GUI_VERSION"); fi
+          if [ "$TARGET_CHANNEL" = beta ]; then PUBLISH_ARGS+=(--version "$QBASE_GUI_VERSION"); fi
           if [ -n "$NOTES_FILE" ]; then PUBLISH_ARGS+=(--notes-file "$NOTES_FILE"); fi
           node scripts/release/publish-windows-installer.mjs "${PUBLISH_ARGS[@]}"

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "channel": "beta",
+  "version": "0.1.0-beta.2",
+  "linux-x64-node": "44d43319b8bf5160dff1ade321e20ad93edc3b7890faae954dcab3f873c4abf2",
+  "linux-x64-git": "4a5dab3388b8b7717f8dbaea9b43aebfdddcc54e24bf15c36195a8d07d844167",
+  "linux-x64-cli": "75c90d5211ff59d52a43993415da9ce982921fe664cfb3fc147a0f5098580a40",
+  "darwin-arm64-node": "bb56066f19c467169b0133d4c1957e5c7413a2054f5800db65d9bb516f8193b4",
+  "darwin-arm64-git": "a01eaf310241f83c94e2c1a634c75418a172cd12a469f9ec93725d4849176db3",
+  "darwin-arm64-cli": "75c90d5211ff59d52a43993415da9ce982921fe664cfb3fc147a0f5098580a40",
+  "win32-x64-node": "46347112f49c2c5ee143add9598a450ed6538f49702ec5bb9cf394aab39308df",
+  "win32-x64-git": "2c449c577f820110fee614b37a0572d3038ce2cf10fdf16bb183b574c3bb3e44",
+  "win32-x64-cli": "bacbbb52ad60c31025847a857dc2a6b5cabc7dde96c80b5466e87c7598f6f7b0"
+}

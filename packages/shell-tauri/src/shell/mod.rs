@@ -475,8 +475,8 @@ fn installer_args(
 fn installer_only_accepts_channel_and_optional_callback() {
     use serde_json::json;
     assert!(matches!(
-        installer_args(&json!({"channel":"preview"})),
-        Ok(("preview", None))
+        installer_args(&json!({"channel":"beta"})),
+        Ok(("beta", None))
     ));
     assert!(matches!(
         installer_args(&json!({"channel":"canary","progress":"__CHANNEL__:7"})),
@@ -496,7 +496,7 @@ fn installer_only_accepts_channel_and_optional_callback() {
         json!({"extra":1}),
     ] {
         let mut body = extra;
-        body["channel"] = json!("preview");
+        body["channel"] = json!("beta");
         assert!(installer_args(&body).is_err());
     }
 }

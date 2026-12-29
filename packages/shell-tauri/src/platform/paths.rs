@@ -170,16 +170,20 @@ fn metadata(dir: &Path, name: &str) -> Result<Option<serde_json::Value>> {
 fn channel(
     receipt: Option<&serde_json::Value>,
     install: Option<&serde_json::Value>,
+    allow_legacy_preview: bool,
 ) -> Result<String> {
     let raw = receipt.and_then(|v| v.get("channel"));
     if let Some(explicit) = install.and_then(|v| v.get("channel")) {
         ensure!(Some(explicit) == raw);
     }
     match raw {
-        None => Ok("preview".into()),
+        None => Ok(if allow_legacy_preview { "preview" } else { "beta" }.into()),
         Some(v) => {
             let name = v.as_str().unwrap_or("");
-            ensure!(matches!(name, "preview" | "canary" | "stable"));
+            ensure!(
+                matches!(name, "beta" | "canary" | "stable")
+                    || (allow_legacy_preview && name == "preview")
+            );
             Ok(name.into())
         }
     }
@@ -244,6 +248,12 @@ pub fn launcher() -> Result<Launcher> {
     launcher_at(&managed_path()?)
 }
 pub(crate) fn launcher_at(root: &Path) -> Result<Launcher> {
+    launcher_at_with_policy(root, false)
+}
+pub(crate) fn retirement_launcher_at(root: &Path) -> Result<Launcher> {
+    launcher_at_with_policy(root, true)
+}
+fn launcher_at_with_policy(root: &Path, allow_legacy_preview: bool) -> Result<Launcher> {
     let root = dunce::canonicalize(root)?;
     match fs::symlink_metadata(root.join("bin")) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -328,7 +338,7 @@ pub(crate) fn launcher_at(root: &Path) -> Result<Launcher> {
                         .ok_or_else(|| anyhow::anyhow!("invalid release"))?,
                     64,
                 ),
-                channel: channel(receipt.as_ref(), install.as_ref())?,
+                channel: channel(receipt.as_ref(), install.as_ref(), allow_legacy_preview)?,
                 release_dir: dir,
             });
         }
@@ -384,12 +394,19 @@ mod tests {
     use super::*;
     #[test]
     fn receipt_before_default() {
-        let explicit = serde_json::json!({"channel":"preview"});
-        assert!(channel(None, Some(&explicit)).is_err());
-        assert!(channel(Some(&serde_json::json!({})), Some(&explicit)).is_err());
-        assert_eq!(channel(None, None).unwrap(), "preview");
+        let explicit = serde_json::json!({"channel":"beta"});
+        let legacy = serde_json::json!({"channel":"preview"});
+        assert!(channel(None, Some(&explicit), false).is_err());
+        assert!(channel(Some(&serde_json::json!({})), Some(&explicit), false).is_err());
+        assert_eq!(channel(None, None, false).unwrap(), "beta");
+        assert_eq!(channel(None, None, true).unwrap(), "preview");
         assert_eq!(
-            channel(Some(&explicit), Some(&explicit)).unwrap(),
+            channel(Some(&explicit), Some(&explicit), false).unwrap(),
+            "beta"
+        );
+        assert!(channel(Some(&legacy), Some(&legacy), false).is_err());
+        assert_eq!(
+            channel(Some(&legacy), Some(&legacy), true).unwrap(),
             "preview"
         );
     }
@@ -446,7 +463,7 @@ mod tests {
             fs::create_dir(home.join("bin"))?;
             fs::write(release.join("run.cmd"), crate::platform::windows_run_script(&hash))?;
             fs::write(release.join("release.json"), serde_json::json!({
-                "schema_version": 1, "version": "1.0.0", "channel": "preview", "win32-x64-node": hash.clone(),
+                "schema_version": 1, "version": "1.0.0", "channel": "beta", "win32-x64-node": hash.clone(),
             }).to_string())?;
             fs::write(runtime.join("node.exe"), b"node")?;
             fs::write(home.join("bin/qbase.cmd"), &text)?;
@@ -456,7 +473,7 @@ mod tests {
             assert!(matches_launcher(&home, "release.test", &text));
             assert_eq!(launcher_at(&home)?.release_dir, dunce::canonicalize(&release)?);
             fs::write(release.join("release.json"), serde_json::json!({
-                "schema_version": 1, "version": "1.0.0", "channel": "preview", "win32-x64-node": "b".repeat(64),
+                "schema_version": 1, "version": "1.0.0", "channel": "beta", "win32-x64-node": "b".repeat(64),
             }).to_string())?;
             assert!(launcher_at(&home).is_err());
             fs::remove_dir_all(home)?;

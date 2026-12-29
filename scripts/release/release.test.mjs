@@ -59,27 +59,29 @@ test("download page source data and generated public endpoints stay in sync", ()
   const onboarding = readFileSync("docs/onboarding.md", "utf8");
   assert.match(onboarding, /纯网页聊天 AI 兜底/);
   assert.match(onboarding, /支持本地目录的 AI 客户端/);
-  const previewNotes = readReleaseNotesFile("docs/releases/preview-notes.json");
+  const previewNotes = readReleaseNotesFile("docs/releases/beta-notes.json");
   assert.ok(previewNotes.summary.length > 0 && previewNotes.items.length > 0);
 });
 import { runPublishCli } from "./publish-cli.mjs";
-import manifest from "./fixtures/e608a4c.json" with { type: "json" };
+import seedFixture from "./fixtures/e608a4c.json" with { type: "json" };
+const manifest = { ...seedFixture, channel: "beta", version: "0.1.0-beta.2" };
 
 test("channel flags and bootstrap never default a missing track to preview", async t => {
   for (const args of [[], ["--unknown"], ["--dry-run", "--publish"], ["--dry-run", "--dry-run"],
-    ["--publish", "--channel"], ["--dry-run", "--channel", "beta"], ["--publish", "--init-from", "--channel"],
-    ["--publish", "--channel", "stable", "--channel", "preview"]]) {
+    ["--publish", "--channel"], ["--dry-run", "--channel", "invalid"], ["--publish", "--init-from", "--channel"],
+    ["--publish", "--channel", "stable", "--channel", "beta"]]) {
     assert.throws(() => parsePublishArgs(args));
   }
   assert.equal(parsePublishArgs(["--dry-run", "--channel", "canary"]).channel, "canary");
-  assert.equal(parseShellArgs([]).channel, "preview");
+  assert.equal(parsePublishArgs(["--dry-run", "--channel", "beta"]).channel, "beta");
+  assert.equal(parseShellArgs([]).channel, "beta");
   assert.equal(parseShellArgs(["--channel", "canary"]).channel, "canary");
-  assert.equal(parseShellArgs(["--channel", "preview"]).channel, "preview");
-  for (const args of [["--unknown"], ["--channel"], ["--channel", "stable"], ["--channel", "beta"], ["--channel", "canary", "--channel", "preview"]]) {
+  assert.equal(parseShellArgs(["--channel", "beta"]).channel, "beta");
+  for (const args of [["--unknown"], ["--channel"], ["--channel", "stable"], ["--channel", "canary", "--channel", "beta"]]) {
     assert.throws(() => parseShellArgs(args));
   }
   for (const key of Object.keys(manifest).filter(k => k.includes("-"))) {
-    assert.throws(() => validateManifest({ ...manifest, [key]: "bad" }, "preview"), /digest/);
+    assert.throws(() => validateManifest({ ...manifest, [key]: "bad" }, "beta"), /digest/);
   }
   const missing = async () => new Response(null, { status: 404 });
   await assert.rejects(resolveBase("canary", undefined, missing), /canary.*404/);
@@ -89,6 +91,7 @@ test("channel flags and bootstrap never default a missing track to preview", asy
   const dir = mkdtempSync(resolve("build/bootstrap-"));
   t.after(() => { process.chdir(cwd); rmSync(dir, { recursive: true, force: true }); });
   process.chdir(dir);
+  symlinkSync(join(cwd, "packages"), join(dir, "packages"), "junction");
   const git = (...args) => execFileSync("git", args, { stdio: "pipe" });
   git("init", "-q");
   writeFileSync("base.json", JSON.stringify(manifest));
@@ -106,18 +109,18 @@ test("desktop shell resolver enforces channel versions and workflow build inject
   assert.equal(readShellBaseVersion("0.1.0-rc-1.2"), "0.1.0");
   assert.equal(resolveCanaryVersion("0.1.0", "191"), "0.1.0-canary.191");
   assert.equal(resolveShellVersion({ cargoVersion: "0.1.0", channel: "canary", commitCount: "12" }), "0.1.0-canary.12");
-  assert.equal(resolveShellVersion({ cargoVersion: "0.1.0-beta.1", channel: "preview" }), "0.1.0-beta.1");
-  assert.equal(resolveShellVersion({ cargoVersion: "0.1.0", channel: "preview", explicitVersion: "0.1.0-beta.2" }), "0.1.0-beta.2");
+  assert.equal(resolveShellVersion({ cargoVersion: "0.1.0-beta.1", channel: "beta" }), "0.1.0-beta.1");
+  assert.equal(resolveShellVersion({ cargoVersion: "0.1.0", channel: "beta", explicitVersion: "0.1.0-beta.2" }), "0.1.0-beta.2");
   assert.equal(resolveShellVersion({ cargoVersion: "0.1.0", channel: "stable" }), "0.1.0");
   for (const input of [
     ...["0", "", "2x", " 2", "2 ", "+build"].map(commitCount => ({ cargoVersion: "0.1.0", channel: "canary", commitCount })),
     { cargoVersion: "0.1.0", channel: "canary", commitCount: "2", explicitVersion: "0.1.0-canary.2" },
-    { cargoVersion: "0.1.0", channel: "preview" },
-    { cargoVersion: "0.1.0", channel: "preview", explicitVersion: "0.1.0-beta.0" },
-    { cargoVersion: "0.1.0", channel: "preview", explicitVersion: "0.2.0-beta.1" },
+    { cargoVersion: "0.1.0", channel: "beta" },
+    { cargoVersion: "0.1.0", channel: "beta", explicitVersion: "0.1.0-beta.0" },
+    { cargoVersion: "0.1.0", channel: "beta", explicitVersion: "0.2.0-beta.1" },
     { cargoVersion: "0.1.0+build", channel: "stable" },
   ]) assert.throws(() => resolveShellVersion(input));
-  assert.deepEqual(parseShellArgs(["--channel", "preview", "--version", "0.1.0-beta.4"]), { channel: "preview", version: "0.1.0-beta.4" });
+  assert.deepEqual(parseShellArgs(["--channel", "beta", "--version", "0.1.0-beta.4"]), { channel: "beta", version: "0.1.0-beta.4" });
   assert.throws(() => parseShellArgs(["--channel", "canary", "--version", "0.1.0"]), /Canary/);
   assert.doesNotThrow(() => assertFullGitHistory("false"));
   assert.throws(() => assertFullGitHistory("true"), /shallow repository/);
@@ -157,28 +160,28 @@ test("GUI installer refs enforce platform paths and bounded unique mirrors", () 
     const gui_version = "0.1.0-beta.1";
     const format = platform === "darwin-arm64" ? "dmg" : "exe";
     const path = platform === "darwin-arm64"
-      ? `installers/preview/darwin-arm64/qbase-${gui_version}-arm64.dmg`
-      : `installers/preview/win32-x64/qbase-setup-${gui_version}.exe`;
+      ? `installers/beta/darwin-arm64/qbase-${gui_version}-arm64.dmg`
+      : `installers/beta/win32-x64/qbase-setup-${gui_version}.exe`;
     return { gui_version, format, sha256: "a".repeat(64), size: 123, path, url: `https://dl-qbase.zgq.me/${path}` };
   };
   const ref = make();
-  assert.equal(validateGuiInstallerRef("darwin-arm64", "preview", ref), ref);
-  assert.doesNotThrow(() => validateGuiInstallerRef("win32-x64", "preview", make("win32-x64")));
+  assert.equal(validateGuiInstallerRef("darwin-arm64", "beta", ref), ref);
+  assert.doesNotThrow(() => validateGuiInstallerRef("win32-x64", "beta", make("win32-x64")));
   for (const broken of [
     { ...ref, path: ref.path.replace("0.1.0-beta.1", "0.1.0-beta.2") },
     { ...ref, gui_version: "../bad" }, { ...ref, size: 96 * 1024 ** 2 + 1 },
     { ...ref, sha256: "A".repeat(64) },
-  ]) assert.throws(() => validateGuiInstallerRef("darwin-arm64", "preview", broken));
+  ]) assert.throws(() => validateGuiInstallerRef("darwin-arm64", "beta", broken));
   const mirrors = [{ id: "mirror-one", label: "备用下载", url: "https://mirror.example/qbase.dmg" }];
-  assert.doesNotThrow(() => validateGuiInstallerRef("darwin-arm64", "preview", { ...ref, mirrors }));
+  assert.doesNotThrow(() => validateGuiInstallerRef("darwin-arm64", "beta", { ...ref, mirrors }));
   for (const invalid of [
     [{ ...mirrors[0], id: "Mirror" }], [{ ...mirrors[0], label: "\ud800" }],
     [{ ...mirrors[0], url: "https://user:pass@mirror.example/a" }],
     [{ ...mirrors[0], url: "https://mirror.example/../a" }],
     [mirrors[0], { ...mirrors[0], id: "two" }],
     [mirrors[0], { id: "two", label: "other", url: ref.url }],
-  ]) assert.throws(() => validateGuiInstallerRef("darwin-arm64", "preview", { ...ref, mirrors: invalid }));
-  assert.throws(() => validateGuiInstallerRef("darwin-arm64", "preview", { ...ref,
+  ]) assert.throws(() => validateGuiInstallerRef("darwin-arm64", "beta", { ...ref, mirrors: invalid }));
+  assert.throws(() => validateGuiInstallerRef("darwin-arm64", "beta", { ...ref,
     mirrors: Array.from({ length: 9 }, (_, i) => ({ id: `mirror-${i}`, label: "Mirror", url: `https://m${i}.example/a` })) }));
 });
 
@@ -187,35 +190,36 @@ test("v2 manifest serialization is capped before writing the channel pointer", a
   const writer = await publisher({
     read: key => objects.get(key) ?? null,
     write: (key, bytes) => objects.set(key, bytes),
-  }, "preview");
+  }, "beta");
   await assert.rejects(
     writer.commit({ ...v1, version: "v".repeat(1024 * 1024) }, new Map(), { gitOnly: true }),
     /v2 manifest exceeds 1 MiB/,
   );
-  assert.deepEqual(JSON.parse(objects.get("channels/v2/preview.json")), writer.active.v2);
+  assert.deepEqual(JSON.parse(objects.get("channels/v2/beta.json")), writer.active.v2);
 });
 
 test("CLI publish versions are channel scoped and match the package base", () => {
-  assert.deepEqual(parsePublishArgs(["--publish", "--channel", "preview", "--version", "0.1.0-beta.1"]), {
-    channel: "preview", publish: true, initFrom: undefined, rollback: undefined, version: "0.1.0-beta.1",
+  assert.deepEqual(parsePublishArgs(["--publish", "--channel", "beta", "--version", "0.1.0-beta.1"]), {
+    channel: "beta", publish: true, initFrom: undefined, rollback: undefined, version: "0.1.0-beta.1",
   });
-  assert.equal(resolvePublishVersion("0.1.0", "preview", "abc1234", "0.1.0-beta.2"), "0.1.0-beta.2");
+  assert.equal(resolvePublishVersion("0.1.0", "beta", "abc1234", "0.1.0-beta.2"), "0.1.0-beta.2");
   assert.equal(resolvePublishVersion("0.1.0", "stable", "abc1234", "0.1.0"), "0.1.0");
-  assert.equal(resolvePublishVersion("0.1.0", "preview", "abc1234"), "0.1.0-preview.abc1234");
+  assert.throws(() => resolvePublishVersion("0.1.0", "beta", "abc1234"), /explicit numeric/);
   for (const value of ["0.1.0-beta.0", "0.1.0-beta.1+meta"]) {
-    assert.throws(() => parsePublishArgs(["--publish", "--channel", "preview", "--version", value]));
+    assert.throws(() => parsePublishArgs(["--publish", "--channel", "beta", "--version", value]));
   }
   assert.throws(() => parsePublishArgs(["--publish", "--channel", "canary", "--version", "0.1.0"]), /Canary/);
-  assert.throws(() => parsePublishArgs(["--publish", "--channel", "preview", "--rollback", "plan", "--version", "0.1.0-beta.1"]), /--rollback/);
+  assert.throws(() => parsePublishArgs(["--publish", "--channel", "beta", "--rollback", "plan", "--version", "0.1.0-beta.1"]), /--rollback/);
+  assert.throws(() => parsePublishArgs(["--publish", "--channel", "beta", "--rollback", "plan", "--init-from", "scripts/release/fixtures/beta-seed.json"]), /--rollback/);
   assert.throws(() => parsePublishArgs(["--publish", "--channel", "stable", "--version", "0.1.0-beta.1"]));
-  assert.throws(() => resolvePublishVersion("0.1.0", "preview", "abc", "0.2.0-beta.1"), /match base/);
+  assert.throws(() => resolvePublishVersion("0.1.0", "beta", "abc", "0.2.0-beta.1"), /match base/);
 });
 
 test("release workflow channel locks scope only R2 publish jobs and notes are validated", () => {
   const workflow = name => readFileSync(`.github/workflows/${name}.yml`, "utf8");
   const targets = [
     ["release-canary", "deploy-canary-cli", "dl-qbase-canary-channel"],
-    ["release-preview", "deploy-preview-cli", "dl-qbase-preview-channel"],
+    ["release-beta", "deploy-beta-cli", "dl-qbase-beta-channel"],
     ["release-macos-shell", "publish", "dl-qbase-"],
     ["release-windows-shell", "publish", "dl-qbase-"],
   ];
@@ -244,13 +248,13 @@ test("release workflow channel locks scope only R2 publish jobs and notes are va
   assert.match(publish, /publish-shell\.mjs/);
   assert.match(publish, /QBASE_GUI_SHA256: \$\{\{ needs\.sign\.outputs\.gui_sha256 \}\}/);
 
-  for (const name of ["release-preview", "release-macos-shell", "release-windows-shell"]) {
+  for (const name of ["release-beta", "release-macos-shell", "release-windows-shell"]) {
     const source = workflow(name);
     assert.match(source, /notes_file:/);
     assert.match(source, /notes_file must be an existing docs\/releases\/\*\.json relative path/);
     assert.match(source, /--notes-file/);
   }
-  const preview = workflow("release-preview");
+  const preview = workflow("release-beta");
   assert.match(preview, /version:[\s\S]*?可选发布版本，例如 0\.1\.0-beta\.1/);
   assert.match(preview, /cannot be combined with rollback_plan_id/);
   assert.match(preview, /--version "\$RELEASE_VERSION"/);
@@ -302,13 +306,13 @@ test("release workflow channel locks scope only R2 publish jobs and notes are va
 test("workflows isolate preview (manual) and canary (main push) and reject unauthorized publish sources", t => {
   const workflow = file => readFileSync(".github/workflows/" + file + ".yml", "utf8");
   assert.match(workflow("ci"), /pull_request:\s+branches:\s+- main\s+- desktop-v0/);
-  for (const file of ["release-macos-native", "release-preview"]) {
+  for (const file of ["release-macos-native", "release-beta"]) {
     assert.match(workflow(file), /if: github.ref == 'refs\/heads\/main'/);
-    assert.match(workflow(file), /dl-qbase-preview-channel/);
+    assert.match(workflow(file), /dl-qbase-beta-channel/);
   }
-  assert.doesNotMatch(workflow("release-preview"), /^\s*push:/m);
-  assert.match(workflow("release-preview"), /workflow_dispatch:/);
-  assert.match(workflow("release-preview"), /publish-cli.mjs --publish --channel preview/);
+  assert.doesNotMatch(workflow("release-beta"), /^\s*push:/m);
+  assert.match(workflow("release-beta"), /workflow_dispatch:/);
+  assert.match(workflow("release-beta"), /publish-cli.mjs --publish --channel beta/);
 
   const canary = workflow("release-canary");
   assert.match(canary, /if: github.ref == 'refs\/heads\/main'/);
@@ -336,9 +340,9 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
 
   for (const [file, args] of [
     ["publish-shell", ["--channel", "canary"]],
-    ["publish-shell", ["--channel", "preview"]],
+    ["publish-shell", ["--channel", "beta"]],
     ["publish-cli", ["--publish"]],
-    ["stage", ["--publish-reviewed-preview"]],
+    ["stage", ["--publish-reviewed-beta"]],
     ["sign-macos-git", ["--publish"]],
   ]) {
     const child = spawnSync(process.execPath, ["scripts/release/" + file + ".mjs", ...args], {
@@ -347,7 +351,7 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
     assert.notEqual(child.status, 0);
     assert.match(child.stderr, /Unauthorized publish source/);
   }
-  for (const channel of ["stable", "canary", "preview"]) {
+  for (const channel of ["stable", "canary", "beta"]) {
     assert.throws(() => authorizePublish("cli", channel, {}), /Unauthorized/);
   }
 
@@ -370,24 +374,24 @@ test("workflows isolate preview (manual) and canary (main push) and reject unaut
     GITHUB_EVENT_NAME: event,
     GITHUB_SHA: head,
   });
-  authorizePublish("cli", "preview", baseEnv("release-preview", "workflow_dispatch"));
+  authorizePublish("cli", "beta", baseEnv("release-beta", "workflow_dispatch"));
   authorizePublish("cli", "canary", baseEnv("release-canary", "push"));
   authorizePublish("cli", "canary", baseEnv("release-canary", "workflow_dispatch"));
   authorizePublish("shell", "canary", baseEnv("release-macos-shell", "push"));
   authorizePublish("shell", "canary", baseEnv("release-macos-shell", "workflow_dispatch"));
-  authorizePublish("shell", "preview", baseEnv("release-macos-shell", "workflow_dispatch"));
+  authorizePublish("shell", "beta", baseEnv("release-macos-shell", "workflow_dispatch"));
   authorizePublish("windows-installer", "canary", baseEnv("release-windows-shell", "push"));
   authorizePublish("windows-installer", "canary", baseEnv("release-windows-shell", "workflow_dispatch"));
-  authorizePublish("windows-installer", "preview", baseEnv("release-windows-shell", "workflow_dispatch"));
-  assert.throws(() => authorizePublish("cli", "preview", baseEnv("release-preview", "push")), /Unauthorized/);
-  assert.throws(() => authorizePublish("cli", "canary", baseEnv("release-preview", "workflow_dispatch")), /Unauthorized/);
-  assert.throws(() => authorizePublish("cli", "preview", baseEnv("release-canary", "push")), /Unauthorized/);
-  assert.throws(() => authorizePublish("shell", "preview", baseEnv("release-macos-shell", "push")), /Unauthorized.*event=push/);
-  assert.throws(() => authorizePublish("windows-installer", "preview", baseEnv("release-windows-shell", "push")), /Unauthorized.*event=push/);
+  authorizePublish("windows-installer", "beta", baseEnv("release-windows-shell", "workflow_dispatch"));
+  assert.throws(() => authorizePublish("cli", "beta", baseEnv("release-beta", "push")), /Unauthorized/);
+  assert.throws(() => authorizePublish("cli", "canary", baseEnv("release-beta", "workflow_dispatch")), /Unauthorized/);
+  assert.throws(() => authorizePublish("cli", "beta", baseEnv("release-canary", "push")), /Unauthorized/);
+  assert.throws(() => authorizePublish("shell", "beta", baseEnv("release-macos-shell", "push")), /Unauthorized.*event=push/);
+  assert.throws(() => authorizePublish("windows-installer", "beta", baseEnv("release-windows-shell", "push")), /Unauthorized.*event=push/);
   assert.throws(() => authorizePublish("windows-installer", "canary", baseEnv("release-canary", "push")), /Unauthorized.*workflow_ref=/);
   assert.throws(() => authorizePublish("shell", "canary", baseEnv("release-canary", "push")), /Unauthorized.*workflow_ref=/);
   assert.throws(() => authorizePublish("shell", "stable", baseEnv("release-macos-shell", "workflow_dispatch")), /Unauthorized.*channel=shell:stable/);
-  assert.throws(() => authorizePublish("cli", "stable", baseEnv("release-preview", "workflow_dispatch")), /Unauthorized/);
+  assert.throws(() => authorizePublish("cli", "stable", baseEnv("release-beta", "workflow_dispatch")), /Unauthorized/);
   writeFileSync("README.md", "dirty\n");
   assert.throws(() => authorizePublish("shell", "canary", baseEnv("release-macos-shell", "push")), /Unauthorized.*dirty=\[M README\.md\]/);
   writeFileSync("README.md", "ok\n");
@@ -420,21 +424,21 @@ test("new releases omit Windows portable while historical plans retain rollback 
   const { objects, v1 } = legacyStore();
   const legacy = { ...v1, "win32-x64-portable": "f".repeat(64) };
   const store = { read: key => objects.get(key) ?? null, write: (key, bytes) => objects.set(key, bytes) };
-  validateManifest(legacy, "preview");
-  assert.throws(() => validateManifest({ ...legacy, "win32-x64-portable": "bad" }, "preview"), /digest/);
-  const imported = await publisher(store, "preview");
+  validateManifest(legacy, "beta");
+  assert.throws(() => validateManifest({ ...legacy, "win32-x64-portable": "bad" }, "beta"), /digest/);
+  const imported = await publisher(store, "beta");
   assert.equal(imported.active.release_plan_id, "fixture-plan");
   const migrated = await imported.commit(null, new Map(), { rollback: "fixture-plan" });
   assert.equal("v1" in migrated, false);
-  const first = await (await publisher(store, "preview")).commit(legacy, new Map(), { gitOnly: true });
+  const first = await (await publisher(store, "beta")).commit(legacy, new Map(), { gitOnly: true });
   assert.equal(first.v2.components.platforms["win32-x64"].portable, undefined);
   assert.equal([...objects.keys()].some(key => key.startsWith("objects/")), false);
-  assert.equal(objects.has("channels/preview.json"), false);
-  const next = { ...legacy, version: "0.1.0-preview.next" };
+  assert.equal(objects.has("channels/beta.json"), false);
+  const next = { ...legacy, version: "0.1.0-beta.3" };
   delete next["win32-x64-portable"];
-  const published = await (await publisher(store, "preview")).commit(next, new Map(), { gitOnly: true });
+  const published = await (await publisher(store, "beta")).commit(next, new Map(), { gitOnly: true });
   assert.equal(published.v2.components.platforms["win32-x64"].portable, undefined);
-  const rolledBack = await (await publisher(store, "preview")).commit(null, new Map(), { rollback: first.release_plan_id });
+  const rolledBack = await (await publisher(store, "beta")).commit(null, new Map(), { rollback: first.release_plan_id });
   assert.equal(rolledBack.v2.components.platforms["win32-x64"].portable, undefined);
 });
 
@@ -445,7 +449,7 @@ test("CLI publisher builds real archives and commits their v2 manifest", async t
   writeFileSync(entryPoint, "console.log('publish cli regression fixture');\n");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 
-  const plan = await runPublishCli({ argv: ["--dry-run", "--channel", "preview"], entryPoint, version: "0.1.0-preview.regression",
+  const plan = await runPublishCli({ argv: ["--dry-run", "--channel", "beta"], entryPoint, version: "0.1.0-beta.3",
     store: { read: async key => objects.get(key) ?? null, write: async (key, bytes) => objects.set(key, bytes) } });
   const platforms = plan.v2.components.platforms;
   const unixCli = platforms["linux-x64"].cli;
@@ -461,8 +465,8 @@ test("CLI publisher builds real archives and commits their v2 manifest", async t
   assert.ok(objects.has(winCli.path));
   assert.equal(platforms["win32-x64"].portable, undefined);
   assert.equal(sha256(objects.get(winCli.path)), winCli.sha256);
-  assert.ok(objects.has(`channels/history/preview/${plan.release_plan_id}.json`));
-  assert.ok(objects.has("channels/v2/preview.json"));
+  assert.ok(objects.has(`channels/history/beta/${plan.release_plan_id}.json`));
+  assert.ok(objects.has("channels/v2/beta.json"));
 });
 
 test("CLI rollback keeps its work directory until the async commit settles", async t => {
@@ -490,17 +494,17 @@ test("CLI rollback keeps its work directory until the async commit settles", asy
     GITHUB_ACTIONS: "true",
     GITHUB_REPOSITORY: "zgq354/qbase",
     GITHUB_REF: "refs/heads/main",
-    GITHUB_WORKFLOW_REF: "zgq354/qbase/.github/workflows/release-preview.yml@refs/heads/main",
+    GITHUB_WORKFLOW_REF: "zgq354/qbase/.github/workflows/release-beta.yml@refs/heads/main",
     GITHUB_EVENT_NAME: "workflow_dispatch",
     GITHUB_SHA: git("rev-parse", "HEAD"),
   });
 
   let delayedReadSettled = false;
   let historyReads = 0;
-  const plan = await runPublishCli({ argv: ["--publish", "--channel", "preview", "--rollback", "fixture-plan"],
+  const plan = await runPublishCli({ argv: ["--publish", "--channel", "beta", "--rollback", "fixture-plan"],
     store: {
       read: async key => {
-        if (key === "channels/history/preview/fixture-plan.json" && ++historyReads === 2) {
+        if (key === "channels/history/beta/fixture-plan.json" && ++historyReads === 2) {
           const workDir = readdirSync(tmpdir()).find(name => name.startsWith("qbase-release-cli-"));
           assert.ok(workDir, "rollback work directory exists while commit reads its plan");
           await new Promise(resolve => setTimeout(resolve, 10));
@@ -515,12 +519,27 @@ test("CLI rollback keeps its work directory until the async commit settles", asy
   assert.equal(plan.rollback_of, "fixture-plan");
 });
 
-test("bootstrap writer can initialize before generated blobs are supplied to commit", async () => {
+test("bootstrap writer can initialize before generated blobs are supplied to commit", async t => {
+  const cwd = process.cwd();
+  const seedBytes = readFileSync("scripts/release/fixtures/beta-seed.json");
+  const seed = JSON.parse(seedBytes.toString("utf8"));
+  const dir = mkdtempSync(join(tmpdir(), "qbase-bootstrap-beta-"));
+  t.after(() => { process.chdir(cwd); rmSync(dir, { recursive: true, force: true }); });
+  process.chdir(dir);
+  symlinkSync(join(cwd, "packages"), join(dir, "packages"), "junction");
+  const git = (...args) => execFileSync("git", args, { stdio: "pipe" });
+  git("init", "-q");
+  mkdirSync("scripts/release/fixtures", { recursive: true });
+  writeFileSync("scripts/release/fixtures/beta-seed.json", seedBytes);
+  git("add", "scripts/release/fixtures/beta-seed.json");
+  git("-c", "user.name=qbase", "-c", "user.email=qbase@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "test: seed beta");
+
+  // 1) Bootstrap when all component blobs are newly supplied at commit time.
   const stored = new Map();
   const store = { read: key => stored.get(key) ?? null, write: (key, bytes) => stored.set(key, bytes) };
-  const writer = await publisher(store, "preview", "scripts/release/fixtures/e608a4c.json");
+  const writer = await publisher(store, "beta", "scripts/release/fixtures/beta-seed.json");
   assert.equal(stored.size, 0);
-  const next = { ...manifest, version: "0.1.0-preview.bootstrap-test" };
+  const next = { ...seed, version: "0.1.0-beta.3" };
   const files = new Map();
   for (const platform of ["linux-x64", "darwin-arm64", "win32-x64"]) {
     const extension = platform === "win32-x64" ? "zip" : "tar.gz";
@@ -532,9 +551,59 @@ test("bootstrap writer can initialize before generated blobs are supplied to com
     }
   }
   const plan = await writer.commit(next, files);
-  assert.equal(plan.init_from, "scripts/release/fixtures/e608a4c.json");
-  assert.equal(JSON.parse(stored.get("channels/v2/preview.json")).release_plan_id, plan.release_plan_id);
+  assert.equal(plan.init_from, "scripts/release/fixtures/beta-seed.json");
+  assert.equal(JSON.parse(stored.get("channels/v2/beta.json")).release_plan_id, plan.release_plan_id);
   assert.equal([...stored.keys()].some(key => key.startsWith("objects/")), false);
+
+  // 2) Real R2 bootstrap path: reuse the 6 existing Node/Git blobs from seed and supply only fresh CLI blobs + UI.
+  const reusedSeed = { ...seed, version: "0.1.0-beta.3" };
+  const reusedStored = new Map();
+  const existingWrites = [];
+  for (const platform of ["linux-x64", "darwin-arm64", "win32-x64"]) {
+    const extension = platform === "win32-x64" ? "zip" : "tar.gz";
+    for (const part of ["node", "git"]) {
+      const bytes = Buffer.from(`existing r2 ${platform} ${part}`);
+      const digest = sha256(bytes);
+      reusedSeed[`${platform}-${part}`] = digest;
+      reusedStored.set(`blobs/${part}/${digest.slice(0, 2)}/${digest}.${extension}`, bytes);
+    }
+  }
+  writeFileSync("scripts/release/fixtures/beta-seed-existing.json", JSON.stringify(reusedSeed, null, 2) + "\n");
+  git("add", "scripts/release/fixtures/beta-seed-existing.json");
+  git("-c", "user.name=qbase", "-c", "user.email=qbase@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "test: seed beta existing blobs");
+  const reusedStore = {
+    read: key => reusedStored.get(key) ?? null,
+    write: (key, bytes) => { existingWrites.push(key); reusedStored.set(key, bytes); },
+  };
+  const reusedWriter = await publisher(reusedStore, "beta", "scripts/release/fixtures/beta-seed-existing.json");
+  const cliOnlyFiles = new Map();
+  const cliOnlyNext = { ...reusedSeed, version: "0.1.0-beta.3" };
+  for (const platform of ["linux-x64", "darwin-arm64", "win32-x64"]) {
+    const extension = platform === "win32-x64" ? "zip" : "tar.gz";
+    const bytes = Buffer.from(`fresh cli ${platform}`);
+    const digest = sha256(bytes);
+    cliOnlyNext[`${platform}-cli`] = digest;
+    cliOnlyFiles.set(`blobs/cli/${digest.slice(0, 2)}/${digest}.${extension}`, bytes);
+  }
+  const reusedPlan = await reusedWriter.commit(cliOnlyNext, cliOnlyFiles);
+  assert.equal(reusedPlan.init_from, "scripts/release/fixtures/beta-seed-existing.json");
+  assert.equal(existingWrites.some(key => key.startsWith("blobs/node/") || key.startsWith("blobs/git/")), false,
+    "reused immutable Node/Git blobs must not be re-uploaded");
+  assert.equal(JSON.parse(reusedStored.get("channels/v2/beta.json")).version, "0.1.0-beta.3");
+});
+
+test("beta seed projects all six existing Node and Git blobs from beta.2", () => {
+  const fixture = JSON.parse(readFileSync("scripts/release/fixtures/beta-seed.json", "utf8"));
+  assert.equal(fixture.channel, "beta");
+  assert.equal(fixture.version, "0.1.0-beta.2");
+  for (const platform of ["linux-x64", "darwin-arm64", "win32-x64"]) {
+    for (const part of ["node", "git"]) assert.equal(fixture[`${platform}-${part}`], seedFixture[`${platform}-${part}`]);
+  }
+});
+
+test("publisher rejects init-from when the destination beta pointer already exists", async () => {
+  const store = { read: async key => key === "channels/v2/beta.json" ? Buffer.from("{}") : null, write() { assert.fail("must not write"); } };
+  await assert.rejects(publisher(store, "beta", "scripts/release/fixtures/beta-seed.json"), /target channel already exists/);
 });
 
 test("site installers use v2 blobs and validate full UI on first install", () => {
@@ -562,7 +631,7 @@ test("remoteStore originRead reads R2 via wrangler, distinguishes missing keys, 
       calls.push([cmd, args]);
       const key = args[3];
       const file = args[6];
-      if (key === "dl-qbase/channels/v2/preview.json") {
+      if (key === "dl-qbase/channels/v2/beta.json") {
         writeFileSync(file, '{"ok":true}\n');
         return { status: 0, stdout: "", stderr: "" };
       }
@@ -580,9 +649,9 @@ test("remoteStore originRead reads R2 via wrangler, distinguishes missing keys, 
     },
   });
 
-  assert.equal((await store.read("channels/v2/preview.json")).toString("utf8"), '{"ok":true}\n');
+  assert.equal((await store.read("channels/v2/beta.json")).toString("utf8"), '{"ok":true}\n');
   assert.equal(calls[0][0], "wrangler");
-  assert.deepEqual(calls[0][1].slice(0, 6), ["r2", "object", "get", "dl-qbase/channels/v2/preview.json", "--remote", "--file"]);
+  assert.deepEqual(calls[0][1].slice(0, 6), ["r2", "object", "get", "dl-qbase/channels/v2/beta.json", "--remote", "--file"]);
   assert.equal(await store.read("channels/missing.json"), null);
   await assert.rejects(store.read("blobs/node/40/404deadbeef.tar.gz"), /Authentication error/);
   await assert.rejects(store.read("channels/oversize.json"), /Release conflict: channels\/oversize\.json/);
@@ -591,7 +660,7 @@ test("remoteStore originRead reads R2 via wrangler, distinguishes missing keys, 
 });
 
 test("preview requires a valid Apple Team ID before publishing except for rollback", () => {
-  const workflow = readFileSync(".github/workflows/release-preview.yml", "utf8");
+  const workflow = readFileSync(".github/workflows/release-beta.yml", "utf8");
   assert.match(workflow, /QBASE_TEAM_ID: \$\{\{ vars.QBASE_TEAM_ID \}\}/);
   const gate = workflow.match(/run: \|\n([\s\S]*?)(?=\n +npm i -g wrangler)/);
   assert.ok(gate);
@@ -638,7 +707,7 @@ test("0.1.0-beta.1 release notes file matches the approved public copy", () => {
 
 test("both publishers accept one optional notes file", () => {
   for (const parse of [parseShellArgs, args => parsePublishArgs(["--publish", ...args])]) {
-    assert.equal(parse(["--notes-file", "notes.json", "--channel", "preview"]).notesFile, "notes.json");
+    assert.equal(parse(["--notes-file", "notes.json", "--channel", "beta"]).notesFile, "notes.json");
     assert.throws(() => parse(["--notes-file"]));
     assert.throws(() => parse(["--notes-file", "a", "--notes-file", "b"]));
   }
@@ -649,7 +718,7 @@ test("git-only preserves notes, normal publication clears them and rollback rest
   const open = () => publisher({
     read: key => objects.get(key) ?? null,
     write: (key, bytes) => objects.set(key, bytes),
-  }, "preview");
+  }, "beta");
   const releaseNotes = { summary: "本地服务更新" };
   const writer = await open();
   await assert.rejects(writer.commit(v1, new Map(), { releaseNotes: null }), /Invalid release notes/);
@@ -662,7 +731,7 @@ test("git-only preserves notes, normal publication clears them and rollback rest
   const rollback = first.release_plan_id;
   assert.deepEqual((await (await open()).commit(null, new Map(), { rollback })).v2.release_notes, releaseNotes);
   first.v2.release_notes = { url: "https://example.org" };
-  objects.set("channels/history/preview/" + rollback + ".json", Buffer.from(JSON.stringify(first)));
+  objects.set("channels/history/beta/" + rollback + ".json", Buffer.from(JSON.stringify(first)));
   await assert.rejects((await open()).commit(null, new Map(), { rollback }), /Invalid release notes/);
 });
 
@@ -672,7 +741,7 @@ test("windows gui_installer publishes independent shell versions, survives CLI u
   const open = () => publisher({
     read: key => objects.get(key) ?? null,
     write: (key, bytes) => objects.set(key, bytes),
-  }, "preview");
+  }, "beta");
   const saved = new Map();
   const setEnv = (key, value) => {
     if (!saved.has(key)) saved.set(key, process.env[key]);
@@ -704,7 +773,7 @@ test("windows gui_installer publishes independent shell versions, survives CLI u
   const installerBytes = Buffer.from("MZ-fake-nsis-installer");
   const installerHash = sha256(installerBytes);
   const guiVersion = "0.1.0-beta.2";
-  const path = `installers/preview/win32-x64/qbase-setup-${guiVersion}.exe`;
+  const path = `installers/beta/win32-x64/qbase-setup-${guiVersion}.exe`;
   const ref = {
     gui_version: guiVersion,
     format: "exe",

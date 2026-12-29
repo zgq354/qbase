@@ -1014,7 +1014,7 @@ export function createMockClient({
     instance_id: `preview-${config.platform}-${config.scenario}`,
     install_id: "inst_preview_00000001",
     release_id: isChannelSkew ? "preview-20261215-7a9c12e4f0b1" : "preview-20261222-9f4e21a8c3d0",
-    channel: "preview",
+    channel: "beta",
     daemon_version: isChannelSkew ? "0.2.0-preview.3" : "0.2.0-preview.5",
     ipc_protocol_version: 1,
     capabilities: [
@@ -1152,9 +1152,9 @@ export function createMockClient({
       const outdatedSkills = integrations.clients.filter((c) => c.skillInstalled && c.outdated).map((c) => c.target);
       if (config.scenario === "manual-gui-update") {
         return decodeUpdateCheck({
-          version: "0.2.0-preview.5", available: "0.2.0-preview.6", channel: "preview", needsUpdate: true, outdatedSkills,
+          version: "0.2.0-preview.5", available: "0.2.0-preview.6", channel: "beta", needsUpdate: true, outdatedSkills,
           gui: { published: true, version: "0.2.0-preview.6", delivery: "manual",
-            downloadUrl: "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-0.2.0-preview.6.exe",
+            downloadUrl: "https://dl-qbase.zgq.me/installers/beta/win32-x64/qbase-setup-0.2.0-preview.6.exe",
             releaseNotes: { summary: "更新桌面端启动体验。" } },
         });
       }
@@ -1162,7 +1162,7 @@ export function createMockClient({
         return decodeUpdateCheck({
           version: "0.2.0-preview.3",
           available: "0.2.0-preview.5",
-          channel: "preview",
+          channel: "beta",
           releaseNotes: {
             summary: "本地服务现在能更快地检查知识库状态。",
             items: ["减少了大型知识库的重复扫描。", "备份失败时会提示如何重试。"],
@@ -1175,7 +1175,7 @@ export function createMockClient({
       return decodeUpdateCheck({
         version: "0.2.0-preview.5",
         available: "0.2.0-preview.5",
-        channel: "preview",
+        channel: "beta",
         needsUpdate: false,
         outdatedSkills,
       });

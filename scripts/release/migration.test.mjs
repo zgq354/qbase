@@ -25,6 +25,21 @@ const write = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2
 const testEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !["PSMODULEPATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "QBASE_CHANNEL", "QBASE_DATA_HOME"].includes(key.toUpperCase())));
 const refs = ["c889898", "b69c2fd", "a98d963","48c5b86"];
+const frozenPreviewRef = "d21a38e";
+
+test("beta cutover keeps preview receipts uninstallable while active identity is three-track only", () => {
+  const seed = JSON.parse(readFileSync("scripts/release/fixtures/beta-seed.json", "utf8"));
+  const identity = readFileSync("packages/runtime-node/src/distribution/install-identity.ts", "utf8");
+  assert.match(identity, /channels = \["stable", "beta", "canary"\]/);
+  assert.match(identity, /value === "stable" \|\| value === "beta" \|\| value === "canary"/);
+  assert.equal(seed.version, "0.1.0-beta.2");
+  assert.equal(seed.channel, "beta");
+  for (const source of [readFileSync("site/install.sh", "utf8"), readFileSync("site/install.ps1", "utf8"), readFileSync("scripts/release/uninstall.cjs", "utf8")]) {
+    assert.match(source, /\["beta","stable","canary","preview"\]/);
+  }
+  const uninstallRust = readFileSync("packages/shell-tauri/src/bootstrap/uninstall.rs", "utf8");
+  assert.match(uninstallRust, /Some\("beta" \| "stable" \| "canary" \| "preview"\)/);
+});
 
 test("Windows installer move retry handles locked files and preserves terminal errors", t => {
   if (!win) return t.skip("PowerShell move behavior is exercised on windows-latest");
@@ -98,7 +113,7 @@ async function bundle(ref, folder) {
     execFileSync("git", ["archive", "--format=tar", "-o", archive, ref, "packages", "tsconfig.base.json"]);
     execFileSync("tar", ["-xf", archive], { cwd: folder });
   }
-  const version = ref === "current" ? "0.1.0-preview.d1d" : "0.1.0-preview." + ref;
+  const version = ref === "current" ? "0.1.0-beta.d1d" : ref === frozenPreviewRef ? "0.1.0-preview.d1d" : "0.1.0-preview." + ref;
   const source = ref === "current" ? process.cwd() : folder;
   await build({
     entryPoints: [join(source, "packages/runtime-node/src/cli.ts")],
@@ -131,7 +146,7 @@ async function migrate(t, root) {
     assert.equal(sha(file), digest);
   }
   const releases = {};
-  for (const ref of [...refs, "8711f72", "current"]) {
+  for (const ref of [...refs, "8711f72", frozenPreviewRef, "current"]) {
     const dir = join(root, ref);
     const version = await bundle(ref, dir);
     const archive = join(dir, "cli." + ext);
@@ -193,7 +208,7 @@ async function migrate(t, root) {
   const args = win ? ["-NoProfile", "-File", resolve("site/install.ps1"), "-SourceDir", root, "-NoPath"] : [resolve("site/install.sh"), root];
   const historical = join(root, win ? "historical.ps1" : "historical.sh");
   writeFileSync(historical, execFileSync("git", ["show", "48c5b86:site/install." + (win ? "ps1" : "sh")]));
-  function publishV2(refName = "current", channel = "preview") {
+  function publishV2(refName = frozenPreviewRef, channel = "preview") {
     const ui = packUi();
     const refs = {};
     const store = (ref,bytes) => {
@@ -220,7 +235,7 @@ async function migrate(t, root) {
     const managed = join(home, win ? "Programs/qbase/managed" : ".local/share/qbase/managed");
     const launcher = win ? join(managed, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
     const internal = join(managed, "bin/qbase");
-    publishV2("current");
+    publishV2(frozenPreviewRef, "preview");
     execFileSync(installer, args, { env });
     const migration = read(join(managed, "v2-migrated.json"));
     assert.equal(migration.release_plan_id, "first");
@@ -276,8 +291,103 @@ async function migrate(t, root) {
       uninstallEnv = { ...env, PATH: tools };
       uninstallInstaller = "/bin/sh";
     }
+    const previewReceipt = { ...receipt, channel: "preview", version: "0.1.0-beta.2" };
+    write(join(active, "release.json"), previewReceipt);
+    write(join(active, "install.json"), { ...read(join(active, "install.json")), channel: "preview" });
+    write(join(active, "release-v2.json"), { ...v2Receipt, channel: "preview", version: "0.1.0-beta.2" });
     execFileSync(uninstallInstaller, removeArgs, { env: uninstallEnv, timeout: 30000 });
     assert.ok(!existsSync(managed));
+    execFileSync(installer, args, { env });
+    const reinstalled = join(managed, readFileSync(win ? launcher : internal, "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0]);
+    assert.equal(read(join(reinstalled, "install.json")).channel, "preview");
+    assert.equal(read(join(reinstalled, "release.json")).channel, "preview");
+  });
+  await t.test("beta cutover rejects in-place preview update, uninstalls cleanly, and switches beta <-> canary live", async scope => {
+    const home = join(root, "beta-cutover");
+    const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
+    const managed = join(home, win ? "Programs/qbase/managed" : ".local/share/qbase/managed");
+    const launcher = win ? join(managed, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
+    const internal = join(managed, "bin/qbase");
+    const active = () => join(managed, readFileSync(win ? launcher : internal, "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0]);
+    const invoke = (dir, ...command) => {
+      const receipt = read(join(dir, "release.json"));
+      const node = join(managed, "runtime", `node.${receipt[platform + "-node"]}`, win ? "node.exe" : "bin/node");
+      return execFileSync(node, ["--import", pathToFileURL(mock).href, join(dir, "cli.mjs"), ...command], {
+        env, encoding: "utf8", stdio: "pipe", timeout: 90000,
+      });
+    };
+    const cli = (...command) => invoke(active(), ...command);
+    const keep = ["data/backups/snapshot", "data/runtime/registry.yaml", "vault/wiki/note.md",
+      ".agents/skills/qbase-vault/SKILL.md", "data/preferences.json"].map(name => join(home, name));
+    for (const file of keep) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, "keep");
+    }
+    // 1) Install frozen v0.1.0-beta.2 (preview channel) via current site installer.
+    const previewPtr = publishV2(frozenPreviewRef, "preview");
+    scope.after(() => rmSync(previewPtr, { force: true }));
+    execFileSync(installer, args, { env });
+    const oldActive = active();
+    assert.equal(read(join(oldActive, "install.json")).channel, "preview");
+    // 2) Old preview updater must reject the new beta three-track capability set instead of upgrading silently.
+    publishV2("current", "preview");
+    assert.throws(() => cli("update", "--json"), /update-capabilities|capability/);
+    assert.equal(active(), oldActive);
+    // 3) Clean uninstall removes preview-receipt managed root while preserving user data.
+    const removeArgs = win ? ["-NoProfile", "-File", resolve("site/install.ps1"), "-Uninstall"] : [resolve("site/install.sh"), "--uninstall"];
+    execFileSync(installer, removeArgs, { env, timeout: 30000 });
+    assert.ok(!existsSync(managed));
+    for (const file of keep) assert.equal(readFileSync(file, "utf8"), "keep");
+    // 4) Install current CLI onto beta channel via beta-switched installer and test live beta <-> canary switching.
+    const betaInstallerPath = join(root, win ? "install-beta.ps1" : "install-beta.sh");
+    const betaInstallerSrc = readFileSync(resolve(win ? "site/install.ps1" : "site/install.sh"), "utf8")
+      .replaceAll("channels/v2/preview.json", "channels/v2/beta.json")
+      .replaceAll('channel => "preview"', 'channel => "beta"')
+      .replaceAll('channel=>"preview"', 'channel=>"beta"')
+      .replaceAll('channel:"preview"', 'channel:"beta"')
+      .replaceAll("$m->{channel} eq \"preview\"", "$m->{channel} eq \"beta\"")
+      .replaceAll("$manifest.channel -cne 'preview'", "$manifest.channel -cne 'beta'")
+      .replaceAll("channel = 'preview'", "channel = 'beta'");
+    writeFileSync(betaInstallerPath, betaInstallerSrc, { mode: 0o755 });
+    const betaArgs = win ? ["-NoProfile", "-File", betaInstallerPath, "-SourceDir", root, "-NoPath"] : [betaInstallerPath, root];
+    const betaPtr = publishV2("current", "beta");
+    const canaryPtr = publishV2("current", "canary");
+    scope.after(() => { rmSync(betaPtr, { force: true }); rmSync(canaryPtr, { force: true }); });
+    execFileSync(installer, betaArgs, { env });
+    assert.equal(read(join(active(), "install.json")).channel, "beta");
+    assert.equal(read(join(active(), "release.json")).channel, "beta");
+    assert.deepEqual(JSON.parse(cli("--update-capabilities")), ["stable", "beta", "canary"]);
+    registerShutdown(scope, env);
+    cli("daemon", "start");
+    try {
+      const status = () => JSON.parse(cli("daemon", "status", "--json"));
+      let before = status();
+      assert.equal(before.channel, "beta");
+      for (const targetChannel of ["canary", "beta"]) {
+        const previous = active();
+        if (targetChannel === "beta") {
+          publishV2("a98d963", "beta");
+          assert.throws(() => cli("update", "--channel", "beta"), /update-capabilities|capability/);
+          assert.equal(active(), previous);
+          publishV2("current", "beta");
+        }
+        const res = JSON.parse(cli("update", "--channel", targetChannel, "--json"));
+        assert.equal(res.updated, true);
+        assert.equal(res.daemonRestarted, true);
+        assert.equal(read(join(active(), "install.json")).channel, targetChannel);
+        const after = status();
+        assert.equal(after.channel, targetChannel);
+        assert.equal(after.install_id, before.install_id);
+        assert.notEqual(after.release_id, before.release_id);
+        assert.notEqual(after.instance_id, before.instance_id);
+        before = after;
+      }
+    } finally {
+      cli("daemon", "stop");
+    }
+    execFileSync(installer, removeArgs, { env, timeout: 30000 });
+    assert.ok(!existsSync(managed));
+    for (const file of keep) assert.equal(readFileSync(file, "utf8"), "keep");
   });
   for (const currentInstaller of [false]) {
     await t.test(`48c5b86 via ${currentInstaller ? "current" : "historical"} installer upgrades twice with v2 online`, async scope => {
@@ -297,9 +407,9 @@ async function migrate(t, root) {
         await startHistorical(scope, env, join(managed, release));
         await runAsync(launcher, ["daemon", "stop"], { env, timeout: 15000 });
       }
-      const pointer = publishV2();
+      const pointer = publishV2(frozenPreviewRef, "preview");
       scope.after(() => rmSync(pointer, { force: true }));
-      write(join(root, "channels/preview.json"), { ...releases.current, release_plan_id: "first" });
+      write(join(root, "channels/preview.json"), { ...releases[frozenPreviewRef], release_plan_id: "first" });
       const marker = join(managed, "v2-migrated.json");
       assert.equal(JSON.parse(run("update", "--json")).updated, true);
       assert.ok(!existsSync(marker));
@@ -372,7 +482,7 @@ async function migrate(t, root) {
       assert.equal(readFileSync(foreign, "utf8"), "private");
       rmSync(foreign);
       if (!win) assert.match(readFileSync(launcher, "utf8"), currentInstaller ? /^# qbase-managed-forwarder$/m : /^# qbase-preview-forwarder$/m);
-      assert.equal(run("--version").trim(), "qbase " + releases.current.version);
+      assert.equal(run("--version").trim(), "qbase " + releases[frozenPreviewRef].version);
       JSON.parse(run("vault", "list", "--json"));
       assert.equal(JSON.parse(run("--verify-ui")).ui_mode, "full");
       execFileSync(installer, uninstall, { env });
@@ -428,14 +538,14 @@ async function migrate(t, root) {
     if (ref === "48c5b86") assert.equal(read(join(old,"install.json")).channel,"preview");
     else if (ref !== "a98d963") rmSync(join(old, "install.json"));
     else write(join(old, "install.json"), { schema_version: 1, install_kind: "managed", install_root: managed });
-    publish("current");
+    publish(frozenPreviewRef);
     if (ref === "c889898") {
       assert.match(spawnSync(installer, args, { env, encoding: "utf8" }).stderr, /-uninstall/i);
       execFileSync(installer, win ? [...args.slice(0, 3), "-Uninstall"] : [args[0], "--uninstall"], { env });
       assert.ok(!existsSync(managed));
       managed = join(home, win ? "Programs/qbase/managed" : ".local/share/qbase/managed");
       if (win) launcher = join(managed, "bin/qbase.cmd");
-      const v2Pointer = publishV2("current");
+      const v2Pointer = publishV2(frozenPreviewRef, "preview");
       scope.after(() => rmSync(v2Pointer, { force: true }));
       execFileSync(installer, args, { env });
     } else {
@@ -621,7 +731,7 @@ async function migrate(t, root) {
           assert.equal(active(), previous);
           assert.equal(status().instance_id, before.instance_id);
         }
-        publish("current", channel);
+        publish(frozenPreviewRef, channel);
         const result = JSON.parse(cli("update", "--channel", channel, "--json"));
         assert.equal(result.daemonRestarted, true);
         assert.equal(read(join(active(), "install.json")).channel, channel);
@@ -678,9 +788,10 @@ async function migrate(t, root) {
     if (name !== "portable") rmSync(join(parent, name), { force: true, recursive: true });
   }
   copyFileSync(join(root, "current/cli.mjs"), join(portable, "cli.mjs"));
+  write(join(portable, "preview.json"), { ...receipt, channel: "beta" });
   const before = readdirSync(parent);
   assert.throws(() => run("update"), /portable installs/);
-  write(join(portable, "install.json"), { schema_version: 1, install_kind: "portable", channel: "preview" });
+  write(join(portable, "install.json"), { schema_version: 1, install_kind: "portable", channel: "beta" });
   assert.throws(() => run("update"), /portable installs/);
   assert.equal(existsSync(isolated.QBASE_DATA_HOME), false);
   delete isolated.QBASE_DATA_HOME;

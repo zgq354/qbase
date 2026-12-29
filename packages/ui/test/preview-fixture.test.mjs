@@ -49,12 +49,12 @@ test("preview config parsing normalizes platform-specific autostart and resolves
   assert.equal(parsedWin.autostart, "enabled");
 
   const parsedSkew = parsePreviewConfig("?platform=macos&host=desktop&scenario=channel-skew&channelSkewMode=unavailable");
-  assert.deepEqual(resolveGuiUpdateForConfig(parsedSkew), { state: "unavailable", channel: "preview" });
+  assert.deepEqual(resolveGuiUpdateForConfig(parsedSkew), { state: "unavailable", channel: "beta" });
 
   const defaultSkew = parsePreviewConfig("?platform=macos&host=desktop&scenario=channel-skew");
   assert.deepEqual(resolveGuiUpdateForConfig(defaultSkew), {
     state: "not_published_on_channel",
-    channel: "preview",
+    channel: "beta",
   });
 
   const serialized = serializePreviewConfig(defaultSkew);
@@ -296,7 +296,7 @@ test("channel-skew and disconnected SSE 429 scenarios behave as expected", async
     now: FIXED_NOW,
   });
   const report = await skewClient.checkUpdates(signal);
-  assert.equal(report.channel, "preview");
+  assert.equal(report.channel, "beta");
   assert.equal(report.needsUpdate, true);
   assert(report.outdatedSkills.includes("claude"));
 
@@ -345,7 +345,7 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
 
   assert.equal(macDesktop.host.desktop, true);
   assert.equal(macDesktop.host.platform, "macos");
-  assert.deepEqual(macDesktop.host.guiUpdate, { state: "not_published_on_channel", channel: "preview" });
+  assert.deepEqual(macDesktop.host.guiUpdate, { state: "not_published_on_channel", channel: "beta" });
   assert.equal(macDesktop.host.autostart.supported, true);
   assert.equal((await macDesktop.host.autostart.getStatus()).pending_approval, true);
   assert.equal((await macDesktop.host.autostart.setEnabled(false)).enabled, false);
@@ -392,7 +392,7 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
   const manualGui = resolveGuiUpdateForConfig(manualConfig);
   assert.equal(manualGui.state, "available");
   assert.equal(manualGui.delivery, "manual");
-  assert.equal(manualGui.downloadUrl, "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-0.2.0-preview.6.exe");
+  assert.equal(manualGui.downloadUrl, "https://dl-qbase.zgq.me/installers/beta/win32-x64/qbase-setup-0.2.0-preview.6.exe");
 });
 
 test("production dist contains zero preview/mock contamination and preview copy obeys public guardrails", () => {

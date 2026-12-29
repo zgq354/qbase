@@ -860,7 +860,7 @@ for (const key of ["release_notes", "releaseNotes"]) {
 }
 
 test("desktop manual GUI hints retain only an allowed download URL", async t => {
-  const downloadUrl = "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-2.1.exe";
+  const downloadUrl = "https://dl-qbase.zgq.me/installers/beta/win32-x64/qbase-setup-2.1.exe";
   setupBrowserEnv(t, { desktopSession: { gui_update: { state: "available", available: "2.1", delivery: "manual", download_url: downloadUrl } } });
   const { guiUpdate } = await import("../src/client.ts?manual-gui");
   assert.deepEqual(guiUpdate, { state: "available", available: "2.1", delivery: "manual", downloadUrl });

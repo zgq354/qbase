@@ -145,6 +145,10 @@ impl Plan {
         if managed {
             let v = json(&install)?;
             ensure!(v["schema_version"] == 1 && v["install_kind"] == "managed");
+            ensure!(
+                v.get("channel").is_none() || v["channel"] == json(&dir.join(legacy_preview::receipt_name(dir)?))?["channel"],
+                "install metadata channel mismatch"
+            );
             if let Some(raw) = v.get("install_root") {
                 let raw = raw.as_str().context("install root")?;
                 ensure!(
@@ -201,7 +205,7 @@ impl Plan {
                         .is_some_and(|s| !s.trim().is_empty())
                     && v["version"] == installed["version"]
                     && v["channel"] == installed["channel"]
-                    && matches!(v["channel"].as_str(), Some("preview" | "canary" | "stable"))
+                    && matches!(v["channel"].as_str(), Some("beta" | "stable" | "canary" | "preview"))
                     && v["ui_archive_sha256"].as_str().is_some_and(is_valid_sha256)
                     && components
                         .iter()

@@ -157,7 +157,7 @@ export function compareGuiVersionForChannel(remote: string, current: string, cha
     const first = version.prerelease[0];
     if (first === undefined) return "stable";
     if (first === "canary") return "canary";
-    if (first === "beta" || first === "preview") return "preview";
+    if (first === "beta") return "beta";
     return null;
   };
   const cmp = compareStrictSemver(remote, current)!;

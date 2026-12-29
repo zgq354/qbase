@@ -15,7 +15,7 @@
   目标 CLI 未声明 `managed_layout: true` 时，脚本为该版本补写旧收据，Unix 用旧标记和绝对路径，避免旧 CLI 拒绝首次升级。
 - **不可变运行身份（权威定义）**：`install_id` 为规范化安装根的摘要，`release_id` 为规范化 release 目录的 SHA-256。本地服务启动后 `install_id`、`release_id` 与 `channel` 固定不变，发现元数据（`daemon.json`）与 IPC `health` 必须一致（CLI 写转发对版本与 `release_id` 的校验见 [runtime-and-ipc.md](runtime-and-ipc.md) §1.2）。
 - **安装模式区分**：`install.json`（schema 1）区分 `managed` 与 `portable`，`portable` 模式禁止原地自更新。
-- **通道声明一致性**：受管版保留每版 `release.json` 作为组件收据。可选 `install.json.channel` 必须与收据一致；旧版缺字段时读取收据，两者均未声明时沿用 `preview`；非法值或冲突立即中止更新。
+- **通道声明一致性**：受管版保留每版 `release.json` 作为组件收据。可选 `install.json.channel` 必须与收据一致；旧版缺字段时读取收据，两者均未声明时沿用 `beta`；非法值或冲突立即中止更新。
 - **v2 收据与持久迁移标记**：v2 更新每版写入 `release-v2.json` 并投影兼容的 `release.json`；受管根保留持久迁移标记 `v2-migrated.json`，即便回滚至桥接版也不得清除。
 - **不可变共享运行时**：声明 `shared_runtime_v1: true` 且 `managed_layout: true` 的 CLI 可使用 `runtime/node.<sha256>` 与 `runtime/git.<sha256>`。运行时先在同级 staging 解压并核验，再原子重命名；已核验目录直接复用。共享布局的 release 只含 CLI、收据、安装元数据与 UI。
 - Windows 共享入口使用短 `bin/qbase.cmd` 尾调用不可变的 `release.<id>/run.cmd`，避免 `cmd.exe` 更新后按旧文件长度偏移回读启动器。
@@ -37,7 +37,7 @@
 
 - **发布轨解耦**：
   - `main` push 自动串行发布 `canary`（`dl-qbase-canary-channel`）；
-  - `preview` 仅通过手动 `workflow_dispatch` 串行发布与回滚（`dl-qbase-preview-channel`）。
+  - `beta` 仅通过手动 `workflow_dispatch` 串行发布与回滚（`dl-qbase-beta-channel`）。
 - **纯 v2 清单结构**：发布器只读写 `channels/v2/<channel>.json`，按平台列出 Node、Git、CLI 与可选 GUI，共享静态 UI；组件存放于 `blobs/<module>/<aa>/<sha256>.<ext>`。历史 dual-manifest 计划只读取并验证 `v2`，忽略 `v1`。平铺 `channels/<channel>.json` 与 `objects/` 双写已退役。新版本不再打包 Windows portable。
   - 桌面安装包使用独立 `gui_installer` 元数据：Windows 为带版本号的 EXE，macOS 为带版本号的 DMG；包含 SHA-256、大小、规范 R2 路径、官方直链及可选更新说明。macOS DMG 必须与同版本签名 ZIP `gui` 原子成对发布；历史仅含 ZIP 的计划仍有效。
   - `gui_installer.mirrors` 可选，须为 1–8 条 `{ id, label, url }`，同一安装包内 ID 与 URL 唯一，URL 为不含凭据或路径穿越的 HTTPS 地址。序列化 v2 频道清单最大为 1 MiB。
@@ -50,7 +50,7 @@
 
 ## 4. 更新检查、切轨与两阶段清单迁移
 
-- **通道解析顺序**：`qbase update [check] [--channel <name>] [--json]` 按命令行参数、`QBASE_CHANNEL`、已装通道依次选择 `stable | preview | canary`，并在输出中报告通道来源。
+- **通道解析顺序**：`qbase update [check] [--channel <name>] [--json]` 按命令行参数、`QBASE_CHANNEL`、已装通道依次选择 `stable | beta | canary`，并在输出中报告通道来源。
 - **v2 优先与受控回退**：优先从 `https://dl-qbase.zgq.me` 读取目标通道 v2 清单；发布只读取 v2 清单；旧客户端迁移兼容仍按其自身能力执行。清单损坏或字段冲突不得视为未迁移。
 - **更新触发与 Skill 提示**：通道、版本或本平台组件摘要变化均触发更新（版本仅比较相等性）。Skill 摘要与待同步客户端列表（`outdatedSkills`）独立报告，存在待同步 Skill 时在文本输出末尾给出同步提示。
 - **有界瞬时重试与失败分类**：清单与组件下载只对幂等 GET 的瞬时失败有界重试，默认最多 2 次（退避 300 ms 与 900 ms），范围为 `429`、`502`、`503`、`504` 与连接重置、DNS 抖动、超时等网络错误。
@@ -82,7 +82,7 @@
 - **通道未发布一等状态（权威定义）**：当目标通道 v2 清单合法但当前平台缺失或显式声明 `null` 的 `gui` 组件时：
   - `qbase gui status` 通过 `gui_update.state` 报告 `not_published_on_channel`（将 `unavailable` 严格留给网络、超时、清单校验或版本解析错误）；
   - `qbase gui install` / `qbase gui update`（含 `--json`）返回错误 `code: "not_published_on_channel"` 并以退出码 **1** 退出。
-- **CLI 与桌面壳版本及通道**：`canary` 两类产物统一使用 `<base>-canary.<commitCount>`，计数来自完整 Git 历史；发布前拒绝浅克隆。历史桌面壳版本可能带 `.g<shortSha>`，OTA 按严格 SemVer 比较保持平滑升级。`preview` 使用 `<base>-beta.<N>`，`stable` 使用 `<base>`。桌面壳构建通过 `QBASE_GUI_VERSION` 与 Tauri 外置 `--config` 注入同一版本，不修改受跟踪文件；发布端校验产物版本与目标通道一致。
+- **CLI 与桌面壳版本及通道**：`canary` 两类产物统一使用 `<base>-canary.<commitCount>`，计数来自完整 Git 历史；发布前拒绝浅克隆。历史桌面壳版本可能带 `.g<shortSha>`，OTA 按严格 SemVer 比较保持平滑升级。`beta` 使用 `<base>-beta.<N>`，`stable` 使用 `<base>`。桌面壳构建通过 `QBASE_GUI_VERSION` 与 Tauri 外置 `--config` 注入同一版本，不修改受跟踪文件；发布端校验产物版本与目标通道一致。
 - **桌面壳 OTA 比较**：同轨更新仅接受严格 SemVer 升级，避免降级；跨轨时优先提供与当前通道匹配的目标版本，允许用户将壳对齐到所选通道。非法 SemVer 或 build metadata 视为不可用。
 - Windows 与 macOS `gui_installer` 只产生应用内手动下载提示；`qbase gui install/update` 不下载或替换安装包。Windows 为 EXE，macOS 为 DMG；macOS 自动 OTA 继续使用成对清单中的 ZIP `gui`。安装包及镜像链接均须为 HTTPS、不得含凭据、控制字符或路径穿越，最长 512 字节。
 - `GET /v1/update/check` 从已读取的 v2 清单返回当前平台的 `gui` 版本元数据。统一活跃期感知由主窗在打开、获焦或恢复可见时触发，Core 与 GUI 共用 Daemon 内存缓存，成功检查后 2 小时内不再外联；失败后退避 15 分钟。
@@ -111,7 +111,7 @@
 
 1. 复验当前入口归属并先恢复任何未完成事务；
 2. 联网获取清单并判断是否需要更新；
-3. 停服前完成全部组件 SHA-256 比对、旁路解压、版本与离线初始化自检，以及三轨能力检查（所有切入与回滚目标，含 `preview`，均须支持三轨）；
+3. 停服前完成全部组件 SHA-256 比对、旁路解压、版本与离线初始化自检，以及三轨能力检查（所有切入与回滚目标，含 `beta`，均须支持三轨）；
 4. 在 `update-state.json` 原子持久化旧入口内容、新旧两版路径与停服意图；
 5. 若原服务在运行，按 `expectedInstanceId` 请求停服排空；
 6. 原子替换受管入口（Windows 遇 `EBUSY / EPERM / EACCES` 执行有界重试）；
@@ -178,3 +178,7 @@
 只有后续新增持久化字段或改变字段语义时才递增 `schema_version`；同版本重写仅保留上述已知字段。所有写入方必须在 `<DATA_HOME>/runtime/preferences.lock.sqlite` 上取得独立的 SQLite 立即事务锁，再读取、校验和合并。使用同目录独占创建的 0600 临时文件，刷盘后复核目标，再原子替换并释放锁。两次检查发现未来版本均拒写。
 
 `<DATA_HOME>`、其父路径及运行目录由当前用户控制。拒绝数据目录和偏好文件本身为软链，打开后复核普通文件和大小。Unix 核对设备号和 inode，本地服务在可用时禁止跟随末级软链。Windows 桌面端拒绝重解析点，本地服务用 Node 文件系统接口检查链接与文件身份，无法识别所有重解析点类型。锁只协调遵循协议的写入方，无法防止其他进程在最终检查与替换之间恶意调换路径。
+
+### 通道断代边界
+
+活跃分发轨为 `stable`、`beta`、`canary`。`preview` 通道已断代，旧 `preview` 收据只由受控卸载与历史目录回收路径读取；活跃身份解析、更新和发布不接受 `preview` 别名。官网安装脚本在 `beta` 清单上线前继续读取现网 `preview` 清单，且卸载校验同时接受新旧收据。旧客户端的三轨能力数组不兼容新枚举，须卸载旧本地服务后安装 `beta`，不得放宽能力协商校验。

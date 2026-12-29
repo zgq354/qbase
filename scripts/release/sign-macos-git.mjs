@@ -8,7 +8,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const BASE_URL = "https://dl-qbase.zgq.me";
-export const CHANNEL_KEY = "channels/v2/preview.json";
+export const CHANNEL_KEY = "channels/v2/beta.json";
 export const UPSTREAM_DUGITE = {
   version: "v2.56.1",
   url: "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v2.56.1-238326e-macOS-arm64.tar.gz",
@@ -24,8 +24,8 @@ export const REQUIRED_DARWIN_GIT_ENTRIES = [
 ];
 
 export function projectV2Manifest(v2) {
-  if (v2?.schema_version !== 2 || v2.channel !== "preview" || typeof v2.version !== "string" || !v2.components?.platforms) {
-    throw new Error("Invalid preview v2 manifest");
+  if (v2?.schema_version !== 2 || v2.channel !== "beta" || typeof v2.version !== "string" || !v2.components?.platforms) {
+    throw new Error("Invalid beta v2 manifest");
   }
   const manifest = { schema_version: 1, channel: v2.channel, version: v2.version, release_plan_id: v2.release_plan_id };
   for (const platform of ["linux-x64", "darwin-arm64", "win32-x64"]) {
@@ -131,8 +131,8 @@ export function verifyDarwinGitArchive(archivePath) {
 }
 
 export function buildNextManifest(currentManifest, newDarwinGitSha) {
-  if (currentManifest.schema_version !== 1 || currentManifest.channel !== "preview") {
-    throw new Error("Invalid remote preview manifest");
+  if (currentManifest.schema_version !== 1 || currentManifest.channel !== "beta") {
+    throw new Error("Invalid remote beta manifest");
   }
   if (!/^[a-f0-9]{64}$/.test(newDarwinGitSha)) {
     throw new Error(`Invalid darwin-arm64-git digest: ${newDarwinGitSha}`);
@@ -255,14 +255,14 @@ async function verifyUpstreamNodeSignature(currentManifest, workDir) {
 }
 
 export async function gitPublisher(store) {
-  const writer = await publisher(store, "preview");
+  const writer = await publisher(store, "beta");
   if (!writer.active) throw new Error("macOS Git publish requires an active v2 release plan (run CLI publish first)");
   return writer;
 }
 
 async function main() {
   const { publish, outDir } = parseArgs(process.argv.slice(2));
-  if (publish) authorizePublish("macos", "preview");
+  if (publish) authorizePublish("macos", "beta");
   if (process.platform !== "darwin") {
     throw new Error("scripts/release/sign-macos-git.mjs must run on macOS");
   }
@@ -276,7 +276,7 @@ async function main() {
   try {
     const writer = publish && await gitPublisher(remoteStore(work));
     const currentManifest = writer ? writer.base : projectV2Manifest(JSON.parse(await fetchVerified(BASE_URL+"/"+CHANNEL_KEY)));
-    if (currentManifest.schema_version !== 1 || currentManifest.channel !== "preview") throw Error("Invalid preview manifest");
+    if (currentManifest.schema_version !== 1 || currentManifest.channel !== "beta") throw Error("Invalid beta manifest");
     // 1. Verify official upstream darwin-arm64-node signature (read-only check, never re-sign)
     await verifyUpstreamNodeSignature(currentManifest, work);
 

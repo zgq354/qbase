@@ -640,7 +640,7 @@ async function pruneManagedRoot(
     const raw = await readFile(receiptPath);
     const receipt = JSON.parse(raw.toString("utf8").replace(/^\uFEFF/, "")) as Record<string, unknown>;
     const channel = receipt.channel;
-    if (receipt.schema_version !== 1 || typeof receipt.version !== "string" || !receipt.version.trim() || !["preview", "canary", "stable"].includes(String(channel))) throw Error("invalid receipt");
+    if (receipt.schema_version !== 1 || typeof receipt.version !== "string" || !receipt.version.trim() || !["beta", "stable", "canary", "preview"].includes(String(channel))) throw Error("invalid receipt");
     const platform = `${process.platform}-${process.arch}`;
     const hashes = Object.fromEntries(["node", "git", "cli"].map(part => [part, receipt[`${platform}-${part}`]]));
     if (!Object.values(hashes).every(value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value))) throw Error("invalid receipt hashes");
@@ -759,7 +759,7 @@ async function pruneManagedRoot(
       const raw = await readOptional(receiptPath);
       if (!raw) return undefined;
       const receipt = JSON.parse(raw.toString("utf8").replace(/^\uFEFF/, ""));
-      if (receipt.schema_version !== 1 || !["preview", "canary", "stable"].includes(String(receipt.channel)) || typeof receipt.version !== "string" || !receipt.version.trim()) return undefined;
+      if (receipt.schema_version !== 1 || !["beta", "stable", "canary", "preview"].includes(String(receipt.channel)) || typeof receipt.version !== "string" || !receipt.version.trim()) return undefined;
       const node = receipt[`${runtimePlatform}-node`];
       const git = receipt[`${runtimePlatform}-git`];
       if (typeof node !== "string" || !/^[a-f0-9]{64}$/.test(node) || typeof git !== "string" || !/^[a-f0-9]{64}$/.test(git)) return undefined;

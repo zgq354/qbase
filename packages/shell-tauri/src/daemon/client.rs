@@ -154,10 +154,14 @@ impl State {
 }
 pub struct Daemon(Value);
 fn active(info: &Value) -> Result<()> {
-    active_at(info, &paths::managed())
+    active_at(info, &paths::managed(), false)
 }
-fn active_at(info: &Value, root: &std::path::Path) -> Result<()> {
-    let release = paths::launcher_at(root)?;
+fn active_at(info: &Value, root: &std::path::Path, allow_legacy_preview: bool) -> Result<()> {
+    let release = if allow_legacy_preview {
+        paths::retirement_launcher_at(root)?
+    } else {
+        paths::launcher_at(root)?
+    };
     ensure!(
         info["install_id"] == release.install_id
             && info["release_id"] == release.release_id
@@ -204,7 +208,7 @@ fn missing(path: &std::path::Path) -> Result<bool> {
     }
 }
 pub fn probe() -> State {
-    classify_discovery(discover(&paths::managed()))
+    classify_discovery(discover(&paths::managed(), false))
 }
 
 fn classify_discovery(result: Result<State>) -> State {
@@ -216,15 +220,23 @@ fn classify_discovery(result: Result<State>) -> State {
     })
 }
 pub(crate) fn stop_at(root: &std::path::Path) -> Result<()> {
-    match discover(root)? {
+    match discover(root, true)? {
         State::Running(service) => service.shutdown(),
         State::Absent | State::ConfirmedDead => Ok(()),
         State::Unknown(_) => anyhow::bail!("无法确认本地服务归属，请先停服"),
     }
 }
 
-fn discover(root: &std::path::Path) -> Result<State> {
+fn discover(root: &std::path::Path, allow_legacy_preview: bool) -> Result<State> {
     let dir = paths::runtime()?;
+    discover_in(root, &dir, allow_legacy_preview)
+}
+
+fn discover_in(
+    root: &std::path::Path,
+    dir: &std::path::Path,
+    allow_legacy_preview: bool,
+) -> Result<State> {
     let file = dir.join("daemon.json");
     let lock = || -> Result<rusqlite::Connection> {
         let path = dir.join("daemon.lock.sqlite");
@@ -255,10 +267,10 @@ fn discover(root: &std::path::Path) -> Result<State> {
         for key in ["instance_id", "release_id", "daemon_version"] {
             ensure!(info[key].as_str().is_some_and(|s| !s.is_empty()));
         }
-        ensure!(matches!(
-            info["channel"].as_str(),
-            Some("preview" | "stable" | "canary")
-        ));
+        ensure!(
+            matches!(info["channel"].as_str(), Some("beta" | "stable" | "canary"))
+                || (allow_legacy_preview && info["channel"].as_str() == Some("preview"))
+        );
         ensure!(info["token"].as_str().is_some_and(secret));
         let pid = info["pid"].as_u64().unwrap_or(0);
         ensure!((1..=i32::MAX as u64).contains(&pid));
@@ -267,7 +279,7 @@ fn discover(root: &std::path::Path) -> Result<State> {
             ensure!(bytes == transport::record(&file)? && transport::dead(pid as u32));
             return Ok(State::ConfirmedDead);
         }
-        active_at(&info, root)?;
+        active_at(&info, root, allow_legacy_preview)?;
         let mut daemon = Daemon(info);
         let health = daemon.call("health", json!({}))?;
         if let Err(reason) = negotiate_ipc_protocol(health["ipc_protocol_version"].as_u64()) {
@@ -717,7 +729,7 @@ mod tests {
     }
     #[test]
     fn health() {
-        let v = json!({"pid":22,"instance_id":"a","release_id":"b","channel":"preview","install_id":"i","daemon_version":"v","ipc_protocol_version":1,"draining":false});
+        let v = json!({"pid":22,"instance_id":"a","release_id":"b","channel":"beta","install_id":"i","daemon_version":"v","ipc_protocol_version":1,"draining":false});
         assert!(matches_health(&v, &v));
         for key in v.as_object().unwrap().keys() {
             let mut bad = v.clone();
@@ -1016,7 +1028,7 @@ mod tests {
         let socket = dir.join("ipc");
         let listener = UnixListener::bind(&socket)?;
         let info = json!({"ipc_path": socket, "instance_id":"issuer", "ipc_protocol_version":1,
-            "token":"ipc", "pid":42, "channel":"preview", "release_id":"r",
+            "token":"ipc", "pid":42, "channel":"beta", "release_id":"r",
             "install_id":"i", "daemon_version":"v", "draining":false});
         let session = Session {
             origin: String::new(),
@@ -1117,5 +1129,59 @@ mod tests {
         fs::remove_file(socket)?;
         fs::remove_dir(dir)?;
         Ok(())
+    }
+
+    #[test]
+    fn retirement_discovery_allows_legacy_preview_while_active_discovery_rejects_it() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "qbase-retire-legacy-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let root = dir.join("legacy-root");
+        let runtime = dir.join("data/runtime");
+        fs::create_dir_all(&root)?;
+        fs::create_dir_all(&runtime)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700))?;
+        }
+        #[cfg(windows)]
+        crate::platform::win_ipc::secure_private_dir(&runtime)?;
+        let res = (|| -> Result<()> {
+            let install_id =
+                paths::install_at(&root)?.ok_or_else(|| anyhow::anyhow!("missing install id"))?;
+            let endpoint = paths::endpoint(&runtime)?;
+            let daemon = json!({
+                "ipc_protocol_version": 1,
+                "ipc_path": endpoint.to_string_lossy(),
+                "install_id": install_id,
+                "instance_id": "inst-old",
+                "release_id": "a".repeat(64),
+                "daemon_version": "0.1.0-beta.2",
+                "channel": "preview",
+                "token": "b".repeat(64),
+                "pid": i32::MAX
+            });
+            let record = runtime.join("daemon.json");
+            fs::write(&record, daemon.to_string())?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&record, fs::Permissions::from_mode(0o600))?;
+            }
+            assert!(discover_in(&root, &runtime, false).is_err());
+            assert!(matches!(
+                discover_in(&root, &runtime, true)?,
+                State::ConfirmedDead
+            ));
+            Ok(())
+        })();
+        fs::remove_dir_all(&dir)?;
+        res
     }
 }

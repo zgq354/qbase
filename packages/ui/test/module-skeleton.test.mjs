@@ -631,8 +631,8 @@ test("first vault waits for list, overview module and data together, bounded at 
 
 test("settings reserves pills for exceptions and keeps Skill reminders out of About", () => {
   let vaults = ["ready", "missing", "conflict", "unavailable"].map(status => ({ vaultKey: status, name: status, path: `/vaults/${status}`, status }));
-  let health = { channel: "preview" };
-  const report = { version: "1.0", available: "1.1", channel: "preview", needsUpdate: false, outdatedSkills: ["codex", "agy"] };
+  let health = { channel: "beta" };
+  const report = { version: "1.0", available: "1.1", channel: "beta", needsUpdate: false, outdatedSkills: ["codex", "agy"] };
   const check = { data: undefined, isError: false };
   let guiVersion = "2.0";
   let hint = {};
@@ -662,7 +662,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   })[id] ?? {});
   function render(state, desktop = true, scope = "read_write") {
     const html = renderToStaticMarkup(React.createElement(Settings, {
-      desktop, client: { scope }, guiUpdate: { state, channel: "preview", ...hint }, active: true, theme: "light",
+      desktop, client: { scope }, guiUpdate: { state, channel: "beta", ...hint }, active: true, theme: "light",
     }));
     assert.doesNotMatch(html, /就绪|可读写会话|桌面壳|原子替换|偏好设置|自动同步|codex|agy/);
     return html;
@@ -690,7 +690,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
     health.channel = channel;
     assert.ok(render("unavailable").includes(`class="pill">${label}</span>`));
   }
-  health.channel = "preview";
+  health.channel = "beta";
   assert.ok(current.includes("/vaults/missing") && current.includes("/vaults/conflict"));
   assert.doesNotMatch(current, /status-banner|UI 版本|本地服务版本/);
   assert.match(render("unavailable"), /暂无法检查/);
@@ -716,7 +716,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
   assert.equal(unified.match(/更新说明/g).length, 2);
   assert.match(unified, /1\.0 → 1\.1/);
   assert.match(unified, /2\.0\.0 → 2\.1\.0/);
-  report.gui = { published: true, version: "2.2.0", delivery: "manual", downloadUrl: "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-2.2.0.exe", releaseNotes: report.releaseNotes };
+  report.gui = { published: true, version: "2.2.0", delivery: "manual", downloadUrl: "https://dl-qbase.zgq.me/installers/beta/win32-x64/qbase-setup-2.2.0.exe", releaseNotes: report.releaseNotes };
   const manualGui = render("up_to_date");
   assert.match(manualGui, /下载新版安装包/);
   assert.match(manualGui, /下载后双击安装包即可覆盖更新，不影响本地知识库。/);

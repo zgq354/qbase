@@ -43,7 +43,7 @@ function canonicalGuiDownloadUrl(value: unknown): string | undefined {
     if (url.href !== value || url.protocol !== "https:" || url.username || url.password || url.port ||
         /%(?:2e|2f|5c)/i.test(url.pathname) || url.pathname.split("/").some(part => part === "..")) return;
     const installer = url.hostname === "dl-qbase.zgq.me" &&
-      /^\/installers\/(?:canary|preview|stable)\/win32-x64\/[A-Za-z0-9._-]+\.exe$/.test(url.pathname);
+      /^\/installers\/(?:canary|beta|stable)\/win32-x64\/[A-Za-z0-9._-]+\.exe$/.test(url.pathname);
     const release = url.hostname === "github.com" && /^\/zgq354\/qbase\/releases\/.+/.test(url.pathname);
     return installer || release ? value : undefined;
   } catch { return; }

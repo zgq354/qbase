@@ -1,10 +1,15 @@
-name: Verify & Publish Preview CLI (dl-qbase R2)
+name: Verify & Publish Beta CLI (dl-qbase R2)
 
 on:
   workflow_dispatch:
     inputs:
       rollback_plan_id:
         description: "双清单历史计划 ID，留空则正常发布"
+        required: false
+        type: string
+        default: ""
+      init_from:
+        description: "仅在新建 beta 通道时使用的仓库内已审查 seed fixture"
         required: false
         type: string
         default: ""
@@ -43,12 +48,12 @@ jobs:
       - name: Verify build, typecheck, and tests
         run: pnpm verify
 
-  deploy-preview-cli:
+  deploy-beta-cli:
     if: github.ref == 'refs/heads/main'
     needs: verify
     runs-on: ubuntu-latest
     concurrency:
-      group: dl-qbase-preview-channel
+      group: dl-qbase-beta-channel
       cancel-in-progress: false
     steps:
       - name: Checkout
@@ -69,19 +74,26 @@ jobs:
         run: pnpm install --frozen-lockfile --config.strict-dep-builds=false && pnpm build
 
       - run: node --test scripts/release/sign-macos-git.test.mjs
-      - name: Publish preview CLI to dl-qbase.zgq.me (R2)
+      - name: Publish beta CLI to dl-qbase.zgq.me (R2)
         env:
           ROLLBACK_PLAN_ID: ${{ inputs.rollback_plan_id }}
           RELEASE_VERSION: ${{ inputs.version }}
           NOTES_FILE: ${{ inputs.notes_file }}
+          INIT_FROM: ${{ inputs.init_from }}
           QBASE_TEAM_ID: ${{ vars.QBASE_TEAM_ID }}
           QBASE_WINDOWS_PUBLISHER: ${{ vars.QBASE_WINDOWS_PUBLISHER }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -n "$ROLLBACK_PLAN_ID" ] && { [ -n "$RELEASE_VERSION" ] || [ -n "$NOTES_FILE" ]; }; then
-            echo "::error::version and notes_file cannot be combined with rollback_plan_id"
+          if [ -n "$ROLLBACK_PLAN_ID" ] && { [ -n "$RELEASE_VERSION" ] || [ -n "$NOTES_FILE" ] || [ -n "$INIT_FROM" ]; }; then
+            echo "::error::version, notes_file and init_from cannot be combined with rollback_plan_id"
             exit 1
+          fi
+          if [ -n "$INIT_FROM" ]; then
+            if [[ ! "$INIT_FROM" =~ ^scripts/release/fixtures/[A-Za-z0-9._-]+\.json$ ]] || [[ "$INIT_FROM" == *..* ]] || [ -L "$INIT_FROM" ] || [ ! -f "$INIT_FROM" ]; then
+              echo "::error::init_from must be an existing scripts/release/fixtures/*.json regular file"
+              exit 1
+            fi
           fi
           if [ -n "$NOTES_FILE" ]; then
             if [[ ! "$NOTES_FILE" =~ ^docs/releases/[A-Za-z0-9._-]+\.json$ ]] || [[ "$NOTES_FILE" == *..* ]] || [ -L "$NOTES_FILE" ] || [ ! -f "$NOTES_FILE" ]; then
@@ -95,9 +107,10 @@ jobs:
           fi
           npm i -g wrangler@4
           if [ -n "$ROLLBACK_PLAN_ID" ]; then
-            node scripts/release/publish-cli.mjs --publish --channel preview --rollback "$ROLLBACK_PLAN_ID"
+            node scripts/release/publish-cli.mjs --publish --channel beta --rollback "$ROLLBACK_PLAN_ID"
           else
-            PUBLISH_ARGS=(--publish --channel preview)
+            PUBLISH_ARGS=(--publish --channel beta)
+            if [ -n "$INIT_FROM" ]; then PUBLISH_ARGS+=(--init-from "$INIT_FROM"); fi
             if [ -n "$RELEASE_VERSION" ]; then PUBLISH_ARGS+=(--version "$RELEASE_VERSION"); fi
             if [ -n "$NOTES_FILE" ]; then PUBLISH_ARGS+=(--notes-file "$NOTES_FILE"); fi
             node scripts/release/publish-cli.mjs "${PUBLISH_ARGS[@]}"

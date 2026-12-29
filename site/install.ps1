@@ -281,7 +281,7 @@ function scan(root, locked) {
     const current = join(dir, "release.json");
     const legacy = join(dir, oldReceipt);
     const v = json(stat(current) ? current : legacy);
-    check(v.schema_version === 1 && label(v.version) && (v.channel === undefined || ["preview","stable","canary"].includes(v.channel)), dir);
+    check(v.schema_version === 1 && label(v.version) && (v.channel === undefined || ["beta","stable","canary","preview"].includes(v.channel)), dir);
     if (stat(current) && stat(legacy)) check(isDeepStrictEqual(v, json(legacy)), legacy);
     const parts = ["node", "git", "cli"];
     for (const key of parts) {

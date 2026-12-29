@@ -306,7 +306,7 @@ test("settings derives notes from the target channel and restores focus when the
   const check = await until(() => button("检查更新"));
   check.click();
   await until(() => trigger("本地服务"));
-  assert.equal(queryClient.getQueryData(qbaseKeys.health).channel, "preview");
+  assert.equal(queryClient.getQueryData(qbaseKeys.health).channel, "beta");
   setReport({ channel: "canary" });
   trigger("本地服务").click();
   await until(() => dialog()?.textContent.includes("开发版"));

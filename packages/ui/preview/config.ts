@@ -128,10 +128,10 @@ export function resolveGuiUpdateForConfig(config: PreviewConfig): GuiUpdate {
   if (config.scenario === "manual-gui-update") {
     return {
       state: "available",
-      channel: "preview",
+      channel: "beta",
       available: "0.2.0-preview.6",
       delivery: "manual",
-      downloadUrl: "https://dl-qbase.zgq.me/installers/preview/win32-x64/qbase-setup-0.2.0-preview.6.exe",
+      downloadUrl: "https://dl-qbase.zgq.me/installers/beta/win32-x64/qbase-setup-0.2.0-preview.6.exe",
       releaseNotes: {
         summary: "更新桌面端启动体验。",
         items: ["支持应用内提示 Windows 安装包更新并一键下载。", "覆盖安装不影响本地知识库与既有设置。"],
@@ -141,11 +141,11 @@ export function resolveGuiUpdateForConfig(config: PreviewConfig): GuiUpdate {
   }
   if (config.scenario === "channel-skew") {
     if (config.channelSkewMode === "unavailable") {
-      return { state: "unavailable", channel: "preview" };
+      return { state: "unavailable", channel: "beta" };
     }
     if (config.channelSkewMode === "available") {
       return {
-        state: "available", channel: "preview", available: "0.2.1",
+        state: "available", channel: "beta", available: "0.2.1",
         releaseNotes: {
           summary: "桌面端启动更快，切换窗口也更顺畅。",
           items: ["从托盘打开设置时，窗口会自动置前。", "修复了退出后偶尔残留托盘图标的问题。"],
@@ -153,9 +153,9 @@ export function resolveGuiUpdateForConfig(config: PreviewConfig): GuiUpdate {
         },
       };
     }
-    return { state: "not_published_on_channel", channel: "preview" };
+    return { state: "not_published_on_channel", channel: "beta" };
   }
-  return { state: "up_to_date", channel: "preview" };
+  return { state: "up_to_date", channel: "beta" };
 }
 
 export function parsePreviewConfig(search: string): PreviewConfig {
