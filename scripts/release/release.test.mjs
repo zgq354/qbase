@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import { legacyStore } from "./fixtures/release-store.mjs";
-import { publisher, readReleaseNotesFile, validateReleaseNotes, authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest, resolveShellVersion, resolveCanaryVersion, resolvePublishVersion, assertFullGitHistory, readShellBaseVersion } from "./release.mjs";
+import { publisher, readReleaseNotesFile, validateReleaseNotes, validateGuiInstallerRef, authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest, resolveShellVersion, resolveCanaryVersion, resolvePublishVersion, assertFullGitHistory, readShellBaseVersion } from "./release.mjs";
 import { sha256 } from "./ui.mjs";
 import { runPublishCli } from "./publish-cli.mjs";
 import manifest from "./fixtures/e608a4c.json" with { type: "json" };
@@ -84,12 +84,62 @@ test("desktop shell resolver enforces channel versions and workflow build inject
   const publish = readFileSync("scripts/release/publish-shell.mjs", "utf8");
   assert.match(publish, /resolveShellVersion/);
   assert.match(publish, /gui_version !== expectedVersion/);
+  assert.match(macos, /dmg_sha256: \$\{\{ steps\.sign\.outputs\.dmg_sha256 \}\}/);
+  assert.match(macos, /QBASE_DMG_SHA256: \$\{\{ needs\.sign\.outputs\.dmg_sha256 \}\}/);
+  assert.match(macos, /qbase-\$\{QBASE_GUI_VERSION\}-arm64\.dmg/);
+  assert.match(publish, /codesign[\s\S]*?--strict[\s\S]*?dmgPath/);
+  assert.match(publish, /stapler[\s\S]*?validate[\s\S]*?dmgPath/);
+  assert.match(readFileSync(".github/workflows/release-windows-shell.yml", "utf8"), /qbase-setup-\$guiVersion\.exe/);
+  assert.match(readFileSync("scripts/release/publish-windows-installer.mjs", "utf8"), /qbase-setup-\$\{expectedVersion\}\.exe/);
   assert.match(publish, /assertFullGitHistory\(execFileSync\("git", \["rev-parse", "--is-shallow-repository"\]/);
   const publishCli = readFileSync("scripts/release/publish-cli.mjs", "utf8");
   assert.match(publishCli, /assertFullGitHistory/);
   assert.match(publishCli, /resolveCanaryVersion/);
   assert.match(readFileSync(".github/workflows/release-canary.yml", "utf8"), /deploy-canary-cli:[\s\S]*?uses: actions\/checkout@v7\s+with:\s+fetch-depth: 0/);
   assert.match(readFileSync(".github/workflows/ci.yml", "utf8"), /0\.1\.0-canary\.42/);
+});
+
+test("GUI installer refs enforce platform paths and bounded unique mirrors", () => {
+  const make = (platform = "darwin-arm64") => {
+    const gui_version = "0.1.0-beta.1";
+    const format = platform === "darwin-arm64" ? "dmg" : "exe";
+    const path = platform === "darwin-arm64"
+      ? `installers/preview/darwin-arm64/qbase-${gui_version}-arm64.dmg`
+      : `installers/preview/win32-x64/qbase-setup-${gui_version}.exe`;
+    return { gui_version, format, sha256: "a".repeat(64), size: 123, path, url: `https://dl-qbase.zgq.me/${path}` };
+  };
+  const ref = make();
+  assert.equal(validateGuiInstallerRef("darwin-arm64", "preview", ref), ref);
+  assert.doesNotThrow(() => validateGuiInstallerRef("win32-x64", "preview", make("win32-x64")));
+  for (const broken of [
+    { ...ref, path: ref.path.replace("0.1.0-beta.1", "0.1.0-beta.2") },
+    { ...ref, gui_version: "../bad" }, { ...ref, size: 96 * 1024 ** 2 + 1 },
+    { ...ref, sha256: "A".repeat(64) },
+  ]) assert.throws(() => validateGuiInstallerRef("darwin-arm64", "preview", broken));
+  const mirrors = [{ id: "mirror-one", label: "备用下载", url: "https://mirror.example/qbase.dmg" }];
+  assert.doesNotThrow(() => validateGuiInstallerRef("darwin-arm64", "preview", { ...ref, mirrors }));
+  for (const invalid of [
+    [{ ...mirrors[0], id: "Mirror" }], [{ ...mirrors[0], label: "\ud800" }],
+    [{ ...mirrors[0], url: "https://user:pass@mirror.example/a" }],
+    [{ ...mirrors[0], url: "https://mirror.example/../a" }],
+    [mirrors[0], { ...mirrors[0], id: "two" }],
+    [mirrors[0], { id: "two", label: "other", url: ref.url }],
+  ]) assert.throws(() => validateGuiInstallerRef("darwin-arm64", "preview", { ...ref, mirrors: invalid }));
+  assert.throws(() => validateGuiInstallerRef("darwin-arm64", "preview", { ...ref,
+    mirrors: Array.from({ length: 9 }, (_, i) => ({ id: `mirror-${i}`, label: "Mirror", url: `https://m${i}.example/a` })) }));
+});
+
+test("v2 manifest serialization is capped before writing the channel pointer", async () => {
+  const { objects, v1 } = legacyStore();
+  const writer = await publisher({
+    read: key => objects.get(key) ?? null,
+    write: (key, bytes) => objects.set(key, bytes),
+  }, "preview");
+  await assert.rejects(
+    writer.commit({ ...v1, version: "v".repeat(1024 * 1024) }, new Map(), { gitOnly: true }),
+    /v2 manifest exceeds 1 MiB/,
+  );
+  assert.deepEqual(JSON.parse(objects.get("channels/v2/preview.json")), writer.active.v2);
 });
 
 test("CLI publish versions are channel scoped and match the package base", () => {

@@ -70,11 +70,12 @@ jobs:
           $bundled = Get-ChildItem "target/release/bundle" -Recurse -File | Where-Object { $_.Name -in @("node.exe", "git.exe") }
           if ($bundled) { throw "Unexpected bundled runtime files: $($bundled.FullName -join ', ')" }
           New-Item -ItemType Directory -Force -Path "release-out" | Out-Null
-          Copy-Item $setup.FullName "release-out/qbase-setup.exe"
-          $installerHash = (Get-FileHash -Algorithm SHA256 "release-out/qbase-setup.exe").Hash.ToLowerInvariant()
+          $installerName = "qbase-setup-$guiVersion.exe"
+          Copy-Item $setup.FullName (Join-Path "release-out" $installerName)
+          $installerHash = (Get-FileHash -Algorithm SHA256 (Join-Path "release-out" $installerName)).Hash.ToLowerInvariant()
           "installer_sha256=$installerHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Copy-Item $exe.FullName "release-out/qbase.exe"
-          $lines = foreach ($f in @("qbase-setup.exe", "qbase.exe")) {
+          $lines = foreach ($f in @($installerName, "qbase.exe")) {
             $h = (Get-FileHash -Algorithm SHA256 (Join-Path "release-out" $f)).Hash.ToLowerInvariant()
             "$h  $f"
           }

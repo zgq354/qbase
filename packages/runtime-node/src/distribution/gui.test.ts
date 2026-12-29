@@ -219,6 +219,17 @@ test("classifyGuiManifestAvailability validates v2 structure, distinguishes all 
     classifyGuiManifestAvailability(makeV2("canary", validGui), "canary", "darwin-arm64", null),
     { state: "available", channel: "canary", available: "0.2.0" },
   );
+  const paired = makeV2("canary", validGui);
+  Object.assign(paired.components.platforms["darwin-arm64"], { gui_installer: {
+    gui_version: "0.2.0", format: "dmg", sha256: sha, size: 1024,
+    path: "installers/canary/darwin-arm64/qbase-0.2.0-arm64.dmg",
+    url: "https://dl-qbase.zgq.me/installers/canary/darwin-arm64/qbase-0.2.0-arm64.dmg",
+    mirrors: [{ id: "mirror-one", label: "备用", url: "https://mirror.example/qbase.dmg" }],
+  } });
+  assert.deepEqual(
+    classifyGuiManifestAvailability(paired, "canary", "darwin-arm64", "0.1.0"),
+    { state: "available", channel: "canary", available: "0.2.0" },
+  );
 
   for (const [remote, current, channel, expected] of [
     ["0.1.0-canary.191", "0.1.0-canary.190", "canary", "available"],

@@ -9,6 +9,55 @@ export function validateReleaseNotes(notes) {
   return parseReleaseNotes(notes);
 }
 
+function hasLoneSurrogate(value) {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(++i);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+    } else if (code >= 0xdc00 && code <= 0xdfff) return true;
+  }
+  return false;
+}
+
+export function validateGuiInstallerRef(platform, channel, installer) {
+  const formats = {
+    "win32-x64": ["exe", `installers/${channel}/win32-x64/qbase-setup-${installer?.gui_version}.exe`],
+    "darwin-arm64": ["dmg", `installers/${channel}/darwin-arm64/qbase-${installer?.gui_version}-arm64.dmg`],
+  };
+  const expected = formats[platform];
+  check(expected && installer && typeof installer.gui_version === "string" &&
+    /^[A-Za-z0-9._-]+$/.test(installer.gui_version) && !installer.gui_version.includes("..") &&
+    installer.format === expected[0] && installer.path === expected[1] &&
+    installer.url === `https://dl-qbase.zgq.me/${installer.path}` && /^[a-f0-9]{64}$/.test(installer.sha256) &&
+    Number.isSafeInteger(installer.size) && installer.size > 0 && installer.size <= 96 * 1024 ** 2 &&
+    !installer.path.includes(".."), "GUI installer metadata");
+  if (installer.release_notes !== undefined) validateReleaseNotes(installer.release_notes);
+  if (installer.mirrors !== undefined) {
+    check(Array.isArray(installer.mirrors) && installer.mirrors.length > 0 && installer.mirrors.length <= 8,
+      "GUI installer mirrors");
+    const ids = new Set();
+    const urls = new Set([installer.url]);
+    for (const mirror of installer.mirrors) {
+      check(mirror && typeof mirror === "object" && !Array.isArray(mirror) &&
+        Object.keys(mirror).length === 3 && ["id", "label", "url"].every(key => Object.hasOwn(mirror, key)) &&
+        typeof mirror.id === "string" && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(mirror.id) && !ids.has(mirror.id) &&
+        typeof mirror.label === "string" && mirror.label.length > 0 && mirror.label.trim().length > 0 && mirror.label.length <= 64 &&
+        !/[\u0000-\u001f\u007f-\u009f]/.test(mirror.label) && !hasLoneSurrogate(mirror.label) &&
+        typeof mirror.url === "string" && Buffer.byteLength(mirror.url) <= 512 && mirror.url.startsWith("https://") &&
+        !/[\u0000-\u0020\u007f-\u009f]/.test(mirror.url) && !hasLoneSurrogate(mirror.url) && !mirror.url.includes("..") &&
+        !urls.has(mirror.url), "GUI installer mirror");
+      let parsed;
+      try { parsed = new URL(mirror.url); } catch { check(false, "GUI installer mirror URL"); }
+      check(parsed.protocol === "https:" && parsed.hostname.length > 0 && !parsed.username && !parsed.password,
+        "GUI installer mirror URL");
+      ids.add(mirror.id);
+      urls.add(mirror.url);
+    }
+  }
+  return installer;
+}
+
 export function readReleaseNotesFile(path) {
   const text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path));
   return validateReleaseNotes(JSON.parse(text));
@@ -365,16 +414,16 @@ export async function publisher(store,channel,initFrom) {
       }
       const installer = v2?.components.platforms[platform].gui_installer;
       if (installer) {
-        check(platform === "win32-x64" && installer.format === "exe" && /^[a-f0-9]{64}$/.test(installer.sha256) &&
-          Number.isSafeInteger(installer.size) && installer.size > 0 && installer.size <= 96 * 1024 ** 2 &&
-          typeof installer.path === "string" && /^installers\/(?:canary|preview|stable)\/win32-x64\/qbase-setup-[A-Za-z0-9._-]+\.exe$/.test(installer.path) &&
-          installer.path.startsWith(`installers/${channel}/`) && !installer.path.includes("..") && installer.url === `https://dl-qbase.zgq.me/${installer.path}`, "GUI installer metadata");
-        if (installer.release_notes !== undefined) validateReleaseNotes(installer.release_notes);
+        validateGuiInstallerRef(platform, channel, installer);
+        if (platform === "darwin-arm64") check(gui && gui.gui_version === installer.gui_version, "Darwin GUI installer requires matching GUI ZIP");
         const bytes = files?.get(installer.path) ?? await store.read(installer.path);
         check(bytes && bytes.length === installer.size && sha256(bytes) === installer.sha256, installer.path);
         refs.gui_installer = installer;
       }
     }
+    const darwin = v2?.components.platforms["darwin-arm64"];
+    if (darwin?.gui_installer) check(darwin.gui && darwin.gui.gui_version === darwin.gui_installer.gui_version,
+      "Darwin GUI installer requires matching GUI ZIP");
     return result;
   }
   async function load(id) {
@@ -429,26 +478,31 @@ export async function publisher(store,channel,initFrom) {
     const release_plan_id = randomUUID();
     const v1 = rollback ? writerBase(source.v2) : next;
     const targets = await components(v1,source?.v2,files);
+    const installerPlatform = guiInstaller?.platform ?? "win32-x64";
+    if (gui && !(guiInstaller && installerPlatform === "darwin-arm64") && targets["darwin-arm64"].gui_installer &&
+        targets["darwin-arm64"].gui_installer.gui_version !== gui.ref.gui_version) {
+      throw Error("Refusing to retain stale Darwin GUI installer");
+    }
     if(gui){
       authorizePublish("shell",channel);
       await put(gui.ref.path,gui.bytes);
       targets["darwin-arm64"].gui=gui.ref;
     }
     if (guiInstaller) {
-      authorizePublish("windows-installer", channel);
+      if (installerPlatform !== "win32-x64" && installerPlatform !== "darwin-arm64") throw Error("Invalid GUI installer platform");
+      authorizePublish(installerPlatform === "darwin-arm64" ? "shell" : "windows-installer", channel);
       const installer = guiInstaller.ref;
-      check(typeof installer.gui_version === "string" && /^[A-Za-z0-9._-]+$/.test(installer.gui_version) &&
-        installer.format === "exe" && installer.path === `installers/${channel}/win32-x64/qbase-setup-${installer.gui_version}.exe` &&
-        installer.url === `https://dl-qbase.zgq.me/${installer.path}` && /^[a-f0-9]{64}$/.test(installer.sha256) &&
-        Number.isSafeInteger(installer.size) && installer.size > 0 && installer.size <= 96 * 1024 ** 2 &&
-        Buffer.isBuffer(guiInstaller.bytes) && guiInstaller.bytes.length === installer.size && sha256(guiInstaller.bytes) === installer.sha256,
+      validateGuiInstallerRef(installerPlatform, channel, installer);
+      check(Buffer.isBuffer(guiInstaller.bytes) && guiInstaller.bytes.length === installer.size && sha256(guiInstaller.bytes) === installer.sha256,
         "GUI installer metadata");
+      if (installerPlatform === "darwin-arm64") check(gui && gui.ref.gui_version === installer.gui_version,
+        "Darwin GUI and installer must be published together at the same version");
       const existing = await store.read(installer.path);
       if (existing !== null && (existing.length !== installer.size || sha256(existing) !== installer.sha256)) {
         throw Error("Refusing to overwrite existing installer with different content: " + installer.path);
       }
       await put(installer.path, guiInstaller.bytes);
-      targets["win32-x64"].gui_installer = installer;
+      targets[installerPlatform].gui_installer = installer;
     }
     let ui = source?.v2.components.ui;
     if (!ui || (!rollback && !gitOnly)) {
@@ -461,6 +515,7 @@ export async function publisher(store,channel,initFrom) {
     const v2 = {schema_version:2,release_plan_id,channel,version:rollback ? source.v2.version : v1.version,published_at:new Date().toISOString(),
       ...(notes && { release_notes: notes }), components:{ui,platforms:targets}};
     const plan = {release_plan_id,...predecessor,...(rollback && {rollback_of:rollback}),v2};
+    check(encode(v2).length <= 1024 * 1024, "v2 manifest exceeds 1 MiB");
     await put(history(release_plan_id),encode(plan));
     await load(release_plan_id);
     await put(two,encode(v2),false);

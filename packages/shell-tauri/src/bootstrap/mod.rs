@@ -1386,6 +1386,17 @@ mod tests {
             evaluate_gui_hint(&available, "canary", "darwin-arm64", "0.1.0"),
             json!({"state": "available", "channel": "canary", "available":"0.2.0", "release_notes":{"summary":"修复启动问题"}})
         );
+        let mut paired = available.clone();
+        let dmg_path = "installers/canary/darwin-arm64/qbase-0.2.0-arm64.dmg";
+        paired["components"]["platforms"]["darwin-arm64"]["gui_installer"] = json!({
+            "gui_version":"0.2.0", "format":"dmg", "sha256":sha, "size":1024,
+            "path":dmg_path, "url":format!("https://dl-qbase.zgq.me/{dmg_path}"),
+            "mirrors":[{"id":"mirror-one", "label":"备用", "url":"https://mirror.example/qbase.dmg"}]
+        });
+        assert_eq!(
+            evaluate_gui_hint(&paired, "canary", "darwin-arm64", "0.1.0"),
+            json!({"state": "available", "channel": "canary", "available":"0.2.0", "release_notes":{"summary":"修复启动问题"}})
+        );
         assert_eq!(
             evaluate_gui_hint(&available, "canary", "darwin-arm64", "0.2.0"),
             json!({"state": "up_to_date", "channel": "canary"})

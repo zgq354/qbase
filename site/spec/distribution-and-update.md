@@ -39,10 +39,11 @@
   - `main` push 自动串行发布 `canary`（`dl-qbase-canary-channel`）；
   - `preview` 仅通过手动 `workflow_dispatch` 串行发布与回滚（`dl-qbase-preview-channel`）。
 - **纯 v2 清单结构**：发布器只读写 `channels/v2/<channel>.json`，按平台列出 Node、Git、CLI 与可选 GUI，共享静态 UI；组件存放于 `blobs/<module>/<aa>/<sha256>.<ext>`。历史 dual-manifest 计划只读取并验证 `v2`，忽略 `v1`。平铺 `channels/<channel>.json` 与 `objects/` 双写已退役。新版本不再打包 Windows portable。
-  - Windows 未签名过渡期桌面安装包使用独立 `platforms["win32-x64"].gui_installer` 元数据，包含版本、EXE 格式、SHA-256、大小、路径、官方直链及可选更新说明；不改变签名 ZIP `gui` 字段。
+  - 桌面安装包使用独立 `gui_installer` 元数据：Windows 为带版本号的 EXE，macOS 为带版本号的 DMG；包含 SHA-256、大小、规范 R2 路径、官方直链及可选更新说明。macOS DMG 必须与同版本签名 ZIP `gui` 原子成对发布；历史仅含 ZIP 的计划仍有效。
+  - `gui_installer.mirrors` 可选，须为 1–8 条 `{ id, label, url }`，同一安装包内 ID 与 URL 唯一，URL 为不含凭据或路径穿越的 HTTPS 地址。序列化 v2 频道清单最大为 1 MiB。
 - **原子发布与回滚**：
   - 发布器核验 `blobs/` 组件，上传并回读不可变计划 `channels/history/<channel>/<release_plan_id>.json`，再切换 v2 指针；计划只写 `release_plan_id`、前驱/回滚元数据与 `v2`。
-  - 回滚复用已校验历史计划与 blob 生成新计划。`installers/<channel>/...` 路径按 GUI 版本固定；若同路径已有字节与新包大小或摘要不同，发布器拒绝覆盖。 R2 GC 仅删除至少达到配置年龄且不可达的对象；apply 前复读活跃 v2 指针，计划 ID 变化时中止。
+  - 回滚复用已校验历史计划与 blob 生成新计划。`installers/<channel>/<platform>/...` 路径按 GUI 版本固定；若同路径已有字节与新包大小或摘要不同，发布器拒绝覆盖。R2 GC 仅删除至少达到配置年龄且不可达的对象；apply 前复读活跃 v2 指针，计划 ID 变化时中止。
 - **官网脚本首装**：`install.sh` 与 `install.ps1` 直接读取 `channels/v2/preview.json`，从 `blobs/` 下载 Node、Git、CLI 与完整 UI，并校验组件摘要和 UI manifest。首装写入 `release-v2.json`、兼容投影 `release.json` 与根级 `v2-migrated.json`。
 
 ---
@@ -83,7 +84,7 @@
   - `qbase gui install` / `qbase gui update`（含 `--json`）返回错误 `code: "not_published_on_channel"` 并以退出码 **1** 退出。
 - **CLI 与桌面壳版本及通道**：`canary` 两类产物统一使用 `<base>-canary.<commitCount>`，计数来自完整 Git 历史；发布前拒绝浅克隆。历史桌面壳版本可能带 `.g<shortSha>`，OTA 按严格 SemVer 比较保持平滑升级。`preview` 使用 `<base>-beta.<N>`，`stable` 使用 `<base>`。桌面壳构建通过 `QBASE_GUI_VERSION` 与 Tauri 外置 `--config` 注入同一版本，不修改受跟踪文件；发布端校验产物版本与目标通道一致。
 - **桌面壳 OTA 比较**：同轨更新仅接受严格 SemVer 升级，避免降级；跨轨时优先提供与当前通道匹配的目标版本，允许用户将壳对齐到所选通道。非法 SemVer 或 build metadata 视为不可用。
-- Windows `gui_installer` 只产生应用内手动下载提示；`qbase gui install/update` 不下载或替换该包。链接仅允许 `https://dl-qbase.zgq.me/installers/.../*.exe` 或 `https://github.com/zgq354/qbase/releases/...`，不得含凭据、端口、控制字符、查询、片段或路径穿越，最长 512 字节。
+- Windows 与 macOS `gui_installer` 只产生应用内手动下载提示；`qbase gui install/update` 不下载或替换安装包。Windows 为 EXE，macOS 为 DMG；macOS 自动 OTA 继续使用成对清单中的 ZIP `gui`。安装包及镜像链接均须为 HTTPS、不得含凭据、控制字符或路径穿越，最长 512 字节。
 - `GET /v1/update/check` 从已读取的 v2 清单返回当前平台的 `gui` 版本元数据。统一活跃期感知由主窗在打开、获焦或恢复可见时触发，Core 与 GUI 共用 Daemon 内存缓存，成功检查后 2 小时内不再外联；失败后退避 15 分钟。
 - 被动请求离线失败静默返回，手动检查强制绕过缓存与失败退避并与在途检查合并。`autoCheckUpdates` 默认开启；关闭后，本地服务被动检查与桌面壳 bootstrap 后台自动检查均零网络请求，并清除桌面端缓存提示。主窗将任一组件更新统一提示为「有新版本可用 · 前往更新」，并打开或前置定位到设置页 `#settings-about`。
 - **切轨保留桌面壳**：`qbase update` 切换或更新至不含本平台 `gui` 组件的通道且本机已装桌面壳时，绝不卸载或改动桌面壳，而是明确提示本地服务与界面已切换、现有桌面壳继续以兼容模式运行。
