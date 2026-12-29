@@ -46,6 +46,12 @@ test("download page source data and generated public endpoints stay in sync", ()
   assert.ok(readFileSync("site/assets/theme.js", "utf8").includes('=== "linux"'));
   assert.ok(readFileSync("site/download.html", "utf8").includes("/docs/download.md"));
   assert.ok(readFileSync("site/docs/download.md", "utf8").length > 0);
+  const home = readFileSync("site/index.html", "utf8");
+  assert.doesNotMatch(home, /\{\{/);
+  assert.match(home, new RegExp(`<span class="brand-tag">${data.version.replaceAll(".", "\\.")}<\/span>`));
+  assert.match(home, new RegExp(`当前状态（<code>${data.version.replaceAll(".", "\\.")}<\/code>）`));
+  assert.match(home, new RegExp(`默认推荐 <code>${data.channel}<\/code> 轨`));
+  assert.match(home, new RegExp(`（${data.version.replaceAll(".", "\\.")} · <a href="/index.md">`));
   const manifest = JSON.parse(readFileSync("site/manifest.json", "utf8"));
   assert.equal(manifest.version, data.version);
   assert.equal(manifest.channel, data.channel);
