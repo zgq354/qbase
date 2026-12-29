@@ -77,7 +77,8 @@
 ## 6. 桌面壳私有控制 IPC、原子换壳与通道偏斜判定
 
 - 纯 CLI 安装默认不安装桌面壳，也不启用 Loopback HTTP。
-- `qbase gui install | update | status`（`qbase gui (experimental)`）通过独立的桌面壳私有控制 IPC（`shell.json`、Unix socket 或 Windows 命名管道）查询运行状态。
+- `qbase gui install | update | status` 通过独立的桌面壳私有控制 IPC（`shell.json`、Unix socket 或 Windows 命名管道）查询运行状态。
+- `qbase gui update` 的前置拦截统一归类为稳定错误码：`target_missing`（目标路径未安装应用）、`alternate_or_mounted_running`（当前运行的桌面端位于挂载镜像或其他目录）、`version_mismatch`（运行中版本与目标目录版本不一致）、`duplicate_app`（检测到多个桌面端副本）。带 `--json` 调用失败时向 stdout 输出 `{ "ok": false, "code": "<guard_code>", "error": "<message>" }` 并以退出码 **1** 退出，供桌面壳映射为可操作中文引导；旧 CLI 无 JSON 输出或未知错误码时桌面壳回退通用提示。`qbase gui install` 继续保留运行中壳与多副本守卫。
 - 更新桌面壳时，`quit_for_update` 绑定事务、壳实例与安装身份，撤销活跃窗口会话并优雅退出桌面壳，同时保留本地服务继续运行；更新器核验目标包签名、确认旧壳进程已退出后执行原子替换，并按 `gui-update-state.json` 与磁盘状态支持中断恢复。
 - **通道未发布一等状态（权威定义）**：当目标通道 v2 清单合法但当前平台缺失或显式声明 `null` 的 `gui` 组件时：
   - `qbase gui status` 通过 `gui_update.state` 报告 `not_published_on_channel`（将 `unavailable` 严格留给网络、超时、清单校验或版本解析错误）；
