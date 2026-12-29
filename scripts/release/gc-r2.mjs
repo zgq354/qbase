@@ -46,21 +46,22 @@ export function planR2Gc({ objects, v2Channels, historyPlans, keepCanaryHistory 
   const channels = new Map(entries(v2Channels));
   let hasSafeActive = false;
   for (const [channel, manifest] of channels) {
-    if (!["stable", "beta", "canary"].includes(channel) || !validManifest(manifest, channel)) throw Error(`Invalid active v2 manifest: ${channel}`);
-    if (channel === "beta" || channel === "canary") hasSafeActive = true;
+    // Transitional GC protection keeps the live preview channel intact until Pages switches to beta.
+    if (!["stable", "beta", "preview", "canary"].includes(channel) || !validManifest(manifest, channel)) throw Error(`Invalid active v2 manifest: ${channel}`);
+    if (channel === "beta" || channel === "preview" || channel === "canary") hasSafeActive = true;
   }
   if (!hasSafeActive) throw Error("GC requires an active beta or canary v2 channel");
   const keep = new Set();
   for (const key of migrationBlobs) keep.add(key);
   for (const [channel] of channels) keep.add(`channels/v2/${channel}.json`);
   const histories = entries(historyPlans).filter(([key, plan]) => {
-    const match = /^channels\/history\/(stable|beta|canary)\/([A-Za-z0-9_-]{1,128})\.json$/.exec(key);
+    const match = /^channels\/history\/(stable|beta|preview|canary)\/([A-Za-z0-9_-]{1,128})\.json$/.exec(key);
     return !!match && plan && plan.release_plan_id === match[2] && validManifest(plan.v2, match[1]);
   });
   const retained = [];
   for (const [key, plan] of histories) {
     const channel = key.split("/")[2];
-    if (channel === "stable" || channel === "beta") retained.push([key, plan]);
+    if (channel === "stable" || channel === "beta" || channel === "preview") retained.push([key, plan]);
   }
   const canary = histories.filter(([key]) => key.split("/")[2] === "canary").sort((a, b) => {
     const time = Date.parse(b[1].v2.published_at ?? "") - Date.parse(a[1].v2.published_at ?? "");
@@ -132,9 +133,9 @@ async function main() {
   const v2Channels = {};
   const historyPlans = {};
   for (const object of objects) {
-    const active = /^channels\/v2\/(stable|beta|canary)\.json$/.exec(object.key);
+    const active = /^channels\/v2\/(stable|beta|preview|canary)\.json$/.exec(object.key);
     if (active) v2Channels[active[1]] = await readJson(object.key);
-    if (/^channels\/history\/(stable|beta|canary)\/[A-Za-z0-9_-]{1,128}\.json$/.test(object.key)) historyPlans[object.key] = await readJson(object.key);
+    if (/^channels\/history\/(stable|beta|preview|canary)\/[A-Za-z0-9_-]{1,128}\.json$/.test(object.key)) historyPlans[object.key] = await readJson(object.key);
   }
   const plan = planR2Gc({ objects, v2Channels, historyPlans, keepCanaryHistory: args.keepCanaryHistory, minAgeHours: args.minAgeHours });
   const mb = bytes => (bytes / 1024 ** 2).toFixed(2);
@@ -146,7 +147,7 @@ async function main() {
   }]));
   console.log(JSON.stringify({ mode: args.mode, keepCount: plan.keepCount, keepMB: Number(mb(plan.keepBytes)), deleteCount: plan.deleteCount, deleteMB: Number(mb(plan.deleteBytes)), byPrefix, deletions: plan.deletions.map(item => item.key) }, null, 2));
   if (args.dryRun) return;
-  for (const channel of ["stable", "beta", "canary"]) {
+  for (const channel of ["stable", "beta", "preview", "canary"]) {
     const initial = v2Channels[channel] ?? null;
     const current = await readJsonOptional(`channels/v2/${channel}.json`);
     if ((initial === null) !== (current === null) || (initial && current?.release_plan_id !== initial.release_plan_id)) {

@@ -12,7 +12,17 @@ const platform = `${process.platform}-${process.arch}`;
 const home = join(root, "managed home");
 const launcher = join(home, ".local/bin/qbase");
 const vault = join(home, "试装 vault");
-const installer = resolve("site/install.sh");
+// Transitional beta-channel projection while site/install.sh still targets live preview until Pages cutover.
+const installer = join(root, "install-beta.sh");
+writeFileSync(
+  installer,
+  readFileSync(resolve("site/install.sh"), "utf8")
+    .replaceAll("channels/v2/preview.json", "channels/v2/beta.json")
+    .replaceAll('$m->{channel} eq "preview"', '$m->{channel} eq "beta"')
+    .replaceAll('channel=>"preview"', 'channel=>"beta"')
+    .replaceAll('channel:"preview"', 'channel:"beta"'),
+  { mode: 0o755 },
+);
 const env = { HOME: home, PATH: "/usr/bin:/bin" };
 
 function run(file, args, success = true) {
