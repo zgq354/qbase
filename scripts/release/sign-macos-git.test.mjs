@@ -192,15 +192,21 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
     },
   }, "preview");
   const gui = plan => plan.v2.components.platforms["darwin-arm64"].gui;
+  const guiInstaller = plan => plan.v2.components.platforms["darwin-arm64"].gui_installer;
   async function publishGui(gui_version) {
     const writer = await open();
     const bytes = Buffer.from("tray " + gui_version);
     const ref = { ...reference("gui", bytes, "zip"), gui_version, release_notes: { summary: gui_version }, bundle_id: "me.zgq.app.qbase" };
+    const dmgBytes = Buffer.from("dmg " + gui_version);
+    const path = `installers/preview/darwin-arm64/qbase-${gui_version}-arm64.dmg`;
+    const installer = { gui_version, format: "dmg", sha256: sha256(dmgBytes), size: dmgBytes.length, path,
+      url: `https://dl-qbase.zgq.me/${path}`, mirrors: [{ id: "mirror-one", label: "Mirror", url: "https://mirror.example/qbase.dmg" }] };
     // Authorize against the same HEAD as the fixture SHA, independent of the PR checkout.
     const cwd = process.cwd();
     process.chdir(work);
     try {
-      return await writer.commit(writer.base, new Map(), { gitOnly: true, gui: { ref, bytes } });
+      return await writer.commit(writer.base, new Map(), { gitOnly: true, gui: { ref, bytes },
+        guiInstaller: { platform: "darwin-arm64", ref: installer, bytes: dmgBytes } });
     } finally {
       process.chdir(cwd);
     }
@@ -213,6 +219,31 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
   assert.equal("v1" in first, false);
   assert.deepEqual(first.v2.components.ui, initial.v2.components.ui);
   assert.equal(gui(first).gui_version, "1.0.0");
+  assert.equal(guiInstaller(first).gui_version, "1.0.0");
+  {
+    const writer = await open();
+    const dmgBytes = Buffer.from("orphan dmg");
+    const path = "installers/preview/darwin-arm64/qbase-2.0.0-arm64.dmg";
+    const ref = { gui_version: "2.0.0", format: "dmg", sha256: sha256(dmgBytes), size: dmgBytes.length, path,
+      url: `https://dl-qbase.zgq.me/${path}` };
+    const cwd = process.cwd();
+    process.chdir(work);
+    try {
+      await assert.rejects(writer.commit(writer.base, new Map(), { gitOnly: true,
+        guiInstaller: { platform: "darwin-arm64", ref, bytes: dmgBytes } }), /published together/);
+      const guiBytes = Buffer.from("tray 2.0.0");
+      const guiRef = { ...reference("gui", guiBytes, "zip"), gui_version: "2.0.0", bundle_id: "me.zgq.app.qbase" };
+      await assert.rejects(writer.commit(writer.base, new Map(), { gitOnly: true, gui: { ref: guiRef, bytes: guiBytes } }), /stale Darwin/);
+      const existing = guiInstaller(first);
+      const conflicting = Buffer.from("different dmg");
+      const conflictingRef = { ...existing, sha256: sha256(conflicting), size: conflicting.length };
+      await assert.rejects(writer.commit(writer.base, new Map(), { gitOnly: true,
+        gui: { ref: gui(first), bytes: Buffer.from("tray 1.0.0") },
+        guiInstaller: { platform: "darwin-arm64", ref: conflictingRef, bytes: conflicting } }), /Refusing to overwrite/);
+    } finally {
+      process.chdir(cwd);
+    }
+  }
 
   const bytes = Buffer.from("new CLI");
   const digest = sha256(bytes);
@@ -221,6 +252,7 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
     new Map([[`blobs/cli/${digest.slice(0,2)}/${digest}.tar.gz`, bytes]]), { releaseNotes: { summary: "再次更新" } });
   assert.equal(refresh.v2.components.platforms["darwin-arm64"].cli.sha256, digest);
   assert.deepEqual(gui(refresh), gui(first));
+  assert.deepEqual(guiInstaller(refresh), guiInstaller(first));
 
   interrupt = "channels/v2/preview.json";
   await assert.rejects(publishGui("2.0.0"), /interrupted/);
@@ -231,11 +263,13 @@ test("GUI publication survives pointer interruptions, CLI refresh and rollback",
   assert.equal(gui(recovered).gui_version, "1.0.0");
   const recoveredGui = await publishGui("2.0.0");
   assert.equal(gui(recoveredGui).gui_version, "2.0.0");
+  assert.equal(guiInstaller(recoveredGui).gui_version, "2.0.0");
   assert.equal(recoveredGui.previous_plan_id, refresh.release_plan_id);
 
   const rollback = await (await open()).commit(null, new Map(), { rollback: refresh.release_plan_id });
   assert.deepEqual(rollback.v2.release_notes, { summary: "再次更新" });
   assert.deepEqual(gui(rollback).release_notes, { summary: "1.0.0" });
+  assert.deepEqual(guiInstaller(rollback), guiInstaller(refresh));
   assert.equal(rollback.previous_plan_id, recoveredGui.release_plan_id);
   assert.equal(rollback.rollback_of, refresh.release_plan_id);
   assert.deepEqual((await open()).active.v2.components, refresh.v2.components);

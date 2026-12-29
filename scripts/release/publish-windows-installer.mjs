@@ -11,7 +11,7 @@ if (channel === "canary") assertFullGitHistory(execFileSync("git", ["rev-parse",
 const cargoVersion = readFileSync("packages/shell-tauri/Cargo.toml", "utf8").match(/^version = "([^"]+)"$/m)?.[1];
 const commitCount = channel === "canary" ? execFileSync("git", ["rev-list", "--count", "HEAD"], { encoding: "utf8" }).trim() : undefined;
 const expectedVersion = resolveShellVersion({ cargoVersion, channel, commitCount, explicitVersion });
-const bytes = readFileSync(resolve("packages/shell-tauri/release-out/qbase-setup.exe"));
+const bytes = readFileSync(resolve(`packages/shell-tauri/release-out/qbase-setup-${expectedVersion}.exe`));
 const digest = createHash("sha256").update(bytes).digest("hex");
 if (process.env.QBASE_GUI_REVISION !== process.env.GITHUB_SHA || process.env.QBASE_WIN_INSTALLER_SHA256 !== digest || process.env.QBASE_GUI_VERSION !== expectedVersion) {
   throw Error("Windows installer metadata does not match the build artifact");
@@ -24,5 +24,5 @@ const work = mkdtempSync(join(tmpdir(), "qbase-windows-installer-"));
 try {
   const writer = await publisher(remoteStore(work), channel);
   if (!writer.active) throw Error("Publish the v2 bridge first");
-  await writer.commit(writer.base, new Map(), { gitOnly: true, guiInstaller: { ref, bytes } });
+  await writer.commit(writer.base, new Map(), { gitOnly: true, guiInstaller: { platform: "win32-x64", ref, bytes } });
 } finally { rmSync(work, { recursive: true, force: true }); }

@@ -23,7 +23,7 @@ node scripts/release/stage.mjs --local
 
 构建输出位于 `build/preview/`。只分发 `channels/v2/` 清单引用的 `blobs/` 对象，勿上传整个目录。未提交构建带 `.local`，不能发布。`verify.mjs` 在 Linux 或 macOS 临时家目录验证首装、快照、镜像、拦截受管复装、失败保留旧版和缺失私有 Git 时拒绝回退。最后一条使用 Wrangler 本地 R2，逐件回读校验，最后写 v2 频道，不碰远端。
 
-内测试装目录保持 `channels/v2/` 和 `blobs/` 的相对位置。macOS / Linux 运行 `sh site/install.sh build/preview`，安装到 `~/.local/bin/qbase`。Windows 在允许脚本的标准用户会话运行 `./site/install.ps1 -SourceDir ./build/preview`，加 `-NoPath` 可跳过用户 PATH 修改。Windows 用户也可使用 NSIS 桌面安装器 `qbase-setup.exe`。禁止要求关闭系统防护。
+内测试装目录保持 `channels/v2/` 和 `blobs/` 的相对位置。macOS / Linux 运行 `sh site/install.sh build/preview`，安装到 `~/.local/bin/qbase`。Windows 在允许脚本的标准用户会话运行 `./site/install.ps1 -SourceDir ./build/preview`，加 `-NoPath` 可跳过用户 PATH 修改。Windows 用户也可使用 NSIS 桌面安装器 `qbase-setup-<version>.exe`。禁止要求关闭系统防护。
 
 `pnpm release:check` 离线校验全部组件摘要和三个平台的 Git 文件清单。额外的 Git 程序或缺失的收发入口会阻止发布。上传前自动重复此检查。
 
@@ -55,7 +55,11 @@ HOME="$trial" "$trial/.local/bin/qbase" --version
 
 采用 **纯 `schema_version: 2` 发布**。发布器经 `wrangler r2 object get` 直读 R2 origin，避免 CDN 返回陈旧数据。组件写入 `blobs/<module>/<aa>/<sha256>.<ext>`，计划写入 `channels/history/<channel>/<plan_id>.json`；逐件回读校验后切换 `channels/v2/<channel>.json`。
 
-回滚复用已校验历史计划与 blob 生成新计划，不写 `stable`。历史 dual-manifest 计划仍可验证和回滚，但只使用其中的 v2 数据。新发布省略 Windows portable。同一 `installers/<channel>/...` 版本路径已有不同字节时拒绝覆盖。
+回滚复用已校验历史计划与 blob 生成新计划，不写 `stable`。历史 dual-manifest 计划仍可验证和回滚，但只使用其中的 v2 数据。新发布省略 Windows portable。同一 `installers/<channel>/<platform>/...` 版本路径已有不同字节时拒绝覆盖。macOS 发布将 `qbase-<version>-arm64.dmg` 与同版本 `qbase.app.zip` 一次写入清单；DMG 在 R2 使用 `installers/<channel>/darwin-arm64/` 路径。Windows EXE 使用 `installers/<channel>/win32-x64/` 路径。两种安装包均以版本号命名。
+
+### GitHub Release 安装包与校验和拼装
+
+macOS 与 Windows workflow artifact 各自包含安装包、平台文件和 `SHA256SUMS.txt`。两份校验文件不能以相同名称直接上传覆盖。创建 `preview` GitHub Pre-release 时依次：① 从成功的 macOS 与 Windows workflow run 下载 artifact；② 对照线上 `channels/v2/preview.json` 核对 `qbase-<version>-arm64.dmg` 与 `qbase-setup-<version>.exe` 的 SHA-256；③ 合并两份文件，按纯文件名去重排序为单份 `SHA256SUMS.txt`；④ 上传带版本号安装包和合并文件，再逐项复核 HTTP 200 与 SHA-256。全部通过后才进入官网 `/download.html` 阶段。
 
 安装脚本由 Pages 原生 Git 集成随主线合入发布，不手动覆盖站点。确认 `/install.sh` 和 `/install.ps1` 返回脚本而非 HTML 后，再在对应平台省略本地目录参数试装，核对 `qbase update check --json` 的三个组件均为 `current`。Skill 独立读取官网清单，不随 CLI 包发布。
 

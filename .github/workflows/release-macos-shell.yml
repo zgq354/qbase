@@ -41,6 +41,8 @@ jobs:
     environment: macos-signing
     outputs:
       gui_sha256: ${{ steps.sign.outputs.gui_sha256 }}
+      dmg_sha256: ${{ steps.sign.outputs.dmg_sha256 }}
+      gui_version: ${{ steps.sign.outputs.gui_version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -71,6 +73,7 @@ jobs:
           if [ -n "$EXPLICIT_VERSION" ]; then VERSION_ARGS=(--version "$EXPLICIT_VERSION"); fi
           GUI_VERSION="$(node ../../scripts/release/resolve-shell-version.mjs --channel "$TARGET_CHANNEL" "${VERSION_ARGS[@]}" --tauri-config "$RUNNER_TEMP/tauri-version.json")"
           export QBASE_GUI_VERSION="$GUI_VERSION"
+          echo "QBASE_GUI_VERSION=$GUI_VERSION" >> "$GITHUB_ENV"
           npx --yes @tauri-apps/cli@2.13.1 build --bundles app --config "$RUNNER_TEMP/tauri-version.json" -- --locked
           test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" target/release/bundle/macos/qbase.app/Contents/Info.plist)" = "$GUI_VERSION"
           mkdir image
@@ -158,9 +161,13 @@ jobs:
           mkdir signed
           ditto -c -k --keepParent "$app" signed/qbase.app.zip
           echo "gui_sha256=$(shasum -a 256 signed/qbase.app.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          node ../../scripts/release/build-macos-dmg.mjs --app image/qbase.app --output signed/qbase.dmg --volname qbase
-          codesign --timestamp --sign "$IDENTITY" signed/qbase.dmg
-          notarize signed/qbase.dmg signed/qbase.dmg
+          echo "gui_version=$QBASE_GUI_VERSION" >> "$GITHUB_OUTPUT"
+          dmg="signed/qbase-${QBASE_GUI_VERSION}-arm64.dmg"
+          node ../../scripts/release/build-macos-dmg.mjs --app image/qbase.app --output "$dmg" --volname qbase
+          codesign --timestamp --sign "$IDENTITY" "$dmg"
+          notarize "$dmg" "$dmg"
+          echo "dmg_sha256=$(shasum -a 256 "$dmg" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          (cd signed && shasum -a 256 "qbase-${QBASE_GUI_VERSION}-arm64.dmg" qbase.app.zip > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v7
         with:
           name: qbase-macos-arm64
@@ -198,6 +205,7 @@ jobs:
           EXPLICIT_VERSION: ${{ inputs.version }}
           NOTES_FILE: ${{ inputs.notes_file }}
           QBASE_GUI_SHA256: ${{ needs.sign.outputs.gui_sha256 }}
+          QBASE_DMG_SHA256: ${{ needs.sign.outputs.dmg_sha256 }}
           QBASE_GUI_REVISION: ${{ github.sha }}
           QBASE_TEAM_ID: ${{ vars.QBASE_TEAM_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -59,6 +59,28 @@ test("GC grace window protects recent and unknown modification times", () => {
   assert.ok(!plan.deletions.some(item => item.key === "channels/history/preview/bad-time.json"));
 });
 
+test("GC retains referenced Darwin DMGs and applies age protection to unreferenced DMGs", () => {
+  const input = setup();
+  const active = input.v2Channels.preview.components.platforms["darwin-arm64"];
+  active.gui_installer = { path: "installers/preview/darwin-arm64/qbase-2.0.0-arm64.dmg" };
+  const retained = input.historyPlans["channels/history/preview/p-2.json"].v2.components.platforms["darwin-arm64"];
+  retained.gui_installer = { path: "installers/preview/darwin-arm64/qbase-1.0.0-arm64.dmg" };
+  const old = Date.parse("2026-12-20T00:00:00.000Z");
+  const recent = Date.parse("2026-12-29T00:30:00.000Z");
+  const objects = [
+    { key: "installers/preview/darwin-arm64/qbase-2.0.0-arm64.dmg", size: 100, last_modified: new Date(old).toISOString() },
+    { key: "installers/preview/darwin-arm64/qbase-1.0.0-arm64.dmg", size: 100, last_modified: new Date(old).toISOString() },
+    { key: "installers/preview/darwin-arm64/qbase-dead-old-arm64.dmg", size: 100, last_modified: new Date(old).toISOString() },
+    { key: "installers/preview/darwin-arm64/qbase-dead-recent-arm64.dmg", size: 100, last_modified: new Date(recent).toISOString() },
+  ];
+  const plan = planR2Gc({ ...input, objects, minAgeHours: 24, now: Date.parse("2026-12-29T01:00:00.000Z") });
+  const deleted = new Set(plan.deletions.map(item => item.key));
+  assert.ok(!deleted.has(objects[0].key));
+  assert.ok(!deleted.has(objects[1].key));
+  assert.ok(deleted.has(objects[2].key));
+  assert.ok(!deleted.has(objects[3].key));
+});
+
 test("GC keeps active channels, stable and preview history, and a bounded canary window", () => {
   const input = setup();
   const plan = planR2Gc({ ...input, keepCanaryHistory: 3 });

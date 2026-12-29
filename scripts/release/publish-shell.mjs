@@ -14,7 +14,7 @@ if (channel === "canary") {
 }
 const commitCount = channel === "canary" ? execFileSync("git", ["rev-list", "--count", "HEAD"], { encoding: "utf8" }).trim() : undefined;
 const expectedVersion = resolveShellVersion({ cargoVersion, channel, commitCount, explicitVersion });
-const { QBASE_TEAM_ID: team, QBASE_GUI_REVISION: revision, QBASE_GUI_SHA256: digest, GITHUB_SHA } = process.env;
+const { QBASE_TEAM_ID: team, QBASE_GUI_REVISION: revision, QBASE_GUI_SHA256: digest, QBASE_DMG_SHA256: dmgDigest, GITHUB_SHA } = process.env;
 if (
   process.platform !== "darwin" ||
   process.arch !== "arm64" ||
@@ -27,7 +27,10 @@ try {
   const writer = await publisher(remoteStore(dir), channel);
   if (!writer.active) throw Error("Publish the v2 bridge first");
   const archive = resolve("packages/shell-tauri/signed/qbase.app.zip");
+  const dmgPath = resolve(`packages/shell-tauri/signed/qbase-${expectedVersion}-arm64.dmg`);
   const bytes = readFileSync(archive);
+  const dmgBytes = readFileSync(dmgPath);
+  if (!/^[a-f0-9]{64}$/.test(dmgDigest ?? "") || sha256(dmgBytes) !== dmgDigest) throw Error("Changed signed DMG artifact");
   if (sha256(bytes) !== digest) throw Error("Changed signed artifact");
   execFileSync("ditto", ["-x", "-k", archive, dir]);
   const app = join(dir, "qbase.app");
@@ -52,6 +55,8 @@ try {
     join(app, "Contents/Helpers/qbase-swap-helper"),
   ]);
   execFileSync("xcrun", ["stapler", "validate", app]);
+  execFileSync("codesign", ["--verify", "--strict", "-R", requirement, dmgPath]);
+  execFileSync("xcrun", ["stapler", "validate", dmgPath]);
   execFileSync("lipo", [join(app, "Contents/MacOS/qbase"), "-verify_arch", "arm64"]);
   const gui_version = execFileSync(
     "/usr/libexec/PlistBuddy",
@@ -60,7 +65,10 @@ try {
   ).trim();
   if (gui_version !== expectedVersion) throw Error("Unexpected GUI version");
   const gui = { ref: { ...reference("gui", bytes, "zip"), gui_version, bundle_id, ...(releaseNotes && { release_notes: releaseNotes }) }, bytes };
-  await writer.commit(writer.base, new Map(), { gitOnly: true, gui });
+  const path = `installers/${channel}/darwin-arm64/qbase-${expectedVersion}-arm64.dmg`;
+  const guiInstaller = { platform: "darwin-arm64", ref: { gui_version: expectedVersion, format: "dmg", sha256: sha256(dmgBytes),
+    size: dmgBytes.length, path, url: `https://dl-qbase.zgq.me/${path}`, ...(releaseNotes && { release_notes: releaseNotes }) }, bytes: dmgBytes };
+  await writer.commit(writer.base, new Map(), { gitOnly: true, gui, guiInstaller });
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
