@@ -572,7 +572,7 @@ function renderPlatformPanel(platform, extraHtml) {
   </div>
   <p>${escapeHtml(platform.install_note)}</p>
   <div class="checksum-box">
-    <strong>${escapeHtml(platform.filename)}</strong>
+    <div class="download-meta">文件校验（可选） · <code>${escapeHtml(platform.filename)}</code></div>
     <div class="checksum-row">
       <code class="checksum-hash">${platform.sha256}</code>
       <button type="button" class="copy-btn" data-copy-button data-copy-text="${platform.sha256}">复制 SHA-256</button>
@@ -616,7 +616,7 @@ const downloadMeta = {
   title: "下载 qbase",
   eyebrow: `DOWNLOAD · ${downloads.version} (${downloads.channel})`,
   description: `下载 qbase ${downloads.version} 桌面端安装包与命令行安装脚本，支持 macOS、Windows 与 Linux。`,
-  lead: "已按当前操作系统自动切换推荐安装方式；也可直接切换上方标签查看其他平台安装包、SHA-256 校验与命令行脚本。",
+  lead: "下载桌面端后按引导即可完成配置，无需命令行。如果需要确认安装包未被篡改，可对照下方的 SHA-256 校验值进行比对；习惯命令行的用户也可直接用脚本安装。",
 };
 const downloadBody = `<div class="os-tabs download-tabs" data-tabs>
   <div class="os-tablist" role="tablist" aria-label="选择操作系统">
