@@ -1,5 +1,7 @@
 import { pathToFileURL } from "node:url";
 
+import { validateSkillRef } from "./release.mjs";
+
 export function parseGcArgs(argv) {
   let mode = "--dry-run", modeSpecified = false, keepCanaryHistory = 5, minAgeHours = 24, bucket = "dl-qbase";
   for (let i = 0; i < argv.length; i++) {
@@ -34,6 +36,11 @@ function validManifest(value, channel) {
     value.components?.ui && typeof value.components.ui.path === "string" && value.components.platforms && typeof value.components.platforms === "object";
 }
 function addManifestRefs(keep, manifest) {
+  const { skill } = manifest.components;
+  if (skill !== undefined) {
+    validateSkillRef(skill, manifest.channel);
+    keep.add(skill.path);
+  }
   keep.add(manifest.components.ui.path);
   for (const parts of Object.values(manifest.components.platforms)) {
     for (const name of ["node", "git", "cli", "gui", "gui_installer"]) if (parts?.[name]?.path) keep.add(parts[name].path);
@@ -55,7 +62,12 @@ export function planR2Gc({ objects, v2Channels, historyPlans, keepCanaryHistory 
   for (const [channel] of channels) keep.add(`channels/v2/${channel}.json`);
   const histories = entries(historyPlans).filter(([key, plan]) => {
     const match = /^channels\/history\/(stable|beta|canary)\/([A-Za-z0-9_-]{1,128})\.json$/.exec(key);
-    return !!match && plan && plan.release_plan_id === match[2] && validManifest(plan.v2, match[1]);
+    const valid = match && plan && plan.release_plan_id === match[2] && validManifest(plan.v2, match[1]);
+    if (match && plan?.v2?.components?.skill !== undefined) {
+      if (!valid || plan.v2.release_plan_id !== match[2]) throw Error("Invalid Skill history: " + key);
+      validateSkillRef(plan.v2.components.skill, match[1]);
+    }
+    return valid;
   });
   const retained = [];
   for (const [key, plan] of histories) {

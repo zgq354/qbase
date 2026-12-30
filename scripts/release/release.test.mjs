@@ -6,9 +6,9 @@ import { createServer } from "node:net";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { legacyStore } from "./fixtures/release-store.mjs";
-import { publisher, readReleaseNotesFile, validateReleaseNotes, validateGuiInstallerRef, authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest, resolveShellVersion, resolveCanaryVersion, resolvePublishVersion, assertFullGitHistory, readShellBaseVersion } from "./release.mjs";
-import { sha256 } from "./ui.mjs";
+import { legacyStore, skillPackage } from "./fixtures/release-store.mjs";
+import { validateSkillRef, publisher, readReleaseNotesFile, validateReleaseNotes, validateGuiInstallerRef, authorizePublish, checkGitPackage, packPortable, parsePublishArgs, parseShellArgs, remoteStore, resolveBase, validateManifest, resolveShellVersion, resolveCanaryVersion, resolvePublishVersion, assertFullGitHistory, readShellBaseVersion } from "./release.mjs";
+import { reference, sha256 } from "./ui.mjs";
 
 test("download page source data and generated public endpoints stay in sync", () => {
   const data = JSON.parse(readFileSync("docs/releases/downloads.json", "utf8"));
@@ -771,7 +771,8 @@ test("windows gui_installer publishes independent shell versions, survives CLI u
   git("init", "-q");
   git("-c", "user.name=qbase", "-c", "user.email=qbase@localhost", "-c", "commit.gpgsign=false",
     "commit", "--allow-empty", "-qm", "test: windows installer release");
-  await (await open()).commit(v1);
+  const skill = skillPackage();
+  await (await open()).commit(null, new Map(), { skill });
   for (const [key, value] of Object.entries({
     GITHUB_ACTIONS: "true",
     GITHUB_REPOSITORY: "zgq354/qbase",
@@ -802,6 +803,12 @@ test("windows gui_installer publishes independent shell versions, survives CLI u
       (await open()).commit(v1, new Map(), { gitOnly: true, guiInstaller: { ref, bytes: Buffer.from("tampered") } }),
       /GUI installer metadata/,
     );
+    setEnv("GITHUB_WORKFLOW_REF", "zgq354/qbase/.github/workflows/release-macos-shell.yml@refs/heads/main");
+    const bytes = Buffer.from("macOS GUI");
+    const gui = { bytes, ref: { ...reference("gui", bytes, "zip"), gui_version: guiVersion } };
+    const shell = await (await open()).commit(v1, new Map(), { gitOnly: true, gui });
+    assert.deepEqual(shell.v2.components.skill, skill.ref);
+    setEnv("GITHUB_WORKFLOW_REF", "zgq354/qbase/.github/workflows/release-windows-shell.yml@refs/heads/main");
     published = await (await open()).commit(v1, new Map(), { gitOnly: true, guiInstaller: { ref, bytes: installerBytes } });
     await (await open()).commit(v1, new Map(), { gitOnly: true, guiInstaller: { ref, bytes: installerBytes } });
     const differentBytes = Buffer.from("different installer bytes");
@@ -810,6 +817,7 @@ test("windows gui_installer publishes independent shell versions, survives CLI u
   } finally {
     process.chdir(cwd);
   }
+  assert.deepEqual(published.v2.components.skill, skill.ref);
   assert.deepEqual(published.v2.components.platforms["win32-x64"].gui_installer, ref);
   assert.equal(published.v2.components.platforms["win32-x64"].gui, undefined);
   const afterCli = await (await open()).commit(v1);
@@ -1058,4 +1066,91 @@ test("uninstall preserves a live foreign daemon sharing the data home", { skip: 
   assert.ok(!existsSync(root) && !existsSync(join(home, "stop-called")));
   assert.equal(readFileSync(info, "utf8"), record);
   assert.ok(existsSync(socket));
+});
+
+test("Skill references require canonical channel versions, metadata and bounded text", () => {
+  const { ref } = skillPackage();
+  for (const channel of ["beta", "canary", "stable"]) {
+    const valid = skillPackage(1, channel).ref;
+    validateSkillRef({ ...valid, size: 2097152, summary: "文".repeat(280), requires_capabilities: ["vault.read_file.v1"] }, channel);
+    for (const field of ["skill_version", "min_cli_version"]) {
+      for (const bad of ["01.2.3", "1.2.3-beta.01", "1.2.3-canary.0", "0.1.0+test", [valid[field]],
+        channel === "beta" ? "0.1.0-canary.1" : "0.1.0-beta.1"]) {
+        assert.throws(() => validateSkillRef({ ...valid, [field]: bad }, channel), /Skill/);
+      }
+    }
+  }
+  for (const field of Object.keys(ref)) assert.throws(() => validateSkillRef({ ...ref, [field]: undefined }, "beta"), /Skill/);
+  for (const [field, values] of Object.entries({
+    name: ["other"], protocol: ["qbase/v1"], format: ["zip"], size: [0, -1, 0.5, 2097153, "1"],
+    path: [ref.path.replace("skill", "ui"), ref.path.replace(/\/..\//, "/../"), ref.path + ".zip"],
+    sha256: [ref.sha256.toUpperCase()], entry_sha256: ["a".repeat(63)], manifest_sha256: [[ref.sha256]],
+    summary: [null, " ", "a\nb", "a\u007f", "\ud800", "x".repeat(281)],
+    requires_capabilities: ["bad", [1], ["a..b"], ["../bad"]],
+  })) for (const value of values) assert.throws(() => validateSkillRef({ ...ref, [field]: value }, "beta"), /Skill/);
+});
+
+function skillStore() {
+  const { objects, v1, one } = legacyStore();
+  const open = () => publisher({
+    read: key => objects.get(key) ?? null,
+    write: (key, bytes) => objects.set(key, bytes),
+  }, "beta");
+  const commit = async (options, next = null) => (await open()).commit(next, new Map(), options);
+  return { objects, v1, one, open, commit };
+}
+
+test("Skill-only commits preserve active components without UI builds; full rollback follows history", async t => {
+  const { commit, open, v1 } = skillStore();
+  const work = mkdtempSync(join(tmpdir(), "qbase-skill-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const first = skillPackage(), second = skillPackage(2);
+  const cwd = process.cwd();
+  async function independent(options, expected) {
+    const before = (await open()).active.v2;
+    process.chdir(work);
+    try {
+      const plan = await commit(options);
+      assert.notEqual(plan.release_plan_id, before.release_plan_id);
+      assert.deepEqual(plan.v2, { ...before, release_plan_id: plan.release_plan_id, published_at: plan.v2.published_at,
+        components: { ...before.components, skill: expected } });
+      assert.deepEqual((await open()).active, plan);
+      return plan.release_plan_id;
+    } finally { process.chdir(cwd); }
+  }
+  const id = await independent({ skill: first }, first.ref);
+  const next = { ...v1, version: "0.1.0-beta.7" };
+  const cli = await commit({}, next);
+  assert.deepEqual(cli.v2.components.skill, first.ref);
+  for (const options of [{ gitOnly: true }, { stagedUi: cli.v2.components.ui, releaseNotes: { summary: "新版" } }]) {
+    assert.deepEqual((await commit(options, next)).v2.components.skill, first.ref);
+  }
+  const newer = await independent({ skill: second }, second.ref);
+  await independent({ skillRollback: id }, first.ref);
+  await assert.rejects(commit({ skillRollback: "fixture-plan" }), /Missing historical Skill/);
+  assert.deepEqual((await commit({ rollback: newer })).v2.components.skill, second.ref);
+  assert.deepEqual((await commit({ rollback: id })).v2.components.skill, first.ref);
+  assert.ok(!("skill" in (await commit({ rollback: "fixture-plan" })).v2.components));
+});
+
+test("Skill failures block active loads and history rollback before the pointer changes", async () => {
+  const { objects, one, open, commit } = skillStore();
+  const skill = skillPackage();
+  await assert.rejects(commit({ skill: { ...skill, bytes: Buffer.from("invalid") } }), /Skill archive/);
+  const plan = await commit({ skill });
+  const active = objects.get(one);
+  await commit({ rollback: "fixture-plan" });
+  const clean = objects.get(one);
+  for (const bytes of [null, Buffer.from("short"), Buffer.alloc(skill.bytes.length)]) {
+    objects.set(skill.ref.path, bytes);
+    objects.set(one, active);
+    await assert.rejects(open(), /blobs\/skill/);
+    objects.set(one, clean);
+    await assert.rejects(commit({ rollback: plan.release_plan_id }), /blobs\/skill/);
+    assert.deepEqual(objects.get(one), clean);
+  }
+  objects.set(skill.ref.path, skill.bytes);
+  plan.v2.components.skill.protocol = "other";
+  objects.set(`channels/history/beta/${plan.release_plan_id}.json`, Buffer.from(JSON.stringify(plan)));
+  await assert.rejects(commit({ rollback: plan.release_plan_id }), /Skill metadata/);
 });

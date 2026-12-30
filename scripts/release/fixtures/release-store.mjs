@@ -30,3 +30,13 @@ export function legacyStore() {
   objects.set(`channels/history/beta/${id}.json`, Buffer.from(JSON.stringify({ release_plan_id: id, v1: { ignored: true }, v2 })));
   return { objects, v1, one };
 }
+
+export function skillPackage(n = 1, channel = "beta") {
+  const bytes = Buffer.from("skill-" + n);
+  const version = i => "0.1.0" + (channel === "stable" ? "" : `-${channel}.${i}`);
+  return { bytes, ref: {
+    ...reference("skill", bytes, "tar.gz"), name: "qbase-vault", protocol: "qbase/v0",
+    skill_version: version(n), min_cli_version: version(1),
+    manifest_sha256: sha256("manifest"), entry_sha256: sha256("entry"),
+  } };
+}
