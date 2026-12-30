@@ -1,3 +1,4 @@
+import { skillPackage } from "./fixtures/release-store.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -134,4 +135,37 @@ test("manual workflow defaults to dry-run and is restricted to main", () => {
   assert.match(workflow, /\^\[1-9\]\[0-9\]\*\$/);
   assert.match(workflow, /min_age_hours:\s+type: string\s+default: "24"/);
   assert.match(workflow, /--min-age-hours "\$MIN_AGE_HOURS"/);
+});
+
+test("GC protects old Skill archives across channels, retained history and independent rollback", () => {
+  const input = setup();
+  const attach = (target, n) => {
+    target.components.skill = skillPackage(n, target.channel).ref;
+  };
+  const history = id => input.historyPlans[`channels/history/${id}.json`].v2;
+  attach(input.v2Channels.beta, 1);
+  attach(history("beta/p-1"), 2);
+  attach(history("stable/s-0"), 3);
+  attach(history("canary/c-7"), 4);
+  attach(history("canary/c-1"), 5);
+  attach(history("canary/c-2"), 6);
+  attach(input.v2Channels.stable, 5);
+  attach(history("canary/c-3"), 7);
+  attach(input.v2Channels.canary, 7);
+  const objects = [1,2,3,4,5,6,7].map(n => ({ key: skillPackage(n).ref.path, size: 7, last_modified: "2020-01-01T00:00:00Z" }));
+  assert.deepEqual(planR2Gc({ ...input, objects, keepCanaryHistory: 2 }).deletions, [objects[5]]);
+});
+
+test("GC aborts on invalid Skill references before filtering history", () => {
+  const { ref } = skillPackage();
+  for (const skill of [null, 1, [], {}, { ...ref, path: undefined }, { ...ref, path: "blobs/skill/../x.tar.gz" },
+    { ...ref, entry_sha256: "broken" }, { ...ref, size: 0 }]) {
+    const input = setup();
+    for (const target of [input.v2Channels.beta, input.historyPlans["channels/history/beta/p-1.json"].v2,
+      input.historyPlans["channels/history/canary/c-1.json"].v2]) {
+      target.components.skill = skill;
+      assert.throws(() => planR2Gc(input), /Skill/);
+      delete target.components.skill;
+    }
+  }
 });

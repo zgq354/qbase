@@ -20,6 +20,32 @@ function hasLoneSurrogate(value) {
   return false;
 }
 
+export function validateSkillRef(ref, channel) {
+  check(["stable", "beta", "canary"].includes(channel), "Skill channel");
+  check(ref && typeof ref === "object" && !Array.isArray(ref) &&
+    ref.name === "qbase-vault" && ref.protocol === "qbase/v0" && ref.format === "tar.gz", "Skill metadata");
+  for (const field of ["skill_version", "min_cli_version"]) {
+    const version = ref[field];
+    const match = typeof version === "string" &&
+      /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(beta|canary)\.[1-9]\d*)?$/.exec(version);
+    check(match && (match[4] ?? "stable") === channel, "Skill " + field);
+  }
+  for (const field of ["sha256", "manifest_sha256", "entry_sha256"]) {
+    check(typeof ref[field] === "string" && /^[a-f0-9]{64}$/.test(ref[field]), "Skill " + field);
+  }
+  check(ref.path === `blobs/skill/${ref.sha256.slice(0, 2)}/${ref.sha256}.tar.gz`, "Skill path");
+  check(Number.isSafeInteger(ref.size) && ref.size > 0 && ref.size <= 2 * 1024 ** 2, "Skill size");
+  const { summary, requires_capabilities } = ref;
+  if (summary !== undefined) {
+    check(typeof summary === "string" && summary.trim() && [...summary].length <= 280 &&
+      !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(summary) && !hasLoneSurrogate(summary), "Skill summary");
+  }
+  if (requires_capabilities !== undefined) {
+    check(Array.isArray(requires_capabilities) && requires_capabilities.every(id =>
+      typeof id === "string" && /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/.test(id)), "Skill requires_capabilities");
+  }
+}
+
 export function validateGuiInstallerRef(platform, channel, installer) {
   check(["stable", "beta", "canary"].includes(channel), "GUI installer channel");
   const formats = {
@@ -437,6 +463,11 @@ export async function publisher(store,channel,initFrom) {
       plan.v2.channel === channel && plan.v2.schema_version === 2 && typeof plan.v2.version === "string" &&
       plan.v2.version.length > 0 && typeof plan.v2.published_at === "string" && !Number.isNaN(Date.parse(plan.v2.published_at)) &&
       plan.v2.components?.ui && plan.v2.components.platforms && typeof plan.v2.components.platforms === "object",key);
+    const skill = plan.v2.components.skill;
+    if (skill !== undefined) {
+      validateSkillRef(skill, channel);
+      await verifyRef("skill", skill, "tar.gz");
+    }
     if (plan.v2.release_notes !== undefined) validateReleaseNotes(plan.v2.release_notes);
     const digestMap = {schema_version:1,channel,version:plan.v2.version,release_plan_id:id};
     for (const [platform,parts] of Object.entries(plan.v2.components.platforms)) for (const part of ["node","git","cli"])
@@ -470,7 +501,36 @@ export async function publisher(store,channel,initFrom) {
     base = await resolveBase(channel,initFrom,async()=>new Response(null,{status:404}));
     predecessor = {init_from:initFrom};
   }
-  return {base,active,async commit(next,files=new Map(),{gitOnly=false,rollback,gui,guiInstaller,stagedUi,releaseNotes}={}) {
+  async function publish(v2, metadata) {
+    const { release_plan_id } = v2;
+    const plan = {release_plan_id, ...predecessor, ...metadata, v2};
+    check(encode(v2).length <= 1024 * 1024, "v2 manifest exceeds 1 MiB");
+    await put(history(release_plan_id),encode(plan));
+    await load(release_plan_id);
+    await put(two,encode(v2),false);
+    return plan;
+  }
+  return {base,active,async commit(next,files=new Map(),options={}) {
+    let {gitOnly=false,rollback,gui,guiInstaller,stagedUi,releaseNotes,skill,skillRollback} = options;
+    if (skill !== undefined || skillRollback !== undefined) {
+      check(active && (skill === undefined || skillRollback === undefined) && !gitOnly &&
+        [rollback, gui, guiInstaller, stagedUi, releaseNotes].every(value => value === undefined), "Skill-only commit");
+      let ref;
+      if (skillRollback !== undefined) {
+        ref = (await load(skillRollback)).v2.components.skill;
+        check(ref !== undefined, "Missing historical Skill");
+      } else {
+        ref = skill?.ref;
+        validateSkillRef(ref, channel);
+        check(Buffer.isBuffer(skill.bytes) && skill.bytes.length === ref.size && sha256(skill.bytes) === ref.sha256,
+          "Skill archive");
+        await put(ref.path, skill.bytes);
+      }
+      return publish({
+        ...active.v2, release_plan_id: randomUUID(), published_at: new Date().toISOString(),
+        components: { ...active.v2.components, skill: ref },
+      }, skillRollback !== undefined ? { skill_rollback_of: skillRollback } : {});
+    }
     if (releaseNotes !== undefined) releaseNotes = validateReleaseNotes(releaseNotes);
     if (gui?.ref?.release_notes !== undefined) {
       gui = {...gui, ref: {...gui.ref, release_notes: validateReleaseNotes(gui.ref.release_notes)}};
@@ -516,13 +576,10 @@ export async function publisher(store,channel,initFrom) {
       await put(ui.path,packed.bytes);
     }
     const notes = rollback || (gitOnly && !releaseNotes) ? source?.v2.release_notes : releaseNotes;
+    const inheritedSkill = source?.v2.components.skill;
     const v2 = {schema_version:2,release_plan_id,channel,version:rollback ? source.v2.version : v1.version,published_at:new Date().toISOString(),
-      ...(notes && { release_notes: notes }), components:{ui,platforms:targets}};
-    const plan = {release_plan_id,...predecessor,...(rollback && {rollback_of:rollback}),v2};
-    check(encode(v2).length <= 1024 * 1024, "v2 manifest exceeds 1 MiB");
-    await put(history(release_plan_id),encode(plan));
-    await load(release_plan_id);
-    await put(two,encode(v2),false);
-    return plan;
+      ...(notes && { release_notes: notes }), components:{ui,platforms:targets,
+        ...(inheritedSkill !== undefined && { skill: inheritedSkill })}};
+    return publish(v2, rollback ? {rollback_of:rollback} : {});
   }};
 }
