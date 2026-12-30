@@ -700,8 +700,7 @@ export function createMockClient({
   // re-flag them until they are uninstalled again.
   const syncedTargets = new Set<SkillClientTarget>();
   const blockedSkill = config.env === "skill-blocked";
-  const previewSkill = blockedSkill || config.env === "skill-batch";
-  if (previewSkill) {
+  if (blockedSkill || config.env === "skill-batch") {
     remoteSkill = { checkedAt: new Date().toISOString(), latestVersion: "0.2.1", latestSha256: "a".repeat(64) };
     for (const item of integrations.clients) {
       item.expectedVersion = "0.2.1";
@@ -709,20 +708,19 @@ export function createMockClient({
     }
   }
   function skillReport(): IntegrationsStatus["skillUpdate"] {
-    if (!previewSkill) return;
-    const outdatedClients = integrations.clients.filter(c => c.outdated && !blockedSkill).map(c => c.target);
+    if (!remoteSkill) return;
+    const outdatedClients = integrations.clients.filter(c => c.skillInstalled && c.outdated && !c.linkedExternal && !blockedSkill).map(c => c.target);
     return {
-      channel: "beta", latestVersion: "0.2.1", summary: "新增整理笔记和保存快照的使用示例。",
+      channel: "beta", latestVersion: remoteSkill.latestVersion, summary: "新增整理笔记和保存快照的使用示例。",
       status: blockedSkill ? "requires_cli_update" : outdatedClients.length ? "update_available" : "current",
       outdatedClients,
       clients: integrations.clients.map(c => ({
         target: c.target, ...(c.installedVersion && { installedVersion: c.installedVersion }),
-        status: !c.skillInstalled ? "not_installed" : blockedSkill ? "requires_cli_update" : c.outdated ? "update_available" : "current",
+        status: c.linkedExternal ? "linked" : !c.skillInstalled ? "not_installed" : blockedSkill ? "requires_cli_update" : c.outdated ? "update_available" : "current",
       })),
     };
   }
   const integrationsStatusPayload = () => ({
-    ...(previewSkill && { skillUpdate: skillReport() }),
     ...(config.cli === "legacy" ? {} : { cliLauncherState: config.cli }),
     clients: integrations.clients.map((c) => ({ ...c })),
     codexApp: { ...integrations.codexApp },
@@ -732,7 +730,7 @@ export function createMockClient({
       integrations.clients,
       integrations.obsidian,
     ),
-    ...(remoteSkill ? { skillUpdateCheck: { ...remoteSkill } } : {}),
+    ...(remoteSkill && { skillUpdateCheck: { ...remoteSkill }, skillUpdate: skillReport() }),
   });
 
   const obsidianVaults: ObsidianDiscoveredVault[] = paths.discoveredObsidian.map((v) => ({ ...v }));
@@ -1174,9 +1172,10 @@ export function createMockClient({
       await delayRead(signal, config.slow ? undefined : 400);
       requireActive();
       const outdatedSkills = integrations.clients.filter((c) => c.skillInstalled && c.outdated).map((c) => c.target);
+      const skills = { outdatedSkills, ...(remoteSkill && { skillUpdate: skillReport() }) };
       if (config.scenario === "manual-gui-update") {
         return decodeUpdateCheck({
-          version: "0.2.0-preview.5", available: "0.2.0-preview.6", channel: "beta", needsUpdate: true, outdatedSkills,
+          version: "0.2.0-preview.5", available: "0.2.0-preview.6", channel: "beta", needsUpdate: true, ...skills,
           gui: { published: true, version: "0.2.0-preview.6", delivery: "manual",
             downloadUrl: "https://dl-qbase.zgq.me/installers/beta/win32-x64/qbase-setup-0.2.0-preview.6.exe",
             releaseNotes: { summary: "更新桌面端启动体验。" } },
@@ -1193,7 +1192,7 @@ export function createMockClient({
             url: "https://qbase.zgq.me/changelog.md",
           },
           needsUpdate: true,
-          outdatedSkills,
+          ...skills,
         });
       }
       return decodeUpdateCheck({
@@ -1201,8 +1200,7 @@ export function createMockClient({
         available: "0.2.0-preview.5",
         channel: "beta",
         needsUpdate: false,
-        ...(previewSkill && { skillUpdate: skillReport() }),
-        outdatedSkills,
+        ...skills,
       });
     },
     async checkUpdatesPassive(signal: AbortSignal): Promise<PassiveUpdateCheckResponse> {

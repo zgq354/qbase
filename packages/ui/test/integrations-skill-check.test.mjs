@@ -249,3 +249,35 @@ test("没有批量能力的服务仍可逐个更新", async t => {
   assert.ok(one("更新 Skill"));
   assert.equal(one("全部更新 Skill"), undefined);
 });
+
+test("默认预览手动检查后可一键同步三个助手，再次检查保持最新", async t => {
+  const { client, queryClient } = await openIntegrations(t);
+  const state = () => queryClient.getQueryData(qbaseKeys.integrationsStatus);
+  assert.equal(state().skillUpdate, undefined);
+  assert.equal(one("全部更新 Skill"), undefined);
+  one("检查更新").click();
+  await until(() => state().skillUpdateCheck);
+  const report = state().skillUpdate;
+  assert.equal(report?.status, "update_available");
+  assert.equal(report.channel, "beta");
+  assert.equal(report.latestVersion, state().skillUpdateCheck.latestVersion);
+  assert.deepEqual(report.outdatedClients, ["codex", "workbuddy", "claude"]);
+  assert.equal(report.clients.filter(c => c.status === "update_available").length, 3);
+  await until(() => document.body.textContent.includes("可点击「全部更新 Skill」一键同步，或逐个更新。"));
+  assert.ok(document.body.textContent.includes(report.summary));
+  one("全部更新 Skill").click();
+  await until(() => state().skillUpdate.status === "current" && !one("全部更新 Skill"));
+  assert.deepEqual(state().skillUpdate.outdatedClients, []);
+  assert.equal(state().clients.filter(c => c.skillInstalled && !c.outdated).length, 3);
+  const rechecked = await client.integrationsStatus(new AbortController().signal, { checkSkillUpdates: true });
+  assert.equal(rechecked.skillUpdate.status, "current");
+  assert.deepEqual((await client.checkUpdatesPassive(new AbortController().signal)).report.skillUpdate, rechecked.skillUpdate);
+});
+
+test("只有一个待更新助手时仍提示逐个更新", async t => {
+  await openIntegrations(t, null, "browser-rw", "cli-only");
+  one("检查更新").click();
+  await until(() => document.body.textContent.includes("请点击对应客户端的「更新 Skill」完成同步。"));
+  assert.equal(one("全部更新 Skill"), undefined);
+  assert.equal(buttons("更新 Skill").length, 1);
+});

@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import type {
   ExternalAppConnectorStatus,
   IntegrationClientStatus,
+  IntegrationsStatus,
   Vault,
   VaultOpenMode,
 } from "@qbase/core/daemon-protocol";
@@ -79,9 +80,11 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   const skill = status.data?.skillUpdate;
   const blocked = serviceUpdateRequired(skill?.status);
   const unknown = !!status.error || checkSkillUpdates.isError || skill?.status === "unavailable";
-  const canBatch = writable && supportsBatch && !unknown && skill?.status === "update_available" &&
-    (status.data?.clients.filter(c => c.skillInstalled && !c.linkedExternal &&
-      (!c.skillOwnership || c.skillOwnership === "managed") && skill.outdatedClients.includes(c.target)).length ?? 0) >= 2;
+  const canBatchUpdate = ({ clients, skillUpdate }: IntegrationsStatus) =>
+    writable && supportsBatch && skillUpdate?.status === "update_available" &&
+    clients.filter(c => c.skillInstalled && !c.linkedExternal &&
+      (!c.skillOwnership || c.skillOwnership === "managed") && skillUpdate.outdatedClients.includes(c.target)).length >= 2;
+  const canBatch = !unknown && status.data && canBatchUpdate(status.data);
   const updateAll = async () => {
     try {
       const { results } = await batch.mutateAsync();
@@ -196,7 +199,10 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
         return;
       }
       if (checked.clients.some((c) => c.skillInstalled && c.outdated)) {
-        toast.info("发现 Skill 更新", { description: "请点击对应客户端的「更新 Skill」完成同步。" });
+        const description = canBatchUpdate(checked)
+          ? "可点击「全部更新 Skill」一键同步，或逐个更新。"
+          : "请点击对应客户端的「更新 Skill」完成同步。";
+        toast.info("发现 Skill 更新", { description });
         return;
       }
       toast.success("已安装的 Skill 均为最新版本");
