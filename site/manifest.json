@@ -4,9 +4,9 @@
   "protocol": "qbase/v0",
   "channel": "beta",
   "version": "0.1.0-beta.3",
-  "revision": "3a4d6ce",
+  "revision": "b4f3d9d",
   "build_id": "0.1.0-beta.3",
-  "updated_at": "2026-12-30T03:31:15.750Z",
+  "updated_at": "2026-12-30T10:58:48.171Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -75,7 +75,7 @@
     "version": "0.1.0-beta.1",
     "build_id": "0.1.0-beta.1",
     "url": "https://qbase.zgq.me/skills/qbase-vault/SKILL.md",
-    "sha256": "15d555ec75a04f8e9a3d78218672bff127d02b0a7f196d515a6b16783fd0b532"
+    "sha256": "f99cf77d4d41b875596455db923158b7e3d9a436bb382dccef71ffc781ad2806"
   },
   "cli": {
     "version": "0.1.0",
