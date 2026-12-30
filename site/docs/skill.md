@@ -15,6 +15,8 @@ cta_secondary_href: "/manifest.json"
 
 ### 安装、更新与卸载 Skill
 
+Skill 可以独立更新。支持分通道安装的 CLI 跟随本机已安装的通道，预览其他通道不会切换 Skill。默认的 `beta` 通道尚未提供独立包时，CLI 读取官网单文件。旧版 CLI 也使用这个入口，因此官网版本可能晚于通道里的版本。
+
 推荐直接通过 CLI 安装并自动校验 SHA-256（支持 `codex`、`claude`、`agy`、`pi`、`dsh`、`workbuddy` 或任意 `--dir`；已有相同内容自动跳过，发现本地改动安全停止不覆盖）：
 
 ```bash

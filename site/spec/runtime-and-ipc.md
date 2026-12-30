@@ -254,6 +254,17 @@
 | **Codex Desktop**（ChatGPT.app `26.1215.61830` build `46709`，2026-12-22 macOS 实机核验；Windows 10 `OpenAI.Codex` `26.1215.9514.0`，2026-12-26 实机核验） | `$CODEX_HOME/state_<N>.sqlite`（默认 `~/.codex/`，取最大版本号 `N`，主库 ≤ 256 MiB；`node:sqlite { readOnly: true }` 无应用层写入，但 WAL 模式下仍可能打开/创建 `-wal`/`-shm` 边车，故前置拒绝软链/非普通边车）；只读查 `threads(id, cwd, archived, updated_at)` 中 `archived = 0` 行，Windows `cwd` 安全剥离本地盘符 `\\?\` 前缀，拉起前同时复验仓目录 `dev`/`ino` 与应用本体 | 续聊：`codex://threads/<id>`；空白新建：`codex://new?path=<vaultRoot>`；首次引导：`codex://new?path=<vaultRoot>&prompt=<starter>`（上限 4096 字符，禁 `#`/重复键；macOS 经 `open -a <verifiedBundle>`，Windows MSIX alias 经 `--single-argument <uri>` 防劫持） | `state_<N>.sqlite` 缺表/改列/加锁、URI 超长或应用调整 scheme 路由时，查库返回 `null` 或应用打开空白新窗而非目标线程 | 查库失败或不可写 WAL 目录自动降级为 `codex://new?path=...`；首次带文案超 4096 字符自动省略 `prompt`；最终 URI 仍超 4096 字符回退内置 CLI / 应用启动器传入仓路径 | `packages/runtime-node/src/integrations/connectors/codex.ts`、`codex-darwin.ts`、`codex-win32.ts` |
 | **WorkBuddy Desktop**（macOS `5.13.2`，2026-12-22 实机核验；Windows 10 `5.13.1`，2026-12-26 实机核验） | `$WORKBUDDY_HOME/workbuddy.db`（≤256 MiB，`node:sqlite { readOnly: true }`，前置拒软链/非普通 `-wal`/`-shm`）；查未删除 `sessions(id,cwd,updated_at,deleted_at)`，最近 200 条逐字符快路径与 `dev`/`ino` 校验；Windows `cwd` 兼容正斜杠，超出窗口后精确查询普通盘符、扩展前缀与正斜杠三种路径 | 续聊 `workbuddy://chat/<id>`，首次仅预填引导词，新建用空文本块绑定目录 | 查库失败时视为无匹配会话，应用可能忽略目录 | 超过 4096 字符改用空文本块，仍超限则拒绝启动。保留复制提示词入口 | `packages/runtime-node/src/integrations/connectors/workbuddy.ts`、`packages/runtime-node/src/integrations/connectors/workbuddy-darwin.ts`、`packages/runtime-node/src/integrations/connectors/workbuddy-win32.ts` |
 
+### 8.4 Skill 安装与恢复
+
+归档、引用与官网快照遵循[分发规范](distribution-and-update.md) §3。CLI 与 HTTP 共用以下规则。
+
+- 客户端按安装收据所在通道读取合法 v2 清单。仅 beta 缺少 Skill 字段时可用官网单文件。其他通道缺失、网络错误、清单或引用非法均不可用。共享投影隔离引用错误，本地服务和桌面更新仍可独立检查。
+- 切轨预览不授权安装。以正式安装收据中的同轨严格版本核对最低版本，源码构建无正式版本，仅可使用兼容的官网入口。暂不确认任何必需能力。未满足条件报告 requires_cli_update，已安装包因本地服务回滚不兼容时报告 installed_skill_incompatible。同轨拒绝降级及同版本换包，切轨完成后可重新对齐。
+- `archive.ts` 的 skill 策略流式解压至临时目录，执行分发规范 §3.2 的路径、类型、权限与大小限制。核对归档、原始清单、入口及逐文件摘要与大小，文件集合必须完全匹配。内部清单不安装。
+- 每目录沿用 `<DATA_HOME>/skills/` 下以 `SKILL.md` 完整路径 SHA-256 命名的收据。旧纯摘要只证明匹配的入口。升级后仅写 schema_version 为 2 的 JSON，记录 name、channel、skill_version、manifest_sha256、entry_sha256、files 及最低版本。官网单文件使用合成清单。损坏收据拒写，降级到 beta.3 时应先用新客户端卸载。缺失文件可修复，入口缺失仍按清单清理。CLI 强制卸载仅允许处理已有收据登记的普通文件。
+- 下载校验后按去重排序的目标取得跨进程锁，预检全部副本才写入。事务日志保存新旧收据、文件备份与预期摘要。失败逆序回滚，中断后下次操作先恢复。仅删除旧收据登记且新版不含的文件。恢复遇到未知内容或链接时保留日志并停止。
+- 旧收据中的普通文件可以升级为目录，受管子树也可收为普通文件。收为文件前逐层核对目录项，遇到未登记内容或链接即停止。日志区分文件、目录和缺失状态，正向执行和恢复都先从深到浅移除旧项，再从浅到深建立目标。只移除空目录。暂存文件放在副本根目录，恢复时按日志身份与内容摘要核对。
+
 ## 9. 子进程派发节制与 Windows 兼容性边界
 
 Windows 未签名桌面常驻进程若高频派生隐藏 `git.exe`，会放大 `CreateProcessW` 与 MinGW 启动延迟，也可能触发 Defender 实时扫描尖峰及安全软件启发式敏感。节制派生不得削弱仓库安全检查、Git 配置白名单或数据新鲜度。

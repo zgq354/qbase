@@ -4,9 +4,9 @@
   "protocol": "qbase/v0",
   "channel": "beta",
   "version": "0.1.0-beta.3",
-  "revision": "3e27aa7",
+  "revision": "9eadb5d",
   "build_id": "0.1.0-beta.3",
-  "updated_at": "2026-12-30T18:33:49.000Z",
+  "updated_at": "2026-12-30T18:51:34.000Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -40,7 +40,7 @@
       {
         "id": "capability-and-compatibility",
         "url": "https://qbase.zgq.me/spec/capability-and-compatibility.md",
-        "sha256": "a1e0b6dd3a53abddc4f86e27057d78d9a0d56ce1ebca2d831292870448b59b0b"
+        "sha256": "fb0f708d6bf31ddfee6611b0cd8e32e61d3e835a9787cb6a685f2b0c39a63a32"
       },
       {
         "id": "desktop-shell",
@@ -55,17 +55,17 @@
       {
         "id": "distribution-and-update",
         "url": "https://qbase.zgq.me/spec/distribution-and-update.md",
-        "sha256": "3970f2748577c85056117335a67b9a8e81212c28e89ea7199d6bdfa241572523"
+        "sha256": "d2b5b8da6e652a7f7c12439ba65c2a0fd4c4bb7bf706e27feec22b54efe969cf"
       },
       {
         "id": "runtime-and-ipc",
         "url": "https://qbase.zgq.me/spec/runtime-and-ipc.md",
-        "sha256": "fd9179d1dc495e2ea8f1e703ada6671eafcd4d03942b3c0f003c21589bde63a0"
+        "sha256": "495f0c449d14544208aa0f3e4bf8dfc28546fbceb908f77a530bdde06efa7163"
       },
       {
         "id": "ui-principles",
         "url": "https://qbase.zgq.me/spec/ui-principles.md",
-        "sha256": "ce19957215486fe2822e306ff5ab20345e8eba3b761234647ed33c3cf6122997"
+        "sha256": "3e3928b99ffd44b5b881753df95f2a30d9800818ef2ef939372b989f00db8a4d"
       }
     ]
   },

@@ -1,12 +1,33 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, symlinkSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { canaryTargets } from "./canary-paths.mjs";
 import { legacyStore } from "./fixtures/release-store.mjs";
 import { runPublishSkill } from "./publish-skill.mjs";
 import { authorizePublish } from "./release.mjs";
+
+test.beforeEach(t => {
+  const cwd = process.cwd();
+  const dir = mkdtempSync(join(tmpdir(), "qbase-auth-"));
+  t.after(() => { process.chdir(cwd); rmSync(dir, { recursive: true, force: true }); });
+  cpSync("skills/qbase-vault", join(dir, "skills/qbase-vault"), { recursive: true });
+  process.chdir(dir);
+  writeFileSync("notes", "发布说明\n");
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("add", ".");
+  git("-c", "user.name=qbase", "-c", "user.email=qbase@localhost", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "fixture");
+  const head = git("rev-parse", "HEAD");
+  const original = process.env;
+  process.env = { ...original, GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: "zgq354/qbase",
+    GITHUB_REF: "refs/heads/main", GITHUB_SHA: head, GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_WORKFLOW_REF: "zgq354/qbase/.github/workflows/release-skill.yml@refs/heads/main" };
+  t.after(() => { process.env = original; });
+});
 
 function fixture(version = "0.1.0-beta.10") {
   const { objects, one } = legacyStore();
@@ -16,7 +37,7 @@ function fixture(version = "0.1.0-beta.10") {
   objects.set(one, encode(active));
   objects.set("channels/history/beta/fixture-plan.json", encode({ release_plan_id: "fixture-plan", v2: active }));
   const store = { read: key => objects.get(key), write: (key, value) => objects.set(key, value) };
-  const run = (...args) => runPublishSkill({ store, argv: ["--channel", "beta", ...args] });
+  const run = (...args) => runPublishSkill({ store, argv: ["--channel", "beta", ...(args.includes("--dry-run") ? [] : ["--publish"]), ...args] });
   return { objects, store, active, run };
 }
 
@@ -44,7 +65,7 @@ test("allow exact retries, reject changed content, metadata and numeric downgrad
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   cpSync("skills/qbase-vault", dir, { recursive: true });
   writeFileSync(join(dir, "extra.md"), "different");
-  await assert.rejects(run(...version(10), "--skill-dir", dir), /same version/);
+  await assert.rejects(run("--dry-run", ...version(10), "--skill-dir", dir), /same version/);
   assert.deepEqual(objects, before);
 });
 
@@ -59,8 +80,8 @@ test("dry run verifies history and pointer without calling backing writes", asyn
   assert.equal(plan.v2.components.skill.summary, "更新引导");
   assert.equal(plan.previous_plan_id, active.release_plan_id);
   assert.deepEqual(plan.v2.components.platforms, active.components.platforms);
-  await assert.rejects(runPublishSkill({ argv: ["--channel", "beta", ...version(3)] }), /Only --dry-run/);
-  await assert.rejects(run("--publish"), /Unknown option/);
+  await assert.rejects(runPublishSkill({ argv: ["--channel", "beta", ...version(3)] }), /exactly one/);
+  await assert.rejects(run("--publish", "--dry-run"), /exactly one/);
 });
 
 test("independent rollback restores only Skill and checks current CLI compatibility", async () => {
@@ -89,23 +110,106 @@ test("independent rollback restores only Skill and checks current CLI compatibil
 });
 
 test("Skill workflow authorization is channel-specific and stable remains closed", t => {
-  const cwd = process.cwd();
-  const dir = mkdtempSync(join(tmpdir(), "qbase-auth-"));
-  t.after(() => { process.chdir(cwd); rmSync(dir, { recursive: true, force: true }); });
-  process.chdir(dir);
-  const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
-  git("init", "-q");
-  git("-c", "user.name=qbase", "-c", "user.email=qbase@localhost", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "fixture");
-  const head = git("rev-parse", "HEAD");
+  const head = process.env.GITHUB_SHA;
   const auth = (channel, workflow, event = "workflow_dispatch") => authorizePublish("skill", channel, {
     GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: "zgq354/qbase", GITHUB_REF: "refs/heads/main",
     GITHUB_WORKFLOW_REF: `zgq354/qbase/.github/workflows/${workflow}.yml@refs/heads/main`,
     GITHUB_EVENT_NAME: event, GITHUB_SHA: head,
   });
   auth("beta", "release-skill");
-  auth("canary", "release-skill-canary", "push");
-  auth("canary", "release-canary", "push");
+  for (const workflow of ["release-canary", "release-skill-canary"]) {
+    auth("canary", workflow, "push");
+    auth("canary", workflow);
+    assert.throws(() => auth("canary", workflow, "pull_request"), /event=/);
+  }
+  assert.throws(() => auth("canary", "release-skill"), /workflow_ref/);
   assert.throws(() => auth("stable", "release-skill"), /channel=skill:stable/);
   assert.throws(() => auth("beta", "release-skill", "push"), /event=push/);
   assert.throws(() => auth("beta", "release-canary"), /workflow_ref/);
+});
+
+test("publish and rollback verify immutable objects before replacing and reading the pointer", async () => {
+  const { store, run } = fixture();
+  const events = [];
+  for (const method of ["read", "write"]) {
+    const original = store[method];
+    store[method] = (key, bytes, immutable) => {
+      events.push([method, key, immutable]);
+      return original(key, bytes, immutable);
+    };
+  }
+  function verify(plan, upload) {
+    const writes = events.filter(([method]) => method === "write");
+    assert.deepEqual(writes, [
+      ...(upload ? [["write", plan.v2.components.skill.path, true]] : []),
+      ["write", "channels/history/beta/" + plan.release_plan_id + ".json", true],
+      ["write", "channels/v2/beta.json", false],
+    ]);
+    for (const event of writes) assert.deepEqual(events[events.indexOf(event) + 1], ["read", event[1], undefined]);
+    events.length = 0;
+  }
+  const first = await run(...version(1), "--notes-file", "notes");
+  assert.equal(first.v2.components.skill.summary, "发布说明");
+  verify(first, true);
+  verify(await run(...version(2)), true);
+  const restored = await run("--rollback", first.release_plan_id);
+  assert.deepEqual(restored.v2.components, first.v2.components);
+  verify(restored, false);
+});
+
+test("invalid inputs or unauthorized publish stop before store access", async () => {
+  const { store, run } = fixture();
+  let reads = 0;
+  store.read = () => { reads++; };
+  symlinkSync(join(process.cwd(), "skills"), "linked", "junction");
+  for (const args of [[], ["--rollback", "../plan"], ["--rollback", "id", ...version(1)],
+    [...version(1), "--summary", "a", "--notes-file", "notes"], [...version(1), "--summary", "a\nb"],
+    [...version(1), "--summary", "a".repeat(281)], [...version(1), "--notes-file", "../notes"],
+    [...version(1), "--notes-file", "linked/qbase-vault/SKILL.md"]]) await assert.rejects(run(...args));
+  process.env.GITHUB_EVENT_NAME = "push";
+  await assert.rejects(run(...version(1)), /event=push/);
+  await assert.rejects(run("--rollback", "id"), /event=push/);
+  process.env.GITHUB_EVENT_NAME = "workflow_dispatch";
+  writeFileSync("notes", "dirty");
+  await assert.rejects(run(...version(1)), /dirty/);
+  assert.equal(reads, 0);
+});
+
+test("one canary job orders mixed pushes and skips unrelated components", () => {
+  const skill = "skills/qbase-vault/references/guide.md";
+  for (const path of [skill, "scripts/release/skill-bundle.mjs", "scripts/release/publish-skill.mjs",
+    "scripts/release/skill-archive.mjs", ".github/workflows/release-skill.yml"])
+    assert.deepEqual(canaryTargets([path]), { cli: false, skill: true });
+  for (const path of ["packages/runtime-node/src/cli.ts", "packages/ui/build.ts", "packages/core/src/main.ts", "pnpm-lock.yaml"]) {
+    assert.deepEqual(canaryTargets([path]), { cli: true, skill: false });
+    assert.deepEqual(canaryTargets([skill, path]), { cli: true, skill: true });
+  }
+  assert.deepEqual(canaryTargets(["docs/skill.md"]), { cli: false, skill: false });
+  const { parse } = createRequire(new URL("../../packages/core/package.json", import.meta.url))("yaml");
+  const workflow = name => parse(readFileSync(new URL(`../../.github/workflows/release-${name}.yml`, import.meta.url), "utf8"));
+  const canary = workflow("canary");
+  assert.equal(canary.jobs.changes.steps.at(-1).env.BEFORE, "${{ github.event.before }}");
+  const job = canary.jobs["deploy-canary-cli"];
+  assert.deepEqual(job.concurrency, { group: "dl-qbase-canary-channel", "cancel-in-progress": false });
+  const steps = job.steps.filter(step => step.run?.includes("--publish"));
+  assert.equal(steps.length, 2);
+  assert.match(steps[0].run, /publish-cli.mjs --publish --channel canary/);
+  assert.equal(steps[0].if, "needs.changes.outputs.cli == 'true'");
+  assert.equal(steps[0]["continue-on-error"], undefined);
+  assert.equal(steps[1].run, "node scripts/release/publish-skill.mjs --publish --channel canary");
+  assert.equal(steps[1].if, "success() && needs.changes.outputs.skill == 'true'");
+  const beta = workflow("skill");
+  assert.deepEqual(Object.keys(beta.on), ["workflow_dispatch"]);
+  assert.deepEqual(beta.on.workflow_dispatch.inputs.channel.options, ["beta"]);
+  assert.deepEqual(beta.jobs.publish.concurrency, { group: "dl-qbase-beta-channel", "cancel-in-progress": false });
+});
+
+test("failed history readback leaves the active pointer intact", async () => {
+  const { store, objects, run } = fixture();
+  const pointer = "channels/v2/beta.json";
+  const before = objects.get(pointer);
+  const write = store.write;
+  store.write = (key, bytes) => write(key, key.startsWith("channels/history/") ? Buffer.from("{}") : bytes);
+  await assert.rejects(run(...version(1)), /channels\/history/);
+  assert.deepEqual(objects.get(pointer), before);
 });
