@@ -81,6 +81,7 @@
 | `tray.action` | daemon | shell | — |
 | `integrations.skill_uninstall` | daemon | ui | — |
 | `integrations.skill_update_check` | http | ui | — |
+| `integrations.skill_bundle.v1` | http | ui | — |
 | `vaults.unregister` | daemon | ui | — |
 | `http.bootstrap.v1` | daemon | ui | — |
 | `obsidian.register` | http | ui | — |

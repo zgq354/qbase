@@ -71,6 +71,10 @@
 
 <pre><code>qbase skill install --target codex   # 可选: codex | claude | agy | pi | dsh | workbuddy</code></pre>
 
+<p>若 <code>qbase --help</code> 列出了 <code>skill update</code>，可运行 <code>qbase skill update</code> 或 <code>qbase skill update --all</code>，一次更新多个助手已安装的 Skill。用 <code>--target codex</code> 只更新 Codex，追加 <code>--json</code> 可读取逐项结果。未安装、链接到其他目录、没有安装记录或有本地改动的副本会跳过。若提示本地服务版本过低，先运行 <code>qbase update</code>。</p>
+
+<p>在「应用接入」中也可以查看更新摘要。两个以上助手可更新时，点击「全部更新 Skill」即可同步。关闭自动检查后，仍可点击「检查更新」。</p>
+
 <p>要卸载 Codex 中的 Skill，运行 <code>qbase skill uninstall --target codex</code>。也可用 <code>--dir &lt;skills-dir&gt;</code> 指定安装目录。卸载会保留同目录的其他文件。缺少安装凭据或 <code>SKILL.md</code> 已修改时，命令会停止。请先备份文件，确认放弃修改后再追加 <code>--force</code>。路径包含符号链接时，强制卸载也会停止。</p>
 
 <p>如需手动拉取，原始地址如下：</p>
@@ -117,7 +121,7 @@ Changelog: https://qbase.zgq.me/changelog.md</code></pre>
 <tr><td><strong>本地诊断</strong></td><td><code>qbase logs [--source &lt;source&gt;] [--lines &lt;n&gt;] [--path] [--json]</code></td><td>离线读取 shell、daemon、cli、ui 或 all（默认）日志，跨上一份 <code>.1</code> 按时间合并，默认 100 行，范围 1–1000。<code>--path</code> 仅显示目录</td></tr>
 <tr><td><strong>本地服务</strong></td><td><code>qbase daemon start [--foreground] [--json]</code> / <code>stop [--json]</code> / <code>status [--json]</code></td><td>启停或查看本地服务 状态</td></tr>
 <tr><td><strong>多仓登记</strong></td><td><code>qbase vault list [--json]</code> / <code>register [dir] [--json]</code> / <code>unregister &lt;vaultKey / path&gt; [--json]</code></td><td>查看多仓跟踪列表、添加或停止跟踪知识库</td></tr>
-<tr><td><strong>Skill 与升级</strong></td><td><code>qbase skill install</code> / <code>qbase skill uninstall</code> / <code>qbase update [check] [--channel &lt;name&gt;] [--json]</code></td><td>安装、更新或卸载 Skill，检查或原地原子升级 CLI（对外默认 <code>beta</code>）</td></tr>
+<tr><td><strong>Skill 与升级</strong></td><td><code>qbase skill install</code> / <code>qbase skill update [--json]</code> / <code>qbase skill uninstall</code> / <code>qbase update [check] [--channel &lt;name&gt;] [--json]</code></td><td>安装、更新或卸载 Skill，检查或原地原子升级 CLI（对外默认 <code>beta</code>）</td></tr>
 <tr><td><strong>图形界面</strong></td><td><code>qbase ui [--no-open]</code> / <code>qbase gui install</code> / <code>update</code> / <code>status [--json]</code></td><td>打开浏览器工作台，或安装、更新桌面端及查看状态</td></tr>
 </tbody></table></div>
 

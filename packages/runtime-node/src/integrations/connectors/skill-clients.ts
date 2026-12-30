@@ -145,11 +145,15 @@ function mergeAntigravityProbes(probes: SkillClientProbeOutcome[]): SkillClientP
   if (blocked) return blocked;
   const primary = probes[0]!;
   const installed = probes.filter(p => p.client.skillInstalled);
+  const problem = probes.find(p => p.client.skillOwnership === "unavailable" || p.client.skillOwnership === "local_changes");
   const anchor = (primary.client.skillInstalled ? primary : installed[0])
     ?? probes.find(p => p.client.detected) ?? primary;
   return {
     client: {
       ...anchor.client,
+      ...(problem?.client.skillOwnership && { skillOwnership: problem.client.skillOwnership }),
+      ...(installed.some(p => p.client.skillOwnership === "unmanaged") && { skillOwnership: "unmanaged" as const }),
+      skillRequirements: installed.flatMap(p => p.client.skillRequirements ?? []),
       detected: probes.some(p => p.client.detected),
       skillInstalled: installed.length > 0,
       outdated: antigravityCopiesOutdated(
@@ -215,6 +219,8 @@ async function probeHome(target: SkillClientTarget, dir: string, ref: BundledSki
 
   const detected = await dirExists(dir);
   const skillDir = join(dir, "skills", "qbase-vault");
+  let ownership: IntegrationClientStatus["skillOwnership"];
+  const requirements: NonNullable<IntegrationClientStatus["skillRequirements"]> = [];
   let damaged = false;
   let linked = false;
 
@@ -224,6 +230,8 @@ async function probeHome(target: SkillClientTarget, dir: string, ref: BundledSki
 
   try {
     const copy = await inspectCopy(skillDir);
+    ownership = copy.damaged ? "local_changes" : copy.managed ? "managed" : "unmanaged";
+    if (copy.receipt?.min_cli_version) requirements.push({ channel: copy.receipt.channel, minimum: copy.receipt.min_cli_version });
     damaged = copy.damaged || (copy.present && !!expectedManifest && copy.receipt?.manifest_sha256 !== expectedManifest);
     skillInstalled = copy.present;
     const bytes = copy.entry;
@@ -232,6 +240,7 @@ async function probeHome(target: SkillClientTarget, dir: string, ref: BundledSki
       installedVersion = parseSkillVersionFromMarkdown(bytes.toString("utf8"));
     }
   } catch (error) {
+    ownership = "unavailable";
     linked = error instanceof SkillTargetLinkedError;
     damaged = true;
   }
@@ -248,6 +257,8 @@ async function probeHome(target: SkillClientTarget, dir: string, ref: BundledSki
       label: CLIENT_LABELS[target],
       detected,
       skillInstalled,
+      ...(ownership && (skillInstalled || damaged) && { skillOwnership: ownership }),
+      ...(requirements.length && { skillRequirements: requirements }),
       ...(linked && { linkedExternal: true }),
       ...(installedVersion ? { installedVersion } : {}),
       expectedVersion: ref.version,
@@ -265,7 +276,7 @@ export async function probeSkillClient(
   return (await probeSkillClientDetailed(target, ctx, reference)).client;
 }
 
-async function checkedSkillsDirectories(
+export async function checkedSkillsDirectories(
   target: SkillClientTarget,
   ctx: ConnectorProbeContext,
 ): Promise<string[]> {

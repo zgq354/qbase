@@ -2946,6 +2946,13 @@ body.ds-dialog-open {
   overflow-x: hidden;
 }
 
+.integration-group-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .integration-group-head .mini-btn {
   flex-shrink: 0;
 }

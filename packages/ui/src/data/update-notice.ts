@@ -9,6 +9,7 @@ export function hasAnyUpdateNotice(
   desktop: boolean,
 ) {
   if (supportsPassiveCheck && !autoCheckUpdates) return false;
+  if (report?.skillUpdate && ["update_available", "requires_cli_update", "installed_skill_incompatible"].includes(report.skillUpdate.status)) return true;
   if (report?.needsUpdate) return true;
   if (!desktop) return false;
   if (report?.gui) return resolveGuiUpdateFromManifest(report.gui, report.channel, guiVersion).state === "available";

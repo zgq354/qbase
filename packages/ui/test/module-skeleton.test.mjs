@@ -241,8 +241,7 @@ test("workspace header and vault switcher stay quiet when healthy and show excep
   const surface = loadTsx("surfaces/MainWindowSurface.tsx", id => ({
     react: React,
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
-    "@tanstack/react-query": { useQueryClient: () => ({ setQueryData() {} }) },
-    "@tanstack/react-query": { useQueryClient: () => ({}) },
+    "@tanstack/react-query": { useQuery: () => ({}), useQueryClient: () => ({}) },
     "../store/app-store": { useAppStore: select => select(store) },
     "../platform/runtime": { useHostBridge: () => ({}) },
     "../components/Brand": brand,
@@ -250,6 +249,7 @@ test("workspace header and vault switcher stay quiet when healthy and show excep
     "../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
     "../data/update-notice": { hasAnyUpdateNotice: (_report, guiUpdate, _version, _auto, _supported, _desktop) => guiUpdate?.state === "available" },
     "../data/queries": {
+      qbaseKeys: { passiveUpdateCheck: ["passive"] },
       useDaemonHealthQuery: () => ({}),
       useVaultsQuery: () => ({ data: [
         { vaultKey: "vk", status: "unavailable", name: "Vault", writable: false, warnings: [{ code: "WARN" }] },
@@ -319,7 +319,7 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
       },
     },
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
-    "@tanstack/react-query": { useQueryClient: () => ({ refetchQueries: () => new Promise(() => {}), invalidateQueries() {} }) },
+    "@tanstack/react-query": { useQuery: () => ({}), useQueryClient: () => ({ refetchQueries: () => new Promise(() => {}), invalidateQueries() {} }) },
     "@qbase/core/daemon-protocol": { vaultKeyPattern: /^vk$/ },
     "../store/app-store": {
       useAppStore: Object.assign((select) => select({ connection: "已连接" }), {
@@ -487,7 +487,7 @@ async function checkReadyRefresh(t, scenario) {
   const mocks = {
     react: { ...React, useEffect: effect => effects.push(effect) },
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
-    "@tanstack/react-query": { useQueryClient: () => cache },
+    "@tanstack/react-query": { useQuery: () => ({}), useQueryClient: () => cache },
     "@qbase/core/daemon-protocol": await import("@qbase/core/daemon-protocol"),
     "../store/app-store": { useAppStore: Object.assign(select => select(store), { getState: () => store }) },
     "../platform/module-loader": { startLazyModule() {} },
@@ -544,7 +544,7 @@ test("main focus refresh is throttled for four seconds and resumes afterwards", 
   const mocks = {
     react: { ...React, useEffect: effect => effects.push(effect) },
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
-    "@tanstack/react-query": { useQueryClient: () => cache },
+    "@tanstack/react-query": { useQuery: () => ({}), useQueryClient: () => cache },
     "@qbase/core/daemon-protocol": protocol,
     "../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
     "../store/app-store": { useAppStore: Object.assign(select => select({}), { getState: () => ({ sessionExpired: false, setWatchedVault() {}, recordDaemonEvent() {} }) }) },

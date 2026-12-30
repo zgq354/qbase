@@ -19,7 +19,7 @@ import {
   decodeVaultCreate,
   decodeVaultUnregister,
   decodeVaultAttach,
-  decodeIntegrationsStatus,
+  decodeIntegrationsStatus, decodeSkillBatch,
   type DaemonHealth,
   parseReleaseNotes,
   type GuiUpdate,
@@ -779,6 +779,12 @@ export async function connect(
       const reply = decodeReply(await res.text());
       if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
       return decodeVaultAttach(reply.data);
+    },
+    async updateAllSkills() {
+      const res = await request("integrations/skills/update-all", AbortSignal.timeout(60000), {});
+      const reply = decodeReply(await res.text());
+      if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
+      return decodeSkillBatch(reply.data);
     },
     async installIntegrationSkill(target: SkillClientTarget): Promise<IntegrationsStatus> {
       const res = await request("integrations/skill/install", AbortSignal.timeout(30000), { target });

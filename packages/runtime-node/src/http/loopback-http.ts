@@ -1,3 +1,6 @@
+import type { DaemonExecRequest, DaemonExecResult } from "./exec-contract.js";
+import { ChannelCache } from "../distribution/channel-cache.js";
+import { checkUpdates } from "../distribution/update-check.js";
 import { diagnostic, diagnosticDirectory } from "../vault/diagnostics-log.js";
 import { ClientErrorRateLimit, readClientErrorReport } from "./client-error-reports.js";
 import { launchSystemDirectory } from "../integrations/connectors/primitives.js";
@@ -23,7 +26,7 @@ import {
   probeVaultPath,
 } from "./onboarding.js";
 import {
-  getIntegrationsStatus,
+  getIntegrationsStatus, integrationUpdates, updateIntegrationSkills,
   installIntegrationSkill,
   uninstallIntegrationSkill,
   isSkillClientTarget,
@@ -34,7 +37,6 @@ import { createServer, type Server, type IncomingMessage, type ServerResponse } 
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { BOOTSTRAP_VERSION, decodeDaemonHealth, UI_API_REV, fingerprintPattern, errorStatus, type ErrorCode, type Scope, type UpdateCheckReport } from "@qbase/core/daemon-protocol";
-import type { DaemonExecRequest, DaemonExecResult } from "./exec-contract.js";
 
 interface VaultEvents {
   preferencesChanged(): void;
@@ -49,8 +51,7 @@ export type HttpOp = "http.ensure" | "http.issue_ticket" | "http.issue_session" 
 
 export const BROWSER_SESSION_IDLE_TTL_MS = 2 * 60 * 60 * 1000;
 export const BROWSER_SESSION_ABSOLUTE_TTL_MS = 12 * 60 * 60 * 1000;
-export const PASSIVE_UPDATE_CHECK_TTL_MS = 7_200_000;
-export const PASSIVE_UPDATE_FAILURE_BACKOFF_MS = 900_000;
+export { PASSIVE_UPDATE_CHECK_TTL_MS, PASSIVE_UPDATE_FAILURE_BACKOFF_MS } from "../distribution/channel-cache.js";
 
 const defaultRevisions = { api_rev: UI_API_REV, min_ui_rev: 1 };
 
@@ -185,7 +186,7 @@ export interface DaemonRequestContext {
   credentials: Credentials;
   clientErrors: ClientErrorRateLimit;
   events: VaultEvents;
-  passiveUpdateCheck?: (force?: boolean) => Promise<{ status: "checked" | "cached" | "disabled" | "backoff" | "error"; checkedAt: number | null; report: UpdateCheckReport | null }>;
+  passiveUpdateCheck?: (force?: boolean | "skill") => Promise<{ status: "checked" | "cached" | "disabled" | "backoff" | "error"; checkedAt: number | null; report: UpdateCheckReport | null }>;
 }
 
 function fail(code: ErrorCode, message?: string) {
@@ -322,6 +323,7 @@ export async function application(
         channel: report.channel,
         needsUpdate: report.needsUpdate,
         outdatedSkills: report.outdatedSkills,
+        ...(report.skillUpdate && { skillUpdate: report.skillUpdate }),
       });
     } catch {
       return fail("EXEC_FAILED");
@@ -593,6 +595,11 @@ export async function application(
     if (search && !skillUpdateQuery) return fail("BAD_REQUEST");
     credentials.touch(session);
     try {
+      if (skillUpdateQuery && context.passiveUpdateCheck) {
+        const result = await context.passiveUpdateCheck("skill");
+        if (!result.report || result.status === "error" || result.status === "backoff") throw Error();
+        return success(await getIntegrationsStatus());
+      }
       return success(await getIntegrationsStatus(undefined, { checkSkillUpdates: skillUpdateQuery }));
     } catch {
       return fail(
@@ -601,7 +608,8 @@ export async function application(
       );
     }
   }
-  if (path === "/v1/integrations/skill/install" || path === "/v1/integrations/skill/uninstall") {
+  const batch = path === "/v1/integrations/skills/update-all";
+  if (batch || path === "/v1/integrations/skill/install" || path === "/v1/integrations/skill/uninstall") {
     if (!post) return fail("METHOD");
     if (session.scope !== "read_write") return fail("FORBIDDEN");
     const input = await body(request);
@@ -609,11 +617,11 @@ export async function application(
     if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
     if (request.signal.aborted || context.health().draining) return fail("DRAINING");
     const keys = Object.keys(input);
-    if (keys.length !== 1 || keys[0] !== "target" || !isSkillClientTarget(input.target)) {
+    if (batch ? keys.length !== 0 : keys.length !== 1 || keys[0] !== "target" || !isSkillClientTarget(input.target)) {
       return fail("BAD_REQUEST");
     }
     const changeSkill = path.endsWith("/uninstall") ? uninstallIntegrationSkill : installIntegrationSkill;
-    const run = () => changeSkill(input.target);
+    const run = async () => batch ? updateIntegrationSkills() : changeSkill(input.target);
     try {
       const updated = await (context.trackWrite ? context.trackWrite(run) : run());
       credentials.touch(session);
@@ -621,7 +629,10 @@ export async function application(
       return success(updated);
     } catch (err) {
       if (context.health().draining) return fail("DRAINING");
-      if (err instanceof SkillInstallError) return fail(compatible(err.code, session.negotiatedApiCompat), err.message);
+      if (err instanceof SkillInstallError) {
+        const message = err.message.startsWith("requires_cli_update:") ? "有新版 Skill，需先更新本地服务后再同步" : err.message;
+        return fail(compatible(err.code, session.negotiatedApiCompat), message);
+      }
       return fail("EXEC_FAILED", err instanceof Error ? err.message : undefined);
     }
   }
@@ -741,9 +752,10 @@ export class Loopback {
   private credentials: Credentials;
   private clientErrors = new ClientErrorRateLimit();
   private cleanup?: NodeJS.Timeout;
-  private updateCache: { report: UpdateCheckReport; checkedAt: number } | null = null;
-  private updateFailureAt: number | null = null;
-  private updateInFlight: Promise<UpdateCheckReport> | undefined;
+  private updates = new ChannelCache<UpdateCheckReport>(
+    () => this.options?.now?.() ?? Date.now(),
+    () => !this.options?.checkUpdates && integrationUpdates().offline,
+  );
   constructor(
     readonly events: VaultEvents,
     private context: Omit<DaemonRequestContext, "credentials" | "clientErrors" | "events">,
@@ -757,33 +769,35 @@ export class Loopback {
     this.credentials = new Credentials(options);
   }
 
-  private async checkUpdates() {
-    if (this.updateInFlight) return this.updateInFlight;
-    const task = (this.options?.checkUpdates ?? (async () => {
-      const { checkUpdates } = await import("../distribution/update-check.js");
-      return checkUpdates();
-    }))();
-    this.updateInFlight = task;
-    try { return await task; } finally { if (this.updateInFlight === task) this.updateInFlight = undefined; }
-  }
-  private async passiveUpdateCheck(force = false) {
-    const now = this.options?.now?.() ?? Date.now();
-    if (!force && !(await readPreferences()).autoCheckUpdates)
-      return { status: "disabled" as const, checkedAt: this.updateCache?.checkedAt ?? null, report: null };
-    if (!force && this.updateCache && now - this.updateCache.checkedAt < PASSIVE_UPDATE_CHECK_TTL_MS)
-      return { status: "cached" as const, ...this.updateCache };
-    if (!force && this.updateFailureAt !== null && now - this.updateFailureAt < PASSIVE_UPDATE_FAILURE_BACKOFF_MS)
-      return { status: "backoff" as const, checkedAt: this.updateCache?.checkedAt ?? null, report: this.updateCache?.report ?? null };
-    try {
-      const report = await this.checkUpdates();
-      const checkedAt = this.options?.now?.() ?? Date.now();
-      this.updateCache = { report, checkedAt };
-      this.updateFailureAt = null;
-      return { status: "checked" as const, checkedAt, report };
-    } catch {
-      this.updateFailureAt = now;
-      return { status: "error" as const, checkedAt: this.updateCache?.checkedAt ?? null, report: this.updateCache?.report ?? null };
-    }
+  private async passiveUpdateCheck(force: boolean | "skill" = false) {
+    const mode = force === true ? "force" : !force && !(await readPreferences()).autoCheckUpdates ? "disabled" : "normal";
+    const updates = integrationUpdates();
+    const { channel } = updates;
+    const result = await this.updates.read(channel, async () => {
+      if (this.options?.checkUpdates) return this.options.checkUpdates();
+      const remember = updates.capture();
+      const previous = updates.current();
+      try {
+        const { version, available, channel, gui, releaseNotes, needsUpdate } = await checkUpdates({ onReference: remember });
+        return { version, available, channel, needsUpdate, outdatedSkills: [],
+          ...(gui && { gui }), ...(releaseNotes && { releaseNotes }) };
+      } finally {
+        if (updates.current() === previous) updates.offline = true;
+      }
+    }, mode);
+    if (!result.report || this.options?.checkUpdates || force === "skill") return result;
+    const { skillUpdate, clients } = await getIntegrationsStatus();
+
+    const report = {
+      ...result.report,
+      outdatedSkills: clients.filter(c => c.skillInstalled && c.outdated && !c.linkedExternal &&
+        !skillUpdate?.clients.some(s => s.target === c.target &&
+          (s.status === "requires_cli_update" || s.status === "installed_skill_incompatible"))).map(c => c.target),
+      skillUpdate: !skillUpdate
+        ? { channel, latestVersion: null, status: "unavailable" as const, clients: [], outdatedClients: [] }
+        : skillUpdate,
+    };
+    return { ...result, report };
   }
 
   revoke(token: string) {

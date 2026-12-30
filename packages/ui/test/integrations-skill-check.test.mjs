@@ -64,9 +64,9 @@ const aiCardHead = () => [...document.querySelectorAll("h2")]
 const rowOf = target => [...document.querySelectorAll(".integration-row")]
   .find(row => row.querySelector(".integration-row-title strong")?.textContent === target);
 
-async function openIntegrations(t, configure, host = "browser-rw") {
+async function openIntegrations(t, configure, host = "browser-rw", env = "full", openSurface) {
   toast.dismiss();
-  const config = { ...DEFAULT_PREVIEW_CONFIG, host, surface: "main" };
+  const config = { ...DEFAULT_PREVIEW_CONFIG, env, host, surface: "main" };
   const client = createMockClient({ config });
   configure?.(client);
   const router = createAppRouter();
@@ -74,7 +74,7 @@ async function openIntegrations(t, configure, host = "browser-rw") {
   const queryClient = createDaemonQueryClient();
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   root.render(createElement(AppRoot, {
-    runtime: { client, host: createPreviewHost({ config }).host }, router, queryClient,
+    runtime: { client, host: { ...createPreviewHost({ config }).host, ...(openSurface && { openSurface }) } }, router, queryClient,
   }));
   t.after(() => {
     root.unmount();
@@ -215,4 +215,37 @@ test("a 400 from an older service during the check still reads as unsupported", 
   await until(() => document.body.textContent.includes("当前本地服务版本暂不支持检查 Skill 更新"));
   assert.doesNotMatch(document.body.textContent, /检查 Skill 更新失败/);
   assert.ok(rowOf("Codex"));
+});
+
+test("批量更新后同步清除手动和被动报告的旧提示", async t => {
+  const { client, queryClient } = await openIntegrations(t, null, "browser-rw", "skill-batch");
+  const report = await client.checkUpdates(new AbortController().signal);
+  queryClient.setQueryData(qbaseKeys.updateCheck, report);
+  queryClient.setQueryData(qbaseKeys.passiveUpdateCheck, { status: "cached", checkedAt: 1, report });
+  assert.match(document.body.textContent, /新增整理笔记/);
+  (await until(() => one("全部更新 Skill"))).click();
+  await until(() => document.body.textContent.includes("已更新 3 个客户端的 Skill"));
+  assert.equal(one("全部更新 Skill"), undefined);
+  assert.deepEqual(queryClient.getQueryData(qbaseKeys.updateCheck).outdatedSkills, []);
+  assert.equal(queryClient.getQueryData(qbaseKeys.passiveUpdateCheck).report.skillUpdate.status, "current");
+  assert.equal(queryClient.getQueryData(qbaseKeys.integrationsStatus).skillUpdate.status, "current");
+});
+
+test("服务需要升级时仅引导宿主打开设置更新区", async t => {
+  const calls = [];
+  await openIntegrations(t, null, "desktop", "skill-blocked", (...args) => calls.push(args));
+  assert.match(document.body.textContent, /需先更新本地服务后再同步/);
+  assert.doesNotMatch(document.body.textContent, /已是最新/);
+  assert.equal(one("全部更新 Skill"), undefined);
+  assert.equal(one("更新 Skill"), undefined);
+  one("更新本地服务").click();
+  assert.deepEqual(calls, [["settings", { section: "about" }]]);
+});
+
+test("没有批量能力的服务仍可逐个更新", async t => {
+  await openIntegrations(t, c => {
+    c.initialHealth.capabilities = c.initialHealth.capabilities.filter(id => id !== "integrations.skill_bundle.v1");
+  }, "browser-rw", "skill-batch");
+  assert.ok(one("更新 Skill"));
+  assert.equal(one("全部更新 Skill"), undefined);
 });

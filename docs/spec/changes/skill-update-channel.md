@@ -114,3 +114,10 @@ R2 GC 保护全部活跃计划、全部 beta 和 stable 历史及保留窗口内
 2. 旧收据冲突、损坏或附属文件改动与链接均阻止覆盖。Antigravity 任一副本失败时回滚全部副本，并发写入不能混合版本。
 3. canary 缺引用和 beta 非法引用均不访问官网，后者不影响桌面更新。最低版本超前、未知能力和未完成切轨均阻止安装。
 4. 在两个副本中同时交换文件和目录，分别在入口和新子文件重命名前中断。仅重试一个目录后，两份旧内容及收据均须恢复。目录含自建文件时，升级须在写入前失败。
+
+### 应用接入与更新检查
+
+- 被动响应只含 status、checkedAt、report。被动与手动报告在 report 内、应用接入状态在顶层可选返回 skillUpdate，保留 outdatedSkills 与 skillUpdateCheck。channel、latestVersion、minCliVersion、summary 描述目标轨，clients 逐项记录 target、installedVersion 与 status，outdatedClients 列出可同步目标。总体状态为 current、update_available、requires_cli_update、installed_skill_incompatible 或 unavailable。
+- 同轨远端检查合并并发，成功复用两小时，失败退避十五分钟。手动检查本地服务可强制刷新。普通应用接入读取和关闭自动检查后的被动请求不联网。写入后重读本地副本，旧请求不得覆盖新参考，保留其他组件的检查结果。
+- qbase skill update [--target <name> | --all] [--json] 默认检查所有目标。具有 integrations.skill_bundle.v1 HTTP 软能力的服务接受读写会话 POST /v1/integrations/skills/update-all，正文为空对象。共享一次包校验，逐目标独立事务，返回 results（target、updated / skipped / failed 状态及可选原因），HTTP 同时返回刷新后的 integrations。版本不满足时先更新本地服务。
+- 验证两个受管客户端待更新时显示摘要和「全部更新 Skill」，其中一个本地改动时其余仍可更新，反馈逐项原因。检查安装、卸载后立即刷新提示，离线与冲突不显示已是最新。最低版本不满足时跳转设置更新区，旧服务隐藏批量操作。
