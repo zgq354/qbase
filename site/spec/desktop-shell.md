@@ -181,4 +181,4 @@ Windows 未签名过渡期使用独立 `gui_installer` 清单字段。桌面壳�
 
 ### 分发通道断代
 
-桌面壳活跃通道统一为 `stable`、`beta`、`canary`；`preview` 通道不再作为别名。受控卸载继续识别历史 `preview` 收据，官网现网安装入口在 beta 清单发布前仍使用旧 preview 清单。旧客户端与新三轨能力集合不兼容时应卸载旧本地服务后重装。
+桌面壳活跃通道统一为 `stable`、`beta`、`canary`；`preview` 通道不再作为别名。受控卸载继续识别历史 `preview` 收据，官网安装入口已切换至 `channels/v2/beta.json`。旧客户端与新三轨能力集合不兼容时应卸载旧本地服务后重装。

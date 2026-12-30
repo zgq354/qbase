@@ -67,7 +67,7 @@
       同时告知可用 `Get-FileHash -Algorithm SHA256` 对照下载页或 `SHA256SUMS.txt` 校验完整性；如果用户不想处理未签名安装包弹窗，直接平滑切到下方 **路线 B**（PowerShell 脚本 + `qbase ui` 浏览器工作台）。
   - 用户装完桌面端并走完首次引导后回到对话，Agent 复核 `qbase --version`、`qbase vault list` 与当前客户端的 `qbase-vault` Skill（缺则补装），无缝接棒进入 **§5**。
 - **路线 B · Agent 一站式 CLI 起步（Linux / 偏好终端 / Windows 免弹窗替代）**：
-  - 说明 `qbase` 预览版安装包自带隔离的 Node 与精简 Git 运行时，不会污染本机已有开发环境，确认后由 Agent 一站式完成 **§3–§4**；装好后可选运行 `qbase ui` (experimental) 在浏览器打开本地工作台（macOS 后续也可随时通过 `qbase gui install` (experimental) 补装桌面端）。
+  - 说明 `qbase` 内测版安装包自带隔离的 Node 与精简 Git 运行时，不会污染本机已有开发环境，确认后由 Agent 一站式完成 **§3–§4**；装好后可选运行 `qbase ui` 在浏览器打开本地工作台（macOS 后续也可随时通过 `qbase gui install` 补装桌面端）。
 
 ### 2.2 确认知识库目录（走路线 B 或桌面端尚未建仓时一次问清）
 

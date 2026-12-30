@@ -2,7 +2,7 @@
 title: 快速上手
 eyebrow: "QUICKSTART · 10 分钟跑通人 + Agent 协作闭环"
 description: "安装 qbase CLI 与 qbase-vault Skill，初始化仓库并用 Obsidian 与任意 Agent 跑通第一轮协作。"
-lead: "预览版安装包自带 Node 与 Git，无需预装开发环境。装好 CLI 与 Skill 后，日常操作直接交由 Agent 驱动即可。"
+lead: "内测版安装包自带 Node 与 Git，无需预装开发环境。装好 CLI 与 Skill 后，日常操作直接交由 Agent 驱动即可。"
 cta_primary_label: "查看 CLI & Skill 参考 →"
 cta_primary_href: "/skill.html"
 cta_secondary_label: "阅读核心方法论"
@@ -21,7 +21,7 @@ cta_secondary_href: "/methodology.html"
 
 ## 1. 安装 `qbase` CLI
 
-preview 仅供内测，组件版本与摘要见[频道清单](https://dl-qbase.zgq.me/channels/v2/preview.json)，第三方源码与构建说明见[组件索引](/preview-sources.txt)。
+beta 仅供内测，组件版本与摘要见[频道清单](https://dl-qbase.zgq.me/channels/v2/beta.json)，第三方源码与构建说明见[组件索引](/preview-sources.txt)。
 
 :::tabs
 :::tab macOS / Linux
@@ -59,13 +59,13 @@ qbase --help
 桌面端安装包可从[下载页](/download.html)或[发布页](https://github.com/zgq354/qbase/releases)获取：
 
 - **macOS（Apple Silicon）** 打开经签名公证的 `.dmg`，将 qbase 拖入「应用程序」。首次打开时按引导自动安装本地服务和命令行入口，随后就能新建或接入知识库，全程无需输入命令。
-- **Windows（x64）** 安装包暂未签发代码签名，通过浏览器下载与首次运行时可能先后触发两道 Microsoft Defender SmartScreen 提示：浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」，双击运行弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。可在[下载页](/download.html)查看 SHA-256 校验说明及[发布页](https://github.com/zgq354/qbase/releases)中的 `SHA256SUMS.txt`，或通过上方 PowerShell 脚本安装后运行 `qbase ui` (experimental) 打开浏览器工作台。
+- **Windows（x64）** 安装包暂未签发代码签名，通过浏览器下载与首次运行时可能先后触发两道 Microsoft Defender SmartScreen 提示：浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」，双击运行弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。可在[下载页](/download.html)查看 SHA-256 校验说明及[发布页](https://github.com/zgq354/qbase/releases)中的 `SHA256SUMS.txt`，或通过上方 PowerShell 脚本安装后运行 `qbase ui` 打开浏览器工作台。
 
 在桌面端「设置」中可以一键重启、修复或安全卸载本地服务。卸载默认保留知识库、备份、跟踪列表、偏好与 Skill，也可在确认框里勾选一并卸载已安装的 AI 助手 Skill。需要排障时，点「打开日志目录」。安装或连接失败时也能从失败页打开目录。只要命令行入口仍在，即使服务未启动，也能用 `qbase logs` 离线查看本地诊断日志。
 
 ### 已安装用户如何升级
 
-- **常规升级**：直接运行 `qbase update`（仅检查新版本可用 `qbase update check`）。更新默认跟随当前安装通道，对外推荐 **`preview`** 通道（显式指定可用 `qbase update --channel preview`，`--channel` 优先于 `QBASE_CHANNEL`）；`canary` 为自动构建轨，仅供开发与前沿自测，不作为普通用户默认推荐。
+- **常规升级**：直接运行 `qbase update`（仅检查新版本可用 `qbase update check`）。更新默认跟随当前安装通道，对外推荐 **`beta`** 通道（显式指定可用 `qbase update --channel beta`，`--channel` 优先于 `QBASE_CHANNEL`）；`canary` 为自动构建轨，仅供开发与前沿自测，不作为普通用户默认推荐。
 - **早期版本**：尚未内置 `qbase update` 的极早期版本，重跑第 1 步的安装脚本即可覆盖升级（已有受管更新器的安装会被安装脚本拦截）。
 - **升级中断或后台占用**：升级过程意外中断时，直接重试 `qbase update` 会自动恢复未完成事务。使用早期预览版首次升级前，请**先执行 `qbase daemon stop`** 确认后台服务已退出，再运行 `qbase update`；若升级后遇到后台服务未退出或健康检查超时，先用 `qbase daemon status --json` 核对实例并在写入完成后执行 `qbase daemon stop`，确认退出后再从当前入口重启。归属不明时保留现场，不要手动删除锁文件或目录。
 

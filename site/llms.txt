@@ -26,9 +26,9 @@
 
 - [版本与校验清单 (manifest.json)](https://qbase.zgq.me/manifest.json): 当前版本、build_id、Skill 与协议的 SHA-256 摘要及端点索引。
 - [演进日志 (changelog.md)](https://qbase.zgq.me/changelog.md): 最新功能与协议变更记录。
-- [macOS / Linux 安装脚本](https://qbase.zgq.me/install.sh): 预置 Node 与精简 Git 运行时的 preview 安装引导脚本。
-- [Windows 安装脚本](https://qbase.zgq.me/install.ps1): Windows PowerShell preview 安装引导脚本。
-- [Preview 频道清单](https://dl-qbase.zgq.me/channels/v2/preview.json): 三端运行时与 CLI 组件的 SHA-256 分发清单。
+- [macOS / Linux 安装脚本](https://qbase.zgq.me/install.sh): 预置 Node 与精简 Git 运行时的 beta 安装引导脚本。
+- [Windows 安装脚本](https://qbase.zgq.me/install.ps1): Windows PowerShell beta 安装引导脚本。
+- [Beta 频道清单](https://dl-qbase.zgq.me/channels/v2/beta.json): 三端运行时与 CLI 组件的 SHA-256 分发清单。
 
 ## Optional
 

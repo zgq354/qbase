@@ -2,7 +2,7 @@ export function validateDownloads(downloads) {
   const fail = (message) => { throw new Error(`Invalid downloads.json: ${message}`); };
   if (!downloads || downloads.schema_version !== 1) fail("schema_version must be 1");
   if (typeof downloads.version !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(downloads.version)) fail("version is invalid");
-  if (!["preview", "beta", "canary", "stable"].includes(downloads.channel)) fail("channel is invalid");
+  if (!["beta", "canary", "stable"].includes(downloads.channel)) fail("channel is invalid");
   for (const key of ["release_url", "checksums_url", "manifest_url"]) if (typeof downloads[key] !== "string" || !downloads[key].startsWith("https://")) fail(`${key} must use https`);
   if (!Array.isArray(downloads.platforms) || downloads.platforms.length === 0) fail("platforms must be non-empty");
   for (const platform of downloads.platforms) {
