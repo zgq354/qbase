@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import fs, { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -114,12 +114,54 @@ function unpack(bytes) {
   return files;
 }
 
-function replaceTree(dir, files) {
-  rmSync(dir, { recursive: true, force: true });
-  for (const [path, bytes] of files) {
-    const file = join(dir, path);
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, bytes, { flag: "wx" });
+function snapshotPaths(root) {
+  for (const path of ["docs", "docs/releases", "site", "site/skills"]) {
+    requireValid(lstatSync(join(root, path)).isDirectory(), path);
+  }
+  return {
+    metadata: join(root, "docs/releases/skill.json"),
+    target: join(root, "site/skills/qbase-vault"),
+  };
+}
+
+// 同一工作树只允许一次刷新。目录整体换入，最后一次 rename 提交清单。
+function installSnapshot(root, snapshot, files) {
+  const { metadata, target } = snapshotPaths(root);
+  const stage = join(root, ".skill-site-refresh");
+  const next = join(stage, "next");
+  const backup = join(stage, "previous");
+  const pending = join(stage, "skill.json");
+  mkdirSync(stage);
+  let preserveBackup = false;
+  try {
+    for (const [path, bytes] of files) {
+      const file = join(next, path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, bytes, { flag: "wx" });
+    }
+    writeFileSync(pending, JSON.stringify(snapshot, null, 2) + "\n", { flag: "wx" });
+    validateSnapshot(snapshot, readTree(next));
+    if (lstatSync(metadata, { throwIfNoEntry: false })) readFile(metadata, 128 * 1024);
+    const old = lstatSync(target, { throwIfNoEntry: false });
+    if (old) {
+      requireValid(old.isDirectory(), target);
+      fs.renameSync(target, backup);
+      preserveBackup = true;
+    }
+    let installed = false;
+    try {
+      fs.renameSync(next, target);
+      installed = true;
+      fs.renameSync(pending, metadata);
+    } catch (error) {
+      if (installed) fs.renameSync(target, next);
+      if (old) fs.renameSync(backup, target);
+      preserveBackup = false;
+      throw error;
+    }
+    preserveBackup = false;
+  } finally {
+    if (!preserveBackup) rmSync(stage, { recursive: true, force: true });
   }
 }
 
@@ -139,34 +181,24 @@ export function refreshSnapshot(root, plan, bytes) {
     files: JSON.parse(manifest).files,
   };
   requireValid(validateSnapshot(snapshot, files).equals(manifest), "bundle manifest");
-  const releases = join(root, "docs/releases");
-  requireValid(lstatSync(releases).isDirectory(), releases);
-  const metadata = join(releases, "skill.json");
-  if (lstatSync(metadata, { throwIfNoEntry: false })) readFile(metadata, 128 * 1024);
-  replaceTree(join(releases, "skill"), files);
-  writeFileSync(metadata, JSON.stringify(snapshot, null, 2) + "\n");
+  installSnapshot(root, snapshot, files);
 }
 
-export function syncSkillSite(root, { check = false } = {}) {
-  const releases = join(root, "docs/releases");
-  requireValid(lstatSync(releases).isDirectory(), releases);
-  const snapshot = JSON.parse(readFile(join(releases, "skill.json"), 128 * 1024));
-  const files = readTree(join(releases, "skill"));
-  validateSnapshot(snapshot, files);
+export function readPublicSkill(root, { check = false } = {}) {
+  let snapshot;
+  try {
+    requireValid(!lstatSync(join(root, ".skill-site-refresh"), { throwIfNoEntry: false }), "refresh in progress");
+    const { metadata, target } = snapshotPaths(root);
+    snapshot = JSON.parse(readFile(metadata, 128 * 1024));
+    validateSnapshot(snapshot, readTree(target));
+  } catch (cause) {
+    throw Error(cause.message + "。请通过 node scripts/release/sync-skill-site.mjs --manifest beta.json --archive skill.tar.gz 从受验发布归档刷新官网快照。", { cause });
+  }
   const { name, channel, skill_version: version, entry_sha256: sha256 } = snapshot;
   const skill = { name, channel, version, build_id: version, url: "https://qbase.zgq.me/skills/qbase-vault/SKILL.md", sha256 };
-  const parent = join(root, "site/skills");
-  if (!check) mkdirSync(join(root, "site"), { recursive: true });
-  requireValid(lstatSync(join(root, "site")).isDirectory(), "site directory");
-  if (!check) mkdirSync(parent, { recursive: true });
-  requireValid(lstatSync(parent).isDirectory(), parent);
-  const target = join(parent, name);
   if (check) {
-    requireValid(isDeepStrictEqual(files, readTree(target)), "site files");
     const manifest = JSON.parse(readFile(join(root, "site/manifest.json"), 1024 ** 2));
     requireValid(isDeepStrictEqual(manifest.skill, skill), "site manifest");
-  } else {
-    replaceTree(target, files);
   }
   return skill;
 }
@@ -175,11 +207,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const root = resolve(import.meta.dirname, "../..");
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === "--check") {
-    syncSkillSite(root, { check: true });
+    readPublicSkill(root, { check: true });
     console.log("Public Skill matches the reviewed snapshot");
   } else if (args.length === 4 && args[0] === "--manifest" && args[2] === "--archive") {
     refreshSnapshot(root, JSON.parse(readFile(args[1], 2 * 1024 ** 2)), readFile(args[3], 2 * 1024 ** 2));
-    console.log("Review docs/releases/skill.json and skill/, then run pnpm site:sync");
+    console.log("Review docs/releases/skill.json and site/skills/qbase-vault/, then run pnpm site:sync");
   } else {
     throw Error("Usage: sync-skill-site.mjs --check | --manifest beta.json --archive skill.tar.gz");
   }

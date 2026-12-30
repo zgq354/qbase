@@ -1,4 +1,4 @@
-import { syncSkillSite } from "./release/sync-skill-site.mjs";
+import { readPublicSkill } from "./release/sync-skill-site.mjs";
 import { syncInstallers } from "./release/sync-installers.mjs";
 import { validateDownloads } from "./release/downloads-schema.mjs";
 import { renderHomeTemplate } from "./release/home-template.mjs";
@@ -9,6 +9,7 @@ import { copyFileSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFi
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
+const skill = readPublicSkill(root);
 syncInstallers(root);
 const siteDir = resolve(root, "site");
 const baseUrl = "https://qbase.zgq.me";
@@ -464,7 +465,6 @@ function resolveShortRevision() {
   }
 }
 
-const skill = syncSkillSite(root);
 const specDir = resolve(root, "docs/spec");
 const specSrc = resolve(specDir, "protocol-v0.md");
 const onboardingSrc = resolve(root, "docs/onboarding.md");

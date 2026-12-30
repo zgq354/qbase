@@ -1,4 +1,4 @@
-import { syncSkillSite } from "./sync-skill-site.mjs";
+import { readPublicSkill } from "./sync-skill-site.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -60,7 +60,7 @@ test("download page source data and generated public endpoints stay in sync", ()
   assert.ok(manifest.highlights.every(highlight => !highlight.includes("0.1-dev")));
   const skill = readFileSync("skills/qbase-vault/SKILL.md", "utf8");
   assert.match(skill, /^version: 0\.1\.0$/m);
-  syncSkillSite(process.cwd(), { check: true });
+  readPublicSkill(process.cwd(), { check: true });
   assert.match(skill, /全新空仓破冰态/);
   assert.match(skill, /无需在意目录结构/);
   assert.doesNotMatch(skill, /重新下载、校验并解压到新目录/);

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import fs, { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
 import { skillTar } from "./skill-archive.mjs";
 import { packSkill } from "./skill-bundle.mjs";
-import { refreshSnapshot, syncSkillSite } from "./sync-skill-site.mjs";
+import { refreshSnapshot, readPublicSkill } from "./sync-skill-site.mjs";
 import { reference, sha256 } from "./ui.mjs";
 
 function fixture(t) {
@@ -15,15 +16,16 @@ function fixture(t) {
   const dir = join(root, "skills/qbase-vault");
   cpSync("skills/qbase-vault", dir, { recursive: true });
   mkdirSync(join(dir, "references"), { recursive: true });
-  writeFileSync(join(dir, "references/test.md"), "optional\r\n");
+  writeFileSync(join(dir, "references/test.md"), "optional\n");
   mkdirSync(join(root, "docs/releases"), { recursive: true });
+  mkdirSync(join(root, "site/skills"), { recursive: true });
   const bundle = packSkill({ dir, channel: "beta", version: "0.1.0-beta.10" });
   const plan = { channel: "beta", release_plan_id: "fixture", components: { skill: bundle.ref } };
   return { root, dir, plan, ...bundle };
 }
 
 test("committed snapshot and all public bytes match before site generation", () => {
-  syncSkillSite(process.cwd(), { check: true });
+  readPublicSkill(process.cwd(), { check: true });
 });
 
 test("offline promotion ignores source edits and downloads, removes stale output and checks without repair", t => {
@@ -34,37 +36,83 @@ test("offline promotion ignores source edits and downloads, removes stale output
   writeFileSync(join(dir, "SKILL.md"), "unreleased");
   const site = join(root, "site/skills/qbase-vault");
   const manifest = join(root, "site/manifest.json");
-  const check = () => syncSkillSite(root, { check: true });
-  const skill = syncSkillSite(root);
+  const check = () => readPublicSkill(root, { check: true });
+  const skill = readPublicSkill(root);
   assert.equal(skill.version, "0.1.0-beta.10");
   assert.equal(skill.sha256, sha256(entryBytes));
   assert.deepEqual(readFileSync(join(site, "SKILL.md")), entryBytes);
   const guide = join(site, "references/test.md");
-  assert.equal(readFileSync(guide, "utf8"), "optional\r\n");
+  assert.equal(readFileSync(guide, "utf8"), "optional\n");
   writeFileSync(manifest, JSON.stringify({ skill: { ...skill, url: "wrong" } }));
   assert.throws(check, /site manifest/);
   writeFileSync(manifest, JSON.stringify({ skill }));
   check();
   writeFileSync(guide, "edited");
-  assert.throws(check, /site files/);
+  assert.throws(check, /inventory/);
   assert.equal(readFileSync(guide, "utf8"), "edited");
-  syncSkillSite(root);
+  rmSync(guide);
+  assert.throws(check);
+  if (process.platform !== "win32") {
+    symlinkSync(join(dir, "references/test.md"), guide);
+    assert.throws(check, /test.md/);
+  }
+  refreshSnapshot(root, plan, bytes);
   const stale = join(site, "obsolete");
   writeFileSync(stale, "");
-  assert.throws(check, /site files/);
-  syncSkillSite(root);
+  assert.throws(check, /inventory/);
+  assert.throws(() => readPublicSkill(root), /inventory/);
+  assert.ok(existsSync(stale));
+  refreshSnapshot(root, plan, bytes);
   assert.ok(!existsSync(stale));
   check();
   assert.ok(!existsSync(join(root, "docs/releases/downloads.json")));
-  const source = join(root, "docs/releases/skill/references/test.md");
-  writeFileSync(source, "edited");
-  assert.throws(() => syncSkillSite(root), /inventory/);
-  assert.equal(readFileSync(guide, "utf8"), "optional\r\n");
-  if (process.platform !== "win32") {
-    rmSync(source);
-    symlinkSync(join(dir, "references/test.md"), source);
-    assert.throws(check, /test.md/);
-  }
+  assert.ok(!existsSync(join(root, "docs/releases/skill")));
+});
+
+test("pnpm site:sync rejects a hand-edited public entry before writing any output", t => {
+  const { root, plan, bytes } = fixture(t);
+  refreshSnapshot(root, plan, bytes);
+  mkdirSync(join(root, "scripts"));
+  cpSync("scripts/sync-site.mjs", join(root, "scripts/sync-site.mjs"));
+  symlinkSync(resolve("scripts/release"), join(root, "scripts/release"), "junction");
+  const script = JSON.parse(readFileSync("package.json")).scripts["site:sync"];
+  writeFileSync(join(root, "package.json"), JSON.stringify({ private: true, scripts: { "site:sync": script } }));
+  const entry = join(root, "site/skills/qbase-vault/SKILL.md");
+  const metadata = join(root, "docs/releases/skill.json");
+  const original = readFileSync(metadata);
+  writeFileSync(entry, "edited");
+  const result = spawnSync("pnpm", ["site:sync"], {
+    cwd: root, encoding: "utf8", shell: process.platform === "win32",
+    env: { ...process.env, npm_config_offline: "true", npm_config_verify_deps_before_run: "false" },
+  });
+  assert.ifError(result.error);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr + result.stdout, /SKILL.md digest.*sync-skill-site\.mjs --manifest/);
+  assert.equal(readFileSync(entry, "utf8"), "edited");
+  assert.deepEqual(readFileSync(metadata), original);
+  assert.ok(!existsSync(join(root, "site/manifest.json")));
+});
+
+test("failed metadata commit restores the previous tree and successful promotion retires references", t => {
+  const { root, dir, plan, bytes } = fixture(t);
+  refreshSnapshot(root, plan, bytes);
+  const before = readPublicSkill(root);
+  rmSync(join(dir, "references/test.md"));
+  const next = packSkill({ dir, channel: "beta", version: "0.1.0-beta.11" });
+  const promote = () => refreshSnapshot(root, { ...plan, components: { skill: next.ref } }, next.bytes);
+  const rename = fs.renameSync;
+  const mock = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === join(root, "docs/releases/skill.json")) throw Error("metadata write failed");
+    rename(from, to);
+  });
+  assert.throws(promote, /metadata write failed/);
+  mock.mock.restore();
+  assert.deepEqual(readPublicSkill(root), before);
+  const guide = join(root, "site/skills/qbase-vault/references/test.md");
+  assert.ok(existsSync(guide));
+  promote();
+  assert.equal(readPublicSkill(root).version, "0.1.0-beta.11");
+  assert.ok(!existsSync(guide));
 });
 
 test("reject mismatched digests, incompatible releases and unsafe archives before writing", t => {
@@ -72,7 +120,8 @@ test("reject mismatched digests, incompatible releases and unsafe archives befor
   function reject(changes, error, archive = bytes) {
     const components = { skill: { ...ref, ...changes } };
     assert.throws(() => refreshSnapshot(root, { ...plan, components }, archive), error);
-    assert.ok(!existsSync(join(root, "docs/releases/skill")));
+    assert.ok(!existsSync(join(root, "site/skills/qbase-vault")));
+    assert.ok(!existsSync(join(root, "docs/releases/skill.json")));
   }
   const bad = "0".repeat(64);
   reject({ sha256: bad, path: "blobs/skill/00/" + bad + ".tar.gz" }, /archive digest/);
