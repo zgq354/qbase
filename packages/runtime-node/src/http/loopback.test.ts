@@ -25,7 +25,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { decodeUpdateCheck, decodeBootstrap, decodeEvent, decodeReply, type UpdateCheckReport } from "@qbase/core/daemon-protocol";
+import { decodePassiveUpdateCheck, decodeUpdateCheck, decodeBootstrap, decodeEvent, decodeReply, type UpdateCheckReport } from "@qbase/core/daemon-protocol";
 import { tryForwardToDaemon, sendIpcRequest, getDaemonStatus, stopDaemon, requestHttp, startDaemonServer } from "../runtime/daemon.js";
 import { application, Loopback } from "./loopback-http.js";
 import { readDiagnosticLogs } from "../vault/diagnostics-log.js";
@@ -1443,22 +1443,30 @@ test("passive update checks cache, back off, respect preference, deduplicate and
     method: "POST", headers: { Origin: ticket.origin, "Content-Type": "application/json" }, body: JSON.stringify({ ticket: ticket.ticket }),
   });
   const sessionToken = (await exchanged.json() as any).data.session_token as string;
-  const get = (mode = "passive") => fetch(ticket.origin + "/v1/update/check?mode=" + mode, { headers: { Authorization: "Bearer " + sessionToken } });
+  // v0.1.0-beta.3 rejects any fourth key, even when the current reader accepts it.
+  const get = async () => {
+    const response = await fetch(ticket.origin + "/v1/update/check?mode=passive", {
+      headers: { Authorization: "Bearer " + sessionToken },
+    });
+    const { data } = await response.json() as { data: object };
+    assert.deepEqual(Object.keys(data).sort(), ["checkedAt", "report", "status"]);
+    return decodePassiveUpdateCheck(data);
+  };
   const session = http["credentials"].sessions.get(sessionToken)!;
   const touched = session.lastActiveAt;
   const first = await Promise.all([get(), get()]);
   assert.equal(calls, 1);
-  assert.deepEqual(await Promise.all(first.map(async response => (await response.json() as any).data.status)), ["checked", "checked"]);
+  assert.deepEqual(first.map(data => data.status), ["checked", "checked"]);
   assert.equal(session.lastActiveAt, touched);
   now += 7_199_999;
-  assert.equal((await (await get()).json() as any).data.status, "cached");
+  assert.equal((await get()).status, "cached");
   assert.equal(calls, 1);
   now += 2;
-  assert.equal((await (await get()).json() as any).data.status, "checked");
+  assert.equal((await get()).status, "checked");
   assert.equal(calls, 2);
   failNext = true;
   now += 7_200_000;
-  const offlinePassive = (await (await get()).json() as any).data;
+  const offlinePassive = await get();
   assert.equal(offlinePassive.status, "error");
   assert.deepEqual(offlinePassive.report, report);
   assert.equal(calls, 3);
@@ -1467,10 +1475,10 @@ test("passive update checks cache, back off, respect preference, deduplicate and
   assert.deepEqual(await failedManual.json(), { ok: false, code: "EXEC_FAILED", error: "EXEC_FAILED" });
   assert.equal(calls, 4);
   now += 899_999;
-  assert.equal((await (await get()).json() as any).data.status, "backoff");
+  assert.equal((await get()).status, "backoff");
   assert.equal(calls, 4);
   await writePreferences({ autoCheckUpdates: false });
-  assert.equal((await (await get()).json() as any).data.status, "disabled");
+  assert.equal((await get()).status, "disabled");
   assert.equal(calls, 4);
   failNext = false;
   const forced = await fetch(ticket.origin + "/v1/update/check", { headers: { Authorization: "Bearer " + sessionToken } });
