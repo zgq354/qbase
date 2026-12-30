@@ -103,26 +103,21 @@ test("GC protects the six immutable migration Node and Git blobs and prints ever
   assert.match(readFileSync("scripts/release/gc-r2.mjs", "utf8"), /deletions: plan\.deletions\.map/);
 });
 
-test("GC keeps live preview pointer, history, and installers protected during beta cutover transition", () => {
+test("GC retires legacy preview pointer, history, and unreferenced preview installers once past grace window", () => {
   const input = setup();
-  const previewManifest = manifest("preview", "prev-live", ["installers/preview/darwin-arm64/qbase-0.1.0-beta.2-arm64.dmg"]);
-  const v2Channels = { ...input.v2Channels, preview: previewManifest };
-  const historyKey = "channels/history/preview/prev-live.json";
-  const historyPlans = { ...input.historyPlans, [historyKey]: { release_plan_id: "prev-live", v2: previewManifest } };
-  const previewKeys = [
+  const legacyPreviewKeys = [
     "channels/v2/preview.json",
-    historyKey,
-    previewManifest.components.ui.path,
+    "channels/history/preview/prev-live.json",
     "installers/preview/darwin-arm64/qbase-0.1.0-beta.2-arm64.dmg",
-    ...Object.values(previewManifest.components.platforms).flatMap(parts => ["node", "git", "cli"].map(part => parts[part].path)),
+    "installers/preview/win32-x64/qbase-setup-0.1.0-beta.2.exe",
   ];
   const objects = [
     ...input.objects,
-    ...previewKeys.map(key => ({ key, size: 1024, last_modified: "2020-01-01T00:00:00.000Z" })),
+    ...legacyPreviewKeys.map(key => ({ key, size: 1024, last_modified: "2020-01-01T00:00:00.000Z" })),
   ];
-  const plan = planR2Gc({ objects, v2Channels, historyPlans, keepCanaryHistory: 3 });
+  const plan = planR2Gc({ objects, v2Channels: input.v2Channels, historyPlans: input.historyPlans, keepCanaryHistory: 3 });
   const deleted = new Set(plan.deletions.map(item => item.key));
-  for (const key of previewKeys) assert.ok(!deleted.has(key), `expected transitional preview object protected: ${key}`);
+  for (const key of legacyPreviewKeys) assert.ok(deleted.has(key), `expected retired preview object deletable: ${key}`);
 });
 
 test("GC fails closed for corrupt active manifests and needs beta or canary", () => {
