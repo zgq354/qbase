@@ -624,6 +624,10 @@ test("site installers use v2 blobs and validate full UI on first install", () =>
     assert.match(source, /release-v2\.json/);
     assert.match(source, /v2-migrated\.json/);
   }
+  assert.match(windows, /\[IO\.File\]::ReadAllText\(\$v2Path,\s*\[Text\.UTF8Encoding\]::new\(\$false\)\)\s*\|\s*ConvertFrom-Json/);
+  assert.doesNotMatch(windows, /Get-Content\s+-LiteralPath\s+\$v2Path/);
+  assert.match(windows, /\$legacyForUninstall\s*=\s*'-'/);
+  assert.match(windows, /const old = oldArg && oldArg !== "-" \? oldArg : "";/);
 });
 
 test("remoteStore originRead reads R2 via wrangler, distinguishes missing keys, and cleans temp files", async t => {
