@@ -20,15 +20,19 @@ function hasLoneSurrogate(value) {
   return false;
 }
 
+export function validateSkillVersion(version, channel, field = "version") {
+  const match = typeof version === "string" &&
+    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(beta|canary)\.[1-9]\d*)?$/.exec(version);
+  check(match && (match[4] ?? "stable") === channel, "Skill " + field);
+}
+
 export function validateSkillRef(ref, channel) {
   check(["stable", "beta", "canary"].includes(channel), "Skill channel");
   check(ref && typeof ref === "object" && !Array.isArray(ref) &&
     ref.name === "qbase-vault" && ref.protocol === "qbase/v0" && ref.format === "tar.gz", "Skill metadata");
   for (const field of ["skill_version", "min_cli_version"]) {
     const version = ref[field];
-    const match = typeof version === "string" &&
-      /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(beta|canary)\.[1-9]\d*)?$/.exec(version);
-    check(match && (match[4] ?? "stable") === channel, "Skill " + field);
+    validateSkillVersion(version, channel, field);
   }
   for (const field of ["sha256", "manifest_sha256", "entry_sha256"]) {
     check(typeof ref[field] === "string" && /^[a-f0-9]{64}$/.test(ref[field]), "Skill " + field);
@@ -212,23 +216,27 @@ export function assertFullGitHistory(isShallow) {
 // Beta workflows share dl-qbase-beta-channel; canary CLI and macOS shell share dl-qbase-canary-channel.
 // Beta is manual-only (workflow_dispatch); canary CLI and macOS shell may publish on main push.
 export function authorizePublish(source, channel, env = process.env) {
-  const workflow = source === "windows-installer" ? "release-windows-shell"
+  const workflow = source === "skill" ? (channel === "canary" ? "release-skill-canary" : "release-skill")
+    : source === "windows-installer" ? "release-windows-shell"
     : source === "shell" ? "release-macos-shell"
     : source === "macos" ? "release-macos-native"
     : channel === "canary" ? "release-canary"
     : "release-beta";
   const ref = "refs/heads/main";
-  const channelAllowed = channel === "beta" || (channel === "canary" && ["cli", "shell", "windows-installer"].includes(source));
+  const canaryAllowed = channel === "canary" && ["cli", "shell", "windows-installer", "skill"].includes(source);
+  const channelAllowed = channel === "beta" || canaryAllowed;
   const eventAllowed = env.GITHUB_EVENT_NAME === "workflow_dispatch" ||
-    (["cli", "shell", "windows-installer"].includes(source) && channel === "canary" && env.GITHUB_EVENT_NAME === "push");
+    (canaryAllowed && env.GITHUB_EVENT_NAME === "push");
   const expectedWorkflowRef = `zgq354/qbase/.github/workflows/${workflow}.yml@${ref}`;
   const reasons = [];
-  if (!["cli", "stage", "macos", "shell", "windows-installer"].includes(source)) reasons.push(`source=${source}`);
+  if (!["cli", "stage", "macos", "shell", "windows-installer", "skill"].includes(source)) reasons.push(`source=${source}`);
   if (!channelAllowed) reasons.push(`channel=${source}:${channel}`);
   if (env.GITHUB_ACTIONS !== "true") reasons.push("not-actions");
   if (env.GITHUB_REPOSITORY !== "zgq354/qbase") reasons.push(`repo=${env.GITHUB_REPOSITORY ?? ""}`);
   if (env.GITHUB_REF !== ref) reasons.push(`ref=${env.GITHUB_REF ?? ""}`);
-  if (env.GITHUB_WORKFLOW_REF !== expectedWorkflowRef) reasons.push(`workflow_ref=${env.GITHUB_WORKFLOW_REF ?? ""}`);
+  const sharedCanary = source === "skill" && channel === "canary" &&
+    env.GITHUB_WORKFLOW_REF === `zgq354/qbase/.github/workflows/release-canary.yml@${ref}`;
+  if (!sharedCanary && env.GITHUB_WORKFLOW_REF !== expectedWorkflowRef) reasons.push(`workflow_ref=${env.GITHUB_WORKFLOW_REF ?? ""}`);
   if (!eventAllowed) reasons.push(`event=${env.GITHUB_EVENT_NAME ?? ""}`);
   if (!reasons.length) {
     const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -519,6 +527,7 @@ export async function publisher(store,channel,initFrom) {
       if (skillRollback !== undefined) {
         ref = (await load(skillRollback)).v2.components.skill;
         check(ref !== undefined, "Missing historical Skill");
+        await options.validateRollback?.(ref);
       } else {
         ref = skill?.ref;
         validateSkillRef(ref, channel);
