@@ -45,6 +45,26 @@ node scripts/release/publish-skill.mjs --dry-run --channel beta --rollback "$rel
 - 命令行必须传 `--dry-run`。只读公开对象，在内存模拟归档、历史和指针写入与回读，输出包含通道、CLI 版本、新旧计划 ID、Skill 引用及适用时回滚来源的 JSON，不写真实 R2。
 - `authorizePublish("skill", channel)` 预留真实发布授权。仅允许 GitHub Actions 在 `zgq354/qbase` 的 main 分支运行，工作流引用须匹配该分支，HEAD 须与事件 SHA 一致，已跟踪文件须干净。beta 仅允许 `release-skill.yml` 的 `workflow_dispatch`；canary 允许 `release-skill-canary.yml` 或 `release-canary.yml` 的 `push` 和 `workflow_dispatch`。stable 真实发布继续关闭。
 
+### 官网公开发行快照
+
+`skills/qbase-vault/` 是唯一开发源码真源，入口 `SKILL.md` 的版本基线为 `0.1.0`。日常编辑无需手动递增，打包时注入发行版本。`site/skills/qbase-vault/` 是源码经打包发行后落盘的只读快照，也是唯一公开明文副本。初始快照保留官网已发布的 `0.1.0-beta.1` 原始字节。Skill 版本独立于 CLI 和桌面安装包版本。
+
+`docs/releases/skill.json` 记录 `schema_version: 1`、`name: "qbase-vault"`、`channel: "beta"`、`skill_version`、`min_cli_version`、`protocol: "qbase/v0"`、`source_plan_id`（初始基线或无计划的本地归档为 null）、`entry_sha256` 和按路径排序的 `files: [{ path, sha256, size }]`。公开目录严格匹配清单，保留原始字节，不包含打包控制文件。禁止手改官网副本或由该目录反向生成发行清单。
+
+维护者将通道清单和对应归档保存到本地后执行以下命令。本地打包演练也可提供含 `channel` 和 `components.skill` 的清单及对应归档。刷新仅更新离线快照，独立于 `sync-downloads.mjs`，不读取或改写安装包信息和发布日期。
+
+```sh
+node scripts/release/sync-skill-site.mjs --manifest beta.json --archive skill.tar.gz
+pnpm site:sync
+node scripts/release/sync-skill-site.mjs --check
+```
+
+刷新前在内存中校验引用、归档、包内清单和入口三项摘要、规范 USTAR 字节、路径、文件集合、大小及逐文件摘要。入口须有合法 UTF-8 frontmatter、匹配的名称与版本及非空正文。只有 `sync-skill-site.mjs` 的归档刷新模式可更新快照。先暂存并复核全量文件，再整体替换官网目录以移除旧版残留，最后原子替换发行清单。写入清单失败时恢复旧目录。刷新期间或异常中断留下 `.skill-site-refresh` 时，站点构建拒绝继续，须核对暂存目录中的备份与清单。
+
+`pnpm site:sync` 在写入站点前只读校验发行清单和官网目录。文件多余、缺失、链接不安全、大小、摘要或版本不符时立即失败，提示从受验归档刷新。校验通过后据此生成 `site/manifest.json` 的 `skill` 对象。生成过程不复制开发源码、不改写公开目录。`--check` 还会离线只读核对完整的 `skill` 对象。
+
+`v0.1.0-beta.3` 只读取官网清单和单文件入口，忽略最低版本。公开快照仅接受最低 CLI 版本不高于该基线的 beta 包，拒绝依赖额外能力的包。审查者须确认仅下载入口即可独立使用，附属文件只能补充说明。若新包不兼容，保留既有快照。`skill` 对象固定名称 `qbase-vault` 和地址 `https://qbase.zgq.me/skills/qbase-vault/SKILL.md`，保留 `channel`、`version`、`build_id` 与实际入口字节的 `sha256`。版本与入口 frontmatter 及快照一致。
+
 ## MODIFIED
 
 发布器加载历史与活跃计划时校验引用，核实归档存在、大小和 SHA-256 一致，并核对活跃指针与历史清单。每次提交写入新的不可变历史计划，回读验证后切换并回读通道指针。
@@ -61,7 +81,7 @@ R2 GC 保护全部活跃计划、全部 beta 和 stable 历史及保留窗口内
 
 ## REMOVED
 
-无。保留无 Skill 清单兼容性。客户端解压、安装与更新、官网快照及真实发布工作流触发留待后续定义。本次不启用自动发布，不修改顶层规范。
+无。保留无 Skill 清单兼容性。客户端解压、安装与更新及真实发布工作流触发留待后续定义。本次不启用自动发布，不修改顶层规范。
 
 ## Verification Scenarios
 
@@ -74,3 +94,6 @@ R2 GC 保护全部活跃计划、全部 beta 和 stable 历史及保留窗口内
 7. 缺少目标轨最低版本、跨轨、版本格式非法或最低版本高于活跃 CLI 时拒绝，等于时允许。验证同轨序号 10 高于 9，拒绝普通降级和同版本内容或元数据变化，允许完整引用一致的重试。
 8. 用禁止写入的底层存储演练发布与独立回滚，确认模拟计划可回读、其他组件与说明不变。历史缺少 Skill 或要求更高 CLI 时拒绝回滚。省略 `--dry-run` 的命令行调用须失败。
 9. 验证 beta 手动和 canary 允许的工作流事件通过授权，错误工作流、beta push 和 stable 真实发布均被拒绝。
+10. 修改开发目录后重复生成站点，核对官网入口、附属文件和清单不变。离线刷新多文件快照时无需安装包信息，刷新后不得残留旧文件。模拟清单替换失败时旧目录与原清单仍须匹配。
+11. 篡改任一摘要、附属文件、入口版本、路径或最低版本，确认拒绝刷新且原快照不变。手改官网入口后运行 `pnpm site:sync`，确认在写入前失败并提示归档刷新。增加多余文件、删除或改写附属文件、替换入口 URL 时，只读检查失败且不修复。
+12. 按活跃兼容基线读取官网清单，核对原地址、版本及实际单文件 SHA-256。人工复核独立阅读时不依赖附属文件。

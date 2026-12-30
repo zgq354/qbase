@@ -1,6 +1,6 @@
 ---
 name: qbase-vault
-version: 0.1.0-beta.1
+version: 0.1.0
 manifest_url: https://qbase.zgq.me/manifest.json
 description: >-
   在 qbase 仓库（包含 `.qbase/config.yaml` 的本地优先 Obsidian vault + Git + Agent 工作区）中协作时必须加载。
