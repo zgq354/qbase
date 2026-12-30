@@ -133,7 +133,7 @@ description: >-
 
 当用户要求「检查 qbase 有没有更新 / 升级 qbase / 看看最近改了什么」时，按以下 4 步完成安全升级：
 
-1. 优先运行 `qbase update check`（若未装 CLI 则直接读取 `https://qbase.zgq.me/manifest.json` 比对本机 `SKILL.md` 的实际 `sha256`），一次看清 CLI 组件与各客户端 `SKILL.md` 是否有新版本。检查 `channelSource`，明确告知用户 `QBASE_CHANNEL` 覆盖。对外默认推荐 `preview` 通道（`canary` 仅作开发与前沿自测，不主动向普通用户推荐）；切轨须经用户明确确认，`--channel` 优先于环境变量。
+1. 优先运行 `qbase update check`（若未装 CLI 则直接读取 `https://qbase.zgq.me/manifest.json` 比对本机 `SKILL.md` 的实际 `sha256`），一次看清 CLI 组件与各客户端 `SKILL.md` 是否有新版本。检查 `channelSource`，明确告知用户 `QBASE_CHANNEL` 覆盖。对外默认推荐 `beta` 通道（`canary` 仅作开发与前沿自测，不主动向普通用户推荐）；切轨须经用户明确确认，`--channel` 优先于环境变量。
    - **必查 Skill 过期状态**：即使 `qbase update check` 显示 `needsUpdate=false` 或 `qbase update` 显示 CLI 已是最新（`Already up to date`），也**必须核对 `outdatedSkills` 与各 `skill:*` 状态**，不得只看 CLI 版本就结束更新流程。
 2. 若 CLI 或任一客户端 Skill 存在新版本，拉取 `https://qbase.zgq.me/changelog.md` 向用户简报：改了什么、为什么改、以及当前仓库的 `.gitignore` 或 `AGENTS.md` 是否建议顺手补齐。
 3. 获用户确认后（若联网或写入客户端 Skill 目录被沙箱拦截，复用 §4「沙箱与权限拦截处理」先用人话引导放行再由 Agent 代劳）：

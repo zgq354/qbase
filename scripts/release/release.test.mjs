@@ -14,7 +14,7 @@ test("download page source data and generated public endpoints stay in sync", ()
   const data = JSON.parse(readFileSync("docs/releases/downloads.json", "utf8"));
   assert.equal(data.schema_version, 1);
   assert.match(data.version, /^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$/);
-  assert.equal(data.channel, "preview");
+  assert.equal(data.channel, "beta");
   for (const url of [data.release_url, data.checksums_url, data.manifest_url]) assert.match(url, /^https:\/\//);
   for (const platform of data.platforms) {
     assert.match(platform.sha256, /^[a-f0-9]{64}$/);
@@ -616,7 +616,8 @@ test("site installers use v2 blobs and validate full UI on first install", () =>
   const unix = readFileSync(resolve("site/install.sh"), "utf8");
   const windows = readFileSync(resolve("site/install.ps1"), "utf8");
   for (const source of [unix, windows]) {
-    assert.match(source, /channels\/v2\/preview\.json/);
+    assert.match(source, /channels\/v2\/beta\.json/);
+    assert.doesNotMatch(source, /channels\/v2\/preview\.json/);
     assert.match(source, /blobs\//);
     assert.match(source, /ui[\\/]ui-manifest\.json/);
     assert.match(source, /--verify-ui/);

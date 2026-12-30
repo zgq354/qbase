@@ -675,15 +675,15 @@ $runtimeTemps = [Collections.Generic.List[string]]::new()
 $createdRuntimes = [Collections.Generic.List[string]]::new()
 $createdRuntimeRoot = $false
 try {
-    Write-Step '1/6 检测平台 (win32-x64) 并获取 preview v2 清单...'
+    Write-Step '1/6 检测平台 (win32-x64) 并获取 beta v2 清单...'
     $v2Path = Join-Path $stage 'v2.json'
-    Get-ReleaseFile 'channels/v2/preview.json' $v2Path
+    Get-ReleaseFile 'channels/v2/beta.json' $v2Path
     $manifest = Get-Content -LiteralPath $v2Path -Raw | ConvertFrom-Json
-    if ($manifest.schema_version -ne 2 -or $manifest.channel -cne 'preview' -or
+    if ($manifest.schema_version -ne 2 -or $manifest.channel -cne 'beta' -or
         $manifest.version -isnot [string] -or !$manifest.version.Trim() -or
         $manifest.release_plan_id -isnot [string] -or !$manifest.release_plan_id.Trim() -or
         (($manifest.published_at -isnot [string]) -and ($manifest.published_at -isnot [DateTime])) -or
-        [string]::IsNullOrWhiteSpace([string]$manifest.published_at)) { throw 'Invalid preview manifest' }
+        [string]::IsNullOrWhiteSpace([string]$manifest.published_at)) { throw 'Invalid beta manifest' }
     $platform = $manifest.components.platforms.'win32-x64'
     if (!$platform) { throw 'Missing win32-x64 components' }
     $refs = @{}
@@ -700,9 +700,9 @@ try {
         (($ui.size -isnot [long]) -and ($ui.size -isnot [int])) -or $ui.size -le 0 -or $ui.size -gt 34MB -or
         $ui.ui_version -isnot [string] -or !$ui.ui_version.Trim() -or $ui.ui_manifest_sha256 -isnot [string] -or
         $ui.ui_manifest_sha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid UI reference' }
-    $v1 = [ordered]@{ schema_version = 1; channel = 'preview'; version = $manifest.version }
+    $v1 = [ordered]@{ schema_version = 1; channel = 'beta'; version = $manifest.version }
     foreach ($part in 'node','git','cli') { $v1["win32-x64-$part"] = $refs[$part].sha256 }
-    $v2Receipt = [ordered]@{ schema_version = 2; channel = 'preview'; version = $manifest.version; release_plan_id = $manifest.release_plan_id;
+    $v2Receipt = [ordered]@{ schema_version = 2; channel = 'beta'; version = $manifest.version; release_plan_id = $manifest.release_plan_id;
         ui_version = $ui.ui_version; ui_manifest_sha256 = $ui.ui_manifest_sha256; ui_archive_sha256 = $ui.sha256 }
     foreach ($part in 'node','git','cli') { $v2Receipt[$part] = $refs[$part].sha256 }
     [IO.File]::WriteAllText((Join-Path $stage 'release.json'), (($v1 | ConvertTo-Json) + "`n"), [Text.UTF8Encoding]::new($false))
@@ -761,7 +761,7 @@ try {
     try { $uiProbe = ($uiProbeText -join "`n") | ConvertFrom-Json -ErrorAction Stop } catch { throw 'UI verification failed' }
     if ($LASTEXITCODE -ne 0 -or $uiProbe.ui_mode -cne 'full' -or $uiProbe.ui_version -cne $ui.ui_version) { throw 'UI verification failed' }
     Remove-Item -LiteralPath (Join-Path $stage 'probe') -Recurse -Force
-    $installMeta = (@{ schema_version = 1; install_kind = 'managed'; channel = 'preview'; install_root = $root } | ConvertTo-Json) + "`n"
+    $installMeta = (@{ schema_version = 1; install_kind = 'managed'; channel = 'beta'; install_root = $root } | ConvertTo-Json) + "`n"
     [IO.File]::WriteAllText((Join-Path $stage 'install.json'), $installMeta, [Text.UTF8Encoding]::new($false))
     $sharedRuntime = $null -ne $caps -and $caps.shared_runtime_v1 -ceq $true -and $caps.managed_layout -ceq $true
     if ($sharedRuntime) {

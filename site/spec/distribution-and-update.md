@@ -44,7 +44,7 @@
 - **原子发布与回滚**：
   - 发布器核验 `blobs/` 组件，上传并回读不可变计划 `channels/history/<channel>/<release_plan_id>.json`，再切换 v2 指针；计划只写 `release_plan_id`、前驱/回滚元数据与 `v2`。
   - 回滚复用已校验历史计划与 blob 生成新计划。`installers/<channel>/<platform>/...` 路径按 GUI 版本固定；若同路径已有字节与新包大小或摘要不同，发布器拒绝覆盖。R2 GC 仅删除至少达到配置年龄且不可达的对象；apply 前复读活跃 v2 指针，计划 ID 变化时中止。
-- **官网脚本首装**：`install.sh` 与 `install.ps1` 直接读取 `channels/v2/preview.json`，从 `blobs/` 下载 Node、Git、CLI 与完整 UI，并校验组件摘要和 UI manifest。首装写入 `release-v2.json`、兼容投影 `release.json` 与根级 `v2-migrated.json`。
+- **官网脚本首装**：`install.sh` 与 `install.ps1` 直接读取 `channels/v2/beta.json`，从 `blobs/` 下载 Node、Git、CLI 与完整 UI，并校验组件摘要和 UI manifest。首装写入 `release-v2.json`、兼容投影 `release.json` 与根级 `v2-migrated.json`。
 
 ---
 
@@ -182,4 +182,4 @@
 
 ### 通道断代边界
 
-活跃分发轨为 `stable`、`beta`、`canary`。`preview` 通道已断代，旧 `preview` 收据只由受控卸载与历史目录回收路径读取；活跃身份解析、更新和发布不接受 `preview` 别名。官网安装脚本在 `beta` 清单上线前继续读取现网 `preview` 清单，且卸载校验同时接受新旧收据。旧客户端的三轨能力数组不兼容新枚举，须卸载旧本地服务后安装 `beta`，不得放宽能力协商校验。
+活跃分发轨为 `stable`、`beta`、`canary`。`preview` 通道已断代，旧 `preview` 收据只由受控卸载与历史目录回收路径读取；活跃身份解析、更新和发布不接受 `preview` 别名。官网安装脚本现已切至 `channels/v2/beta.json`，且卸载校验同时接受新旧收据。旧客户端的三轨能力数组不兼容新枚举，须卸载旧本地服务后安装 `beta`，不得放宽能力协商校验。

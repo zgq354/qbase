@@ -66,11 +66,11 @@ CLI 内置隔离的私有 Node 与精简原生 Git，不依赖用户系统 Git �
 | **本地诊断** | `qbase logs [--source <source>] [--lines <n>] [--path] [--json]` | 离线读取 shell、daemon、cli、ui 或 all（默认）日志，跨上一份 `.1` 按时间合并，默认 100 行，范围 1–1000。`--path` 仅显示目录 |
 | **本地服务** | `qbase daemon start [--foreground] [--json]` / `stop [--json]` / `status [--json]` | 启停或查看本地服务 状态 |
 | **多仓登记** | `qbase vault list [--json]` / `register [dir] [--json]` / `unregister <vaultKey / path> [--json]` | 查看多仓跟踪列表、添加或停止跟踪知识库 |
-| **Skill 与升级** | `qbase skill install` / `qbase skill uninstall` / `qbase update [check] [--channel <name>] [--json]` | 安装、更新或卸载 Skill，检查或原地原子升级 CLI（对外默认 `preview`） |
-| **图形界面** | `qbase ui [--no-open]` (experimental) / `qbase gui install` / `update` / `status [--json]` (experimental) | 打开浏览器工作台，或安装、更新桌面端及查看状态 |
+| **Skill 与升级** | `qbase skill install` / `qbase skill uninstall` / `qbase update [check] [--channel <name>] [--json]` | 安装、更新或卸载 Skill，检查或原地原子升级 CLI（对外默认 `beta`） |
+| **图形界面** | `qbase ui [--no-open]` / `qbase gui install` / `update` / `status [--json]` | 打开浏览器工作台，或安装、更新桌面端及查看状态 |
 
 ## 4. 本地服务与可选图形界面
 
 仅用本地文件夹、CLI 和 Skill 就能完成日常协作。CLI 写入时会自动连接本地服务。服务未启动时，CLI 使用单仓写锁，已有知识库无需迁移。
 
-`qbase ui` (experimental) 在浏览器中打开本地工作台。`qbase gui` (experimental) 管理桌面端。桌面端已随 `preview` 开放（见[下载页](/download.html)），macOS 安装包经签名公证，Windows x64 安装包暂未签发代码签名。
+`qbase ui` 在浏览器中打开本地工作台。`qbase gui` 管理桌面端。桌面端已随 `beta` 开放（见[下载页](/download.html)），macOS 安装包经签名公证，Windows x64 安装包暂未签发代码签名。

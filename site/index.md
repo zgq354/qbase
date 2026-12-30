@@ -4,12 +4,12 @@
 
 ## 给 AI Agent 的阅读路由
 
-> 抓取本站时请按任务意图直接读取对应 Markdown 原文，**不要凭记忆猜测 CLI 命令或路径**；对外默认安装与升级口径以 **`preview`** 轨为准。
+> 抓取本站时请按任务意图直接读取对应 Markdown 原文，**不要凭记忆猜测 CLI 命令或路径**；对外默认安装与升级口径以 **`beta`** 轨为准。
 
 | 场景 / 意图 | 优先读取端点 | 说明 |
 |---|---|---|
 | 了解全站 Markdown 索引 | [`/index.md`](https://qbase.zgq.me/index.md) · [`/llms.txt`](https://qbase.zgq.me/llms.txt) | 首页纯文本版（本页）与全站 LLMs 索引 |
-| 帮用户安装与初始化 qbase | [`/onboarding.md`](https://qbase.zgq.me/onboarding.md) · [`/docs/quickstart.md`](https://qbase.zgq.me/docs/quickstart.md) | 交互式引导脚本（首选）或快速上手原文（默认 `preview` 轨） |
+| 帮用户安装与初始化 qbase | [`/onboarding.md`](https://qbase.zgq.me/onboarding.md) · [`/docs/quickstart.md`](https://qbase.zgq.me/docs/quickstart.md) | 交互式引导脚本（首选）或快速上手原文（默认 `beta` 轨） |
 | 查已安装命令、Skill 与协议 | [`/docs/skill.md`](https://qbase.zgq.me/docs/skill.md) · [`/skills/qbase-vault/SKILL.md`](https://qbase.zgq.me/skills/qbase-vault/SKILL.md) · [`/spec/protocol-v0.md`](https://qbase.zgq.me/spec/protocol-v0.md) | 完整 CLI 命令、标准 Skill 正文与 `qbase/v0` 协议总览（含运行态、桌面端、分发、UI 与跨版本兼容子规范路由） |
 | 排查本地故障 | [本地诊断与可观测性](https://qbase.zgq.me/spec/diagnostics.md) | 日志读取、隐私边界与恢复入口 |
 | 获取桌面端安装包 | [`/download.html`](https://qbase.zgq.me/download.html) · [`/docs/download.md`](https://qbase.zgq.me/docs/download.md) | 多源下载、SHA-256 校验与安装说明 |
@@ -81,6 +81,6 @@ Manifest:    https://qbase.zgq.me/manifest.json
 ```
 
 - **桌面端下载**：[https://qbase.zgq.me/download.html](https://qbase.zgq.me/download.html) · Markdown：[https://qbase.zgq.me/docs/download.md](https://qbase.zgq.me/docs/download.md)
-- **安装脚本（默认 `preview` 轨）**：macOS / Linux [https://qbase.zgq.me/install.sh](https://qbase.zgq.me/install.sh) · Windows [https://qbase.zgq.me/install.ps1](https://qbase.zgq.me/install.ps1) · Preview 频道清单 [https://dl-qbase.zgq.me/channels/v2/preview.json](https://dl-qbase.zgq.me/channels/v2/preview.json)
-- **当前状态（`0.1.0-beta.2`）**：已开放 macOS Apple Silicon 与 Windows x64 桌面端内测安装包，对外默认推荐 `preview` 轨；Agent 可通过 [`manifest.json`](https://qbase.zgq.me/manifest.json) 随时检查更新。
+- **安装脚本（默认 `beta` 轨）**：macOS / Linux [https://qbase.zgq.me/install.sh](https://qbase.zgq.me/install.sh) · Windows [https://qbase.zgq.me/install.ps1](https://qbase.zgq.me/install.ps1) · Beta 频道清单 [https://dl-qbase.zgq.me/channels/v2/beta.json](https://dl-qbase.zgq.me/channels/v2/beta.json)
+- **当前状态（`0.1.0-beta.3`）**：已开放 macOS Apple Silicon 与 Windows x64 桌面端内测安装包，对外默认推荐 `beta` 轨；Agent 可通过 [`manifest.json`](https://qbase.zgq.me/manifest.json) 随时检查更新。
 - **更多链接**：[网页首页](https://qbase.zgq.me/) · [演进日志](https://qbase.zgq.me/changelog.md) · [GitHub (zgq354/qbase)](https://github.com/zgq354/qbase)

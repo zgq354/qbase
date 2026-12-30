@@ -235,7 +235,7 @@ async function migrate(t, root) {
     const managed = join(home, win ? "Programs/qbase/managed" : ".local/share/qbase/managed");
     const launcher = win ? join(managed, "bin/qbase.cmd") : join(home, ".local/bin/qbase");
     const internal = join(managed, "bin/qbase");
-    publishV2(frozenPreviewRef, "preview");
+    publishV2("current", "beta");
     execFileSync(installer, args, { env });
     const migration = read(join(managed, "v2-migrated.json"));
     assert.equal(migration.release_plan_id, "first");
@@ -299,8 +299,8 @@ async function migrate(t, root) {
     assert.ok(!existsSync(managed));
     execFileSync(installer, args, { env });
     const reinstalled = join(managed, readFileSync(win ? launcher : internal, "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0]);
-    assert.equal(read(join(reinstalled, "install.json")).channel, "preview");
-    assert.equal(read(join(reinstalled, "release.json")).channel, "preview");
+    assert.equal(read(join(reinstalled, "install.json")).channel, "beta");
+    assert.equal(read(join(reinstalled, "release.json")).channel, "beta");
   });
   await t.test("beta cutover rejects in-place preview update, uninstalls cleanly, and switches beta <-> canary live", async scope => {
     const home = join(root, "beta-cutover");
@@ -323,10 +323,13 @@ async function migrate(t, root) {
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, "keep");
     }
-    // 1) Install frozen v0.1.0-beta.2 (preview channel) via current site installer.
+    // 1) Install frozen v0.1.0-beta.2 (preview channel) via frozen d21a38e preview installer.
+    const frozenPreviewInstaller = join(root, win ? "install-preview-frozen.ps1" : "install-preview-frozen.sh");
+    writeFileSync(frozenPreviewInstaller, execFileSync("git", ["show", `${frozenPreviewRef}:site/install.${win ? "ps1" : "sh"}`]), { mode: 0o755 });
+    const previewArgs = win ? ["-NoProfile", "-File", frozenPreviewInstaller, "-SourceDir", root, "-NoPath"] : [frozenPreviewInstaller, root];
     const previewPtr = publishV2(frozenPreviewRef, "preview");
     scope.after(() => rmSync(previewPtr, { force: true }));
-    execFileSync(installer, args, { env });
+    execFileSync(installer, previewArgs, { env });
     const oldActive = active();
     assert.equal(read(join(oldActive, "install.json")).channel, "preview");
     // 2) Old preview updater must reject the new beta three-track capability set instead of upgrading silently.
@@ -338,22 +341,11 @@ async function migrate(t, root) {
     execFileSync(installer, removeArgs, { env, timeout: 30000 });
     assert.ok(!existsSync(managed));
     for (const file of keep) assert.equal(readFileSync(file, "utf8"), "keep");
-    // 4) Install current CLI onto beta channel via beta-switched installer and test live beta <-> canary switching.
-    const betaInstallerPath = join(root, win ? "install-beta.ps1" : "install-beta.sh");
-    const betaInstallerSrc = readFileSync(resolve(win ? "site/install.ps1" : "site/install.sh"), "utf8")
-      .replaceAll("channels/v2/preview.json", "channels/v2/beta.json")
-      .replaceAll('channel => "preview"', 'channel => "beta"')
-      .replaceAll('channel=>"preview"', 'channel=>"beta"')
-      .replaceAll('channel:"preview"', 'channel:"beta"')
-      .replaceAll("$m->{channel} eq \"preview\"", "$m->{channel} eq \"beta\"")
-      .replaceAll("$manifest.channel -cne 'preview'", "$manifest.channel -cne 'beta'")
-      .replaceAll("channel = 'preview'", "channel = 'beta'");
-    writeFileSync(betaInstallerPath, betaInstallerSrc, { mode: 0o755 });
-    const betaArgs = win ? ["-NoProfile", "-File", betaInstallerPath, "-SourceDir", root, "-NoPath"] : [betaInstallerPath, root];
+    // 4) Install current CLI onto beta channel via current site installer and test live beta <-> canary switching.
     const betaPtr = publishV2("current", "beta");
     const canaryPtr = publishV2("current", "canary");
     scope.after(() => { rmSync(betaPtr, { force: true }); rmSync(canaryPtr, { force: true }); });
-    execFileSync(installer, betaArgs, { env });
+    execFileSync(installer, args, { env });
     assert.equal(read(join(active(), "install.json")).channel, "beta");
     assert.equal(read(join(active(), "release.json")).channel, "beta");
     assert.deepEqual(JSON.parse(cli("--update-capabilities")), ["stable", "beta", "canary"]);
@@ -545,7 +537,7 @@ async function migrate(t, root) {
       assert.ok(!existsSync(managed));
       managed = join(home, win ? "Programs/qbase/managed" : ".local/share/qbase/managed");
       if (win) launcher = join(managed, "bin/qbase.cmd");
-      const v2Pointer = publishV2(frozenPreviewRef, "preview");
+      const v2Pointer = publishV2("current", "beta");
       scope.after(() => rmSync(v2Pointer, { force: true }));
       execFileSync(installer, args, { env });
     } else {
@@ -559,7 +551,7 @@ async function migrate(t, root) {
       assert.equal(JSON.parse(update.stdout).updated, true);
       assert.equal(existsSync(join(active(), "install.json")), ref === "a98d963" || ref === "48c5b86");
     }
-    assert.match(cli("--version"), /preview.d1d/);
+    assert.match(cli("--version"), ref === "c889898" ? /beta\.d1d/ : /preview\.d1d/);
     const report = JSON.parse(cli("update", "check", "--json"));
     assert.equal(report.needsUpdate, false, JSON.stringify(report));
     assert.match(spawnSync(installer, args, { env, encoding: "utf8", timeout: 30000 }).stderr, /qbase update/);
@@ -637,7 +629,7 @@ async function migrate(t, root) {
       assert.ok(!existsSync(join(runtime, "daemon.json")));
       mkdirSync(join(managed, "cache"), { recursive: true });
       execFileSync(installer, args, { env });
-      assert.match(cli("--version"), /preview.d1d/);
+      assert.match(cli("--version"), /beta\.d1d/);
 
       if (win) {
         const alias = join(home, "redirect");
@@ -714,7 +706,7 @@ async function migrate(t, root) {
       rmSync(join(managed, "update-state.json"));
       remove();
       execFileSync(installer, args, { env });
-      assert.match(cli("--version"), /preview.d1d/);
+      assert.match(cli("--version"), /beta\.d1d/);
       for (const file of keep) assert.equal(readFileSync(file, "utf8"), "keep");
       return;
     }

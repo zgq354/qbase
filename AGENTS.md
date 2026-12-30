@@ -61,20 +61,20 @@
 - **Trunk-Based Development（短分支小 PR 快合 `main`）**：
   - **`main` 分支受保护**：禁止直接 push、禁止 force push、禁止删除分支；所有改动均通过 **短生命周期 feature branch → Pull Request → Squash and merge** 合入（合并后自动删除远端分支）。
   - 避免维护长期并行大分支；尚未面向全量用户开放的新能力通过显式启用开关、`--help` 中的 `(experimental)` 标注或清单静默字段渐进交付，保持 `main` 随时可验证、可发布。
-- **发布轨解耦（`main` 自动推 `canary`，`preview` 手动发版）**：
+- **发布轨解耦（`main` 自动推 `canary`，`beta` 手动发版）**：
   - `main` 每次合入仅自动触发 `release-canary.yml` 推送 `canary` 轨（供前沿自测与尝鲜）；
-  - 面向内测用户的 `preview` 轨完全从 `main` push 解耦，仅通过 `release-preview.yml` 的 `workflow_dispatch` 按节奏手动发布或回滚，避免日常合入直接冲击存量用户。
-- **对外文档口径以 `preview` 为准（全仓文档口径同步原则）**：
-  - 所有对外文档（`README.md`、`docs/`、`skills/qbase-vault/SKILL.md`、`CHANGELOG.md` 等）统一以 `preview` 为默认主轨口径；
+  - 面向内测用户的 `beta` 轨完全从 `main` push 解耦，仅通过 `release-beta.yml` 的 `workflow_dispatch` 按节奏手动发布或回滚，避免日常合入直接冲击存量用户。
+- **对外文档口径以 `beta` 为准（全仓文档口径同步原则）**：
+  - 所有对外文档（`README.md`、`docs/`、`skills/qbase-vault/SKILL.md`、`CHANGELOG.md` 等）统一以 `beta` 为默认主轨口径；
   - `canary` 仅作为面向开发与前沿自测的自动构建轨如实说明，不作为普通用户默认推荐；
-  - `qbase ui` 与 `qbase gui` 已作为正式内置命令不再标注 `(experimental)`；`preview` 轨自 `0.1.0-beta.1` 起已正式开放 macOS / Windows 桌面端安装包，对外文档与引导可提供桌面端与 CLI 双轨入口（不强绑桌面端，CLI 与 Skill 始终保持独立完整可用）；
+  - `qbase ui` 与 `qbase gui` 已作为正式内置命令不再标注 `(experimental)`；`beta` 轨已正式开放 macOS / Windows 桌面端安装包，对外文档与引导可提供桌面端与 CLI 双轨入口（不强绑桌面端，CLI 与 Skill 始终保持独立完整可用）；
   - 后续涉及命令面、分发通道、目录结构或阶段状态的变更，须在同 PR 或紧随的收口 PR 中同步维护全仓文档口径一致，并在修改 `docs/`、`skills/` 或 `CHANGELOG.md` 后运行 `pnpm site:sync`。
 - **对外文档禁混内部阶段与方案代号**：
   - 面向外部用户的 `README.md`、`docs/*.md`、`skills/qbase-vault/SKILL.md` 与 `site/` 不得出现 `D1a–D4`、`R0/S0`、`T1–T4`、`形态 A`、`Option B` 等内部里程碑或方案缩写，须使用外部用户可理解的产品与行为表述（仅 `docs/spec/changes/` 内部变更单除外）。
   - 面向用户的界面（UI / 托盘状态 / 安装引导页）与公开文档中，将内部工程词「受管核心 / 受管 CLI / Daemon」统一转译为 **「本地服务」**（与 `install.html` 保持一致）。
 - **安装脚本向后兼容红线（Pages 与 R2 解耦）**：
-  - `site/install.sh` 与 `site/install.ps1` 随 `main` 自动部署到 Cloudflare Pages（`qbase.zgq.me`），发布节奏快于手动触发的 `preview` R2 清单；
-  - 因此安装脚本的任何改动必须**向后兼容当前线上 `preview` 版本**（写入启动器或目录布局前按 `--distribution-capabilities` 等机制探测目标 CLI 实际能力，不得假设线上 `preview` 已包含 `main` 的最新特性），并在 `migration.test.mjs` 保持交叉版本回归覆盖。
+  - `site/install.sh` 与 `site/install.ps1` 随 `main` 自动部署到 Cloudflare Pages（`qbase.zgq.me`），发布节奏快于手动触发的 `beta` R2 清单；
+  - 因此安装脚本的任何改动必须**向后兼容当前线上 `beta` 版本**（写入启动器或目录布局前按 `--distribution-capabilities` 等机制探测目标 CLI 实际能力，不得假设线上 `beta` 已包含 `main` 的最新特性），并在 `migration.test.mjs` 保持交叉版本回归覆盖。
 - **分支命名**：采用 `<type>/<short-kebab>`，例如 `feat/sync-s0`、`fix/backup-check`、`docs/roadmap`、`ci/pr-verify`。
 - **Commit 与 PR 标题规范（Conventional Commits，全程英文）**：
   - 格式：`<type>(<optional-scope>): <concise summary>`；

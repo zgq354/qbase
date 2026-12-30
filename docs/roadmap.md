@@ -2,7 +2,7 @@
 
 > 本路线图用于向使用者与贡献者说明 `qbase` 的阶段演进方向与边界取舍。各阶段按真实使用反馈推进，不设人为时间表；核心原则始终是**下层不依赖上层**——仅凭开放目录、普通编辑器与 CLI + Skill 即可完整运转，后续所有增强层均为可选叠加。
 
-## 阶段 1 · CLI + Agent Skill 最小闭环与本机运行时底座（`main` 已落地，对外默认以 `preview` 通道为准）
+## 阶段 1 · CLI + Agent Skill 最小闭环与本机运行时底座（`main` 已落地，对外默认以 `beta` 通道为准）
 
 聚焦把个人知识库的本地底座、确定性工具链、跨 Agent 协作体验以及可回滚的安装/更新机制打磨到低摩擦、可长期托管的可用状态。
 
@@ -10,16 +10,16 @@
   - `@qbase/core` 零宿主依赖协议内核（`.qbase/config.yaml`、内容寻址只读素材账本、断链修复、同步兼容性契约与字段级三方合并器）；
   - `qbase` CLI 全套基础命令：`init`、`snapshot`（含 Binary Guard 与私有精简 Git 隔离）、`backup`（跨平台双通道增量本地镜像）、`asset`（`add / path / ingest / checkout / commit`）、`workspace`（支持多设备路径映射）、`check`、`eject`、`daemon`、`vault`、`skill install`、`update`；
   - `qbase-vault` Agent Skill（适配 Codex、Claude Code、Antigravity、Pi、DSH、WorkBuddy，预留仓内 `AGENTS.md` + 可选 `docs/` 用户自定义演进层）；
-  - 三平台（Linux x64 / macOS arm64 / Windows x64）免开发环境 `preview` 安装与增量自更新通道、单源文档站 [`qbase.zgq.me`](https://qbase.zgq.me)，以及 macOS 自动代码签名与公证工作流和 Windows 实机安装验收；
+  - 三平台（Linux x64 / macOS arm64 / Windows x64）免开发环境 `beta` 安装与增量自更新通道、单源文档站 [`qbase.zgq.me`](https://qbase.zgq.me)，以及 macOS 自动代码签名与公证工作流和 Windows 实机安装验收；
   - 本机运行时与生命周期底座：单仓 OS 释放写锁与统一命令上下文、多仓跟踪列表与本地服务自动转发、带安装身份与更新锁的 7 步可回滚自更新状态机、多通道更新预埋与崩溃恢复，以及显式卸载与孤立旧安装拦截；
   - 受管目录有界清理：在持锁终态下常规至多保留 2 版 release 并自动修剪 `cache/` 悬空归档，防止受管安装目录随迭代无限膨胀。
 - **当前发布策略**：
-  - 采用双轨解耦策略：对外面向普通内测用户统一以 **`preview`** 通道为准，由发布工作流手动触发发布与回滚；`main` 每次合入自动推送 `canary` 通道，仅供开发与前沿自测使用；
-  - `v0.1.0-beta.1` 已作为首个含桌面端的 `preview` 版本发布，并提供带合并 `SHA256SUMS.txt` 的 GitHub Pre-release 与 [`qbase.zgq.me/download.html`](https://qbase.zgq.me/download.html) 下载页；`stable` 通道待内测稳定后再择机开放。
+  - 采用双轨解耦策略：对外面向普通内测用户统一以 **`beta`** 通道为准，由发布工作流手动触发发布与回滚；`main` 每次合入自动推送 `canary` 通道，仅供开发与前沿自测使用；
+  - 已正式开放含桌面端的 `beta` 内测版本，并提供带合并 `SHA256SUMS.txt` 的 GitHub Pre-release 与 [`qbase.zgq.me/download.html`](https://qbase.zgq.me/download.html) 下载页；`stable` 通道待内测稳定后再择机开放。
 
 ## 阶段 2 · 本地服务与浏览器工作台
 
-已合入 `main`。运行 `qbase ui` (experimental) 可打开浏览器工作台。工作台只连接本机，通过有权限限制的会话访问知识库。
+已合入 `main`。运行 `qbase ui` 可打开浏览器工作台。工作台只连接本机，通过有权限限制的会话访问知识库。
 
 - 无需命令行即可新建知识库、接入已有文件夹或选择 Obsidian 仓库。跟踪列表可管理多个知识库，停止跟踪会保留原文件。
 - 本地服务协调写入，推送仓库变化。用户可以查看状态、保存快照、检查备份，也可以在服务停机时用 `qbase logs` 离线排障。
@@ -36,7 +36,7 @@
 
 ## 阶段 4 · 桌面端与应用接入
 
-`v0.1.0-beta.1` 首个含桌面端的 `preview` 版本与官网下载页已开放；桌面端覆盖 macOS（签名公证）与 Windows（x64），并可通过 `qbase gui` (experimental) 管理桌面端状态与更新。
+已随 `beta` 内测版本与官网下载页开放；桌面端覆盖 macOS（签名公证）与 Windows（x64），并可通过 `qbase gui` 管理桌面端状态与更新。
 
 - 可选开机自启。后台服务意外退出时会尝试恢复，更新期间或用户主动停服后不会抢先重启。
 - 托盘快捷菜单可直达常用操作。设置页统一管理偏好，可查看更新说明、修复或卸载本地服务、打开本地诊断日志目录。

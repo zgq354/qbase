@@ -41,7 +41,7 @@
           </svg>
         </span>
         <span>qbase</span>
-        <span class="brand-tag">0.1.0-beta.2</span>
+        <span class="brand-tag">0.1.0-beta.3</span>
       </a>
       <nav class="nav" aria-label="主导航">
         <a href="/">首页</a>
@@ -59,7 +59,7 @@
   <main>
     <p class="eyebrow">QUICKSTART · 10 分钟跑通人 + Agent 协作闭环</p>
     <h1>快速上手</h1>
-    <p class="lead">预览版安装包自带 Node 与 Git，无需预装开发环境。装好 CLI 与 Skill 后，日常操作直接交由 Agent 驱动即可。</p>
+    <p class="lead">内测版安装包自带 Node 与 Git，无需预装开发环境。装好 CLI 与 Skill 后，日常操作直接交由 Agent 驱动即可。</p>
 
 <h2>最快方式：直接交给你的 Agent 上手</h2>
 
@@ -77,7 +77,7 @@
 
 <h2>1. 安装 <code>qbase</code> CLI</h2>
 
-<p>preview 仅供内测，组件版本与摘要见<a href="https://dl-qbase.zgq.me/channels/v2/preview.json" rel="noopener">频道清单</a>，第三方源码与构建说明见<a href="/preview-sources.txt">组件索引</a>。</p>
+<p>beta 仅供内测，组件版本与摘要见<a href="https://dl-qbase.zgq.me/channels/v2/beta.json" rel="noopener">频道清单</a>，第三方源码与构建说明见<a href="/preview-sources.txt">组件索引</a>。</p>
 
 <div class="os-tabs" data-tabs>
 <div class="os-tablist" role="tablist"><button type="button" class="os-tab" role="tab" data-tab-index="0" data-os-hint="unix" aria-selected="true">macOS / Linux</button><button type="button" class="os-tab" role="tab" data-tab-index="1" data-os-hint="windows" aria-selected="false">Windows</button><button type="button" class="os-tab" role="tab" data-tab-index="2" data-os-hint="tab-2" aria-selected="false">源码开发</button></div>
@@ -114,7 +114,7 @@ qbase --help</code></pre>
 
 <ul>
 <li><strong>macOS（Apple Silicon）</strong> 打开经签名公证的 <code>.dmg</code>，将 qbase 拖入「应用程序」。首次打开时按引导自动安装本地服务和命令行入口，随后就能新建或接入知识库，全程无需输入命令。</li>
-<li><strong>Windows（x64）</strong> 安装包暂未签发代码签名，通过浏览器下载与首次运行时可能先后触发两道 Microsoft Defender SmartScreen 提示：浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」，双击运行弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。可在<a href="/download.html">下载页</a>查看 SHA-256 校验说明及<a href="https://github.com/zgq354/qbase/releases" rel="noopener">发布页</a>中的 <code>SHA256SUMS.txt</code>，或通过上方 PowerShell 脚本安装后运行 <code>qbase ui</code> (experimental) 打开浏览器工作台。</li>
+<li><strong>Windows（x64）</strong> 安装包暂未签发代码签名，通过浏览器下载与首次运行时可能先后触发两道 Microsoft Defender SmartScreen 提示：浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」，双击运行弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。可在<a href="/download.html">下载页</a>查看 SHA-256 校验说明及<a href="https://github.com/zgq354/qbase/releases" rel="noopener">发布页</a>中的 <code>SHA256SUMS.txt</code>，或通过上方 PowerShell 脚本安装后运行 <code>qbase ui</code> 打开浏览器工作台。</li>
 </ul>
 
 <p>在桌面端「设置」中可以一键重启、修复或安全卸载本地服务。卸载默认保留知识库、备份、跟踪列表、偏好与 Skill，也可在确认框里勾选一并卸载已安装的 AI 助手 Skill。需要排障时，点「打开日志目录」。安装或连接失败时也能从失败页打开目录。只要命令行入口仍在，即使服务未启动，也能用 <code>qbase logs</code> 离线查看本地诊断日志。</p>
@@ -122,7 +122,7 @@ qbase --help</code></pre>
 <h3>已安装用户如何升级</h3>
 
 <ul>
-<li><strong>常规升级</strong>：直接运行 <code>qbase update</code>（仅检查新版本可用 <code>qbase update check</code>）。更新默认跟随当前安装通道，对外推荐 <strong><code>preview</code></strong> 通道（显式指定可用 <code>qbase update --channel preview</code>，<code>--channel</code> 优先于 <code>QBASE_CHANNEL</code>）；<code>canary</code> 为自动构建轨，仅供开发与前沿自测，不作为普通用户默认推荐。</li>
+<li><strong>常规升级</strong>：直接运行 <code>qbase update</code>（仅检查新版本可用 <code>qbase update check</code>）。更新默认跟随当前安装通道，对外推荐 <strong><code>beta</code></strong> 通道（显式指定可用 <code>qbase update --channel beta</code>，<code>--channel</code> 优先于 <code>QBASE_CHANNEL</code>）；<code>canary</code> 为自动构建轨，仅供开发与前沿自测，不作为普通用户默认推荐。</li>
 <li><strong>早期版本</strong>：尚未内置 <code>qbase update</code> 的极早期版本，重跑第 1 步的安装脚本即可覆盖升级（已有受管更新器的安装会被安装脚本拦截）。</li>
 <li><strong>升级中断或后台占用</strong>：升级过程意外中断时，直接重试 <code>qbase update</code> 会自动恢复未完成事务。使用早期预览版首次升级前，请<strong>先执行 <code>qbase daemon stop</code></strong> 确认后台服务已退出，再运行 <code>qbase update</code>；若升级后遇到后台服务未退出或健康检查超时，先用 <code>qbase daemon status --json</code> 核对实例并在写入完成后执行 <code>qbase daemon stop</code>，确认退出后再从当前入口重启。归属不明时保留现场，不要手动删除锁文件或目录。</li>
 </ul>

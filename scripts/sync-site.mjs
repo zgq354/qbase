@@ -508,7 +508,7 @@ const specModules = specFiles.map((file) => {
 const downloads = validateDownloads(JSON.parse(readFileSync(resolve(root, "docs/releases/downloads.json"), "utf8")));
 const { meta: skillMeta } = parseFrontmatter(readFileSync(skillSrc, "utf8"));
 const skillVersion = skillMeta.version || "0.1.0-dev";
-const skillChannel = skillVersion.includes("-beta.") ? "preview" : skillVersion.includes("-") ? "dev" : "stable";
+const skillChannel = skillVersion.includes("-beta.") ? "beta" : skillVersion.includes("-") ? "dev" : "stable";
 const channel = downloads.channel;
 const siteVersion = downloads.version;
 const brandTag = downloads.version;
@@ -581,7 +581,7 @@ const winSafetyAndCli = `<div class="notice-box">
 </div>
 <div class="download-alt">
   <h3>或使用 PowerShell 脚本安装（免安装包弹窗）</h3>
-  <p class="download-meta">安装后可运行 <code>qbase ui</code> (experimental) 在浏览器中打开本地工作台。</p>
+  <p class="download-meta">安装后可运行 <code>qbase ui</code> 在浏览器中打开本地工作台。</p>
   <pre><code>Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qbase-install.ps1
 ./qbase-install.ps1</code></pre>
 </div>`;
@@ -590,7 +590,7 @@ const linuxPanel = `<div class="download-panel-head">
   <h2>Linux</h2>
   <span class="download-meta">x64 · 命令行与浏览器工作台</span>
 </div>
-<p>Linux 当前通过命令行脚本安装（自带隔离的 Node 与精简 Git 运行时，无需预装开发环境）。安装后可运行 <code>qbase ui</code> (experimental) 在浏览器中打开本地工作台。</p>
+<p>Linux 当前通过命令行脚本安装（自带隔离的 Node 与精简 Git 运行时，无需预装开发环境）。安装后可运行 <code>qbase ui</code> 在浏览器中打开本地工作台。</p>
 <pre><code>curl -fsS https://qbase.zgq.me/install.sh -o qbase-install.sh &amp;&amp; sh qbase-install.sh
 export PATH="$HOME/.local/bin:$PATH"</code></pre>`;
 
@@ -616,7 +616,7 @@ ${renderPlatformPanel(winPlatform, winSafetyAndCli)}
 ${linuxPanel}
   </div>
 </div>
-<section><h2>发布信息与校验索引</h2><ul><li><a href="${escapeHtml(downloads.release_url)}" rel="noopener">GitHub Release v${escapeHtml(downloads.version)}</a></li><li><a href="${escapeHtml(downloads.checksums_url)}" rel="noopener">SHA256SUMS.txt</a></li><li><a href="/changelog.md">演进日志</a></li><li><a href="${escapeHtml(downloads.manifest_url)}" rel="noopener">Preview 频道清单</a></li><li><a href="/preview-sources.txt">第三方组件源码索引</a></li><li><a href="/quickstart.html">快速上手</a></li></ul></section>`;
+<section><h2>发布信息与校验索引</h2><ul><li><a href="${escapeHtml(downloads.release_url)}" rel="noopener">GitHub Release v${escapeHtml(downloads.version)}</a></li><li><a href="${escapeHtml(downloads.checksums_url)}" rel="noopener">SHA256SUMS.txt</a></li><li><a href="/changelog.md">演进日志</a></li><li><a href="${escapeHtml(downloads.manifest_url)}" rel="noopener">Beta 频道清单</a></li><li><a href="/preview-sources.txt">第三方组件源码索引</a></li><li><a href="/quickstart.html">快速上手</a></li></ul></section>`;
 writeFileSync(resolve(siteDir, "download.html"), renderDocPage({ slug: "download", meta: downloadMeta, bodyHtml: downloadBody, brandTag, cssVersion, jsVersion }), "utf8");
 
 const downloadMarkdown = `# 下载 qbase
@@ -652,7 +652,7 @@ ${p.sources.map((source) => `- [${source.label}](${source.url})${source.primary 
 1. 浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」。
 2. 双击弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。
 
-也可使用 PowerShell 脚本安装后运行 \`qbase ui\` (experimental) 打开浏览器工作台。
+也可使用 PowerShell 脚本安装后运行 \`qbase ui\` 打开浏览器工作台。
 
 ## 命令行安装
 
@@ -674,7 +674,7 @@ Invoke-WebRequest -UseBasicParsing https://qbase.zgq.me/install.ps1 -OutFile qba
 - [GitHub Release v${downloads.version}](${downloads.release_url})
 - [SHA256SUMS.txt](${downloads.checksums_url})
 - [演进日志](${baseUrl}/changelog.md)
-- [Preview 频道清单](${downloads.manifest_url})
+- [Beta 频道清单](${downloads.manifest_url})
 - [第三方组件源码索引](${baseUrl}/preview-sources.txt)
 - [快速上手](${baseUrl}/quickstart.html)
 `;
@@ -765,12 +765,12 @@ const indexMd = `# qbase — 本地优先、AI 友好的个人知识库框架
 
 ## 给 AI Agent 的阅读路由
 
-> 抓取本站时请按任务意图直接读取对应 Markdown 原文，**不要凭记忆猜测 CLI 命令或路径**；对外默认安装与升级口径以 **\`preview\`** 轨为准。
+> 抓取本站时请按任务意图直接读取对应 Markdown 原文，**不要凭记忆猜测 CLI 命令或路径**；对外默认安装与升级口径以 **\`${downloads.channel}\`** 轨为准。
 
 | 场景 / 意图 | 优先读取端点 | 说明 |
 |---|---|---|
 | 了解全站 Markdown 索引 | [\`/index.md\`](${baseUrl}/index.md) · [\`/llms.txt\`](${baseUrl}/llms.txt) | 首页纯文本版（本页）与全站 LLMs 索引 |
-| 帮用户安装与初始化 qbase | [\`/onboarding.md\`](${baseUrl}/onboarding.md) · [\`/docs/quickstart.md\`](${baseUrl}/docs/quickstart.md) | 交互式引导脚本（首选）或快速上手原文（默认 \`preview\` 轨） |
+| 帮用户安装与初始化 qbase | [\`/onboarding.md\`](${baseUrl}/onboarding.md) · [\`/docs/quickstart.md\`](${baseUrl}/docs/quickstart.md) | 交互式引导脚本（首选）或快速上手原文（默认 \`${downloads.channel}\` 轨） |
 | 查已安装命令、Skill 与协议 | [\`/docs/skill.md\`](${baseUrl}/docs/skill.md) · [\`/skills/qbase-vault/SKILL.md\`](${baseUrl}/skills/qbase-vault/SKILL.md) · [\`/spec/protocol-v0.md\`](${baseUrl}/spec/protocol-v0.md) | 完整 CLI 命令、标准 Skill 正文与 \`qbase/v0\` 协议总览（含运行态、桌面端、分发、UI 与跨版本兼容子规范路由） |
 | 排查本地故障 | [本地诊断与可观测性](${baseUrl}/spec/diagnostics.md) | 日志读取、隐私边界与恢复入口 |
 | 获取桌面端安装包 | [\`/download.html\`](${baseUrl}/download.html) · [\`/docs/download.md\`](${baseUrl}/docs/download.md) | 多源下载、SHA-256 校验与安装说明 |
@@ -842,8 +842,8 @@ Manifest:    ${baseUrl}/manifest.json
 \`\`\`
 
 - **桌面端下载**：[${baseUrl}/download.html](${baseUrl}/download.html) · Markdown：[${baseUrl}/docs/download.md](${baseUrl}/docs/download.md)
-- **安装脚本（默认 \`preview\` 轨）**：macOS / Linux [${baseUrl}/install.sh](${baseUrl}/install.sh) · Windows [${baseUrl}/install.ps1](${baseUrl}/install.ps1) · Preview 频道清单 [https://dl-qbase.zgq.me/channels/v2/preview.json](https://dl-qbase.zgq.me/channels/v2/preview.json)
-- **当前状态（\`${downloads.version}\`）**：已开放 macOS Apple Silicon 与 Windows x64 桌面端内测安装包，对外默认推荐 \`preview\` 轨；Agent 可通过 [\`manifest.json\`](${baseUrl}/manifest.json) 随时检查更新。
+- **安装脚本（默认 \`${downloads.channel}\` 轨）**：macOS / Linux [${baseUrl}/install.sh](${baseUrl}/install.sh) · Windows [${baseUrl}/install.ps1](${baseUrl}/install.ps1) · Beta 频道清单 [${downloads.manifest_url}](${downloads.manifest_url})
+- **当前状态（\`${downloads.version}\`）**：已开放 macOS Apple Silicon 与 Windows x64 桌面端内测安装包，对外默认推荐 \`${downloads.channel}\` 轨；Agent 可通过 [\`manifest.json\`](${baseUrl}/manifest.json) 随时检查更新。
 - **更多链接**：[网页首页](${baseUrl}/) · [演进日志](${baseUrl}/changelog.md) · [GitHub (zgq354/qbase)](https://github.com/zgq354/qbase)
 `;
 writeFileSync(resolve(siteDir, "index.md"), indexMd, "utf8");
@@ -877,9 +877,9 @@ const llmsTxt = `# qbase
 
 - [版本与校验清单 (manifest.json)](${baseUrl}/manifest.json): 当前版本、build_id、Skill 与协议的 SHA-256 摘要及端点索引。
 - [演进日志 (changelog.md)](${baseUrl}/changelog.md): 最新功能与协议变更记录。
-- [macOS / Linux 安装脚本](${baseUrl}/install.sh): 预置 Node 与精简 Git 运行时的 preview 安装引导脚本。
-- [Windows 安装脚本](${baseUrl}/install.ps1): Windows PowerShell preview 安装引导脚本。
-- [Preview 频道清单](https://dl-qbase.zgq.me/channels/v2/preview.json): 三端运行时与 CLI 组件的 SHA-256 分发清单。
+- [macOS / Linux 安装脚本](${baseUrl}/install.sh): 预置 Node 与精简 Git 运行时的 ${downloads.channel} 安装引导脚本。
+- [Windows 安装脚本](${baseUrl}/install.ps1): Windows PowerShell ${downloads.channel} 安装引导脚本。
+- [Beta 频道清单](${downloads.manifest_url}): 三端运行时与 CLI 组件的 SHA-256 分发清单。
 
 ## Optional
 
