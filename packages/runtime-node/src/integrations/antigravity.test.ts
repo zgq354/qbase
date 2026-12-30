@@ -1,3 +1,4 @@
+import { skillChannel } from "../tests/skill-channel-fixture.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -32,7 +33,7 @@ async function fixture(t: TestContext) {
   const sha = () => createHash("sha256").update(content).digest("hex");
   const url = "https://qbase.zgq.me/skills/qbase-vault/SKILL.md";
   t.mock.method(globalThis, "fetch", async (path: string) => {
-    if (path.includes("/channels/v2/")) return new Response(null, { status: 404 });
+    if (path.includes("/channels/v2/")) return Response.json(skillChannel());
     if (path.endsWith("/channels/beta.json")) {
       const hashes = ["cli", "git", "node"].map(name => [`${process.platform}-${process.arch}-${name}`, sha()]);
       return Response.json({ schema_version: 1, channel: "beta", version: "0.1.0", ...Object.fromEntries(hashes) });

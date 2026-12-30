@@ -94,6 +94,7 @@ export async function getIntegrationsStatus(
     ? { version: remote.version, sha256: remote.sha256 }
     : await resolveBundledSkillReference(effective?.expectedVersion, effective?.expectedSha256);
   const ctx = buildProbeContext(effective, reference);
+  if (remote?.bundle) ctx.expectedSkillManifest = remote.bundle.manifest_sha256;
 
   // Single-pass fault-isolated probe across all registered connectors.
   const [detailedResults, launcher] = await Promise.all([registry.probeAllDetailed(ctx), probeCliLauncher()]);

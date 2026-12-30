@@ -1,11 +1,11 @@
 import { createReadStream } from "node:fs";
-import { mkdir, open, symlink, type FileHandle } from "node:fs/promises";
+import { stat, mkdir, open, symlink, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createGunzip } from "node:zlib";
 import { pipeline } from "node:stream/promises";
 
 const MiB = 1024 ** 2;
-const limits = { ui: 32, node: 192, git: 128, cli: 32 };
+const limits = { ui: 32, node: 192, git: 128, cli: 32, skill: 8 };
 function requireValid(value: unknown): asserts value {
   if (!value) throw Error("Invalid or oversized component archive");
 }
@@ -23,8 +23,18 @@ function octal(bytes: Buffer) {
   return parseInt(text, 8);
 }
 
+export function checkSkillPath(path: string) {
+  requireValid(typeof path === "string" && Buffer.byteLength(path) <= 100 &&
+    path.split("/").every(segment => /^[a-zA-Z0-9_+-][a-zA-Z0-9_.+-]*$/.test(segment) &&
+      !segment.endsWith(".") && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])([.]|$)/i.test(segment)));
+}
+
 // Consume headers and data incrementally. The caller owns a fresh disposable staging directory.
 export async function extractTar(file: string, root: string, part: keyof typeof limits) {
+  const skill = part === "skill";
+  if (skill) requireValid((await stat(file)).size <= 2 * MiB);
+  const paths: string[] = [];
+  const folders = new Map<string, string>();
   const ui = part === "ui";
   const seen = new Set<string>();
   let total = 0,
@@ -52,11 +62,11 @@ export async function extractTar(file: string, root: string, part: keyof typeof 
     requireValid(dir || link || kind === 48 || kind === 0);
     requireValid(!header.subarray(345).some(Boolean));
     let name = field(header.subarray(0, 100));
-    if (!ui) name = name.replace(/^\.\//, "");
+    if (!ui && !skill) name = name.replace(/^\.\//, "");
     if (dir) name = name.replace(/\/$/, "");
     const size = octal(header.subarray(124, 136));
     requireValid(size <= limits[part] * MiB && (!(dir || link) || !size));
-    if (!ui && dir && !name) return;
+    if (!ui && !skill && dir && !name) return;
     requireValid(!seen.has(name.toLowerCase()));
     seen.add(name.toLowerCase());
     for (const segment of name.split("/")) {
@@ -66,7 +76,23 @@ export async function extractTar(file: string, root: string, part: keyof typeof 
           !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(segment),
       );
     }
-    if (ui) {
+    if (skill) {
+      checkSkillPath(name);
+      for (let i = name.indexOf("/"); i >= 0; i = name.indexOf("/", i + 1)) {
+        const prefix = name.slice(0, i);
+        const key = prefix.toLowerCase();
+        requireValid(!seen.has(key) && (!folders.has(key) || folders.get(key) === prefix));
+        folders.set(key, prefix);
+      }
+      requireValid(!folders.has(name.toLowerCase()));
+      requireValid(kind === 48 && magic === "ustar\x0000" && !header.subarray(157, 257).some(Boolean));
+      requireValid(octal(header.subarray(100, 108)) === 0o644 && !octal(header.subarray(108, 116)) &&
+        !octal(header.subarray(116, 124)) && !octal(header.subarray(136, 148)));
+      requireValid(seen.size <= 64 && (assets += size) <= 8 * MiB && name > (paths.at(-1) ?? ""));
+      if (name === "SKILL.md") requireValid(size <= 256 * 1024);
+      if (name === "skill-manifest.json") requireValid(size <= 65536);
+      paths.push(name);
+    } else if (ui) {
       requireValid(
         !link &&
           (dir ? name === "assets" : /^(index\.html|ui-manifest\.json|assets\/[a-zA-Z0-9_.-]+\.(js|css))$/.test(name)),
@@ -93,7 +119,7 @@ export async function extractTar(file: string, root: string, part: keyof typeof 
       await symlink("git", path);
     } else if (dir) await mkdir(path, { recursive: true });
     else {
-      output = await open(path, "wx", !ui && octal(header.subarray(100, 108)) & 73 ? 0o755 : 0o644);
+      output = await open(path, "wx", !skill && !ui && octal(header.subarray(100, 108)) & 73 ? 0o755 : 0o644);
       remaining = size;
       padding = (512 - (size % 512)) % 512;
       if (!size) {
@@ -106,7 +132,7 @@ export async function extractTar(file: string, root: string, part: keyof typeof 
     await pipeline(createReadStream(file), createGunzip(), async (source) => {
       for await (const chunk of source) {
         let bytes = chunk as Buffer;
-        requireValid((total += bytes.length) <= limits[part] * MiB);
+        requireValid((total += bytes.length) <= limits[part] * MiB + (skill ? 66 * 1024 : 0));
         while (bytes.length) {
           const n = Math.min(bytes.length, remaining || padding || 512 - used);
           if (remaining) {
@@ -131,7 +157,8 @@ export async function extractTar(file: string, root: string, part: keyof typeof 
         }
       }
     });
-    requireValid(zeros >= 2 && !used);
+    requireValid((skill ? zeros === 2 : zeros >= 2) && !used);
+    return paths;
   } finally {
     await output?.close();
   }

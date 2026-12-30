@@ -143,6 +143,7 @@ export interface ConnectorProbeContext {
   clientHomes?: Record<string, string>;
   expectedSkillVersion?: string | null;
   expectedSkillSha256?: string | null;
+  expectedSkillManifest?: string;
   codexApp?: CodexAppDetectionOptions;
   workbuddyApp?: WorkBuddyAppDetectionOptions;
   obsidian?: ObsidianDetectionOptions;

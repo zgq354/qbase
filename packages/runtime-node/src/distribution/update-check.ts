@@ -3,10 +3,9 @@ import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { checksum, fullUi, project, validateReceipt } from "./manifest-v2.js";
 import { parseChannel, type Channel, resolveInstallIdentity, version } from "./install-identity.js";
-import { digest, download, MissingManifest, distributionBase, readOptional } from "./distribution-io.js";
-import {
-  antigravitySkillStatus, detected, readSkillFile, skillDigest, type SkillCopyStatus,
-} from "./skill-files.js";
+import { download, MissingManifest, distributionBase, readOptional } from "./distribution-io.js";
+import { compatible, detected, projectedReference } from "./skill-files.js";
+import { inspectCopy } from "./skill-bundle.js";
 
 export const parts = ["node", "git", "cli"] as const;
 
@@ -57,15 +56,31 @@ export async function planUpdate(installDir: string, routing: ReturnType<typeof 
   const outdatedSkills: string[] = [];
   let skillSha256: string | undefined;
   try {
-    skillSha256 = await skillDigest({ timeoutMs: 4000, retryDelaysMs: [] });
+    if (!v2) throw Error("Missing v2 Skill channel");
+    const channel = routing.targetChannel;
+    const ref = await projectedReference(channel, v2.skill, { timeoutMs: 4000, retryDelaysMs: [] });
+    skillSha256 = ref.sha256;
+    const blocked = routing.currentChannel !== channel || (v2.skill && !compatible(channel, installed?.version, v2.skill));
+    if (blocked) components.skill = "requires_cli_update";
     const groups = await detected(name => { components[`skill:${name}`] = "unavailable"; });
     for (const [name, directories] of groups) {
-      // Antigravity spreads one Skill over several homes, so its status is resolved centrally.
-      const status = name === "agy"
-        ? await antigravitySkillStatus(skillSha256)
-        : await installedCopyStatus(directories, skillSha256);
-      components[`skill:${name}`] = status;
-      if (status === "different") outdatedSkills.push(name);
+      const key = `skill:${name}`;
+      try {
+        const copies = await Promise.all(directories.map(home => inspectCopy(join(home, "skills", "qbase-vault"))));
+        const present = copies.filter(copy => copy.present);
+        if (present.some(({ receipt }) => receipt?.channel === routing.currentChannel && receipt.min_cli_version &&
+            !compatible(receipt.channel, installed?.version, { min_cli_version: receipt.min_cli_version }))) {
+          components[key] = "installed_skill_incompatible";
+        } else if (blocked) components[key] = "requires_cli_update";
+        else if (!present.length) components[key] = "not-installed";
+        else if (!copies[0]?.present || present.some(copy => copy.damaged || copy.sha !== ref.sha256 ||
+            (ref.bundle && ref.bundle.manifest_sha256 !== copy.receipt?.manifest_sha256))) {
+          components[key] = "different";
+          outdatedSkills.push(name);
+        } else components[key] = "current";
+      } catch {
+        components[key] = "unavailable";
+      }
     }
   } catch {
     components.skill = "unavailable";
@@ -75,14 +90,6 @@ export async function planUpdate(installDir: string, routing: ReturnType<typeof 
     ...(v2 && { gui: v2.hasGui && v2.gui ? { published: true as const, version: v2.gui.version, ...(v2.gui.delivery && { delivery: v2.gui.delivery }),
       ...(v2.gui.downloadUrl && { downloadUrl: v2.gui.downloadUrl }), ...(v2.gui.releaseNotes && { releaseNotes: v2.gui.releaseNotes }) } : { published: false as const } }),
     version: installed?.version ?? version, available: manifest.version as string, channel: routing.targetChannel } };
-}
-
-async function installedCopyStatus(directories: string[], expected: string): Promise<SkillCopyStatus> {
-  const copies = await Promise.all(directories.map(directory =>
-    readSkillFile(join(directory, "skills", "qbase-vault", "SKILL.md")).catch(() => null)));
-  return copies.includes(null) ? "unavailable"
-    : copies.every(bytes => !bytes) ? "not-installed"
-    : copies.every(bytes => bytes && digest(bytes) === expected) ? "current" : "different";
 }
 
 export async function checkUpdates(options?: { installDir?: string; channel?: string }) {

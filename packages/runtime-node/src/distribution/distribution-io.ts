@@ -81,12 +81,12 @@ export async function readOptional(path: string) {
   }
 }
 
-export async function replaceFile(path: string, content: Buffer | string) {
-  const temporary = `${path}.${randomUUID()}.tmp`;
+export async function replaceFile(path: string, content: Buffer | string, temporary = `${path}.${randomUUID()}.tmp`) {
   try {
     await writeFile(temporary, content, { flush: true, flag: "wx" });
     await rename(temporary, path);
-  } finally {
-    await rm(temporary, { force: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") await rm(temporary, { force: true });
+    throw error;
   }
 }

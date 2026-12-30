@@ -1,3 +1,4 @@
+import { skillChannel } from "../tests/skill-channel-fixture.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -208,6 +209,7 @@ test("installing a Skill published after the last check adopts the installed ref
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (url.startsWith("http://127.0.0.1:")) return realFetch(input, init);
     remoteFetches.push(url);
+    if (url.includes("/channels/v2/")) return Response.json(skillChannel());
     if (url.endsWith("/manifest.json")) {
       return new Response(JSON.stringify({
         schema_version: 1,

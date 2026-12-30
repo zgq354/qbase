@@ -1,3 +1,4 @@
+import { skillChannel } from "../tests/skill-channel-fixture.js";
 import { runSelfUpdate } from "../runtime/updates.js";
 import { installSkill, uninstallSkill, SkillLocalChangesError, SkillTargetLinkedError } from "../integrations/skill-installation.js";
 import { forwarder, launcherFor } from "./managed-launcher.js";
@@ -137,7 +138,7 @@ test("Skill installs verify bytes, skip unchanged files and preserve local edits
   let corrupt = false;
   let downloads = 0;
   context.mock.method(globalThis, "fetch", async (path: string) => {
-    if (path.includes("/channels/v2/")) return new Response(null,{status:404});
+    if (path.includes("/channels/v2/")) return Response.json(skillChannel());
     const sha256 = createHash("sha256").update(text).digest("hex");
     if (path === url) {
       downloads++;
@@ -213,7 +214,9 @@ test("Skill installs verify bytes, skip unchanged files and preserve local edits
   assert.equal(existsSync(piFile), false);
   await writeFile(piFile, "unmanaged");
   await assert.rejects(uninstallSkill(["--target", "pi"]), SkillLocalChangesError);
-  await uninstallSkill(["--dir", join(root, "pi", "skills"), "--force"]);
+  await assert.rejects(uninstallSkill(["--dir", join(root, "pi", "skills"), "--force"]), SkillLocalChangesError);
+  assert.equal(await readFile(piFile, "utf8"), "unmanaged");
+  await rm(piFile);
   if (process.platform !== "win32") {
     await symlink(extra, piFile);
     await assert.rejects(uninstallSkill(["--target", "pi", "--force"]), SkillTargetLinkedError);
@@ -1528,7 +1531,7 @@ test("CLI qbase update check prints skill sync hint and exposes outdatedSkills i
     preloadPath,
     `globalThis.fetch = async (url) => {
   const target = String(url);
-  if (target.includes("/channels/v2/")) return new Response(null, { status: 404 });
+  if (target.includes("/channels/v2/")) return Response.json(${JSON.stringify(skillChannel())});
   if (target === "https://dl-qbase.zgq.me/channels/beta.json") {
     return Response.json({
       schema_version: 1,

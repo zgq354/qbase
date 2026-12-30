@@ -34,6 +34,7 @@ export class SkillUpdateCheck {
   remember(reference: RemoteSkillReference): SkillUpdateReference {
     this.reference = {
       version: reference.version,
+      ...(reference.bundle && { bundle: reference.bundle }),
       sha256: reference.sha256,
       checkedAt: new Date(this.now()).toISOString(),
     };

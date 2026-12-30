@@ -2,13 +2,16 @@ import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { checksum } from "./manifest-v2.js";
+import { checksum, project, onTrack, type SkillRef } from "./manifest-v2.js";
 import { LinkedPathError, rejectLinks } from "../vault/pinned-root.js";
-import { digest, download, site } from "./distribution-io.js";
+import { compareStrictSemver } from "@qbase/core/daemon-protocol";
+import { resolveInstallIdentity, type Channel } from "./install-identity.js";
+import { readReleaseReceiptPath } from "./legacy-preview-compat.js";
+import { readOptional, distributionBase, download, site } from "./distribution-io.js";
 
 export const MAX_SKILL_FILE_BYTES = 256 * 1024;
 
-export async function readSkillFile(path: string): Promise<Buffer | undefined> {
+export async function readSkillFile(path: string, limit = MAX_SKILL_FILE_BYTES): Promise<Buffer | undefined> {
   try {
     await rejectLinks(path);
   } catch (error) {
@@ -20,7 +23,7 @@ export async function readSkillFile(path: string): Promise<Buffer | undefined> {
   });
   if (!info) return undefined;
   if (!info.isFile()) throw new SkillInstallError("BAD_REQUEST", "Expected a regular Skill file");
-  if (info.size > MAX_SKILL_FILE_BYTES) throw new SkillLocalChangesError(path);
+  if (info.size > limit || info.nlink !== 1) throw new SkillLocalChangesError(path);
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const current = await file.stat();
@@ -41,15 +44,41 @@ export async function readSkillFile(path: string): Promise<Buffer | undefined> {
 
 export const skillUrl = `${site}/skills/qbase-vault/SKILL.md`;
 
-export type RemoteSkillReference = { version: string | null; sha256: string };
+export type RemoteSkillReference = { version: string | null; sha256: string; bundle?: SkillRef; channel?: Channel };
 
 // Single validation site for the published Skill reference: the install digest and
 // the remote update check must agree on what a valid manifest entry looks like.
-export type SkillFetchOptions = { timeoutMs?: number; retryDelaysMs?: readonly number[] };
+export type SkillFetchOptions = { timeoutMs?: number; installDir?: string; retryDelaysMs?: readonly number[] };
 
 export async function fetchRemoteSkillReference(options?: SkillFetchOptions): Promise<RemoteSkillReference> {
+  const identity = resolveInstallIdentity(options?.installDir);
+  const { channel, installDir } = identity;
+  if (process.env.QBASE_CHANNEL !== undefined && process.env.QBASE_CHANNEL !== channel)
+    throw Error("请先完成本地服务切轨，再安装 Skill");
+  const bytes = await download(`${distributionBase}/channels/v2/${channel}.json`, 2 ** 20, options?.timeoutMs, options?.retryDelaysMs);
+  const { skill } = project(JSON.parse(bytes.toString()), channel, `${process.platform}-${process.arch}`);
+  const reference = await projectedReference(channel, skill, options);
+  if (skill) {
+    const local = await readOptional(readReleaseReceiptPath(installDir));
+    const installed = local && JSON.parse(local.toString().replace(/^\uFEFF/, ""));
+    if (identity.kind === "source" || !compatible(channel, installed?.version, skill))
+      throw Error("requires_cli_update: 请先更新同轨本地服务，再安装 Skill（源码构建无法确认发行版本）");
+  }
+  return reference;
+}
+
+export function compatible(channel: Channel, version: string, ref: Pick<SkillRef, "min_cli_version" | "requires_capabilities">) {
+  return !ref.requires_capabilities?.length && onTrack(version, channel) && onTrack(ref.min_cli_version, channel) &&
+    compareStrictSemver(version, ref.min_cli_version)! >= 0;
+}
+
+export async function projectedReference(channel: Channel, ref: SkillRef | null | undefined,
+  options?: SkillFetchOptions): Promise<RemoteSkillReference> {
+  if (ref) return { version: ref.skill_version, sha256: ref.entry_sha256, bundle: ref, channel };
+  if (ref === null || channel !== "beta") throw Error("Skill unavailable on this channel");
   const manifest = JSON.parse((await download(`${site}/manifest.json`, 2 ** 20, options?.timeoutMs, options?.retryDelaysMs)).toString());
-  if (manifest.schema_version !== 1 || manifest.skill?.name !== "qbase-vault" || manifest.skill.url !== skillUrl) {
+  if (manifest.schema_version !== 1 || manifest.skill?.name !== "qbase-vault" || manifest.skill.url !== skillUrl ||
+      (manifest.skill.channel !== undefined && manifest.skill.channel !== "beta")) {
     throw new Error("Invalid qbase Skill manifest");
   }
   const sha256 = checksum(manifest.skill.sha256);
@@ -114,29 +143,6 @@ export async function antigravityTargetHomes(home = homedir(), env = process.env
 // already exist. An empty legacy home must never turn a current install into an outdated one.
 export function antigravityCopiesOutdated(primaryInstalled: boolean, installedCopiesOutdated: boolean[]): boolean {
   return installedCopiesOutdated.length > 0 && (!primaryInstalled || installedCopiesOutdated.some(Boolean));
-}
-
-export type SkillCopyStatus = "current" | "different" | "not-installed" | "unavailable";
-
-export async function antigravitySkillStatus(
-  expectedSha256: string,
-  home = homedir(),
-  env = process.env,
-): Promise<SkillCopyStatus> {
-  const homes = antigravityHomes(home, env);
-  let copies: Array<Buffer | undefined>;
-  try {
-    copies = await Promise.all(homes.map(dir => readSkillFile(join(dir, "skills", "qbase-vault", "SKILL.md"))));
-  } catch {
-    return "unavailable";
-  }
-  const installed = copies.filter((bytes): bytes is Buffer => bytes !== undefined);
-  if (!installed.length) return "not-installed";
-  const outdated = antigravityCopiesOutdated(
-    copies[0] !== undefined,
-    installed.map(bytes => digest(bytes) !== expectedSha256),
-  );
-  return outdated ? "different" : "current";
 }
 
 // Keep linked candidates visible so a write cannot silently skip a managed path.
