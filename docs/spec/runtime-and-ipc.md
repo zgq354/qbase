@@ -263,7 +263,7 @@ Windows 未签名桌面常驻进程若高频派生隐藏 `git.exe`，会放大 `
 
 | 类型 | 目标进程 | Windows 启动要求 | 归属位置 | 说明 |
 |---|---|---|---|---|
-| CUI（控制台/后台） | `git.exe` | `windowsHide: true` | `runtime-node/src/vault/git.ts` | 仓库读取、提交与镜像 |
+| CUI（控制台/后台） | `git.exe` | `windowsHide: true` / `CREATE_NO_WINDOW` | `runtime-node/src/vault/git.ts`、`shell-tauri/src/bootstrap/mod.rs` | 仓库读取、提交、镜像与受管运行时探针 |
 | CUI（控制台/后台） | `node.exe` | `windowsHide: true` / `CREATE_NO_WINDOW` | `runtime-node/src/runtime/daemon.ts`、`distribution/distribution.ts`、`shell-tauri/src/bootstrap/mod.rs` | 后台 Daemon、发布验证与受管探针 |
 | CUI（控制台/后台） | `qbase.cmd` | `CREATE_NO_WINDOW` | `shell-tauri/src/platform/paths.rs` | 桌面壳经受管入口启动本地服务 |
 | CUI（控制台/后台） | `powershell.exe` | `windowsHide: true` / `CREATE_NO_WINDOW` | `runtime-node` 冷路径（`ipc-security.ts`、`install-lock.ts`、`managed-launcher.ts`、`windows-archive.ts`、`gui-native.ts`）与 `shell-tauri/src/bootstrap/user_path.rs` | 仅限启动或安装/更新/卸载冷路径；桌面壳常驻热路径禁派脚本（见 `desktop-shell.md` §2.1） |
