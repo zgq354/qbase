@@ -26,7 +26,7 @@ import {
 import { classifySucceededToast, describe } from "../result";
 import { useAppStore } from "../store/app-store";
 import { loadSettingsModule } from "./SettingsWindowSurface";
-import { hasAnyUpdateNotice } from "../data/update-notice";
+import { updateNoticeTarget } from "../data/update-notice";
 
 const loaders = {
   overview: () => import("../modules/overview/overview"),
@@ -537,6 +537,8 @@ export function MainWindowSurface({
     );
   }
 
+  const noticeTarget = updateNoticeTarget(passiveReport, guiUpdate, host.guiVersion, autoCheckUpdates, passiveSupported, desktop);
+  const showUpdate = noticeTarget && noticeTarget !== routeNav;
   const pageHeader = (
     <>
       <header className="page-header">
@@ -553,17 +555,19 @@ export function MainWindowSurface({
           </button>
           <h1>{activeTitle}</h1>
         </div>
-        {(() => {
-          const hasAnyUpdate = hasAnyUpdateNotice(passiveReport, guiUpdate, host.guiVersion, autoCheckUpdates, passiveSupported, desktop);
-          return (connectionStatus || hasAnyUpdate) && (
+        {(connectionStatus || showUpdate) && (
           <div className="topbar-actions">
-            {hasAnyUpdate && (
-              <button type="button" className="update-hint update-hint-btn" onClick={() => onOpenSettings("about")}>有新版本可用 · 前往更新</button>
+            {showUpdate && (
+              <button type="button" className="update-hint update-hint-btn"
+                onClick={() => noticeTarget === "integrations"
+                  ? onNavigate(vault?.vaultKey ?? "", "integrations")
+                  : onOpenSettings("about")}>
+                {noticeTarget === "integrations" ? "Skill 有新版本 · 前往更新" : "有新版本可用 · 前往更新"}
+              </button>
             )}
             {connectionStatus}
           </div>
-          );
-        })()}
+        )}
       </header>
 
       {sessionExpired && (

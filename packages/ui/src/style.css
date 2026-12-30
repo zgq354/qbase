@@ -2946,11 +2946,29 @@ body.ds-dialog-open {
   overflow-x: hidden;
 }
 
-.integration-group-actions {
-  display: flex;
-  justify-content: flex-end;
+.integration-group > .status-banner {
+  align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+
+.integration-group .banner-body {
+  flex-basis: 16rem;
+}
+
+.integration-group .banner-detail {
+  opacity: 1;
+}
+
+.integration-group .banner-actions {
+  margin-inline-start: auto;
+}
+
+.integration-group .banner-actions :where(.mini-btn) {
+  background: var(--paper);
 }
 
 .integration-group-head .mini-btn {

@@ -352,6 +352,38 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     </button>
   );
 
+  const skillVersion = skill?.latestVersion ? `（${skill.latestVersion}）` : "";
+  const incompatible = skill?.status === "installed_skill_incompatible";
+  const showSkillBanner = blocked || (skill?.status === "update_available" && (canBatch || skill.summary));
+  const skillBanner = showSkillBanner && (
+    <div className={blocked ? "status-banner banner-warn" : "status-banner"} role="status">
+      <div className="banner-body">
+        <strong className="banner-title">
+          {incompatible ? "本地服务版本过低，无法使用已安装的 Skill"
+            : blocked ? `有新版 Skill${skillVersion}，需先更新本地服务` : `发现新版 Skill${skillVersion}`}
+        </strong>
+        <span className="banner-detail">
+          {skill?.summary || (incompatible ? "更新本地服务后即可继续使用。"
+            : blocked ? "更新本地服务后再同步新版 Skill。" : "多个 AI 助手的 Skill 可以一起更新。")}
+        </span>
+      </div>
+      {(blocked || canBatch) && (
+        <div className="banner-actions">
+          {blocked ? (
+            <button type="button" className="mini-btn" onClick={() => host.openSurface("settings", { section: "about" })}>
+              更新本地服务
+            </button>
+          ) : (
+            <button type="button" className="mini-btn" onClick={() => void updateAll()}
+              disabled={isDisconnected || batch.isPending || installMutation.isPending || uninstallMutation.isPending || checkSkillUpdates.isPending}>
+              <ActionLabel idle="全部更新 Skill" pending="更新中…" loading={batch.isPending} />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="module-stack">
       {showHeader && (
@@ -398,20 +430,9 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
               <div className="integration-group">
                 <div className="integration-group-head">
                   <div className="integration-group-label">本机已检测到</div>
-                  <div className="integration-group-actions">
-                    {canBatch && <button type="button" className="mini-btn" onClick={() => void updateAll()}
-                      disabled={isDisconnected || batch.isPending || installMutation.isPending || uninstallMutation.isPending || checkSkillUpdates.isPending}>
-                      <ActionLabel idle="全部更新 Skill" pending="更新中…" loading={batch.isPending} />
-                    </button>}
-                    {checkSkillUpdatesButton}
-                  </div>
+                  {checkSkillUpdatesButton}
                 </div>
-                {skill?.summary && (blocked || skill.status === "update_available") &&
-                  <p className="muted-copy">Skill {skill.latestVersion} · {skill.summary}</p>}
-                {blocked && <div className="session-notice" role="status">
-                  <span>有新版 Skill，需先更新本地服务后再同步</span>
-                  <button type="button" className="mini-btn" onClick={() => host.openSurface("settings", { section: "about" })}>更新本地服务</button>
-                </div>}
+                {skillBanner}
                 <div className="integration-list">{detectedClients.map(renderClientRow)}</div>
               </div>
             ) : (
