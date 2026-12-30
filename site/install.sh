@@ -103,7 +103,7 @@ const { createHash } = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 const { isDeepStrictEqual } = require("node:util");
 const [managed, oldArg, oldReceipt, oldMarker] = process.argv.slice(2);
-const old = oldArg || "";
+const old = oldArg && oldArg !== "-" ? oldArg : "";
 const windows = process.platform === "win32";
 const platform = process.platform + "-" + process.arch;
 const external = windows ? null : join(process.env.HOME, ".local/bin/qbase");

@@ -168,7 +168,7 @@ const { createHash } = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 const { isDeepStrictEqual } = require("node:util");
 const [managed, oldArg, oldReceipt, oldMarker] = process.argv.slice(2);
-const old = oldArg || "";
+const old = oldArg && oldArg !== "-" ? oldArg : "";
 const windows = process.platform === "win32";
 const platform = process.platform + "-" + process.arch;
 const external = windows ? null : join(process.env.HOME, ".local/bin/qbase");
@@ -570,7 +570,7 @@ $installLock = Open-InstallLock $managed
 try {
 if ($Uninstall) {
     $legacyLock = $null
-    $legacyForUninstall = ''
+    $legacyForUninstall = '-'
     if (Get-Item -LiteralPath $legacy -Force -ErrorAction SilentlyContinue) {
         $legacyLock = Open-InstallLock $legacy
         $legacyForUninstall = $legacy
@@ -678,7 +678,7 @@ try {
     Write-Step '1/6 检测平台 (win32-x64) 并获取 beta v2 清单...'
     $v2Path = Join-Path $stage 'v2.json'
     Get-ReleaseFile 'channels/v2/beta.json' $v2Path
-    $manifest = Get-Content -LiteralPath $v2Path -Raw | ConvertFrom-Json
+    $manifest = [IO.File]::ReadAllText($v2Path, [Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
     if ($manifest.schema_version -ne 2 -or $manifest.channel -cne 'beta' -or
         $manifest.version -isnot [string] -or !$manifest.version.Trim() -or
         $manifest.release_plan_id -isnot [string] -or !$manifest.release_plan_id.Trim() -or
