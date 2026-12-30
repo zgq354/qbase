@@ -17,6 +17,34 @@
 | `summary`（可选） | 非空白单行文本，最多 280 个 Unicode 码点，禁止控制字符及孤立代理项 |
 | `requires_capabilities`（预留可选） | 标识符数组，各段以小写字母开头，后接小写字母、数字或下划线，段间用点分隔 |
 
+### 源码与归档
+
+默认源码目录为 `skills/qbase-vault/`。根目录 `skill.json` 声明 `schema_version: 1`、`name: "qbase-vault"`、`protocol: "qbase/v0"` 和分轨映射 `min_cli_versions`。当前 canary 为 `0.1.0-canary.200`，beta 为 `0.1.0-beta.3`，可增补 stable。仅取目标轨的值作为引用的 `min_cli_version`，缺失或格式不符即拒绝。可选的 `requires_capabilities` 随引用传递。
+
+打包器读取 UTF-8 的 `SKILL.md`，要求文件开头有以 `---` 分隔的 YAML frontmatter，其中有唯一、独占一行、无缩进的 `version: <严格 SemVer>`。缺失、重复或格式异常即拒绝。仅在内存中替换为目标 `skill_version`，以替换后的字节计算摘要和大小，不回写源码。
+
+归档根目录直接包含 `SKILL.md`、可选附属文件（如 `references/guide.md`）与生成的 `skill-manifest.json`。源码根目录的 `skill.json` 不入包，生成清单的路径保留。清单为紧凑 UTF-8 JSON，末尾一个 LF，字段依次为 `schema_version: 1`、`name: "qbase-vault"`、`skill_version`、`files`。数组按路径 ASCII 字典序列出全部安装文件，每项依次为相对路径 `path`、文件原始字节的小写十六进制 `sha256` 和字节数 `size`。清单自身不列入数组。
+
+- 路径以 `/` 分段，限 100 字节。每段匹配 `^[a-zA-Z0-9_+-][a-zA-Z0-9_.+-]*$`，不得以点结尾。拒绝绝对路径、空段、点文件、路径穿越、大小写折叠冲突和 Windows 设备名（CON、PRN、AUX、NUL、COM1–9、LPT1–9，含带扩展名形式）。
+- 拒绝符号链接、硬链接与特殊文件。按路径字典序写入 USTAR 普通文件，不写目录条目或扩展前缀。权限固定为 `0644`，uid、gid、mtime 均为 0，按 512 字节补零，末尾两个零块。gzip 压缩级别 9，mtime 为 0。
+- 归档不超过 2 MiB。最多 64 个文件，正文合计不超过 8 MiB，两项均含包内清单，正文不计 tar 头与填充。`SKILL.md` 注入前后均不超过 256 KiB，源码元数据与包内清单各不超过 64 KiB。
+
+### 独立发布与回滚演练
+
+构建 core 后运行以下命令。目标通道须已有活跃计划。
+
+```sh
+node scripts/release/publish-skill.mjs --dry-run --channel beta --version 0.1.0-beta.4 --summary "更新引导"
+node scripts/release/publish-skill.mjs --dry-run --channel beta --rollback "$release_plan_id"
+```
+
+- `--channel` 必填，取 canary、beta 或 stable。发布时用 `--version` 指定目标轨版本。仅 canary 可省略，使用 runtime-node 包版本的三段数字与完整历史的 `git rev-list --count HEAD` 生成 `-canary.N`，推导时拒绝浅克隆。
+- `--skill-dir <dir>` 可覆盖源码目录。可选 `--summary <text>` 或 `--notes-file <path>`，两者互斥。文件按 UTF-8 读取，移除末尾一个 LF 或 CRLF 后按引用摘要文本规则校验。
+- 先校验各版本均符合目标通道格式，再按严格 SemVer 比较，要求 `min_cli_version <= active.v2.version`。禁止跨轨比较。已有活跃 Skill 时，新版本须更高；同版本仅允许完整引用深度相等的幂等重试，包括三项摘要与全部可选元数据。重试仍生成新计划。
+- `--rollback <release_plan_id>` 与版本、摘要、说明文件及源码目录参数互斥。仅从同轨历史计划恢复 Skill，可显式降级，仍须通过归档校验及当前 CLI 最低版本门禁。历史无引用即拒绝。新计划记录 `skill_rollback_of`。
+- 命令行必须传 `--dry-run`。只读公开对象，在内存模拟归档、历史和指针写入与回读，输出包含通道、CLI 版本、新旧计划 ID、Skill 引用及适用时回滚来源的 JSON，不写真实 R2。
+- `authorizePublish("skill", channel)` 预留真实发布授权。仅允许 GitHub Actions 在 `zgq354/qbase` 的 main 分支运行，工作流引用须匹配该分支，HEAD 须与事件 SHA 一致，已跟踪文件须干净。beta 仅允许 `release-skill.yml` 的 `workflow_dispatch`；canary 允许 `release-skill-canary.yml` 或 `release-canary.yml` 的 `push` 和 `workflow_dispatch`。stable 真实发布继续关闭。
+
 ## MODIFIED
 
 发布器加载历史与活跃计划时校验引用，核实归档存在、大小和 SHA-256 一致，并核对活跃指针与历史清单。每次提交写入新的不可变历史计划，回读验证后切换并回读通道指针。
@@ -33,7 +61,7 @@ R2 GC 保护全部活跃计划、全部 beta 和 stable 历史及保留窗口内
 
 ## REMOVED
 
-无。保留无 Skill 清单兼容性。后续另行定义打包、最低版本比较、官网快照、安装与更新、发布工作流。本次不启用自动发布，不修改顶层规范。
+无。保留无 Skill 清单兼容性。客户端解压、安装与更新、官网快照及真实发布工作流触发留待后续定义。本次不启用自动发布，不修改顶层规范。
 
 ## Verification Scenarios
 
@@ -41,3 +69,8 @@ R2 GC 保护全部活跃计划、全部 beta 和 stable 历史及保留窗口内
 2. 在 UI 构建产物不可用时独立发布和回滚，验证其他组件、版本与说明不变。
 3. 归档缺失、长度或摘要错误时加载失败，指针保持原值。
 4. 对超过 24 小时的归档运行 GC 规划，只有失去所有保护引用的归档可删除。向活跃或历史计划注入非法引用，规划必须失败。
+5. 对同一多文件源码和版本连续打包两次，逐字节比较结果并确认源码目录不变。检查 USTAR 头、校验和、尾部零块、注入版本、清单排序与排除项，重算所有文件和引用摘要。
+6. 验证 100 字节合法路径可用，超长、非 ASCII、穿越、隐藏、设备名、大小写冲突、链接、异常 frontmatter 及超过任一体积或数量上限的输入均被拒绝。
+7. 缺少目标轨最低版本、跨轨、版本格式非法或最低版本高于活跃 CLI 时拒绝，等于时允许。验证同轨序号 10 高于 9，拒绝普通降级和同版本内容或元数据变化，允许完整引用一致的重试。
+8. 用禁止写入的底层存储演练发布与独立回滚，确认模拟计划可回读、其他组件与说明不变。历史缺少 Skill 或要求更高 CLI 时拒绝回滚。省略 `--dry-run` 的命令行调用须失败。
+9. 验证 beta 手动和 canary 允许的工作流事件通过授权，错误工作流、beta push 和 stable 真实发布均被拒绝。
