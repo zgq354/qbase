@@ -1,3 +1,4 @@
+import { skillChannel } from "../tests/skill-channel-fixture.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fetchRemoteSkillReference, skillDigest, skillUrl } from "./skill-files.js";
@@ -10,7 +11,8 @@ function manifest(skill: Record<string, unknown>) {
 
 function mockManifest(t: test.TestContext, body: unknown) {
   let requests = 0;
-  t.mock.method(globalThis, "fetch", async () => {
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("/channels/v2/")) return Response.json(skillChannel());
     requests++;
     return new Response(JSON.stringify(body));
   });

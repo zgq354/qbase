@@ -1,3 +1,4 @@
+import { parseStrictSemver } from "@qbase/core/daemon-protocol";
 import { isAllowedGuiDownloadUrl, parseReleaseNotes } from "@qbase/core/daemon-protocol";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -78,7 +79,7 @@ export function project(manifest: any, channel: string, platform: string) {
     gui = { version: installer.gui_version, delivery: "manual", downloadUrl: installer.url, ...(guiReleaseNotes && { releaseNotes: guiReleaseNotes }) };
   }
   const releaseNotes = parseReleaseNotes(manifest.release_notes);
-  return { v1Receipt, receipt, refs, archive, hasGui, hasAutoGui,
+  return { skill: projectSkill(manifest.components, channel), v1Receipt, receipt, refs, archive, hasGui, hasAutoGui,
     ...(gui && { gui }),
     ...(releaseNotes && { releaseNotes }) };
 }
@@ -100,4 +101,43 @@ export async function fullUi(dir: string, expected: any) {
   if (ui.capability.ui_mode !== "full" || ui.capability.ui_version !== expected.ui_version) return false;
   const bytes = await readFile(join(dir, "ui/ui-manifest.json"));
   return createHash("sha256").update(bytes).digest("hex") === expected.ui_manifest_sha256 && ui.check();
+}
+
+export function onTrack(version: string, channel: string) {
+  const pre = parseStrictSemver(version)?.prerelease;
+  return !!pre && (channel === "stable" ? !pre.length :
+    (channel === "beta" || channel === "canary") && pre.length === 2 && pre[0] === channel &&
+    typeof pre[1] === "bigint" && pre[1] > 0n);
+}
+
+export interface SkillRef {
+  path: string;
+  sha256: string;
+  size: number;
+  manifest_sha256: string;
+  entry_sha256: string;
+  skill_version: string;
+  min_cli_version: string;
+  requires_capabilities?: string[];
+}
+
+// undefined permits transition fallback. null explicitly forbids it.
+function projectSkill(components: any, channel: string): SkillRef | null | undefined {
+  if (!Object.hasOwn(components, "skill")) return undefined;
+  try {
+    const ref = components.skill;
+    component("skill", ref, "tar.gz");
+    checksum(ref.entry_sha256);
+    checksum(ref.manifest_sha256);
+    if (ref.name !== "qbase-vault" || ref.protocol !== "qbase/v0" || ref.size > 2 ** 21 ||
+        !onTrack(ref.skill_version, channel) || !onTrack(ref.min_cli_version, channel)) return null;
+    const { summary, requires_capabilities: caps } = ref;
+    if (summary !== undefined && (typeof summary !== "string" || !summary.trim() || [...summary].length > 280 ||
+        /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u.test(summary))) return null;
+    if (caps !== undefined && (!Array.isArray(caps) || !caps.every(id =>
+      typeof id === "string" && /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/.test(id)))) return null;
+    return ref;
+  } catch {
+    return null;
+  }
 }

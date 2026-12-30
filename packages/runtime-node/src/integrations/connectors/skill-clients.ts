@@ -1,3 +1,4 @@
+import { inspectCopy } from "../../distribution/skill-bundle.js";
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -129,7 +130,7 @@ export async function probeSkillClientDetailed(
 ): Promise<SkillClientProbeOutcome> {
   const ref = reference ?? (await resolveBundledSkillReference(ctx.expectedSkillVersion, ctx.expectedSkillSha256));
   const homes = candidateHomes(target, ctx);
-  const probes = await Promise.all(homes.map(dir => probeHome(target, dir, ref)));
+  const probes = await Promise.all(homes.map(dir => probeHome(target, dir, ref, ctx.expectedSkillManifest)));
   if (target === "agy") return mergeAntigravityProbes(probes);
   const blocked = probes.find(p => p.client.linkedExternal) ?? probes.find(p => p.probeError);
   if (blocked) return blocked;
@@ -164,7 +165,7 @@ function candidateHomes(target: SkillClientTarget, ctx: ConnectorProbeContext) {
   return [(ctx.clientHomes ?? skillClientHomes())[target] ?? ""];
 }
 
-async function probeHome(target: SkillClientTarget, dir: string, ref: BundledSkillReference): Promise<SkillClientProbeOutcome> {
+async function probeHome(target: SkillClientTarget, dir: string, ref: BundledSkillReference, expectedManifest?: string): Promise<SkillClientProbeOutcome> {
   const installCommand = `qbase skill install --target ${target}`;
 
   if (!dir) {
@@ -213,25 +214,30 @@ async function probeHome(target: SkillClientTarget, dir: string, ref: BundledSki
   }
 
   const detected = await dirExists(dir);
-  const skillFile = join(dir, "skills", "qbase-vault", "SKILL.md");
+  const skillDir = join(dir, "skills", "qbase-vault");
+  let damaged = false;
+  let linked = false;
 
   let skillInstalled = false;
   let installedVersion: string | undefined;
   let installedSha256: string | undefined;
 
   try {
-    const bytes = await readSkillFile(skillFile);
+    const copy = await inspectCopy(skillDir);
+    damaged = copy.damaged || (copy.present && !!expectedManifest && copy.receipt?.manifest_sha256 !== expectedManifest);
+    skillInstalled = copy.present;
+    const bytes = copy.entry;
     if (bytes) {
-      skillInstalled = true;
-      installedSha256 = sha256Hex(bytes);
+      installedSha256 = copy.sha;
       installedVersion = parseSkillVersionFromMarkdown(bytes.toString("utf8"));
     }
-  } catch {
-    // Not installed or unreadable
+  } catch (error) {
+    linked = error instanceof SkillTargetLinkedError;
+    damaged = true;
   }
 
   const outdated =
-    skillInstalled &&
+    (damaged && !linked) || skillInstalled &&
     (ref.sha256 !== null
       ? installedSha256 !== ref.sha256
       : ref.version !== null && Boolean(installedVersion && installedVersion !== ref.version));
@@ -242,6 +248,7 @@ async function probeHome(target: SkillClientTarget, dir: string, ref: BundledSki
       label: CLIENT_LABELS[target],
       detected,
       skillInstalled,
+      ...(linked && { linkedExternal: true }),
       ...(installedVersion ? { installedVersion } : {}),
       expectedVersion: ref.version,
       outdated,
