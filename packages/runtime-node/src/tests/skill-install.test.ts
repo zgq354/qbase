@@ -186,11 +186,27 @@ test("Antigravity group rolls back failed writes, recovers a killed writer and s
   const { root, dir, publish, remote, installDir } = await fixture(t);
   const dirs = ["config", "antigravity-cli"].map(home => join(root, ".gemini", home, "skills"));
   const files = dirs.map(dir => join(dir, "qbase-vault", "SKILL.md"));
-  const initial = remote.pack;
+  await writeFile(join(dir, "guide"), "old");
+  await mkdir(join(dir, "topic"));
+  await writeFile(join(dir, "topic", "old.md"), "topic");
+  const initial = remote.pack = publish(4);
   await installSkillDirectories(dirs, undefined, installDir);
   const personal = join(dirs[1]!, "qbase-vault", "notes.md");
   await writeFile(personal, "personal");
-  await writeFile(join(dir, "guide.md"), "new");
+  await rm(join(dir, "guide"));
+  await mkdir(join(dir, "guide"));
+  await writeFile(join(dir, "guide", "new.md"), "new");
+  await rm(join(dir, "topic"), { recursive: true });
+  await writeFile(join(dir, "topic"), "updated");
+  async function assertOriginal() {
+    for (const skills of dirs) {
+      const target = join(skills, "qbase-vault");
+      assert.deepEqual(await readFile(join(target, "SKILL.md")), initial.entryBytes);
+      assert.equal(await readFile(join(target, "guide"), "utf8"), "old");
+      assert.equal(await readFile(join(target, "topic", "old.md"), "utf8"), "topic");
+      assert.equal(JSON.parse(await readFile(receiptPath(target), "utf8")).manifest_sha256, initial.ref.manifest_sha256);
+    }
+  }
   remote.pack = publish(5);
   const module = new URL("../integrations/skill-installation.js", import.meta.url).href;
   async function child(mode: string) {
@@ -222,6 +238,7 @@ test("Antigravity group rolls back failed writes, recovers a killed writer and s
       }
       const rename = fs.rename;
       fs.rename = async (a, b) => {
+        if ("${mode}" === "nested" && b === ${JSON.stringify(join(dirs[0]!, "qbase-vault", "guide", "new.md"))}) process.exit(78);
         if (b === ${JSON.stringify(files[0])}) {
           if ("${mode}" === "hold") {
             await fs.writeFile(held, "held");
@@ -239,17 +256,24 @@ test("Antigravity group rolls back failed writes, recovers a killed writer and s
         new Response(Buffer.from("${remote.pack.bytes.toString("base64")}", "base64"));
       await installSkillDirectories(${JSON.stringify(dirs)}, undefined, ${JSON.stringify(installDir)});
     `;
-    return promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { windowsHide: true });
+    // Node 24.24 defaults to the native environment even after replacing process.env.
+    const env = { ...process.env, QBASE_DATA_HOME: root, HOME: root, USERPROFILE: root, XDG_DATA_HOME: root };
+    return promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], { windowsHide: true, env });
   }
-  await assert.rejects(child("fail"), /injected failure/);
-  for (const file of files) assert.deepEqual(await readFile(file), initial.entryBytes);
+  await assert.rejects(child("fail"), { code: 1, stderr: /Error: injected failure/ });
+  await assertOriginal();
+  const next = remote.pack;
+  await assert.rejects(child("nested"), { code: 78 });
+  remote.pack = initial;
+  await installSkillDirectories([dirs[0]!], undefined, installDir);
+  await assertOriginal();
+  remote.pack = next;
   await assert.rejects(child("kill"), { code: 77 });
   assert.deepEqual(await readFile(files[1]!), remote.pack.entryBytes);
-  const next = remote.pack;
   remote.pack = initial;
   // Retrying only the untouched home must still undo the other home's committed receipt.
   await installSkillDirectories([dirs[0]!], undefined, installDir);
-  for (const file of files) assert.deepEqual(await readFile(file), initial.entryBytes);
+  await assertOriginal();
   remote.pack = next;
   await Promise.all([child("hold"), child("wait")]);
   for (const file of files) assert.deepEqual(await readFile(file), remote.pack.entryBytes);
@@ -276,4 +300,34 @@ test("verified staging rejects mismatched digests, unlisted files, omissions and
     await assert.rejects(install(), /Invalid Skill/);
   }
   await assert.rejects(readFile(join(target, "SKILL.md")), { code: "ENOENT" });
+});
+
+test("owned files and nested directories can trade places without claiming unrelated contents", async t => {
+  const { dir, target, publish, remote, install, remove } = await fixture(t);
+  const source = join(dir, "guide");
+  const dest = join(target, "guide");
+  await writeFile(source, "single");
+  remote.pack = publish(4);
+  await install();
+  await rm(source);
+  await mkdir(join(source, "sub"), { recursive: true });
+  await writeFile(join(source, "sub", "a.md"), "A");
+  await writeFile(join(source, "b.md"), "B");
+  remote.pack = publish(5);
+  await install();
+  assert.equal(await readFile(join(dest, "sub", "a.md"), "utf8"), "A");
+  const receipt = await readFile(receiptPath(target));
+  await rm(source, { recursive: true });
+  await writeFile(source, "combined");
+  remote.pack = publish(6);
+  const personal = join(dest, "sub", "personal");
+  await writeFile(personal, "mine");
+  await assert.rejects(install(), /Local changes/);
+  assert.deepEqual(await readFile(receiptPath(target)), receipt);
+  assert.equal(await readFile(personal, "utf8"), "mine");
+  assert.equal(await readFile(join(dest, "b.md"), "utf8"), "B");
+  await rm(personal);
+  await install();
+  assert.equal(await readFile(dest, "utf8"), "combined");
+  await remove();
 });
