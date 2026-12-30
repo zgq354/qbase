@@ -43,8 +43,10 @@
 ## 4. 三条在线演进红线
 
 1. **先扩展再收缩（Expand-and-Contract）**。同一 `api_compat` 内只增加可选字段，保留原字段、类型、含义和错误语义。删除或改型须等旧基线退出并切换主版本。
-2. **宽容读取（Tolerant Reader）**。先校验外层对象、数组和必填字段。`capabilities[]` 各项、`DaemonEvent.type`、`connector.kind`、`connector.state` 和 `cloudSyncWarning.provider` 均须匹配 `^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$`。健康响应和每个连接器的能力列表分别最多 256 项。发送端仅编码已知事件类型。未知值可保留，消费方忽略未知事件和能力，对陌生应用状态或同步来源显示通用提示。类型错误、空串或超长值须拒绝。
-3. **双轨过渡**。仍有受支持的 `preview` 客户端按封闭枚举解码时，发送端保留旧集合。连接器能力限于 `open_vault`、`install_skill`、`copy_launch_command`、`copy_starter_prompt`。可用 `supportsNewChat`、`supportsUninstallSkill` 等可选布尔字段承载增量，或仅向明确支持新格式的客户端返回扩展值。旧基线退出后再结束双轨。
+2. **读宽容、写严格**。跨版本读取 HTTP 响应、SSE 事件及其载荷、R2 频道清单、宿主注入对象和站点 `manifest.json` 时，忽略未知附加字段。严禁用 `Object.keys(x).length === N`、`deny_unknown_fields` 或等价规则拒收扩展。未知字段不授予权限。入站写请求（POST/PATCH body）、发布端校验器和单机私有控制面继续使用严格白名单。
+
+   先校验外层对象、数组和必填字段。`capabilities[]` 各项、`DaemonEvent.type`、`connector.kind`、`connector.state` 和 `cloudSyncWarning.provider` 均须匹配 `^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$`。健康响应和每个连接器的能力列表分别最多 256 项。发送端仅编码已知事件类型。未知值可保留，消费方忽略未知事件和能力，对陌生应用状态或同步来源显示通用提示。类型错误、空串或超长值须拒绝。
+3. **双轨过渡**。活跃基线仍按封闭枚举解码时，发送端保留旧集合。连接器能力限于 `open_vault`、`install_skill`、`copy_launch_command`、`copy_starter_prompt`。可用 `supportsNewChat`、`supportsUninstallSkill` 等可选布尔字段承载增量，或仅向明确支持新格式的客户端返回扩展值。旧基线退出后再结束双轨。
 
 ## 5. 三条通信面的能力交换点
 
@@ -57,7 +59,7 @@
 主窗和设置窗均须在进入业务路由前完成认证健康握手。UI 与内置页的认证请求携带 `X-Qbase-Api-Rev: 1`，认证 `GET /v1/health` 公布 `api_rev` 与 `min_ui_rev`，两者当前均为 1。匿名健康数据仅含 `instance_id`。HTTP 修订独立于 IPC 与 `api_compat`，不投影到 Rust。
 
 - `X-Qbase-Api-Rev` 只声明客户端修订，不授予权限。仅接受单个无前导零的十进制正整数，最大 4294967295。重复或非法头返回 `400 BAD_REQUEST`。
-- 默认最低修订为 1，允许 preview 省略该头。认证通过后，`GET /v1/events` 和全部业务读写要求客户端修订（省略按 1）至少达到 `min_ui_rev`，允许高于 `api_rev`。静态页面与资源、匿名和认证健康检查、票据交换、注销及原会话回执查询豁免最低修订检查。
+- 默认最低修订为 1，允许旧客户端省略该头。认证通过后，`GET /v1/events` 和全部业务读写要求客户端修订（省略按 1）至少达到 `min_ui_rev`，允许高于 `api_rev`。静态页面与资源、匿名和认证健康检查、票据交换、注销及原会话回执查询豁免最低修订检查。
 - 低于最低修订时，在订阅或执行前返回 `409 Conflict`。例如最低修订为 2 时返回 `{"ok":false,"code":"UPGRADE_REQUIRED","error":"Client API revision is too old","target":"ui","min_ui_rev":2}`。详见[请求校验](runtime-and-ipc.md#41-通用请求校验护栏)。
 - 缺失或失败的握手为 `unverified`。合法旧响应省略的 `api_rev` 和 `min_ui_rev` 分别按 1 处理，不据此推断可选能力。显式修订须为 1 至 4294967295 的整数，同时提供时须满足 `min_ui_rev <= api_rev`。
 - 先比较服务要求的最低页面修订与当前 UI 修订，再比较服务修订与 UI 要求的最低服务修订。前者过高时更新页面，后者不足时更新本地服务。两项通过才可继续。
@@ -99,12 +101,32 @@
 
 <!-- AUTO-GENERATED:CAPABILITIES:END -->
 
-## 6. 机械兼容门禁
+## 6. 兼容基线台账与生命周期治理
 
-`packages/runtime-node/src/tests/compat-contract.test.ts` 随 `pnpm verify` 运行。真实本地服务返回的健康、仓库列表、摘要、状态、历史、备份、快照写入和应用接入响应须同时通过冻结的 `preview` v1 解码器与当前解码器。安装和卸载 Skill 后分别检查结果。
+维护和测试资源有限，活跃基线数量必须有界。每次发布前核对旧读端的硬约束，按通信面登记版本、回归用例和退役条件。共享同一组约束的版本可合并维护。新版读端放宽校验后，发送端仍须满足所有活跃基线。退役时同步更新台账，移除仅服务于该基线的分支和冻结断言，保留其他基线仍依赖的约束。
 
-合成用例覆盖未知事件、扩展枚举、额外字段和非法结构。冻结规则独立于生产解码逻辑，只有在明确结束对应基线支持并评审兼容影响后才能替换。
+### 6.1 通道支持窗口
 
-### 分发通道断代
+- `canary` 不承诺长期跨版本兼容。允许覆盖安装或卸载程序后重装，绝不清理用户知识库。
+- `beta` 原则上持续维护到对应 `stable` 上线并完成迁移引导。上线前仅在有明确、低冲击的迁移窗口且提供安全卸载重装路径时，才可经评审和事先公告有控断代。公告须说明受影响版本、迁移步骤和数据保留方式，禁止静默破坏用户数据。
+- `stable` 开放后采用有界滚动窗口，例如支持最新 `MINOR` 和上一个相邻基线。超窗后须经显式评审并公告，再摘除基线、回收专属兼容层。
 
-当前活跃通道能力集合为 `stable`、`beta`、`canary`。旧分发 `preview` 客户端持有旧能力数组，不能借别名或宽松解析跨越通道断代；迁移采用卸载旧本地服务后安装 `beta`。受控卸载路径继续只读接受旧 `preview` 收据，Pages 安装入口已切换至 R2 `beta` 清单。
+### 6.2 活跃兼容基线台账
+
+首个公开活跃基线为 `beta` 轨的 `v0.1.0-beta.3`（标签指向 `670b7b9`）。以下各行共同适用 §6.1 的退役条件，即对应正式版上线且完成迁移引导，或完成已公告的受控断代。测试路径相对于 `packages/runtime-node/src/`。
+
+| 基线 | 通信面 | 已知历史硬约束与发送端责任 | 机械回归真源 |
+|---|---|---|---|
+| `v0.1.0-beta.3` | 本地服务 → UI，`GET /v1/update/check?mode=passive` | 旧 `decodePassiveUpdateCheck` 要求 `data` 外层恰含 `status`、`checkedAt`、`report` 三键，不得追加第四键 | `http/loopback.test.ts` 检查真实响应的键集合 |
+| `v0.1.0-beta.3` | 本地服务 → UI，SSE | `preferences.changed` 的 `payload` 必须为 `{}`。事件不带 `vaultKey`，此作用域限制在退役后仍有效 | `http/loopback.test.ts` 检查偏好变更事件 |
+| `v0.1.0-beta.3` | 站点 → CLI，Skill 安装与更新 | 旧 `skill-files.ts` 仅读 `qbase.zgq.me/manifest.json` 中的单文件 `SKILL.md` 入口，不检查 `min_cli_version`。保留原地址、版本与摘要，不得依赖该字段阻止旧 CLI 获取不兼容内容 | `tests/compat-contract.test.ts` 校验站点清单与单文件摘要 |
+
+### 6.3 机械兼容门禁
+
+`pnpm verify` 同时检查两个方向。`packages/core/test/daemon-protocol.test.mjs` 给当前响应对象、列表元素、SSE 事件和载荷注入未知字段，并检查必填字段和事件作用域。新增解码器须补充相应用例。发送端按台账独立检查原始输出，不能只用新版解码器验证。
+
+`tests/compat-contract.test.ts` 复用 `tests/preview-v1.fixture.ts` 中独立冻结的公共协议样本，与当前解码器共同检查真实健康、仓库列表、摘要、状态、历史、备份、快照写入及应用接入响应，包括 Skill 安装与卸载。该样本只覆盖共享行为，不能代替台账中的专属检查。
+
+### 6.4 已退役的 preview 与退场路径
+
+旧 `preview` 分发已断代，不计入活跃基线。旧客户端持有旧能力数组，禁止以通道别名或宽松解析跨代升级。仅在受控卸载时只读接受旧收据。用户保留知识库，卸载旧本地服务后通过官网安装 `beta`，安装入口读取 R2 的 `beta` 清单。

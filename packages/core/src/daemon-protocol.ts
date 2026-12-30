@@ -79,7 +79,7 @@ export function decodeEvent(source: string): DaemonEvent {
     typeof e.payload !== "object" ||
     Array.isArray(e.payload) ||
     ("vaultKey" in e && (typeof e.vaultKey !== "string" || !vaultKeyPattern.test(e.vaultKey))) ||
-    (e.type === "preferences.changed" && ("vaultKey" in e || Object.keys(e.payload).length !== 0)) ||
+    (e.type === "preferences.changed" && "vaultKey" in e) ||
     (e.type === "ready" && (typeof e.payload.instance_id !== "string" || typeof e.payload.watch !== "string")) ||
     (e.type === "watch.degraded" && !["preempted", "os_limit"].includes(e.payload.reason)) ||
     ((e.type.startsWith("vault.") || e.type === "watch.degraded") && !e.vaultKey)
@@ -559,8 +559,8 @@ export function decodePassiveUpdateCheck(x: unknown): PassiveUpdateCheckResponse
   const checkedAt = raw.checkedAt;
   const report = raw.report;
   return checked<PassiveUpdateCheckResponse>(raw,
-    Object.keys(raw).length === 3 && Object.hasOwn(raw, "status") && Object.hasOwn(raw, "checkedAt") && Object.hasOwn(raw, "report") &&
-    ["checked", "cached", "disabled", "backoff", "error"].includes(String(status)) &&
+    Object.hasOwn(raw, "status") && Object.hasOwn(raw, "checkedAt") && Object.hasOwn(raw, "report") &&
+    typeof status === "string" && ["checked", "cached", "disabled", "backoff", "error"].includes(status) &&
     (checkedAt === null || typeof checkedAt === "number" && Number.isSafeInteger(checkedAt) && checkedAt >= 0) &&
     (report === null || (() => { try { decodeUpdateCheck(report); return true; } catch { return false; } })()));
 }

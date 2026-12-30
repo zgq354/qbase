@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -187,4 +188,16 @@ test("future extensions stay readable while malformed fields fail validation", (
   assert.throws(() => current.decodeEvent(event("watch.degraded", {
     vaultKey: "vk_0123456789abcdef", payload: { reason: "bad" },
   })));
+});
+
+test("v0.1.0-beta.3 can still fetch the single-file Skill from the site manifest", async () => {
+  const site = new URL("../../../../site/", import.meta.url);
+  const manifest = JSON.parse(await readFile(new URL("manifest.json", site), "utf8"));
+  assert.equal(manifest.schema_version, 1);
+  assert.equal(manifest.skill.name, "qbase-vault");
+  assert.equal(manifest.skill.url, "https://qbase.zgq.me/skills/qbase-vault/SKILL.md");
+  assert.ok(typeof manifest.skill.version === "string" && manifest.skill.version.trim());
+  const file = await readFile(new URL("skills/qbase-vault/SKILL.md", site));
+  assert.ok(file.length <= 256 * 1024);
+  assert.equal(manifest.skill.sha256, createHash("sha256").update(file).digest("hex"));
 });
