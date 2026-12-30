@@ -119,9 +119,8 @@ export async function getIntegrationsStatus(
   const resultById = new Map(detailedResults.map((r) => [r.status.id, r]));
 
   const clients: IntegrationClientStatus[] = SKILL_CLIENT_TARGETS.map((target) => {
-    const probedClient = resultById.get(target)?.details?.client;
-    if (probedClient) return probedClient;
-    return {
+    const result = resultById.get(target);
+    const client: IntegrationClientStatus = result?.details?.client ?? {
       target,
       label: CLIENT_LABELS[target],
       detected: false,
@@ -130,6 +129,8 @@ export async function getIntegrationsStatus(
       outdated: false,
       installCommand: `qbase skill install --target ${target}`,
     };
+    // Failed probes can carry partial details or no details at all.
+    return result?.status.state === "unknown" ? { ...client, skillOwnership: "unavailable" } : client;
   });
 
   const codexInstalled = Boolean(resultById.get("codex")?.details?.codexAppInstalled);

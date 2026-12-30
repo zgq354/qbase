@@ -5,8 +5,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { decodeIntegrationsStatus, type IntegrationsStatus } from "@qbase/core/daemon-protocol";
+import { decodeIntegrationsStatus, decodeSkillBatch, type IntegrationsStatus } from "@qbase/core/daemon-protocol";
 import { setIntegrationsHooksForTest } from "../integrations/integrations.js";
+import { ConnectorRegistry } from "../integrations/connectors/registry.js";
+import { createSkillClientConnector } from "../integrations/connectors/skill-clients.js";
 import { SkillUpdateCheck, type SkillUpdateReference } from "../integrations/skill-update-check.js";
 import { Loopback } from "../http/loopback-http.js";
 import { StaticUi } from "../http/static-ui.js";
@@ -380,4 +382,61 @@ test("passive and explicit checks share the channel and batch writes isolate loc
   assert.equal((await passive()).report.skillUpdate.status, "requires_cli_update");
   await request(batch, {}, 409);
   assert.equal(packages, 1);
+});
+
+test("unknown Skill probes stay unavailable across checks and batch results", async t => {
+  const root = await mkdtemp(join(tmpdir(), "qbase-skill-unknown-"));
+  const env = process.env;
+  process.env = { ...env, QBASE_DATA_HOME: join(root, "data") };
+  delete process.env.QBASE_CHANNEL;
+  const registry = new ConnectorRegistry();
+  registry.register({
+    ...createSkillClientConnector("claude"),
+    async probeDetailed() { throw Error("unreadable"); },
+  });
+  registry.register({
+    ...createSkillClientConnector("pi"),
+    probeDetailed: () => new Promise(() => {}),
+  });
+  const dsh = createSkillClientConnector("dsh");
+  registry.register({
+    ...dsh,
+    async probeDetailed(ctx) {
+      const result = await dsh.probeDetailed!(ctx);
+      return { ...result, status: { ...result.status, state: "unknown" } };
+    },
+  });
+  const server = await startLoopback(await stageUi(root));
+  t.after(async () => {
+    await server.close();
+    setIntegrationsHooksForTest(null);
+    process.env = env;
+    await rm(root, { recursive: true, force: true });
+  });
+  setIntegrationsHooksForTest({ registry, clientHomes: {}, probeTimeoutMs: 20, skillUpdateCheck: new SkillUpdateCheck() });
+  const realFetch = globalThis.fetch.bind(globalThis);
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (url.startsWith(server.origin)) return realFetch(url, init);
+    if (url.includes("/channels/v2/")) return Response.json(skillChannel());
+    assert.ok(url.endsWith("/manifest.json"));
+    return Response.json({ schema_version: 1, skill: { name: "qbase-vault", version: "0.1.0-dev", url: skillUrl, sha256: remoteSha } });
+  });
+  const { data } = await status(server.origin, server.token, "?checkSkillUpdates=1");
+  assert.equal(data?.skillUpdateCheck?.latestSha256, remoteSha);
+  assert.match(data.connectors?.find(c => c.id === "pi")?.detail ?? "", /timed out/i);
+  const failed = ["claude", "pi", "dsh"];
+  for (const target of failed) {
+    assert.equal(clientStatus(data, target).skillOwnership, "unavailable");
+    assert.equal(data.skillUpdate?.clients.find(c => c.target === target)?.status, "unavailable");
+  }
+  assert.equal(data.skillUpdate?.status, "unavailable");
+  assert.deepEqual(data.skillUpdate.outdatedClients, []);
+  const response = await fetch(server.origin + "/v1/integrations/skills/update-all", {
+    method: "POST", headers: { Authorization: "Bearer " + server.token, "Content-Type": "application/json" }, body: "{}",
+  });
+  assert.equal(response.status, 200);
+  const { results, integrations } = decodeSkillBatch((await response.json() as { data: unknown }).data);
+  assert.equal(integrations.skillUpdate?.status, "unavailable");
+  for (const target of failed) assert.deepEqual(results.find(r => r.target === target),
+    { target, status: "skipped", reason: "无法确认安装状态" });
 });

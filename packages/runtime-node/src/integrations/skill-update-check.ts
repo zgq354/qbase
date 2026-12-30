@@ -67,8 +67,8 @@ export class SkillUpdateCheck {
 export async function describeSkillUpdate(items: IntegrationClientStatus[], ref: RemoteSkillReference | undefined, offline: boolean, channel: string): Promise<SkillUpdate> {
   const clients = await Promise.all(items.map(async (item): Promise<SkillUpdate["clients"][number]> => {
     const ownership = item.skillOwnership;
-    const status = item.linkedExternal ? "linked"
-      : ownership === "unavailable" ? "unavailable"
+    const status = ownership === "unavailable" ? "unavailable"
+      : item.linkedExternal ? "linked"
       : !item.skillInstalled ? "not_installed"
       : !await installedSkillCompatible(item.skillRequirements ?? []) ? "installed_skill_incompatible"
       : ownership === "local_changes" || ownership === "unmanaged" ? ownership

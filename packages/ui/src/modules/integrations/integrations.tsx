@@ -200,7 +200,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
       }
       if (checked.clients.some((c) => c.skillInstalled && c.outdated)) {
         const description = canBatchUpdate(checked)
-          ? "可点击「全部更新 Skill」一键同步，或逐个更新。"
+          ? "可点击「全部更新」一键同步，或逐个更新。"
           : "请点击对应客户端的「更新 Skill」完成同步。";
         toast.info("发现 Skill 更新", { description });
         return;
@@ -376,7 +376,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
           ) : (
             <button type="button" className="mini-btn" onClick={() => void updateAll()}
               disabled={isDisconnected || batch.isPending || installMutation.isPending || uninstallMutation.isPending || checkSkillUpdates.isPending}>
-              <ActionLabel idle="全部更新 Skill" pending="更新中…" loading={batch.isPending} />
+              <ActionLabel idle="全部更新" pending="更新中…" loading={batch.isPending} />
             </button>
           )}
         </div>

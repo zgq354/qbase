@@ -1,7 +1,7 @@
 # Delta: 分发计划中的可选 Skill 引用
 
 - **Status**: Draft
-- **Target Spec**: [多通道分发与更新](../distribution-and-update.md) §3
+- **Target Spec**: [多通道分发与更新](../distribution-and-update.md) §3、[运行态与 IPC](../runtime-and-ipc.md) §4、§6、§8 和 [UI 原则](../ui-principles.md) §5
 
 ## ADDED
 
@@ -95,11 +95,11 @@ R2 GC 保护全部活跃计划、全部 beta 和 stable 历史及保留窗口内
 
 1. 本地服务需要更新（`report.needsUpdate`）、桌面端有可用更新，或 Skill 状态为 `requires_cli_update` / `installed_skill_incompatible` 时，优先显示「有新版本可用 · 前往更新」。即使同时有 Skill 更新或已在「应用接入」，点击仍通过宿主打开设置窗的「关于」更新区。
 2. 本地服务和桌面端均无需更新，仅剩 `skillUpdate.status === "update_available"` 时，在其他页面显示「Skill 有新版本 · 前往更新」。点击保留当前知识库，在主窗切至「应用接入」，不打开设置窗。已在「应用接入」时隐藏这条顶栏提示。
-3. 「本机已检测到」分组头只保留「检查更新」。有摘要或支持批量更新且至少两个受管助手可同步时，分组内的信息卡展示更新说明，并在可批量更新时提供「全部更新 Skill」。单个助手待更新且无摘要时只保留行内操作。需要先升级本地服务时改用警告卡，并提供直达「关于」的按钮。
+3. 「本机已检测到」分组头只保留「检查更新」。有摘要或支持批量更新且至少两个受管助手可同步时，分组内的信息卡展示更新说明，并在可批量更新时提供「全部更新」。单个助手待更新且无摘要时只保留行内操作。需要先升级本地服务时改用警告卡，并提供直达「关于」的按钮。
 
 ## REMOVED
 
-无。保留无 Skill 清单兼容性。真实发布工作流留待后续定义。本次不启用自动发布，顶层规范仅同步生成的能力表。
+无。保留无 Skill 清单兼容性。真实发布工作流留待后续定义。本次不启用自动发布。运行态与 UI 契约已同步至对应权威规范。
 
 ## Verification Scenarios
 
@@ -126,7 +126,8 @@ R2 GC 保护全部活跃计划、全部 beta 和 stable 历史及保留窗口内
 ### 应用接入与更新检查
 
 - 被动响应只含 status、checkedAt、report。被动与手动报告在 report 内、应用接入状态在顶层可选返回 skillUpdate，保留 outdatedSkills 与 skillUpdateCheck。channel、latestVersion、minCliVersion、summary 描述目标轨，clients 逐项记录 target、installedVersion 与 status，outdatedClients 列出可同步目标。总体状态为 current、update_available、requires_cli_update、installed_skill_incompatible 或 unavailable。
-- 同轨远端检查合并并发，成功复用两小时，失败退避十五分钟。手动检查本地服务可强制刷新。普通应用接入读取和关闭自动检查后的被动请求不联网。写入后重读本地副本，旧请求不得覆盖新参考，保留其他组件的检查结果。
+- 同轨远端检查合并并发，成功复用两小时，失败退避十五分钟。手动检查本地服务可强制刷新。`GET /v1/integrations/status?checkSkillUpdates=1` 与被动检查共用缓存。普通应用接入读取和关闭自动检查后的被动请求不联网。写入后重读本地副本，旧请求不得覆盖新参考，保留其他组件的检查结果。
 - qbase skill update [--target <name> | --all] [--json] 默认检查所有目标。具有 integrations.skill_bundle.v1 HTTP 软能力的服务接受读写会话 POST /v1/integrations/skills/update-all，正文为空对象。共享一次包校验，逐目标独立事务，返回 results（target、updated / skipped / failed 状态及可选原因），HTTP 同时返回刷新后的 integrations。版本不满足时先更新本地服务。
-- 验证两个受管客户端待更新时显示摘要和「全部更新 Skill」，其中一个本地改动时其余仍可更新，反馈逐项原因。检查安装、卸载后立即刷新提示，离线与冲突不显示已是最新。最低版本不满足时跳转设置更新区，旧服务隐藏批量操作。
+- 验证两个受管客户端待更新时显示摘要和「全部更新」，其中一个本地改动时其余仍可更新，反馈逐项原因。检查安装、卸载后立即刷新提示，离线与冲突不显示已是最新。最低版本不满足时跳转设置更新区，旧服务隐藏批量操作。
 - 连续验收顶栏跳转。先模拟本地服务或桌面端与 Skill 同时有更新，确认顶栏优先打开设置窗「关于」。完成服务和桌面端更新后刷新报告，确认概览页提示改为 Skill 更新，点击后只切换主窗页面。确认「应用接入」页内展示更新卡片或行内操作，顶栏不重复提示。同步完成后卡片收起，返回概览也不再显示更新提示。
+- 模拟连接器抛错、超时或携带部分详情返回 `unknown`。即使远端参考有效，失败目标仍标记 `skillOwnership: "unavailable"` 和 `unavailable`。无其他待更新项时总体状态为 `unavailable`，批量操作按无法确认安装状态跳过，不能误报未安装。

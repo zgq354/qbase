@@ -73,7 +73,7 @@
 
 <p>若 <code>qbase --help</code> 列出了 <code>skill update</code>，可运行 <code>qbase skill update</code> 或 <code>qbase skill update --all</code>，一次更新多个助手已安装的 Skill。用 <code>--target codex</code> 只更新 Codex，追加 <code>--json</code> 可读取逐项结果。未安装、链接到其他目录、没有安装记录或有本地改动的副本会跳过。若提示本地服务版本过低，先运行 <code>qbase update</code>。</p>
 
-<p>在「应用接入」中也可以查看更新摘要。两个以上助手可更新时，点击「全部更新 Skill」即可同步。关闭自动检查后，仍可点击「检查更新」。</p>
+<p>在「应用接入」中也可以查看更新摘要。两个以上助手可更新时，点击「全部更新」即可同步。关闭自动检查后，仍可点击「检查更新」。</p>
 
 <p>要卸载 Codex 中的 Skill，运行 <code>qbase skill uninstall --target codex</code>。也可用 <code>--dir &lt;skills-dir&gt;</code> 指定安装目录。卸载会保留同目录的其他文件。缺少安装凭据或 <code>SKILL.md</code> 已修改时，命令会停止。请先备份文件，确认放弃修改后再追加 <code>--force</code>。路径包含符号链接时，强制卸载也会停止。</p>
 
