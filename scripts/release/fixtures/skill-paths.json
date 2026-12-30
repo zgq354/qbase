@@ -1,0 +1,4 @@
+{
+  "valid": ["SKILL.md", "references/a+b_1-2.md", "CONTEXT.md"],
+  "invalid": ["", "../x", "a/../x", "./x", ".env", "dir/.git/config", "a//b", "/tmp/a", "C:/x", "a\\b", "a.", "a b", "话.md", "CON.txt", "prn", "AuX.log", "nul", "com1.md", "LPT9/a"]
+}
