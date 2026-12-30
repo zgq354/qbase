@@ -1,3 +1,4 @@
+import { syncSkillSite } from "./release/sync-skill-site.mjs";
 import { syncInstallers } from "./release/sync-installers.mjs";
 import { validateDownloads } from "./release/downloads-schema.mjs";
 import { renderHomeTemplate } from "./release/home-template.mjs";
@@ -463,18 +464,16 @@ function resolveShortRevision() {
   }
 }
 
-const skillSrc = resolve(root, "skills/qbase-vault/SKILL.md");
+const skill = syncSkillSite(root);
 const specDir = resolve(root, "docs/spec");
 const specSrc = resolve(specDir, "protocol-v0.md");
 const onboardingSrc = resolve(root, "docs/onboarding.md");
 const changelogSrc = resolve(root, "CHANGELOG.md");
 const cliPkgPath = resolve(root, "packages/runtime-node/package.json");
 
-mkdirSync(resolve(siteDir, "skills/qbase-vault"), { recursive: true });
 mkdirSync(resolve(siteDir, "spec"), { recursive: true });
 mkdirSync(resolve(siteDir, "docs"), { recursive: true });
 
-copyFileSync(skillSrc, resolve(siteDir, "skills/qbase-vault/SKILL.md"));
 copyFileSync(onboardingSrc, resolve(siteDir, "onboarding.md"));
 copyFileSync(changelogSrc, resolve(siteDir, "changelog.md"));
 
@@ -506,15 +505,20 @@ const specModules = specFiles.map((file) => {
 });
 
 const downloads = validateDownloads(JSON.parse(readFileSync(resolve(root, "docs/releases/downloads.json"), "utf8")));
-const { meta: skillMeta } = parseFrontmatter(readFileSync(skillSrc, "utf8"));
-const skillVersion = skillMeta.version || "0.1.0-dev";
-const skillChannel = skillVersion.includes("-beta.") ? "beta" : skillVersion.includes("-") ? "dev" : "stable";
 const channel = downloads.channel;
 const siteVersion = downloads.version;
 const brandTag = downloads.version;
 const revision = resolveShortRevision();
+function siteTimestamp() {
+  try {
+    const date = execFileSync("git", ["log", "-1", "--format=%cI"], { cwd: root, encoding: "utf8" });
+    return new Date(date.trim()).toISOString();
+  } catch {
+    return new Date(downloads.published_at).toISOString();
+  }
+}
+const updatedAt = siteTimestamp();
 const buildId = channel === "dev" ? `${siteVersion}.${revision}` : siteVersion;
-const skillBuildId = skillChannel === "dev" ? `${skillVersion}.${revision}` : skillVersion;
 
 const cssVersion = sha256File(resolve(siteDir, "assets/style.css")).slice(0, 8);
 const jsVersion = sha256File(resolve(siteDir, "assets/theme.js")).slice(0, 8);
@@ -691,7 +695,7 @@ const manifest = {
   version: siteVersion,
   revision,
   build_id: buildId,
-  updated_at: new Date().toISOString(),
+  updated_at: updatedAt,
   site_url: baseUrl,
   index_md_url: `${baseUrl}/index.md`,
   llms_txt_url: `${baseUrl}/llms.txt`,
@@ -711,14 +715,7 @@ const manifest = {
     sha256: sha256File(specSrc),
     modules: specModules,
   },
-  skill: {
-    name: "qbase-vault",
-    channel: skillChannel,
-    version: skillVersion,
-    build_id: skillBuildId,
-    url: `${baseUrl}/skills/qbase-vault/SKILL.md`,
-    sha256: sha256File(skillSrc),
-  },
+  skill,
   cli: {
     version: cliVersion,
     repo_url: "https://github.com/zgq354/qbase",
@@ -734,7 +731,7 @@ const manifest = {
 writeFileSync(resolve(siteDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
 
 // Generate sitemap.xml
-const today = new Date().toISOString().slice(0, 10);
+const today = updatedAt.slice(0, 10);
 const sitemapEntries = [
   { loc: `${baseUrl}/`, priority: "1.0", changefreq: "weekly" },
   { loc: `${baseUrl}/methodology.html`, priority: "0.9", changefreq: "weekly" },

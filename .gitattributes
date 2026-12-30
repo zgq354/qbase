@@ -3,7 +3,9 @@
 docs/spec/*.md text eol=lf
 site/spec/*.md text eol=lf
 skills/qbase-vault/SKILL.md text eol=lf
-site/skills/qbase-vault/SKILL.md text eol=lf
+# Preserve reviewed archive bytes, including binary assets and original line endings.
+docs/releases/skill/** -text
+site/skills/qbase-vault/** -text
 docs/*.md text eol=lf
 site/docs/*.md text eol=lf
 site/*.md text eol=lf

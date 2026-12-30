@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "qbase-vault",
+  "channel": "beta",
+  "skill_version": "0.1.0-beta.1",
+  "min_cli_version": "0.1.0-beta.3",
+  "protocol": "qbase/v0",
+  "source_plan_id": null,
+  "entry_sha256": "f99cf77d4d41b875596455db923158b7e3d9a436bb382dccef71ffc781ad2806",
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "f99cf77d4d41b875596455db923158b7e3d9a436bb382dccef71ffc781ad2806",
+      "size": 23563
+    }
+  ]
+}
