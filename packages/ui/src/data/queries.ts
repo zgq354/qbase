@@ -11,7 +11,7 @@ import {
   decodeVaults,
   type BackupTarget,
   type DaemonEvent,
-  type IntegrationsStatus,
+  type IntegrationsStatus, type PassiveUpdateCheckResponse,
   type OnboardingContext,
   type Outcome,
   type SkillClientTarget,
@@ -255,9 +255,14 @@ export function useDaemonHealthQuery(client: Client, active: boolean): UseQueryR
 }
 
 export function useUpdateCheckQuery(client: Client): UseQueryResult<UpdateCheckReport, Error> {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: qbaseKeys.updateCheck,
-    queryFn: ({ signal }) => client.checkUpdates(signal),
+    queryFn: async ({ signal }) => {
+      const report = await client.checkUpdates(signal);
+      if (!signal.aborted && report.skillUpdate) void qc.invalidateQueries({ queryKey: qbaseKeys.integrationsStatus });
+      return report;
+    },
     enabled: false,
     staleTime: 60_000,
   });
@@ -372,14 +377,37 @@ export function useAttachVaultMutation(client: Client) {
   });
 }
 
-/** Explicit 「检查更新」: the only Skill status request that may reach the network. */
+function publishSkills(qc: QueryClient, updated: IntegrationsStatus) {
+  for (const queryKey of [qbaseKeys.integrationsStatus, qbaseKeys.updateCheck, qbaseKeys.passiveUpdateCheck])
+    void qc.cancelQueries({ queryKey });
+  qc.setQueryData(qbaseKeys.integrationsStatus, updated);
+  const patch = (report: UpdateCheckReport) => ({
+    ...report,
+    ...(updated.skillUpdate && { skillUpdate: updated.skillUpdate }),
+    outdatedSkills: updated.clients.filter(c => c.skillInstalled && c.outdated && !c.linkedExternal).map(c => c.target),
+  });
+  qc.setQueryData<UpdateCheckReport>(qbaseKeys.updateCheck, old => old && patch(old));
+  qc.setQueryData<PassiveUpdateCheckResponse>(qbaseKeys.passiveUpdateCheck,
+    old => old?.report ? { ...old, report: patch(old.report) } : old);
+}
+
+export function useBatchSkillMutation(client: Client, vaultKey: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => client.updateAllSkills(),
+    onSuccess({ integrations }) {
+      publishSkills(qc, integrations);
+      void qc.invalidateQueries({ queryKey: qbaseKeys.summary(vaultKey) });
+    },
+  });
+}
 export function useCheckSkillUpdatesMutation(client: Client) {
   const qc = useQueryClient();
   return useMutation<IntegrationsStatus, Error, void>({
     mutationFn: () => client.integrationsStatus(AbortSignal.timeout(15000), { checkSkillUpdates: true }),
     onSuccess(updated) {
       // Failure keeps the previous cached rows, so the list never blanks out.
-      qc.setQueryData(qbaseKeys.integrationsStatus, updated);
+      publishSkills(qc, updated);
     },
   });
 }
@@ -389,7 +417,7 @@ function useSkillMutation(vaultKey: string, mutationFn: (target: SkillClientTarg
   return useMutation({
     mutationFn,
     onSuccess(updated) {
-      qc.setQueryData(qbaseKeys.integrationsStatus, updated);
+      publishSkills(qc, updated);
       void qc.invalidateQueries({ queryKey: qbaseKeys.summary(vaultKey) });
       void qc.invalidateQueries({ queryKey: qbaseKeys.updateCheck });
     },

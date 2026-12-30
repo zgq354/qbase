@@ -1,12 +1,14 @@
 import { skillChannel } from "../tests/skill-channel-fixture.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { decodeIntegrationsStatus, type IntegrationsStatus } from "@qbase/core/daemon-protocol";
+import { decodeIntegrationsStatus, decodeSkillBatch, type IntegrationsStatus } from "@qbase/core/daemon-protocol";
 import { setIntegrationsHooksForTest } from "../integrations/integrations.js";
+import { ConnectorRegistry } from "../integrations/connectors/registry.js";
+import { createSkillClientConnector } from "../integrations/connectors/skill-clients.js";
 import { SkillUpdateCheck, type SkillUpdateReference } from "../integrations/skill-update-check.js";
 import { Loopback } from "../http/loopback-http.js";
 import { StaticUi } from "../http/static-ui.js";
@@ -21,7 +23,7 @@ const sha = (content: string) => createHash("sha256").update(content).digest("he
 const bundledSha = sha(bundledSkill);
 const remoteSha = sha(remoteSkill);
 
-async function startLoopback(releaseDir: string) {
+async function startLoopback(releaseDir: string, now = Date.now) {
   let origin = "";
   const loopback = new Loopback(
     new VaultEvents(),
@@ -37,6 +39,7 @@ async function startLoopback(releaseDir: string) {
       origin = value;
     },
     new StaticUi(resolveInstallIdentity(releaseDir)),
+    { now },
   );
   const grant = (await loopback.issue("http.issue_session", "read_write", true)) as unknown as {
     session_token: string;
@@ -90,13 +93,16 @@ test("integrations status only reaches the network for an explicit Skill update 
   let failRemote = false;
   let now = Date.parse("2026-02-03T04:05:06.000Z");
   let remote: SkillUpdateReference = { version: "0.1.0-dev", sha256: remoteSha, checkedAt: "" };
-  const skillUpdateCheck = new SkillUpdateCheck({
-    now: () => now,
-    fetchReference: async () => {
+  const skillUpdateCheck = new SkillUpdateCheck({ now: () => now });
+  const realFetch = globalThis.fetch.bind(globalThis);
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (url.startsWith("http://127.0.0.1:")) return realFetch(url, init);
+    if (url.includes("/channels/v2/")) {
       remoteFetches++;
-      if (failRemote) throw new Error("offline");
-      return { version: remote.version, sha256: remote.sha256 };
-    },
+      return Response.json(failRemote ? {} : skillChannel());
+    }
+    assert.ok(url.endsWith("/manifest.json"));
+    return Response.json({ schema_version: 1, skill: { name: "qbase-vault", url: skillUrl, ...remote } });
   });
 
   setIntegrationsHooksForTest({
@@ -112,7 +118,7 @@ test("integrations status only reaches the network for an explicit Skill update 
     },
   });
 
-  const server = await startLoopback(await stageUi(root));
+  const server = await startLoopback(await stageUi(root), () => now);
   try {
     // 1. Plain load stays offline and reports the bundled Skill as current.
     const baseline = await status(server.origin, server.token);
@@ -285,4 +291,152 @@ test("installing a Skill published after the last check adopts the installed ref
     setIntegrationsHooksForTest(null);
     await server.close();
   }
+});
+
+test("passive and explicit checks share the channel and batch writes isolate local changes", async t => {
+  const root = await mkdtemp(join(tmpdir(), "qbase-skill-batch-"));
+  const env = process.env;
+  process.env = { ...env, QBASE_DATA_HOME: join(root, "data") };
+  delete process.env.QBASE_CHANNEL;
+  const clientHomes = { codex: join(root, "codex"), claude: join(root, "claude"), pi: join(root, "pi") };
+  for (const home of Object.values(clientHomes)) await mkdir(home);
+  setIntegrationsHooksForTest({ clientHomes, skillUpdateCheck: new SkillUpdateCheck() });
+  const server = await startLoopback(await stageUi(root));
+  t.after(async () => {
+    await server.close();
+    setIntegrationsHooksForTest(null);
+    process.env = env;
+    await rm(root, { recursive: true, force: true });
+  });
+  const headers = { Authorization: "Bearer " + server.token, "Content-Type": "application/json" };
+  const request = async (path: string, input?: object, code = 200) => {
+    const response = await fetch(server.origin + "/v1/" + path, {
+      headers, ...(input && { method: "POST", body: JSON.stringify(input) }),
+    });
+    const reply = await response.json() as any;
+    assert.equal(response.status, code, JSON.stringify(reply));
+    return reply.data;
+  };
+  const passive = () => request("update/check?mode=passive");
+  const batch = "integrations/skills/update-all";
+  const real = globalThis.fetch.bind(globalThis);
+  let manifests = 0, packages = 0;
+  let blocked = false;
+  let bytes = bundledSkill;
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (url.startsWith(server.origin)) return real(url, init);
+    if (url.includes("/channels/v2/")) {
+      manifests++;
+      const hash = "a".repeat(64);
+      return Response.json(skillChannel(blocked ? {
+        name: "qbase-vault", protocol: "qbase/v0", skill_version: "0.1.0-beta.9", min_cli_version: "0.1.0-beta.8",
+        path: "blobs/skill/aa/" + hash + ".tar.gz", size: 1, format: "tar.gz", sha256: hash, entry_sha256: hash,
+        manifest_sha256: hash, summary: "改进快照说明。",
+      } : undefined));
+    }
+    if (url.endsWith("/manifest.json")) return Response.json({
+      schema_version: 1, skill: { name: "qbase-vault", version: "0.1.0-dev", url: skillUrl, sha256: sha(bytes) },
+    });
+    assert.equal(url, skillUrl);
+    packages++;
+    return new Response(bytes);
+  });
+  const { writePreferences } = await import("../vault/preferences.js");
+  await writePreferences({ autoCheckUpdates: false });
+  assert.equal((await passive()).status, "disabled");
+  await request("integrations/status");
+  assert.equal(manifests, 0);
+  await writePreferences({ autoCheckUpdates: true });
+  for (const target of Object.keys(clientHomes)) await request("integrations/skill/install", { target });
+  bytes = remoteSkill;
+  manifests = packages = 0;
+  const [result, checked] = await Promise.all([passive(), request("integrations/status?checkSkillUpdates=1")]);
+  assert.deepEqual(Object.keys(result).sort(), ["checkedAt", "report", "status"]);
+  assert.deepEqual(checked.skillUpdate, result.report.skillUpdate);
+  assert.equal(checked.skillUpdate.outdatedClients.length, 3);
+  assert.equal(manifests, 1);
+  await request("integrations/skill/install", { target: "pi" });
+  const cached = await passive();
+  assert.equal(cached.status, "cached");
+  assert.deepEqual(cached.report.outdatedSkills, ["codex", "claude"]);
+  assert.deepEqual(cached.report.skillUpdate.outdatedClients, ["codex", "claude"]);
+  await request("integrations/skill/uninstall", { target: "codex" });
+  assert.deepEqual((await passive()).report.outdatedSkills, ["claude"]);
+  bytes += "new";
+  await request("integrations/skill/install", { target: "codex" });
+  bytes += "latest";
+  const file = join(clientHomes.claude, "skills", "qbase-vault", "SKILL.md");
+  await writeFile(file, "mine");
+  packages = 0;
+  await request(batch, { target: "codex" }, 400);
+  const updated = await request(batch, {});
+  assert.equal(packages, 1);
+  assert.deepEqual(updated.results.filter((r: any) => r.status === "updated").map((r: any) => r.target), ["codex", "pi"]);
+  assert.equal(updated.results.find((r: any) => r.target === "claude").status, "skipped");
+  assert.equal(await readFile(file, "utf8"), "mine");
+  assert.deepEqual((await passive()).report.skillUpdate.outdatedClients, []);
+  blocked = true;
+  const manual = await request("update/check");
+  assert.equal(manual.skillUpdate.status, "requires_cli_update");
+  assert.equal(manual.skillUpdate.summary, "改进快照说明。");
+  assert.equal((await passive()).report.skillUpdate.status, "requires_cli_update");
+  await request(batch, {}, 409);
+  assert.equal(packages, 1);
+});
+
+test("unknown Skill probes stay unavailable across checks and batch results", async t => {
+  const root = await mkdtemp(join(tmpdir(), "qbase-skill-unknown-"));
+  const env = process.env;
+  process.env = { ...env, QBASE_DATA_HOME: join(root, "data") };
+  delete process.env.QBASE_CHANNEL;
+  const registry = new ConnectorRegistry();
+  registry.register({
+    ...createSkillClientConnector("claude"),
+    async probeDetailed() { throw Error("unreadable"); },
+  });
+  registry.register({
+    ...createSkillClientConnector("pi"),
+    probeDetailed: () => new Promise(() => {}),
+  });
+  const dsh = createSkillClientConnector("dsh");
+  registry.register({
+    ...dsh,
+    async probeDetailed(ctx) {
+      const result = await dsh.probeDetailed!(ctx);
+      return { ...result, status: { ...result.status, state: "unknown" } };
+    },
+  });
+  const server = await startLoopback(await stageUi(root));
+  t.after(async () => {
+    await server.close();
+    setIntegrationsHooksForTest(null);
+    process.env = env;
+    await rm(root, { recursive: true, force: true });
+  });
+  setIntegrationsHooksForTest({ registry, clientHomes: {}, probeTimeoutMs: 20, skillUpdateCheck: new SkillUpdateCheck() });
+  const realFetch = globalThis.fetch.bind(globalThis);
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (url.startsWith(server.origin)) return realFetch(url, init);
+    if (url.includes("/channels/v2/")) return Response.json(skillChannel());
+    assert.ok(url.endsWith("/manifest.json"));
+    return Response.json({ schema_version: 1, skill: { name: "qbase-vault", version: "0.1.0-dev", url: skillUrl, sha256: remoteSha } });
+  });
+  const { data } = await status(server.origin, server.token, "?checkSkillUpdates=1");
+  assert.equal(data?.skillUpdateCheck?.latestSha256, remoteSha);
+  assert.match(data.connectors?.find(c => c.id === "pi")?.detail ?? "", /timed out/i);
+  const failed = ["claude", "pi", "dsh"];
+  for (const target of failed) {
+    assert.equal(clientStatus(data, target).skillOwnership, "unavailable");
+    assert.equal(data.skillUpdate?.clients.find(c => c.target === target)?.status, "unavailable");
+  }
+  assert.equal(data.skillUpdate?.status, "unavailable");
+  assert.deepEqual(data.skillUpdate.outdatedClients, []);
+  const response = await fetch(server.origin + "/v1/integrations/skills/update-all", {
+    method: "POST", headers: { Authorization: "Bearer " + server.token, "Content-Type": "application/json" }, body: "{}",
+  });
+  assert.equal(response.status, 200);
+  const { results, integrations } = decodeSkillBatch((await response.json() as { data: unknown }).data);
+  assert.equal(integrations.skillUpdate?.status, "unavailable");
+  for (const target of failed) assert.deepEqual(results.find(r => r.target === target),
+    { target, status: "skipped", reason: "无法确认安装状态" });
 });

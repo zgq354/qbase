@@ -63,7 +63,8 @@ test("settings anchors connect the update CTA, integration CTA, and update refre
   const main = readFileSync(resolve(uiRoot, "src/surfaces/MainWindowSurface.tsx"), "utf8");
   const integrations = readFileSync(resolve(uiRoot, "src/modules/integrations/integrations.tsx"), "utf8");
   const settings = readFileSync(resolve(uiRoot, "src/modules/settings/settings.tsx"), "utf8");
-  assert.match(main, /update-hint update-hint-btn[^>]*onClick=\{\(\) => onOpenSettings\("about"\)\}/);
+  assert.match(main, /update-hint update-hint-btn[^>]*onClick=\{\(\) => noticeTarget === "integrations"\s*\? onNavigate\([^)]+, "integrations"\)\s*: onOpenSettings\("about"\)\}/);
+  assert.match(integrations, /openSurface\("settings", \{ section: "about" \}\)/);
   assert.match(integrations, /openSurface\("settings", \{ section: "cli" \}\)/);
   assert.match(settings, /id="settings-cli"/);
   assert.match(settings, /id="settings-about"/);

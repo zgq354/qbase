@@ -331,3 +331,53 @@ test("owned files and nested directories can trade places without claiming unrel
   assert.equal(await readFile(dest, "utf8"), "combined");
   await remove();
 });
+
+test("packaged CLI updates managed copies once and skips modified secondary files", async t => {
+  const { root, dir, installDir, cli, publish, remote, skills } = await fixture(t);
+  const { build } = await import("esbuild");
+  const entry = join(installDir, "cli.mjs");
+  await build({
+    entryPoints: [join(import.meta.dirname, "..", "cli.js")], outfile: entry, bundle: true, format: "esm", platform: "node",
+    banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+  });
+  const env = {
+    ...process.env, CLAUDE_CONFIG_DIR: join(root, "claude"), PI_CODING_AGENT_DIR: join(root, "pi"),
+    WORKBUDDY_HOME: join(root, "wb"), AGY_HOME: join(root, "agy"), DSH_HOME: join(root, "dsh"),
+  };
+  const extra = join(dir, "guide.md");
+  await writeFile(extra, "old");
+  remote.pack = publish(5);
+  const claude = join(env.CLAUDE_CONFIG_DIR, "skills");
+  const pi = join(env.PI_CODING_AGENT_DIR, "skills");
+  await installSkillDirectories([skills, claude, pi], undefined, installDir);
+  const guide = (home: string) => join(home, "qbase-vault", "guide.md");
+  await writeFile(guide(claude), "mine");
+  await writeFile(extra, "new");
+  remote.pack = publish(6);
+  const preload = join(root, "fetch.mjs");
+  await writeFile(join(root, "bundle"), remote.pack.bytes);
+  await writeFile(preload, [
+    'import { readFileSync, appendFileSync } from "node:fs";',
+    'globalThis.fetch = async url => {',
+    '  if (url.endsWith("/channels/v2/beta.json")) return Response.json(' + JSON.stringify(skillChannel(remote.pack.ref)) + ');',
+    '  if (!url.endsWith(' + JSON.stringify(remote.pack.ref.path) + ')) throw Error("unexpected download");',
+    '  appendFileSync("downloads", "1");',
+    '  return new Response(readFileSync("bundle"));',
+    '};',
+  ].join("\n"));
+  const run = (...args: string[]) => promisify(execFile)(process.execPath, ["--import", "./fetch.mjs", entry, "skill", "update", ...args],
+    { cwd: root, env, windowsHide: true });
+  await assert.rejects(run("--target", "pi", "--all"), /Usage/);
+  await cli("0.1.0-beta.2");
+  await assert.rejects(run("--all"), /qbase update/);
+  await cli("0.1.0-beta.3");
+  const { results } = JSON.parse((await run("--json")).stdout);
+  assert.equal(results.filter((r: any) => r.status === "updated").length, 2);
+  assert.equal(results.find((r: any) => r.target === "claude").status, "skipped");
+  assert.equal(await readFile(guide(skills), "utf8"), "new");
+  assert.equal(await readFile(guide(pi), "utf8"), "new");
+  assert.equal(await readFile(guide(claude), "utf8"), "mine");
+  assert.equal(JSON.parse((await run("--target", "pi", "--json")).stdout).results.length, 1);
+  assert.match((await run("--all")).stdout, /pi skipped/);
+  assert.equal(await readFile(join(root, "downloads"), "utf8"), "1");
+});

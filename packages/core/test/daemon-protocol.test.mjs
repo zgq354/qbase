@@ -65,6 +65,7 @@ const responses = {
   decodeVaultUnregister: { vaultKey, removed: true },
   decodeVaultAttach: { ...vault, mode: "attached" },
   decodeIntegrationsStatus: { clients: [], codexApp: { installed: false }, obsidian: { installed: false, vaultCount: 0 } },
+  decodeSkillBatch: { results: [{ target: "codex", status: "updated" }], integrations: { clients: [], codexApp: { installed: false }, obsidian: { installed: false, vaultCount: 0 } } },
   decodeCheck: {
     report: { ok: true, missingBlobs: [], orphanBlobs: [], brokenBlobLinks: [], unmanagedAttachments: [] },
     systemJunkFiles: [], cleanedJunkFiles: [], fixedLinks: [],
@@ -113,4 +114,16 @@ test("SSE envelopes and payloads accept future fields without changing event sco
   const type = "preferences.changed";
   for (const payload of [undefined, null, [], 1, "bad"]) assert.throws(() => decode({ type, payload }));
   assert.throws(() => decode({ type, payload: {}, vaultKey }));
+});
+
+test("Skill details stay inside the passive report and preserve mixed versions", () => {
+  const skillUpdate = {
+    channel: "beta", latestVersion: "3", status: "update_available", outdatedClients: ["codex", "claude"],
+    clients: ["codex", "claude"].map((target, i) => ({ target, installedVersion: String(i + 1), status: "update_available" })),
+  };
+  const report = { version: "1", available: "1", channel: "beta", needsUpdate: false, outdatedSkills: [], skillUpdate };
+  const response = decodePassiveUpdateCheck({ status: "cached", checkedAt: 1, report });
+  assert.deepEqual(response.report.skillUpdate, skillUpdate);
+  assert.throws(() => decodeUpdateCheck({ ...report, skillUpdate: { ...skillUpdate, clients: [null] } }));
+  assert.throws(() => decodeUpdateCheck({ ...report, skillUpdate: { ...skillUpdate, summary: 1 } }));
 });

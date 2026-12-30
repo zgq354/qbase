@@ -44,7 +44,7 @@ export async function readSkillFile(path: string, limit = MAX_SKILL_FILE_BYTES):
 
 export const skillUrl = `${site}/skills/qbase-vault/SKILL.md`;
 
-export type RemoteSkillReference = { version: string | null; sha256: string; bundle?: SkillRef; channel?: Channel };
+export type RemoteSkillReference = { blocked?: boolean; version: string | null; sha256: string; bundle?: SkillRef; channel?: Channel };
 
 // Single validation site for the published Skill reference: the install digest and
 // the remote update check must agree on what a valid manifest entry looks like.
@@ -54,7 +54,7 @@ export async function fetchRemoteSkillReference(options?: SkillFetchOptions): Pr
   const identity = resolveInstallIdentity(options?.installDir);
   const { channel, installDir } = identity;
   if (process.env.QBASE_CHANNEL !== undefined && process.env.QBASE_CHANNEL !== channel)
-    throw Error("请先完成本地服务切轨，再安装 Skill");
+    throw new SkillInstallError("CONFLICT", "请先运行 qbase update 完成本地服务切轨，再安装 Skill");
   const bytes = await download(`${distributionBase}/channels/v2/${channel}.json`, 2 ** 20, options?.timeoutMs, options?.retryDelaysMs);
   const { skill } = project(JSON.parse(bytes.toString()), channel, `${process.platform}-${process.arch}`);
   const reference = await projectedReference(channel, skill, options);
@@ -62,7 +62,7 @@ export async function fetchRemoteSkillReference(options?: SkillFetchOptions): Pr
     const local = await readOptional(readReleaseReceiptPath(installDir));
     const installed = local && JSON.parse(local.toString().replace(/^\uFEFF/, ""));
     if (identity.kind === "source" || !compatible(channel, installed?.version, skill))
-      throw Error("requires_cli_update: 请先更新同轨本地服务，再安装 Skill（源码构建无法确认发行版本）");
+      throw new SkillInstallError("CONFLICT", "requires_cli_update: 请先运行 qbase update 更新同轨本地服务，再安装 Skill（源码构建无法确认发行版本）");
   }
   return reference;
 }
@@ -210,4 +210,13 @@ export class SkillLocalChangesError extends SkillInstallError {
   constructor(file: string) {
     super("CONFLICT", `Local changes in ${file}; move the file aside or pass --force to uninstall`);
   }
+}
+
+export async function installedSkillCompatible(requirements: { channel: string; minimum: string }[]) {
+  if (!requirements.length) return true;
+  const identity = resolveInstallIdentity();
+  const local = await readOptional(readReleaseReceiptPath(identity.installDir));
+  const installed = local && JSON.parse(local.toString().replace(/^\uFEFF/, ""));
+  return requirements.every(r => r.channel !== identity.channel ||
+    (identity.kind !== "source" && compatible(identity.channel, installed?.version, { min_cli_version: r.minimum })));
 }

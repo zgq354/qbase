@@ -248,9 +248,9 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   assert.doesNotMatch(integrationsSrc, /重新校验|复制命令|同步更新|"其他目录管理"|copyCommand/);
   assert.match(integrationsSrc, /!isLinkedExternal &&\s+isClientAvailable &&\s+\(!clientInfo\?\.skillInstalled \|\| clientInfo\.outdated\)/);
   assert.match(integrationsSrc, /canInstallSkill && clientInfo &&[\s\S]*className="mini-btn btn-primary"[\s\S]*clientInfo\.skillInstalled \? "更新 Skill" : "安装 Skill"/);
-  assert.match(integrationsSrc, /integration-row-meta[\s\S]*skillVersionSubtitle\(clientInfo, checkedRemoteSkill\)/);
+  assert.match(integrationsSrc, /integration-row-meta[\s\S]*skillVersionSubtitle\(clientInfo, checkedRemoteSkill, unknown \? "unavailable" : skill\?\.status\)/);
   assert.match(integrationsSrc, /const checkedRemoteSkill = status\.data\?\.skillUpdateCheck !== undefined/);
-  assert.match(integrationsHelpersSrc, /export function skillVersionSubtitle\(client: IntegrationClientStatus, checkedRemote = false\)/);
+  assert.match(integrationsHelpersSrc, /export function skillVersionSubtitle\(client: IntegrationClientStatus, checkedRemote = false, state\?: string\)/);
   assert.match(integrationsHelpersSrc, /client\.expectedVersion !== client\.installedVersion[\s\S]*· 可更新至 \$\{client\.expectedVersion\}[\s\S]*· 发现内容更新/);
   assert.match(readFileSync(new URL("../src/data/queries.ts", import.meta.url), "utf8"), /invalidateQueries\(\{ queryKey: qbaseKeys\.updateCheck \}\)/);
   assert.match(integrationsSrc, /hasConnectors && connector\?\.supportsUninstallSkill/);
@@ -815,6 +815,10 @@ test("skill subtitles distinguish a version bump from same-version content drift
     skillVersionSubtitle(client({ outdated: true })),
     "当前版本 0.1.0-dev · 发现内容更新",
   );
+  for (const state of ["requires_cli_update", "installed_skill_incompatible", "unavailable"]) {
+    assert.doesNotMatch(skillVersionSubtitle(client({}), true, state), /已是最新/);
+  }
+  assert.match(skillVersionSubtitle(client({ skillOwnership: "local_changes" }), true), /本地文件已修改/);
   // Current against a known or freshly checked remote reference.
   assert.equal(skillVersionSubtitle(client({})), "当前版本 0.1.0-dev · 已是最新");
   assert.equal(

@@ -4,7 +4,7 @@ import { Brand } from "../components/Brand";
 import { BootScreen, DEFAULT_SKELETON_REVEAL_DELAY_MS, ModuleSkeleton } from "../components/ModuleSkeleton";
 import { loadLazyModule, preloadLazyModule, startLazyModule } from "../platform/module-loader";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isKnownDaemonEventType, vaultKeyPattern, type GuiUpdate, type Outcome } from "@qbase/core/daemon-protocol";
 import type { Client } from "../client";
 import { useHostBridge } from "../platform/runtime";
@@ -26,7 +26,7 @@ import {
 import { classifySucceededToast, describe } from "../result";
 import { useAppStore } from "../store/app-store";
 import { loadSettingsModule } from "./SettingsWindowSurface";
-import { hasAnyUpdateNotice } from "../data/update-notice";
+import { updateNoticeTarget } from "../data/update-notice";
 
 const loaders = {
   overview: () => import("../modules/overview/overview"),
@@ -141,7 +141,11 @@ export function MainWindowSurface({
   const host = useHostBridge();
   const hideSidebarBrand = host.desktop && host.platform === "windows";
   const queryClient = useQueryClient();
-  const [passiveReport, setPassiveReport] = useState(() => queryClient.getQueryData?.<{ report?: import("@qbase/core/daemon-protocol").UpdateCheckReport | null }>(qbaseKeys.passiveUpdateCheck)?.report ?? null);
+  const passiveReport = useQuery({
+    queryKey: qbaseKeys.passiveUpdateCheck,
+    queryFn: ({ signal }) => client.checkUpdatesPassive(signal),
+    enabled: false,
+  }).data?.report;
   const autoCheckUpdates = useAppStore((s) => s.autoCheckUpdates);
   const sessionExpired = useAppStore((s) => s.sessionExpired);
   const connection = useAppStore((s) => s.connection);
@@ -174,7 +178,8 @@ export function MainWindowSurface({
         queryFn: ({ signal }) => client.checkUpdatesPassive(signal),
         staleTime: 1500,
       }).then(result => {
-        if (!cancelled) setPassiveReport(result.report);
+        if (!cancelled && (result.report?.skillUpdate || result.status === "error" || result.status === "backoff"))
+          void queryClient.invalidateQueries({ queryKey: qbaseKeys.integrationsStatus });
       }).catch(() => {});
     };
     run();
@@ -532,6 +537,8 @@ export function MainWindowSurface({
     );
   }
 
+  const noticeTarget = updateNoticeTarget(passiveReport, guiUpdate, host.guiVersion, autoCheckUpdates, passiveSupported, desktop);
+  const showUpdate = noticeTarget && noticeTarget !== routeNav;
   const pageHeader = (
     <>
       <header className="page-header">
@@ -548,17 +555,19 @@ export function MainWindowSurface({
           </button>
           <h1>{activeTitle}</h1>
         </div>
-        {(() => {
-          const hasAnyUpdate = hasAnyUpdateNotice(passiveReport, guiUpdate, host.guiVersion, autoCheckUpdates, passiveSupported, desktop);
-          return (connectionStatus || hasAnyUpdate) && (
+        {(connectionStatus || showUpdate) && (
           <div className="topbar-actions">
-            {hasAnyUpdate && (
-              <button type="button" className="update-hint update-hint-btn" onClick={() => onOpenSettings("about")}>有新版本可用 · 前往更新</button>
+            {showUpdate && (
+              <button type="button" className="update-hint update-hint-btn"
+                onClick={() => noticeTarget === "integrations"
+                  ? onNavigate(vault?.vaultKey ?? "", "integrations")
+                  : onOpenSettings("about")}>
+                {noticeTarget === "integrations" ? "Skill 有新版本 · 前往更新" : "有新版本可用 · 前往更新"}
+              </button>
             )}
             {connectionStatus}
           </div>
-          );
-        })()}
+        )}
       </header>
 
       {sessionExpired && (

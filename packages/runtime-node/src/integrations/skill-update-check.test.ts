@@ -64,3 +64,13 @@ test("SkillUpdateCheck keeps the previous reference when a refresh fails or the 
   );
   assert.equal(check.current()?.version, "0.3.0");
 });
+
+test("an earlier check cannot replace a reference adopted by a completed write", async () => {
+  const pending = Promise.withResolvers<{ version: string; sha256: string }>();
+  const check = new SkillUpdateCheck({ fetchReference: () => pending.promise });
+  const request = check.refresh();
+  const installed = check.remember({ version: "2", sha256: "a".repeat(64) });
+  pending.resolve({ version: "1", sha256: "b".repeat(64) });
+  assert.equal(await request, installed);
+  assert.equal(check.current(), installed);
+});

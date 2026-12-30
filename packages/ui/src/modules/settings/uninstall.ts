@@ -20,7 +20,7 @@ export function removableSkills(status: IntegrationsStatus | undefined): Integra
   const connectors = status?.connectors;
   if (!status || !connectors) return [];
   return status.clients.filter(item => {
-    if (!item.skillInstalled || item.linkedExternal) return false;
+    if (!item.skillInstalled || item.linkedExternal || (item.skillOwnership && item.skillOwnership !== "managed")) return false;
     const connector = connectors.find(candidate => candidate.id === item.target);
     return connector?.state !== "linked_external" && Boolean(connector?.supportsUninstallSkill);
   });

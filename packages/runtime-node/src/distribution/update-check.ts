@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { checksum, fullUi, project, validateReceipt } from "./manifest-v2.js";
 import { parseChannel, type Channel, resolveInstallIdentity, version } from "./install-identity.js";
 import { download, MissingManifest, distributionBase, readOptional } from "./distribution-io.js";
-import { compatible, detected, projectedReference } from "./skill-files.js";
+import { type RemoteSkillReference, compatible, detected, projectedReference } from "./skill-files.js";
 import { inspectCopy } from "./skill-bundle.js";
 
 export const parts = ["node", "git", "cli"] as const;
@@ -16,7 +16,7 @@ export function route(currentChannel: Channel, cli?: string) {
   return { currentChannel, targetChannel, channelSource };
 }
 
-export async function planUpdate(installDir: string, routing: ReturnType<typeof route>) {
+export async function planUpdate(installDir: string, routing: ReturnType<typeof route>, onReference?: (ref: RemoteSkillReference) => void) {
   const platform = supportedManagedPlatform();
   const receipt = await readOptional(readReleaseReceiptPath(installDir));
   const installed = receipt && JSON.parse(receipt.toString().replace(/^\uFEFF/, ""));
@@ -61,8 +61,10 @@ export async function planUpdate(installDir: string, routing: ReturnType<typeof 
     const ref = await projectedReference(channel, v2.skill, { timeoutMs: 4000, retryDelaysMs: [] });
     skillSha256 = ref.sha256;
     const blocked = routing.currentChannel !== channel || (v2.skill && !compatible(channel, installed?.version, v2.skill));
+    onReference?.({ ...ref, channel, blocked: !!blocked });
     if (blocked) components.skill = "requires_cli_update";
-    const groups = await detected(name => { components[`skill:${name}`] = "unavailable"; });
+    // HTTP callers project live clients from the connector registry on every read.
+    const groups = onReference ? [] : await detected(name => { components[`skill:${name}`] = "unavailable"; });
     for (const [name, directories] of groups) {
       const key = `skill:${name}`;
       try {
@@ -92,9 +94,9 @@ export async function planUpdate(installDir: string, routing: ReturnType<typeof 
     version: installed?.version ?? version, available: manifest.version as string, channel: routing.targetChannel } };
 }
 
-export async function checkUpdates(options?: { installDir?: string; channel?: string }) {
+export async function checkUpdates(options?: { installDir?: string; channel?: string; onReference?: (ref: RemoteSkillReference) => void }) {
   const identity = resolveInstallIdentity(options?.installDir);
-  return (await planUpdate(identity.installDir, route(identity.channel, options?.channel))).report;
+  return (await planUpdate(identity.installDir, route(identity.channel, options?.channel), options?.onReference)).report;
 }
 
 export function supportedManagedPlatform(): string {

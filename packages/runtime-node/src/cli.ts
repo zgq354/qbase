@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { diagnostic, failureCode, logsPath, readDiagnosticLogs } from "./vault/diagnostics-log.js";
 import { spawn } from "node:child_process";
 import { runSelfUpdate } from "./runtime/updates.js";
+import { updateIntegrationSkills, isSkillClientTarget } from "./integrations/integrations.js";
 import { installSkill, uninstallSkill } from "./integrations/skill-installation.js";
 import { channels, parseChannel } from "./distribution/install-identity.js";
 import { checkUpdates, PortableInstallUnsupportedError, version } from "./distribution/distribution.js";
@@ -65,6 +66,7 @@ function printHelp(): void {
 
 Usage:
   qbase --version
+  qbase skill update [--target <name> | --all] [--json]
   qbase skill uninstall [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>] [--force]
   qbase skill install [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>]
   qbase logs [--source shell|daemon|cli|ui|all] [--lines <n>] [--path] [--json]
@@ -164,6 +166,19 @@ async function main(): Promise<void> {
     return console.log(json ? JSON.stringify(rows) : rows.join("\n") || "暂无诊断日志");
   }
   if (cmd === "--version") return console.log(`qbase ${version}`);
+  if (cmd === "skill" && argv[1] === "update") {
+    const args = argv.slice(2);
+    const json = args.includes("--json");
+    if (json) args.splice(args.indexOf("--json"), 1);
+    const target = args[1];
+    if (args.length && !(args.length === 1 && args[0] === "--all") &&
+        !(args.length === 2 && args[0] === "--target" && isSkillClientTarget(target)))
+      throw Error("Usage: qbase skill update [--target <name> | --all] [--json]");
+    const { results } = await updateIntegrationSkills(isSkillClientTarget(target) ? target : undefined);
+    if (results.some(r => r.status === "failed")) process.exitCode = 1;
+    return console.log(json ? JSON.stringify({ results }) :
+      results.map(r => [r.target, r.status, r.reason].filter(Boolean).join(" ")).join("\n"));
+  }
   if (cmd === "skill" && argv[1] === "uninstall") return console.log(await uninstallSkill(argv.slice(2)));
   if (cmd === "skill" && argv[1] === "install") return console.log(await installSkill(argv.slice(2)));
   const DISTRIBUTION_CAPABILITIES = {

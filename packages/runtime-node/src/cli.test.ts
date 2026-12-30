@@ -40,6 +40,7 @@ const execFileAsync = promisify(execFile);
 test("help presents qbase ui and gui as supported commands", () => {
   const result = spawnSync(process.execPath, [join(import.meta.dirname, "cli.js"), "--help"], { encoding: "utf8" });
   assert.equal(result.status, 0);
+  assert.ok(result.stdout.includes("qbase skill update [--target <name> | --all] [--json]"));
   assert.match(result.stdout, /qbase gui install \| update \| status \[--json\](?! \(experimental\))/);
   assert.match(result.stdout, /qbase ui \[--no-open\] \[--read-only\](?! \(experimental\))/);
 });
