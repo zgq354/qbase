@@ -716,6 +716,10 @@ fn probe_runtime_executable(dir: &Path, part: &str) -> bool {
     cmd.arg("--version");
     if part == "node" {
         cmd.env_remove("NODE_OPTIONS").env_remove("NODE_PATH");
+    } else if part == "git" {
+        cmd.env("GIT_EXEC_PATH", dir.join("git/bin"));
+        #[cfg(target_os = "linux")]
+        cmd.env("LD_LIBRARY_PATH", dir.join("git/lib"));
     }
     cmd.output().ok().is_some_and(|out| {
         out.status.success()
@@ -1021,6 +1025,45 @@ struct RuntimeStage {
     git: RuntimePartAction,
 }
 
+struct ReplacedRuntime {
+    target: std::path::PathBuf,
+    backup: std::path::PathBuf,
+    published: bool,
+}
+
+fn replace_runtime_dir(
+    target: &Path,
+    staged: &Path,
+    backup: &Path,
+    replaced: &mut Vec<ReplacedRuntime>,
+    mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
+) -> Result<()> {
+    rename(target, backup)?;
+    replaced.push(ReplacedRuntime {
+        target: target.to_owned(),
+        backup: backup.to_owned(),
+        published: false,
+    });
+    rename(staged, target)?;
+    replaced.last_mut().unwrap().published = true;
+    Ok(())
+}
+
+fn rollback_replaced_runtimes(
+    replaced: Vec<ReplacedRuntime>,
+    rollback: &mut impl FnMut(io::Result<()>),
+    mut remove_dir_all: impl FnMut(&Path) -> io::Result<()>,
+    mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
+) {
+    for entry in replaced.into_iter().rev() {
+        if entry.published {
+            rollback(remove_dir_all(&entry.target).and_then(|_| rename(&entry.backup, &entry.target)));
+        } else {
+            rollback(rename(&entry.backup, &entry.target));
+        }
+    }
+}
+
 fn commit_release(
     root: &Path,
     stage: &Path,
@@ -1080,12 +1123,13 @@ fn commit_release(
                             uninstall::RuntimePartState::Complete
                             | uninstall::RuntimePartState::IncompleteOwned => {
                                 let backup = temp.join(format!("runtime-backup.{name}.{part}"));
-                                fs::rename(&target, &backup)?;
-                                if let Err(err) = fs::rename(staged, &target) {
-                                    let _ = fs::rename(&backup, &target);
-                                    return Err(err.into());
-                                }
-                                replaced_runtimes.push((target, backup));
+                                replace_runtime_dir(
+                                    &target,
+                                    staged,
+                                    &backup,
+                                    &mut replaced_runtimes,
+                                    |from, to| fs::rename(from, to),
+                                )?;
                             }
                         }
                     }
@@ -1130,8 +1174,8 @@ fn commit_release(
         finish()
     })();
     if result.is_ok() {
-        for (_, backup) in replaced_runtimes {
-            let _ = fs::remove_dir_all(backup);
+        for entry in replaced_runtimes {
+            let _ = fs::remove_dir_all(entry.backup);
         }
         return Ok(());
     }
@@ -1157,9 +1201,12 @@ fn commit_release(
         if created_bin {
             rollback(fs::remove_dir(bin));
         }
-        for (target, backup) in replaced_runtimes.into_iter().rev() {
-            rollback(fs::remove_dir_all(&target).and_then(|_| fs::rename(&backup, &target)));
-        }
+        rollback_replaced_runtimes(
+            replaced_runtimes,
+            &mut rollback,
+            |path| fs::remove_dir_all(path),
+            |from, to| fs::rename(from, to),
+        );
         for path in created_runtimes.into_iter().rev() {
             rollback(fs::remove_dir_all(path));
         }
@@ -1787,8 +1834,16 @@ mod tests {
         );
 
         // Healthy executables -> reusable.
+        // On Linux, bundled Git requires LD_LIBRARY_PATH to point at git/lib.
         write_runtime_fixture(&node_dir, "node", b"#!/bin/sh\necho v24.22.1\n")?;
-        write_runtime_fixture(&git_dir, "git", b"#!/bin/sh\necho 'git version 2.56.1'\n")?;
+        #[cfg(target_os = "linux")]
+        let git_script = format!(
+            "#!/bin/sh\n[ \"$LD_LIBRARY_PATH\" = \"{}\" ] || exit 1\necho 'git version 2.56.1'\n",
+            git_dir.join("git/lib").display()
+        );
+        #[cfg(not(target_os = "linux"))]
+        let git_script = "#!/bin/sh\necho 'git version 2.56.1'\n".to_string();
+        write_runtime_fixture(&git_dir, "git", git_script.as_bytes())?;
         assert_eq!(
             uninstall::inspect_runtime_part(&node_dir, "node")?,
             uninstall::RuntimePartState::Complete
@@ -1995,6 +2050,78 @@ mod tests {
         .is_err());
         assert_eq!(fs::read(existing_node.join("user-file.txt"))?, b"do-not-delete");
         assert_eq!(fs::read(existing_node.join("bin/node"))?, b"#!/bin/sh\necho v24.22.1-fixed\n");
+
+        fs::remove_dir_all(temp)?;
+        Ok(())
+    }
+
+    #[test]
+    fn failed_runtime_publish_tracks_backup_and_propagates_restore_failure() -> Result<()> {
+        let temp = std::env::temp_dir().join(nonce()?);
+        let target = temp.join("runtime/node.target");
+        let staged = temp.join("staged/node.new");
+        let backup = temp.join("backup/node.old");
+        fs::create_dir_all(&target)?;
+        fs::create_dir_all(&staged)?;
+        fs::create_dir_all(backup.parent().unwrap())?;
+        fs::write(target.join("marker"), b"old")?;
+        fs::write(staged.join("marker"), b"new")?;
+
+        let mut replaced = Vec::new();
+        let mut calls = 0usize;
+        let err = replace_runtime_dir(&target, &staged, &backup, &mut replaced, |from, to| {
+            calls += 1;
+            if calls == 1 {
+                fs::rename(from, to)
+            } else {
+                Err(io::Error::new(io::ErrorKind::PermissionDenied, "publish failed"))
+            }
+        });
+        assert!(err.is_err());
+        // Backup is tracked even though publish failed, with published == false.
+        assert_eq!(replaced.len(), 1);
+        assert!(!replaced[0].published);
+        assert!(backup.join("marker").is_file());
+        assert!(!target.exists());
+
+        // If rollback rename also fails, failure is propagated so caller marks RollbackFailed
+        // and preserves the backup directory instead of deleting temp.
+        let mut failures = Vec::new();
+        let mut rollback = |res: io::Result<()>| {
+            if let Err(e) = res {
+                failures.push(e.to_string());
+            }
+        };
+        rollback_replaced_runtimes(
+            replaced,
+            &mut rollback,
+            |_| panic!("unpublished target must not be removed during rollback"),
+            |_, _| Err(io::Error::new(io::ErrorKind::PermissionDenied, "restore failed")),
+        );
+        assert_eq!(failures.len(), 1);
+        assert!(failures[0].contains("restore failed"));
+        assert_eq!(fs::read(backup.join("marker"))?, b"old");
+
+        // When rollback rename succeeds for an unpublished replacement, target is restored directly.
+        let mut restored_list = vec![ReplacedRuntime {
+            target: target.clone(),
+            backup: backup.clone(),
+            published: false,
+        }];
+        let mut restore_failures = Vec::new();
+        let mut ok_rollback = |res: io::Result<()>| {
+            if let Err(e) = res {
+                restore_failures.push(e.to_string());
+            }
+        };
+        rollback_replaced_runtimes(
+            std::mem::take(&mut restored_list),
+            &mut ok_rollback,
+            |_| panic!("unpublished target must not be removed"),
+            |from, to| fs::rename(from, to),
+        );
+        assert!(restore_failures.is_empty());
+        assert_eq!(fs::read(target.join("marker"))?, b"old");
 
         fs::remove_dir_all(temp)?;
         Ok(())
