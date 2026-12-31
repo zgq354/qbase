@@ -15,6 +15,7 @@ import {
   decodeUpdateCheck,
   isAllowedGuiDownloadUrl,
   decodePassiveUpdateCheck,
+  decodeVersionNotice,
   decodeVaultProbe,
   decodeVaultCreate,
   decodeVaultUnregister,
@@ -739,6 +740,12 @@ export async function connect(
       const reply = decodeReply(await res.text());
       if (!reply.ok) throw Object.assign(new Error(reply.error || reply.code), { code: reply.code });
       return decodeVaultCreate(reply.data);
+    },
+    async versionNotice(input: { guiVersion?: string | null }) {
+      const response = await request("update/version-notice", AbortSignal.timeout(5000), input);
+      const reply = await readSessionReply(response);
+      if (!reply.ok) throw Error(reply.code);
+      return { ...decodeVersionNotice(reply.data), serviceNoticeDelivered: response.headers.get("X-Qbase-Service-Notice") === "delivered" };
     },
     async openLogs() {
       await yieldNativeForeground();

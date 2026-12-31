@@ -1043,7 +1043,7 @@ export function createMockClient({
       "vaults", "snapshots", "backups", "onboarding", "integrations",
       CAPABILITIES.DIAGNOSTICS_OPEN_LOGS, CAPABILITIES.DIAGNOSTICS_CLIENT_ERROR,
       CAPABILITIES.HTTP_PREFERENCES_V1, CAPABILITIES.HTTP_BOOTSTRAP_V1, CAPABILITIES.TRAY_MENU, CAPABILITIES.TRAY_ACTION,
-      CAPABILITIES.UPDATE_PASSIVE_CHECK, CAPABILITIES.INTEGRATIONS_SKILL_BUNDLE_V1,
+      CAPABILITIES.UPDATE_PASSIVE_CHECK, CAPABILITIES.UPDATE_VERSION_NOTICE, CAPABILITIES.INTEGRATIONS_SKILL_BUNDLE_V1,
       CAPABILITIES.INTEGRATIONS_SKILL_UNINSTALL, CAPABILITIES.INTEGRATIONS_SKILL_UPDATE_CHECK,
       CAPABILITIES.VAULTS_UNREGISTER, CAPABILITIES.OBSIDIAN_REGISTER,
     ],
@@ -1211,6 +1211,7 @@ export function createMockClient({
     reportClientError(payload) {
       client.reportedClientErrors.push({ ...payload });
     },
+    async versionNotice() { return { notice: null, serviceNoticeDelivered: false }; },
     async openLogs() {
       requireWritable();
       onNativeAction?.({

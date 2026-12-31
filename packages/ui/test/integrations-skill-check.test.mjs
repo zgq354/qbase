@@ -383,3 +383,26 @@ for (const [name, overrides] of [
     assert.deepEqual(calls, [["settings", { section: "about" }]]);
   });
 }
+
+for (const conflict of [false, true]) {
+  test("批量更新过滤良性跳过，" + (conflict ? "保留冲突和失败" : "仅报告成功数"), async t => {
+    await openIntegrations(t, client => {
+      const update = client.updateAllSkills;
+      client.updateAllSkills = async () => {
+        const data = await update();
+        if (conflict) data.results = [
+          { target: "codex", status: "skipped", reason: "本地文件已修改" },
+          { target: "pi", status: "failed", reason: "写入失败" },
+        ];
+        data.results.push({ target: "claude", status: "skipped", reason: "未安装" },
+          { target: "dsh", status: "skipped", reason: "无需更新" });
+        return data;
+      };
+    }, "browser-rw", "skill-batch");
+    (await until(() => one("一键更新"))).click();
+    const message = await until(() => document.querySelector('[data-sonner-toast][data-type="' + (conflict ? "info" : "success") + '"]'));
+    assert.doesNotMatch(message.textContent, /未安装|无需更新/);
+    if (conflict) assert.match(message.textContent, /未更新任何助手的 Skill.*本地文件已修改.*更新失败.*写入失败/);
+    else assert.match(message.textContent, /已更新 3 个助手的 Skill/);
+  });
+}

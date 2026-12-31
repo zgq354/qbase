@@ -1,3 +1,4 @@
+import * as versionFeedback from "../src/data/update-notice.ts";
 import * as protocol from "@qbase/core/daemon-protocol";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -246,8 +247,8 @@ test("workspace header and vault switcher stay quiet when healthy and show excep
     "../platform/runtime": { useHostBridge: () => ({}) },
     "../components/Brand": brand,
     "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../data/update-notice": { ...versionFeedback, updateNoticeTarget: (_report, guiUpdate) => guiUpdate?.state === "available" ? "about" : null },
     "../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
-    "../data/update-notice": { updateNoticeTarget: (_report, guiUpdate) => guiUpdate?.state === "available" ? "about" : null },
     "../data/queries": {
       qbaseKeys: { passiveUpdateCheck: ["passive"] },
       useDaemonHealthQuery: () => ({}),
@@ -330,8 +331,8 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
     "../components/Brand": brand,
     "../platform/module-loader": { loadLazyModule: () => chunk.promise },
     "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../data/update-notice": versionFeedback,
     "../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
-    "../data/update-notice": { updateNoticeTarget: (_report, guiUpdate) => guiUpdate?.state === "available" ? "about" : null },
     "../data/queries": {
       qbaseKeys: { vaults: ["vaults"], onboardingContext: ["context"] },
       useDaemonHealthQuery: () => ({}),
@@ -493,6 +494,7 @@ async function checkReadyRefresh(t, scenario) {
     "../platform/module-loader": { startLazyModule() {} },
     "../platform/runtime": { useHostBridge: () => ({}) },
     "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../data/update-notice": versionFeedback,
     "../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
     "../data/queries": {
       ...queries,
@@ -546,6 +548,7 @@ test("main focus refresh is throttled for four seconds and resumes afterwards", 
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
     "@tanstack/react-query": { useQuery: () => ({}), useQueryClient: () => cache },
     "@qbase/core/daemon-protocol": protocol,
+    "../data/update-notice": versionFeedback,
     "../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
     "../store/app-store": { useAppStore: Object.assign(select => select({}), { getState: () => ({ sessionExpired: false, setWatchedVault() {}, recordDaemonEvent() {} }) }) },
     "../platform/module-loader": { startLazyModule() {} },
@@ -647,6 +650,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
     "../../components/Tooltip": { Tooltip: ({children}) => children },
     "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => {} },
     "../../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../../data/update-notice": versionFeedback,
     "../../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
     "../../store/app-store": { useAppStore: Object.assign(select => select({ autoCheckUpdates: true }), { getState: () => ({ setAutoCheckUpdates() {} }) }) },
     "../../data/queries": {
@@ -794,6 +798,7 @@ test("settings serializes same-render mutations and restart never queries /v1/up
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
     "@tanstack/react-query": { useQueryClient: () => ({ setQueryData() {} }) },
     "../../platform/runtime": { useHostBridge: () => host },
+    "../../data/update-notice": versionFeedback,
     "../../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
     "../../store/app-store": { useAppStore: Object.assign(select => select({ autoCheckUpdates: true }), { getState: () => ({ setAutoCheckUpdates() {} }) }) },
     "../../components/windows/ConfirmDialog": {
@@ -863,6 +868,7 @@ test("settings rechecks updates after core and GUI failure recovery results", ()
       "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
       "@tanstack/react-query": { useQueryClient: () => ({ setQueryData() {} }) },
       "../../platform/runtime": { useHostBridge: () => host },
+      "../../data/update-notice": versionFeedback,
       "../../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
       "../../store/app-store": { useAppStore: Object.assign(select => select({ autoCheckUpdates: true }), { getState: () => ({ setAutoCheckUpdates() {} }) }) },
       "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => ({ result: Promise.resolve(false) }) },
@@ -901,6 +907,7 @@ test("settings about anchor scrolls, highlights, and checks once; invalid anchor
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
     "@tanstack/react-query": { useQueryClient: () => ({ setQueryData() {} }) },
     "../../platform/runtime": { useHostBridge: () => host },
+    "../../data/update-notice": versionFeedback,
     "../../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
     "../../store/app-store": { useAppStore: Object.assign(select => select({ autoCheckUpdates: true }), { getState: () => ({ setAutoCheckUpdates() {} }) }) },
     "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => ({ result: Promise.resolve(false) }) },

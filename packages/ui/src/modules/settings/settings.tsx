@@ -1,3 +1,4 @@
+import { showVersionNotice } from "../../data/update-notice";
 import { offerDisableAutostart, disableBeforeUninstall, removableSkills } from "./uninstall";
 import { ActionLabel } from "../../components/ActionLabel";
 import { CopyTextButton } from "../../components/CopyTextButton";
@@ -168,7 +169,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
     if (result === "failed") toast.error("操作未完成，已重新连接本地服务。");
     if (result === "restart") toast.success("本地服务已重启");
     if (result === "update_core") {
-      toast.success("本地服务已更新");
+      void showVersionNotice(client, host.guiVersion ?? null, toast, true);
       void updateCheck.refetch();
     }
     if (result?.startsWith("update_all_gui_")) {
@@ -181,7 +182,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
       toast.error(result in notices ? `本地服务已更新。${notices[result as keyof typeof notices]}` : "本地服务已更新，桌面端更新失败，请稍后重试。");
       void updateCheck.refetch();
     }
-  }, [result, updateCheck.refetch]);
+  }, [result, updateCheck.refetch, client, host.guiVersion]);
 
   useEffect(() => {
     if (!desktop || !host.cliLauncher.supported || busy) return;
@@ -303,7 +304,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
       if (action === "repair" || action === "uninstall") return;
       // Native restart retires this session. The replacement window loads
       // fresh health and reports completion via the one-shot result.
-      if (action === "restart" && result.started) return;
+      if ((action === "restart" || action === "update_core") && result.started) return;
       toast.success(action === "restart" ? "本地服务已重启" :
         action === "update_core" ? "本地服务已更新" :
         action === "update_all" ? result.started ? "已启动全部更新" : "已全部更新" :

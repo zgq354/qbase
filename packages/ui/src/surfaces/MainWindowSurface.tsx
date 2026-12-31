@@ -26,7 +26,7 @@ import {
 import { classifySucceededToast, describe } from "../result";
 import { useAppStore } from "../store/app-store";
 import { loadSettingsModule } from "./SettingsWindowSurface";
-import { updateNoticeTarget } from "../data/update-notice";
+import { showVersionNotice, updateNoticeTarget } from "../data/update-notice";
 
 const loaders = {
   overview: () => import("../modules/overview/overview"),
@@ -163,6 +163,9 @@ export function MainWindowSurface({
   const [pendingVault, setPendingVault] = useState<{ key: string; fromWelcome: boolean } | null>(null);
 
   const activeSession = !sessionExpired && client.isActive();
+  useEffect(() => {
+    if (activeSession) void showVersionNotice(client, desktop ? host.guiVersion ?? null : undefined, toast);
+  }, [activeSession, client, desktop, host.guiVersion]);
   const passiveSupported = supportsPassiveUpdateCheck(client);
   useEffect(() => {
     if (!activeSession || !passiveSupported || !autoCheckUpdates) return;

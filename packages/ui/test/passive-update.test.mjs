@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { updateNoticeTarget } from "../src/data/update-notice.ts";
+import { formatVersionNoticeToast, showVersionNotice, updateNoticeTarget } from "../src/data/update-notice.ts";
 
 const currentGui = { state: "up_to_date", channel: "beta" };
 const coreReport = { version: "1.0.0", available: "1.1.0", channel: "beta", needsUpdate: true, outdatedSkills: [] };
@@ -56,4 +56,38 @@ test("Skill-only updates lead to integrations unless service or desktop updates 
     assert.equal(target({ ...skill, skillUpdate: { status } }), "about");
   for (const status of ["current", "unavailable"])
     assert.equal(target({ ...skill, skillUpdate: { status } }), null);
+});
+
+test("version feedback distinguishes upgrades from switches for each scope", () => {
+  for (const [kind, level, prefix] of [["upgraded", "success", "已更新至"], ["switched", "info", "已切换至"]]) {
+    const format = (scope, guiVersion = "2") => formatVersionNoticeToast({ kind, scope, serviceVersion: "1", guiVersion });
+    assert.deepEqual(format("all", "1"), { level, title: prefix + " 1" });
+    assert.deepEqual(format("gui"), { level, title: "桌面端" + prefix + " 2" });
+    assert.deepEqual(format("service"), { level, title: "本地服务" + prefix + " 1" });
+    assert.deepEqual(format("all"), { level, title: level === "success" ? "已更新至最新版" : "已切换版本",
+      description: "桌面端 2 · 本地服务 1" });
+  }
+});
+
+test("version feedback gates requests, consumes once and suppresses duplicate settings fallback", async () => {
+  const requests = [], messages = [];
+  const notify = { success: title => messages.push(title) };
+  const client = {
+    scope: "read_write", initialHealth: { capabilities: ["update.version_notice"] },
+    async versionNotice(input) {
+      requests.push(input);
+      return { notice: { kind: "upgraded", scope: "service", serviceVersion: "2" } };
+    },
+  };
+  const show = c => showVersionNotice(c, "1", notify, true);
+  await show({ ...client, scope: "read" });
+  await show({ ...client, initialHealth: {} });
+  assert.deepEqual(requests, []);
+  await Promise.all([show(client), show(client)]);
+  await showVersionNotice({ ...client }, undefined, notify);
+  assert.deepEqual(requests, [{ guiVersion: "1" }, {}]);
+  await show({ ...client, async versionNotice() { return { notice: null }; } });
+  await show({ ...client, async versionNotice() { return { notice: null, serviceNoticeDelivered: true }; } });
+  await show({ ...client, async versionNotice() { throw Error("404"); } });
+  assert.deepEqual(messages, ["本地服务已更新", "本地服务已更新至 2", "本地服务已更新至 2", "本地服务已更新"]);
 });

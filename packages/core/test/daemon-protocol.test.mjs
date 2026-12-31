@@ -58,6 +58,7 @@ const responses = {
   },
   decodeBackups: [{ name: "local", online: true, autoOnSnapshot: false }],
   decodeUpdateCheck: update,
+  decodeVersionNotice: { notice: { kind: "upgraded", scope: "service", serviceVersion: "2.0.0", guiVersion: null, previousServiceVersion: "1.0.0", previousGuiVersion: null, channel: "beta", ...future } },
   decodePassiveUpdateCheck: { status: "checked", checkedAt: 1, report: { ...update, ...future } },
   decodeOnboardingContext: { defaultRoot: "demo", sessionKind: "browser", obsidianInstalled: false, obsidianVaults: [] },
   decodeVaultProbe: { kind: "empty_new", exists: false, alreadyRegistered: false, hasObsidian: false },
