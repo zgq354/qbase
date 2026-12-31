@@ -16,7 +16,7 @@
 - `examples/minimal-vault/` — 最小可跑示例仓，须保证在 Obsidian 与普通编辑器中开箱可读。
 - `site/` — 公开官网与 Skill 分发站产物（`qbase.zgq.me`），由 `scripts/sync-site.mjs` 单源同步生成；修改 `docs/`、`skills/` 或 `CHANGELOG.md` 后须运行 `pnpm site:sync`。
 - `scripts/` — `sync-site.mjs`（Cloudflare Pages 构建入口，路径保持不变）与 `release/`（多通道运行时与 CLI/UI 打包、校验、发布脚本）。
-- `.github/workflows/` — CI 与发布工作流：`ci.yml`（PR 必填 `verify`、迁移回归与站点漂移检查）、`release-canary.yml`（合入 `main` 后自动发布 `canary` CLI/UI）、`release-preview.yml`（仅手动 `workflow_dispatch` 发布与回滚 `preview` CLI/UI）、`release-macos-native.yml` / `release-macos-shell.yml`（受保护 `macos-signing` 环境下的 macOS 原生组件与桌面壳签名公证；桌面壳命中 `packages/shell-tauri/**` 等路径合入 `main` 后自动串行发布至 `canary`，亦支持手动 `workflow_dispatch` 选 `canary` / `preview` 发布）与 `release-windows-shell.yml`（手动构建 Windows 桌面壳）。
+- `.github/workflows/` — `ci.yml` 检查构建、迁移、桌面壳与站点漂移，`ui-preview-pages.yml` 发布 UI 预览。`release-canary.yml` 按路径在单个发布作业内先发布 CLI/UI 再发布 Skill。`release-beta.yml` 与 `release-skill.yml` 分别手动发布或回滚 beta CLI/UI 与 Skill。`release-macos-native.yml` 负责原生组件签名公证，`release-macos-shell.yml` 和 `release-windows-shell.yml` 按路径自动发布 canary 桌面壳，也支持手动发布 beta。`r2-gc.yml` 手动执行存储回收。
 
 ### `packages/runtime-node/src/` 源码组织约定
 
@@ -62,8 +62,8 @@
   - **`main` 分支受保护**：禁止直接 push、禁止 force push、禁止删除分支；所有改动均通过 **短生命周期 feature branch → Pull Request → Squash and merge** 合入（合并后自动删除远端分支）。
   - 避免维护长期并行大分支；尚未面向全量用户开放的新能力通过显式启用开关、`--help` 中的 `(experimental)` 标注或清单静默字段渐进交付，保持 `main` 随时可验证、可发布。
 - **发布轨解耦（`main` 自动推 `canary`，`beta` 手动发版）**：
-  - `main` 每次合入仅自动触发 `release-canary.yml` 推送 `canary` 轨（供前沿自测与尝鲜）；
-  - 面向内测用户的 `beta` 轨完全从 `main` push 解耦，仅通过 `release-beta.yml` 的 `workflow_dispatch` 按节奏手动发布或回滚，避免日常合入直接冲击存量用户。
+  - `main` 合入按路径自动推送 `canary` 轨（供前沿自测与尝鲜）；
+  - 面向内测用户的 `beta` 轨完全从 `main` push 解耦，仅通过对应发布工作流的 `workflow_dispatch` 按节奏手动发布或回滚，避免日常合入直接冲击存量用户。
 - **对外文档口径以 `beta` 为准（全仓文档口径同步原则）**：
   - 所有对外文档（`README.md`、`docs/`、`skills/qbase-vault/SKILL.md`、`CHANGELOG.md` 等）统一以 `beta` 为默认主轨口径；
   - `canary` 仅作为面向开发与前沿自测的自动构建轨如实说明，不作为普通用户默认推荐；
@@ -84,6 +84,10 @@
   1. 本地与 CI 均通过 `pnpm verify`（构建、类型检查、`@qbase/core` 零依赖边界与全部单元测试）以及 `pnpm site:sync` 站点同步漂移检查；
   2. PR 描述至少写清 **Summary（改了什么）**、**Non-goals / Limits（不做什么与边界）** 与 **Verification（本地验证证据）**；
   3. 所有未解决的 review 讨论线程须先完成回复与 resolve。
+
+### 发版准备与核心集成故事入口
+
+参与发版准备的 Agent 须先运行 `node scripts/release/prepare-release.mjs --from <上版标签> --version <目标版本> --json`。若 `docConsistencyReview.required` 为真，安排独立 Agent 按报告目标和手册四项清单只读复核文档。核对[兼容规范](docs/spec/capability-and-compatibility.md) §6 活跃基线与单向落盘边界、§7 核心故事 S1–S6 / M1–M2，按[发版手册](scripts/release/README.md) Stage 1–6 顺序执行。
 
 ## 4. Spec-Driven 轻量变更流
 

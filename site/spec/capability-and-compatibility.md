@@ -135,3 +135,31 @@
 ### 6.4 已退役的 preview 与退场路径
 
 旧 `preview` 分发已断代，不计入活跃基线。旧客户端持有旧能力数组，禁止以通道别名或宽松解析跨代升级。仅在受控卸载时只读接受旧收据。用户保留知识库，卸载旧本地服务后通过官网安装 `beta`，安装入口读取 R2 的 `beta` 清单。
+
+### 6.5 降级与高版本落盘数据止步原则
+
+不承诺跨大格式变更的无损降级回写。旧版遇到不支持的 `backup-manifest.json` 的 `schema_version`、`vault.yaml` 的 `protocol` 或 Skill 收据格式时，必须停止对相应目标的写入，保留原文件并提示升级。切换通道或重装程序不能解除数据格式限制。
+
+任何不可逆落盘升级（含 `canary`）须在合入前于变更说明和发版检查中声明单向边界，列明受影响数据、最低可读写版本、升级前备份和退回步骤。退回 `v0.1.0-beta.3` 前须用新版逐个卸载使用 v2 收据的受管 Skill，保护本地改动。
+
+## 7. 核心 User Story 集成验证集
+
+### 7.1 P0 自动化集成故事
+
+发版前按下表核对 CI 结果。路径相对仓库根目录，分别在 `pnpm verify`、三端迁移测试和桌面壳 Rust 测试中执行。任一故事失败即停止发布。
+
+| 故事 | 验收行为 | 回归入口 |
+|---|---|---|
+| S1 首装冷启动与首条快照备份 | 隔离首装后执行 `qbase init`，写入笔记、收录素材，执行 `qbase snapshot save`，核对本地镜像与 `qbase check` | `scripts/release/migration.test.mjs`、`packages/runtime-node/src/cli.test.ts` |
+| S2 活跃基线原地升级 | `v0.1.0-beta.3 → HEAD` 带运行中的本地服务执行更新，按 §6.2 核对运行时复用、数据与偏好、三键响应和 v1 → v2 收据迁移 | `scripts/release/migration.test.mjs` |
+| S3 跨层版本偏斜与不兼容止步 | 旧读端保留已知能力，缺失可选能力时降级。核对 §6.5 写入边界，遇高版本备份停止同步 | `packages/core/test/daemon-protocol.test.mjs`、`packages/runtime-node/src/tests/compat-contract.test.ts`、`packages/runtime-node/src/vault/backup.test.ts` |
+| S4 Skill 独立发布与多助手批量更新 | 核对分轨最低 CLI 版本、多文件包摘要、中断恢复和批量更新结果。跳过本地修改，其他助手可继续 | `scripts/release/publish-skill.test.mjs`、`packages/runtime-node/src/tests/skill-install.test.ts`、`packages/ui/test/integrations-skill-check.test.mjs` |
+| S5 桌面壳修复复用与安全卸载 | 复用健康运行时和有效缓存，损坏时原子替换，失败可回滚。遇外来文件停止，卸载本地服务保留知识库与备份 | `packages/shell-tauri/src/bootstrap/repair_tests.rs`、`packages/shell-tauri/src/bootstrap/mod.rs`、`scripts/release/migration.test.mjs` |
+| S6 本地服务鉴权与只读边界 | 匿名请求不泄露路径，只读会话拒写，静态 UI 被篡改后写凭据失效，实例变化时浏览器不复用旧会话 | `packages/runtime-node/src/http/loopback.test.ts`、`packages/ui/test/browser-session.test.mjs` |
+
+### 7.2 P1 公共真机冒烟故事
+
+在现网 beta 上准备笔记、快照、备份和非默认偏好。升级后逐项比对，记录系统、升级前后版本与结果。首次安装另用干净环境验证。
+
+- **M1 macOS**。从应用内更新，换壳重启后验证托盘、自启动、Obsidian 直开和访达定位。用浏览器下载带 `com.apple.quarantine` 的 `.dmg`，拖入应用程序目录并首次启动，确认系统签名和公证检查通过。
+- **M2 Windows**。以标准用户执行 NSIS 首装和覆盖升级。确认程序在 `%LOCALAPPDATA%\Programs\qbase`，数据在 `%LOCALAPPDATA%\qbase`，后台操作无黑窗闪烁。在设置页执行「修复服务」，核对健康运行时免重下。

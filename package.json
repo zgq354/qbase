@@ -18,7 +18,7 @@
     "ui:preview:build": "pnpm --filter @qbase/ui build:preview",
     "ui:preview:serve": "pnpm --filter @qbase/ui serve:preview",
     "site:deploy": "pnpm site:sync && wrangler pages deploy site --project-name qbase --branch main",
-    "verify": "pnpm spec:check && node --test scripts/sync-capabilities.test.mjs && pnpm build && pnpm typecheck && node --test scripts/release/skill-bundle.test.mjs scripts/release/publish-skill.test.mjs scripts/release/sync-skill-site.test.mjs && pnpm test"
+    "verify": "pnpm spec:check && node --test scripts/sync-capabilities.test.mjs && pnpm build && pnpm typecheck && node --test scripts/release/prepare-release.test.mjs scripts/release/skill-bundle.test.mjs scripts/release/publish-skill.test.mjs scripts/release/sync-skill-site.test.mjs && pnpm test"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
