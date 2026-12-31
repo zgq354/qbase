@@ -120,6 +120,7 @@
 
 | 基线 | 通信面 | 已知历史硬约束与发送端责任 | 机械回归真源 |
 |---|---|---|---|
+| `v0.1.0-beta.3 → HEAD` | `beta` 原地升级 | 本地服务排空请求并完成换代，复用 Node 与 Git，保留知识库、笔记、快照、默认备份和偏好。被动检查外层保持三键，`report.skillUpdate` 提示更新。批量更新将未修改的 Skill 收据从 v1 迁至 v2，跳过本地改动 | 仓库根目录 `scripts/release/migration.test.mjs` 从冻结提交安装并执行 `qbase update` 和 `qbase skill update --all` |
 | `v0.1.0-beta.3` | 本地服务 → UI，`GET /v1/update/check?mode=passive` | 旧 `decodePassiveUpdateCheck` 要求 `data` 外层恰含 `status`、`checkedAt`、`report` 三键，不得追加第四键 | `http/loopback.test.ts` 检查真实响应的键集合 |
 | `v0.1.0-beta.3` | 本地服务 → UI，SSE | `preferences.changed` 的 `payload` 必须为 `{}`。事件不带 `vaultKey`，此作用域限制在退役后仍有效 | `http/loopback.test.ts` 检查偏好变更事件 |
 | `v0.1.0-beta.3` | 通道 → CLI，独立 Skill 发布 | 新增可选 `components.skill` 和更换计划 ID 不触发本地服务更新。通道、版本、Node、Git、CLI 与 UI 均不变时 `needsUpdate` 为 false | 仓库根目录 `scripts/release/migration.test.mjs` 从固定提交构建旧 CLI，检查更新并从官网快照安装单文件 |
