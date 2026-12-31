@@ -254,11 +254,12 @@ export function useDaemonHealthQuery(client: Client, active: boolean): UseQueryR
   });
 }
 
-export function useUpdateCheckQuery(client: Client): UseQueryResult<UpdateCheckReport, Error> {
+export function useUpdateCheckQuery(client: Client, onStart: (signal: AbortSignal) => void): UseQueryResult<UpdateCheckReport, Error> {
   const qc = useQueryClient();
   return useQuery({
     queryKey: qbaseKeys.updateCheck,
     queryFn: async ({ signal }) => {
+      onStart(signal);
       const report = await client.checkUpdates(signal);
       if (!signal.aborted && report.skillUpdate) void qc.invalidateQueries({ queryKey: qbaseKeys.integrationsStatus });
       return report;
@@ -377,7 +378,7 @@ export function useAttachVaultMutation(client: Client) {
   });
 }
 
-function publishSkills(qc: QueryClient, updated: IntegrationsStatus) {
+export function publishSkills(qc: QueryClient, updated: IntegrationsStatus) {
   for (const queryKey of [qbaseKeys.integrationsStatus, qbaseKeys.updateCheck, qbaseKeys.passiveUpdateCheck])
     void qc.cancelQueries({ queryKey });
   qc.setQueryData(qbaseKeys.integrationsStatus, updated);

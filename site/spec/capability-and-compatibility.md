@@ -89,6 +89,7 @@
 | `diagnostics.client_error` | http | ui | — |
 | `http.preferences.v1` | http | ui | — |
 | `update.passive_check` | http | ui | — |
+| `update.version_notice` | http | ui | — |
 | `host.autostart` | host | ui | settings |
 | `host.cli_launcher` | host | ui | settings |
 | `host.service_lifecycle` | host | ui | settings |

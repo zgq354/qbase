@@ -90,12 +90,15 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   const updateAll = async () => {
     try {
       const { results } = await batch.mutateAsync();
-      const details = results.filter(r => r.status !== "updated")
+      const updatedCount = results.filter(r => r.status === "updated").length;
+      const details = results.filter(r => r.status === "failed" ||
+        (r.status === "skipped" && r.reason !== "未安装" && r.reason !== "无需更新"))
         .map(r => (status.data?.clients.find(c => c.target === r.target)?.label ?? r.target) +
           (r.status === "failed" ? " 更新失败" : " 已跳过") + (r.reason ? "（" + r.reason + "）" : ""));
-      const title = "已更新 " + (results.length - details.length) + " 个助手的 Skill";
+      const title = updatedCount ? `已更新 ${updatedCount} 个助手的 Skill` : "未更新任何助手的 Skill";
       if (details.length) toast.info(title, { description: details.join("、") });
-      else toast.success(title);
+      else if (updatedCount) toast.success(title);
+      else toast.info(title);
     } catch (error) {
       toast.error("更新 Skill 失败", { description: String(error) });
     }

@@ -1,3 +1,4 @@
+import { consumeVersionNotice, safeVersion } from "../distribution/version-notice.js";
 import type { DaemonExecRequest, DaemonExecResult } from "./exec-contract.js";
 import { ChannelCache } from "../distribution/channel-cache.js";
 import { checkUpdates } from "../distribution/update-check.js";
@@ -78,6 +79,7 @@ type Session = {
 const secret = () => randomBytes(32).toString("hex");
 
 class Credentials {
+  serviceNoticeDelivered = false;
   sessions = new Map<string, Session>();
   tickets = new Map<string, { expires: number; scope: Scope; modern: boolean }>();
   issued: number[] = [];
@@ -295,6 +297,28 @@ export async function application(
       ok: false, code: "UPGRADE_REQUIRED", error: "Client API revision is too old",
       target: "ui", min_ui_rev: revisions.min_ui_rev,
     }, { status: errorStatus.UPGRADE_REQUIRED });
+  }
+  if (path === "/v1/update/version-notice") {
+    if (!post) return fail("METHOD");
+    if (session.scope !== "read_write") return fail("FORBIDDEN");
+    const input = await body(request);
+    if (input instanceof Response) return input;
+    const gui = typeof input.guiVersion === "string" ? input.guiVersion.trim() : input.guiVersion ?? null;
+    if (Object.keys(input).some(key => key !== "guiVersion") || (gui !== null && !safeVersion(gui)) ||
+        (typeof input.guiVersion === "string" && /[\p{Cc}\p{Zl}\p{Zp}]/u.test(input.guiVersion))) return fail("BAD_REQUEST");
+    if (credentials.authenticate(token) !== session) return fail("UNAUTHORIZED");
+    const health = context.health();
+    if (request.signal.aborted || health.draining) return fail("DRAINING");
+    credentials.touch(session);
+    const run = () => consumeVersionNotice(health.daemon_version, gui, health.channel);
+    try {
+      const notice = await (context.trackWrite ? context.trackWrite(run) : run());
+      const response = success({ notice });
+      // A restored main window can consume the change before settings sees update_core.
+      if (!request.signal.aborted && notice && notice.scope !== "gui") credentials.serviceNoticeDelivered = true;
+      else if (!notice && credentials.serviceNoticeDelivered) response.headers.set("X-Qbase-Service-Notice", "delivered");
+      return response;
+    } catch { return fail("EXEC_FAILED"); }
   }
   if (path === "/v1/update/check") {
     if (post) return fail("METHOD");

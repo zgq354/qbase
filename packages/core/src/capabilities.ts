@@ -12,6 +12,7 @@ export const CAPABILITIES = {
   DIAGNOSTICS_CLIENT_ERROR: "diagnostics.client_error",
   HTTP_PREFERENCES_V1: "http.preferences.v1",
   UPDATE_PASSIVE_CHECK: "update.passive_check",
+  UPDATE_VERSION_NOTICE: "update.version_notice",
   HOST_AUTOSTART: "host.autostart",
   HOST_CLI_LAUNCHER: "host.cli_launcher",
   HOST_SERVICE_LIFECYCLE: "host.service_lifecycle",
@@ -41,6 +42,7 @@ export const HTTP_CAPABILITIES = [
   CAPABILITIES.DIAGNOSTICS_CLIENT_ERROR,
   CAPABILITIES.HTTP_PREFERENCES_V1,
   CAPABILITIES.UPDATE_PASSIVE_CHECK,
+  CAPABILITIES.UPDATE_VERSION_NOTICE,
 ] as const;
 export type HttpCapability = (typeof HTTP_CAPABILITIES)[number];
 
@@ -77,6 +79,7 @@ export const CAPABILITY_CATALOG = [
   {"id":"diagnostics.client_error","scope":"http","consumers":["ui"]},
   {"id":"http.preferences.v1","scope":"http","consumers":["ui"]},
   {"id":"update.passive_check","scope":"http","consumers":["ui"]},
+  {"id":"update.version_notice","scope":"http","consumers":["ui"]},
   {"id":"host.autostart","scope":"host","consumers":["ui"],"surface":"settings"},
   {"id":"host.cli_launcher","scope":"host","consumers":["ui"],"surface":"settings"},
   {"id":"host.service_lifecycle","scope":"host","consumers":["ui"],"surface":"settings"},

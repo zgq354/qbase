@@ -25,7 +25,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { decodePassiveUpdateCheck, decodeUpdateCheck, decodeBootstrap, decodeEvent, decodeReply, type UpdateCheckReport } from "@qbase/core/daemon-protocol";
+import { decodeVersionNotice, decodePassiveUpdateCheck, decodeUpdateCheck, decodeBootstrap, decodeEvent, decodeReply, type UpdateCheckReport } from "@qbase/core/daemon-protocol";
 import { tryForwardToDaemon, sendIpcRequest, getDaemonStatus, stopDaemon, requestHttp, startDaemonServer } from "../runtime/daemon.js";
 import { application, Loopback } from "./loopback-http.js";
 import { readDiagnosticLogs } from "../vault/diagnostics-log.js";
@@ -1728,4 +1728,102 @@ test("client error reports stay authenticated, sanitized and rate limited", { ti
   const excess = await (await second(path, { kind: "window_error", surface: "main", message: "burst excess" })).json();
   assert.deepEqual(excess.data, { accepted: false });
   assert.equal(readDiagnosticLogs({ source: "ui" }).length, written);
+});
+
+test("version notice serializes authenticated updates and preserves unseen dimensions", async t => {
+  const health = { daemon_version: "1.0.0", channel: "canary" };
+  const http = new Loopback(new VaultEvents(), {
+    health: () => health, outcome: () => null,
+    async execute() { throw Error("unexpected exec"); },
+  }, () => {}, new StaticUi(resolveInstallIdentity(await stageUi(home))));
+  t.after(async () => { http.drain(); await http.finish(); });
+  const path = "/v1/update/version-notice";
+  const { runtimeDir } = await resolveRuntimePaths();
+  await mkdir(runtimeDir, { recursive: true });
+  const file = join(runtimeDir, "seen-versions.json");
+  const session = async (scope: "read" | "read_write") => {
+    const grant = await http.issue("http.issue_ticket", scope, true);
+    assert.ok("ticket" in grant);
+    assert.equal((await client(grant.origin)(path, {})).status, 401);
+    const response = await client(grant.origin)("/v1/auth/exchange", { ticket: grant.ticket }, { origin: grant.origin });
+    return client(grant.origin, (await response.json()).data.session_token);
+  };
+  const write = await session("read_write");
+  const read = await session("read");
+  assert.equal((await read(path, {})).status, 403);
+  for (const bad of [{ serviceVersion: "2" }, ...[1, "", " ", "a\nb", "x".repeat(65)].map(guiVersion => ({ guiVersion }))]) {
+    assert.equal((await write(path, bad)).status, 400);
+  }
+  await assert.rejects(readFile(file), { code: "ENOENT" });
+  async function post(guiVersion?: string | null) {
+    const response = await write(path, { guiVersion });
+    assert.equal(response.status, 200);
+    return decodeVersionNotice((await response.json()).data).notice;
+  }
+  assert.equal(await post(), null);
+  assert.equal(await post(" 1.0.0 "), null);
+
+  // Abort after persistence, before the handler can mark the notice delivered.
+  const grant = await http.issue("http.issue_session", "read_write", true);
+  assert.ok("session_token" in grant);
+  const controller = new AbortController();
+  health.daemon_version = "1.1.0";
+  const aborted = await application(new Request(grant.origin + path, {
+    method: "POST", body: "{}", signal: controller.signal,
+    headers: { Authorization: "Bearer " + grant.session_token, "Content-Type": "application/json" },
+  }), {
+    credentials: http["credentials"], clientErrors: http["clientErrors"], events: http.events,
+    health: () => health, outcome: () => null,
+    async execute() { throw Error("unexpected exec"); },
+    async trackWrite(run) {
+      const result = await run();
+      controller.abort();
+      return result;
+    },
+  });
+  assert.equal((await aborted.json()).data.notice.scope, "service");
+  const recovery = await write(path, {});
+  assert.equal((await recovery.json()).data.notice, null);
+  assert.equal(recovery.headers.get("X-Qbase-Service-Notice"), null);
+
+  health.daemon_version = "2.0.0";
+  const notices = (await Promise.all([post("2.0.0"), post("2.0.0")])).filter(Boolean);
+  assert.deepEqual(notices, [{ kind: "upgraded", scope: "all", serviceVersion: "2.0.0", guiVersion: "2.0.0",
+    previousServiceVersion: "1.1.0", previousGuiVersion: "1.0.0", channel: "canary" }]);
+  assert.equal((await write(path, {})).headers.get("X-Qbase-Service-Notice"), "delivered");
+  health.daemon_version = "3.0.0";
+  assert.equal((await post())?.scope, "service");
+  assert.equal(await post(null), null);
+  assert.equal(JSON.parse(await readFile(file, "utf8")).gui_version, "2.0.0");
+  assert.equal((await post("3.0.0"))?.scope, "gui");
+  health.channel = "beta";
+  health.daemon_version = "1.0.0";
+  assert.equal((await post("1.0.0"))?.kind, "switched");
+  for (const bad of ["{", '{"schema_version":1,"service_version":"0.0.1","gui_version":5}']) {
+    await writeFile(file, bad);
+    assert.equal(await post(), null);
+    assert.equal(JSON.parse(await readFile(file, "utf8")).service_version, "1.0.0");
+  }
+  await writeFile(file, "x".repeat(4097));
+  assert.equal((await write(path, {})).ok, false);
+  assert.equal((await readFile(file)).length, 4097);
+  await rename(file, file + ".target");
+  await writeFile(file + ".target", "untouched");
+  await symlink(file + ".target", file);
+  assert.equal((await write(path, {})).ok, false);
+  assert.equal(await readFile(file + ".target", "utf8"), "untouched");
+  await rm(file);
+
+  const target = await mkdtemp(join(home, "redirect-"));
+  const redirected = join(target, "seen-versions.json");
+  await writeFile(redirected, "untouched");
+  await rename(runtimeDir, runtimeDir + ".saved");
+  try {
+    await symlink(target, runtimeDir, "junction");
+    assert.equal((await write(path, {})).ok, false);
+    assert.equal(await readFile(redirected, "utf8"), "untouched");
+  } finally {
+    await rm(runtimeDir, { force: true });
+    await rename(runtimeDir + ".saved", runtimeDir);
+  }
 });

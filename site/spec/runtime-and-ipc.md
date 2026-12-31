@@ -122,6 +122,7 @@
 | `GET /v1/health` | — | 匿名最小 / Bearer 完整 | 否 | 否 | 否 | 匿名数据仅含 `instance_id`，认证数据另含 `api_rev` 与 `min_ui_rev` |
 | `POST /v1/auth/exchange` | — | 一次性 `ticket` + 必填同源 `Origin` | 否 | 否 | 否 | 原子核销票据，返回 `{ session_token, scope, expires_at }` |
 | `POST /v1/auth/logout` | — | 任意有效 Bearer | 否 | 否 | 否 | 注销当前会话并立即关闭其全部 SSE 流 |
+| `POST /v1/update/version-notice` | `update.version_notice` | `read_write` | 否 | 是 | 否 | 消费版本变化，匿名返回 401，只读返回 403 |
 | `GET /v1/update/check` | 被动模式需 `update.passive_check` | `read` / `read_write` | 否 | 否 | 否 | 无 query 强制实时手动检查；精确 `?mode=passive` 使用统一活跃期缓存，不刷新浏览器闲置 TTL |
 | `GET /v1/events[?vaultKey=<vk>]` | — | `read` / `read_write` | 否 | 否 | 否 | 薄失效 SSE 流，以 `ready` 起始，受单会话与全局并发上限约束 |
 | `GET /v1/vaults` | — | `read` / `read_write` | 否 | 否 | 否 | 返回已登记仓库列表 |
@@ -143,6 +144,9 @@
 
 ### 4.3 关键只读聚合契约
 
+- **`POST /v1/update/version-notice`** 仅接收 JSON 对象 `{}` 或 `{ guiVersion?: string | null }`。字符串去首尾空白后限 1–64 字符，拒绝控制字符、换行和多余字段（400）。服务版本与通道取自运行实例。省略或传 null 保留桌面历史，首次补录该维度不计变化。
+  - `<DATA_HOME>/runtime/seen-versions.json` 仅含 `schema_version: 1` 和可选的 `service_version`、`gui_version`、`channel`、`gui_channel`，独立于偏好与被动检查。服务和桌面端分别按上次观察各自版本时的通道比较，旧记录缺少 `gui_channel` 时沿用原 `channel`。浏览器切轨保留桌面端通道。进程内串行读改写，读取、临时写入及替换前检查 `runtime` 为真实目录，拒绝链接、非普通文件及超过 4 KiB 的文件。缺失或内容损坏时静默建种，同目录临时文件原子替换成功后才返回提示。
+  - 首次及无变化返回 `{ notice: null }`。写入完成时请求仍未中止才标记服务版本提示已发出。同一实例已有此标记时，空结果附带 `X-Qbase-Service-Notice: delivered`，供恢复中的设置窗去重。变化时 `notice` 含 `scope`（`service`、`gui` 或 `all`）、`kind`、`serviceVersion`、`guiVersion`、`previousServiceVersion`、`previousGuiVersion`、`channel`，未知版本用 null。同通道且所有变化项严格按 SemVer 递增才为 `upgraded`，其余为 `switched`。
 - **`GET /v1/update/check`** 将 v2 顶层 `release_notes` 映射到可选的 `releaseNotes`。旧清单、字段缺失或全部无效时省略。消费端容错针对合法 JSON 文档中的可选字段异常。各字段独立清洗，异常说明不改变安装、更新判定或升级结果。
   - `summary` 去除首尾空白后为 1–280 个 Unicode 码点。`items` 含 1–20 条，每条去除首尾空白后为 1–240 个码点，任一条非法即忽略整个列表。原文和链接均禁用 ASCII 控制字符与未配对的 UTF-16 代理项。
   - `url` 原始输入与规范序列化结果均不得超过 512 个 UTF-8 字节，发布和读取均输出规范序列化后的 ASCII 地址（包括路径的百分号编码），仅接受无凭据、无非默认端口的 HTTPS 地址。主机须为 `qbase.zgq.me` 或 `github.com`，后者的规范化路径须以 `/zgq354/qbase/` 开头。

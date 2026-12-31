@@ -1,3 +1,4 @@
+import * as versionFeedback from "../src/data/update-notice.ts";
 import * as protocol from "@qbase/core/daemon-protocol";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -246,8 +247,8 @@ test("workspace header and vault switcher stay quiet when healthy and show excep
     "../platform/runtime": { useHostBridge: () => ({}) },
     "../components/Brand": brand,
     "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../data/update-notice": { ...versionFeedback, updateNoticeTarget: (_report, guiUpdate) => guiUpdate?.state === "available" ? "about" : null },
     "../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
-    "../data/update-notice": { updateNoticeTarget: (_report, guiUpdate) => guiUpdate?.state === "available" ? "about" : null },
     "../data/queries": {
       qbaseKeys: { passiveUpdateCheck: ["passive"] },
       useDaemonHealthQuery: () => ({}),
@@ -330,8 +331,8 @@ test("cold boot waits for both resources and ignores stale navigation, errors an
     "../components/Brand": brand,
     "../platform/module-loader": { loadLazyModule: () => chunk.promise },
     "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../data/update-notice": versionFeedback,
     "../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
-    "../data/update-notice": { updateNoticeTarget: (_report, guiUpdate) => guiUpdate?.state === "available" ? "about" : null },
     "../data/queries": {
       qbaseKeys: { vaults: ["vaults"], onboardingContext: ["context"] },
       useDaemonHealthQuery: () => ({}),
@@ -493,6 +494,7 @@ async function checkReadyRefresh(t, scenario) {
     "../platform/module-loader": { startLazyModule() {} },
     "../platform/runtime": { useHostBridge: () => ({}) },
     "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../data/update-notice": versionFeedback,
     "../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
     "../data/queries": {
       ...queries,
@@ -546,6 +548,7 @@ test("main focus refresh is throttled for four seconds and resumes afterwards", 
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
     "@tanstack/react-query": { useQuery: () => ({}), useQueryClient: () => cache },
     "@qbase/core/daemon-protocol": protocol,
+    "../data/update-notice": versionFeedback,
     "../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
     "../store/app-store": { useAppStore: Object.assign(select => select({}), { getState: () => ({ sessionExpired: false, setWatchedVault() {}, recordDaemonEvent() {} }) }) },
     "../platform/module-loader": { startLazyModule() {} },
@@ -647,6 +650,7 @@ test("settings reserves pills for exceptions and keeps Skill reminders out of Ab
     "../../components/Tooltip": { Tooltip: ({children}) => children },
     "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => {} },
     "../../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
+    "../../data/update-notice": versionFeedback,
     "../../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
     "../../store/app-store": { useAppStore: Object.assign(select => select({ autoCheckUpdates: true }), { getState: () => ({ setAutoCheckUpdates() {} }) }) },
     "../../data/queries": {
@@ -794,6 +798,7 @@ test("settings serializes same-render mutations and restart never queries /v1/up
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
     "@tanstack/react-query": { useQueryClient: () => ({ setQueryData() {} }) },
     "../../platform/runtime": { useHostBridge: () => host },
+    "../../data/update-notice": versionFeedback,
     "../../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
     "../../store/app-store": { useAppStore: Object.assign(select => select({ autoCheckUpdates: true }), { getState: () => ({ setAutoCheckUpdates() {} }) }) },
     "../../components/windows/ConfirmDialog": {
@@ -846,8 +851,22 @@ test("settings serializes same-render mutations and restart never queries /v1/up
   assert.deepEqual(calls.slice(3), ["update_core", "health", "/v1/update/check"]);
 });
 
-test("settings rechecks updates after core and GUI failure recovery results", () => {
-  for (const serviceResult of ["update_core", "update_all_gui_failed"]) {
+test("settings rechecks updates after core and GUI failure recovery results", async () => {
+  for (const [serviceResult, delivery] of [
+    ["update_core", "legacy"], ["update_all_gui_failed", "legacy"],
+    ["update_all_gui_failed", "main"], ["update_all_gui_target_missing", "settings"],
+  ]) {
+    const messages = [];
+    let requests = 0;
+    const client = {
+      scope: "read_write", isActive: () => true,
+      initialHealth: { capabilities: delivery === "legacy" ? [] : ["update.version_notice"] },
+      async versionNotice() {
+        requests++;
+        return delivery === "main" ? { serviceNoticeDelivered: true, notice: null }
+          : { notice: { scope: "service", kind: "upgraded", serviceVersion: "2.0.0" } };
+      },
+    };
     let refetches = 0;
     const host = {
       cliLauncher: { supported: false }, autostart: { supported: false },
@@ -863,10 +882,11 @@ test("settings rechecks updates after core and GUI failure recovery results", ()
       "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
       "@tanstack/react-query": { useQueryClient: () => ({ setQueryData() {} }) },
       "../../platform/runtime": { useHostBridge: () => host },
+      "../../data/update-notice": versionFeedback,
       "../../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
       "../../store/app-store": { useAppStore: Object.assign(select => select({ autoCheckUpdates: true }), { getState: () => ({ setAutoCheckUpdates() {} }) }) },
       "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => ({ result: Promise.resolve(false) }) },
-      "../../components/Toaster": { toast: { success() {}, error() {} } },
+      "../../components/Toaster": { toast: { success: text => messages.push(text), error: text => messages.push(text) } },
       "../../components/Tooltip": { Tooltip: "span" },
       "../../components/ActionLabel": { ActionLabel: ({ idle }) => idle },
       "../../components/StableCopyLabel": { StableCopyLabel: "span" },
@@ -877,7 +897,16 @@ test("settings rechecks updates after core and GUI failure recovery results", ()
         useIntegrationsStatusQuery: () => ({ data: undefined }),
       },
     })[id] ?? {});
-    Settings({ active: true, desktop: true, client: { isActive: () => true }, guiUpdate: {} });
+    Settings({ active: true, desktop: true, client, guiUpdate: {} });
+    await new Promise(setImmediate);
+    assert.equal(requests, delivery === "legacy" ? 0 : 1);
+    if (delivery === "settings") {
+      assert.equal(messages.length, 2);
+      assert.equal(messages[0], "本地服务已更新至 2.0.0");
+      assert.match(messages[1], /^未在「应用程序」目录找到 qbase。.*再试。$/);
+    } else if (delivery === "main") assert.deepEqual(messages, ["桌面端更新失败，请稍后重试。"]);
+    else if (serviceResult === "update_core") assert.deepEqual(messages, ["本地服务已更新"]);
+    else assert.deepEqual(messages, ["本地服务已更新。桌面端更新失败，请稍后重试。"]);
     assert.equal(refetches, 1, `${serviceResult} should trigger one automatic check`);
   }
 });
@@ -901,10 +930,11 @@ test("settings about anchor scrolls, highlights, and checks once; invalid anchor
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
     "@tanstack/react-query": { useQueryClient: () => ({ setQueryData() {} }) },
     "../../platform/runtime": { useHostBridge: () => host },
+    "../../data/update-notice": versionFeedback,
     "../../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
     "../../store/app-store": { useAppStore: Object.assign(select => select({ autoCheckUpdates: true }), { getState: () => ({ setAutoCheckUpdates() {} }) }) },
     "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => ({ result: Promise.resolve(false) }) },
-    "../../components/Toaster": { toast: { success() {}, error() {} } },
+    "../../components/Toaster": { toast: { success() { assert.fail("anchor checks must stay silent"); }, error() {} } },
     "../../components/Tooltip": { Tooltip: "span" },
     "../../components/ActionLabel": { ActionLabel: ({ idle }) => idle },
     "../../components/StableCopyLabel": { StableCopyLabel: "span" },
@@ -927,7 +957,7 @@ test("settings about anchor scrolls, highlights, and checks once; invalid anchor
   assert.equal(scrollCalls.length, 0);
   assert.equal(highlights, 0);
   assert.equal(refetches, 1);
-  finishRefetch();
+  finishRefetch({ isSuccess: true, data: { needsUpdate: false } });
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(scrollCalls.length, 1);

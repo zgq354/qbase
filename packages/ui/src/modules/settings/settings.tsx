@@ -1,3 +1,4 @@
+import { formatManualCheckToast, showVersionNotice } from "../../data/update-notice";
 import { offerDisableAutostart, disableBeforeUninstall, removableSkills } from "./uninstall";
 import { ActionLabel } from "../../components/ActionLabel";
 import { CopyTextButton } from "../../components/CopyTextButton";
@@ -68,7 +69,8 @@ export default function SettingsModule({ client, active, showHeader = true, them
   const vaults = useVaultsQuery(client, active);
   const health = useDaemonHealthQuery(client, active);
   const unregister = useUnregisterVault(client, active, vaults.data, health.data);
-  const updateCheck = useUpdateCheckQuery(client);
+  const checkSignal = useRef<AbortSignal | undefined>(undefined);
+  const updateCheck = useUpdateCheckQuery(client, signal => { checkSignal.current = signal; });
   const showAutoCheckRow = supportsPreferences(client) && supportsPassiveUpdateCheck(client);
   const autoCheckUpdates = useAppStore(s => s.autoCheckUpdates);
   const [savingAutoCheck, setSavingAutoCheck] = useState(false);
@@ -168,7 +170,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
     if (result === "failed") toast.error("操作未完成，已重新连接本地服务。");
     if (result === "restart") toast.success("本地服务已重启");
     if (result === "update_core") {
-      toast.success("本地服务已更新");
+      void showVersionNotice(client, host.guiVersion ?? null, toast, true);
       void updateCheck.refetch();
     }
     if (result?.startsWith("update_all_gui_")) {
@@ -178,10 +180,13 @@ export default function SettingsModule({ client, active, showHeader = true, them
         update_all_gui_version_mismatch: "当前运行的桌面端版本与「应用程序」目录中的版本不一致。请先完全退出 qbase，再从「应用程序」重新打开后重试更新。",
         update_all_gui_duplicate_app: "检测到多个 qbase 桌面端副本。请仅保留「应用程序」目录中的一份，退出其他副本后重试更新。",
       } as const;
-      toast.error(result in notices ? `本地服务已更新。${notices[result as keyof typeof notices]}` : "本地服务已更新，桌面端更新失败，请稍后重试。");
+      const reason = result in notices ? notices[result as keyof typeof notices] : "桌面端更新失败，请稍后重试。";
+      void showVersionNotice(client, host.guiVersion ?? null, toast).then(delivered => {
+        toast.error(delivered ? reason : `本地服务已更新。${reason}`);
+      });
       void updateCheck.refetch();
     }
-  }, [result, updateCheck.refetch]);
+  }, [result, updateCheck.refetch, client, host.guiVersion]);
 
   useEffect(() => {
     if (!desktop || !host.cliLauncher.supported || busy) return;
@@ -303,7 +308,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
       if (action === "repair" || action === "uninstall") return;
       // Native restart retires this session. The replacement window loads
       // fresh health and reports completion via the one-shot result.
-      if (action === "restart" && result.started) return;
+      if ((action === "restart" || action === "update_core") && result.started) return;
       toast.success(action === "restart" ? "本地服务已重启" :
         action === "update_core" ? "本地服务已更新" :
         action === "update_all" ? result.started ? "已启动全部更新" : "已全部更新" :
@@ -433,9 +438,17 @@ export default function SettingsModule({ client, active, showHeader = true, them
     );
   }
 
-  function handleCheckUpdates() {
+  async function handleCheckUpdates() {
     if (!active || pending.current || !client.isActive() || updateCheck.isFetching) return;
-    void updateCheck.refetch();
+    // A cancelled refetch can resolve successfully with the previous cached report.
+    const previous = checkSignal.current;
+    const request = updateCheck.refetch();
+    const signal = checkSignal.current;
+    const result = await request;
+    if (!signal || signal === previous || signal.aborted || signal !== checkSignal.current) return;
+    if (!result.isSuccess || !mounted.current || !client.isActive()) return;
+    const feedback = formatManualCheckToast(result.data, desktop, resolveGuiUpdate(result.data));
+    if (feedback) toast.success(feedback.title, feedback.description ? { description: feedback.description } : undefined);
   }
 
   const info = health.data;
@@ -456,12 +469,13 @@ export default function SettingsModule({ client, active, showHeader = true, them
   const updateReport = updateCheck.data;
   const hasCoreUpdate = !updateCheck.isError && Boolean(updateReport?.needsUpdate);
   // Ignore cached shell GUI hint if its channel disagrees with authenticated daemon health.
-  const effectiveGuiUpdate: GuiUpdate = (() => {
-    const live = updateReport?.gui !== undefined
-      ? resolveGuiUpdateFromManifest(updateReport.gui, updateReport.channel, host.guiVersion)
+  function resolveGuiUpdate(report: typeof updateReport): GuiUpdate {
+    const live = report?.gui !== undefined
+      ? resolveGuiUpdateFromManifest(report.gui, report.channel, host.guiVersion)
       : guiUpdate;
     return live.channel && info?.channel && live.channel !== info.channel ? { state: "unavailable" } : live;
-  })();
+  }
+  const effectiveGuiUpdate = resolveGuiUpdate(updateReport);
   // The shell hint is available at startup. Reveal it only with the manual check.
   const checked = Boolean(updateReport) || updateCheck.isError;
   const hasGuiUpdate = checked && effectiveGuiUpdate.state === "available";

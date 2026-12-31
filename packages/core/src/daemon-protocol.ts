@@ -890,3 +890,27 @@ export function decodeBootstrap(x: unknown): BootstrapPayload {
   if ("onboardingContext" in raw) payload.onboardingContext = decodeOnboardingContext(raw.onboardingContext);
   return payload;
 }
+
+export interface VersionNotice {
+  kind: "upgraded" | "switched";
+  scope: "all" | "service" | "gui";
+  serviceVersion: string;
+  guiVersion: string | null;
+  previousServiceVersion: string | null;
+  previousGuiVersion: string | null;
+  channel: string | null;
+}
+
+export function decodeVersionNotice(x: unknown) {
+  const raw = checked<Record<string, unknown>>(x, !!x && typeof x === "object" && !Array.isArray(x));
+  const n = raw.notice as Partial<VersionNotice> | null;
+  const version = (v: unknown) => typeof v === "string" && !!v.trim() && v.length <= 64 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v);
+  return checked<{ notice: VersionNotice | null }>(raw, Object.hasOwn(raw, "notice") && (n === null || (
+    !!n && (n.kind === "upgraded" || n.kind === "switched") &&
+    (n.scope === "all" || n.scope === "gui" || n.scope === "service") &&
+    version(n.serviceVersion) && (version(n.guiVersion) || (n.scope === "service" && n.guiVersion === null)) &&
+    (version(n.previousServiceVersion) || n.previousServiceVersion === null) &&
+    (version(n.previousGuiVersion) || n.previousGuiVersion === null) &&
+    (version(n.channel) || n.channel === null)
+  )));
+}

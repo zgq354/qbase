@@ -383,3 +383,28 @@ for (const [name, overrides] of [
     assert.deepEqual(calls, [["settings", { section: "about" }]]);
   });
 }
+
+for (const outcome of ["成功", "冲突和失败", "全部跳过"]) {
+  test("批量更新过滤良性跳过，" + outcome, async t => {
+    await openIntegrations(t, client => {
+      const update = client.updateAllSkills;
+      client.updateAllSkills = async () => {
+        const data = await update();
+        if (outcome === "全部跳过") data.results = [];
+        if (outcome === "冲突和失败") data.results = [
+          { target: "codex", status: "skipped", reason: "本地文件已修改" },
+          { target: "pi", status: "failed", reason: "写入失败" },
+        ];
+        data.results.push({ target: "claude", status: "skipped", reason: "未安装" },
+          { target: "dsh", status: "skipped", reason: "无需更新" });
+        return data;
+      };
+    }, "browser-rw", "skill-batch");
+    (await until(() => one("一键更新"))).click();
+    const message = await until(() => document.querySelector('[data-sonner-toast][data-type="' + (outcome === "成功" ? "success" : "info") + '"]'));
+    assert.doesNotMatch(message.textContent, /未安装|无需更新/);
+    if (outcome === "全部跳过") assert.equal(message.textContent, "未更新任何助手的 Skill");
+    else if (outcome === "冲突和失败") assert.match(message.textContent, /未更新任何助手的 Skill.*本地文件已修改.*更新失败.*写入失败/);
+    else assert.match(message.textContent, /已更新 3 个助手的 Skill/);
+  });
+}
