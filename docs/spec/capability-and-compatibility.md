@@ -139,9 +139,9 @@
 
 ### 6.5 降级与高版本落盘数据止步原则
 
-不承诺跨大格式变更的无损降级回写。旧版遇到不支持的 `backup-manifest.json` 的 `schema_version`、`vault.yaml` 的 `protocol` 或 Skill 收据格式时，必须停止对相应目标的写入，保留原文件并提示升级。切换通道或重装程序不能解除数据格式限制。
+不承诺跨大格式变更的无损降级回写。旧版遇到不支持的 `backup-manifest.json` 的 `schema_version`、`.qbase/config.yaml` 的 `protocol` 或 Skill 收据格式时，必须停止对相应目标的写入，保留原文件并提示升级。切换通道或重装程序不能解除数据格式限制。
 
-任何不可逆落盘升级（含 `canary`）须在合入前于变更说明和发版检查中声明单向边界，列明受影响数据、最低可读写版本、升级前备份和退回步骤。退回 `v0.1.0-beta.3` 前须用新版逐个卸载使用 v2 收据的受管 Skill，保护本地改动。
+任何不可逆落盘升级（含 `canary`）须在合入前于变更说明和发版检查中声明单向边界，列明受影响数据、最低可读写版本、升级前备份和退回步骤。冻结版 `v0.1.0-beta.3` 无法完整拒写未知收据。入口与官网摘要相同时，它会将不同的非空收据改写为纯摘要。退回 beta.3 前，记录原路径并保存本地修改，用新版逐个卸载所有使用 v2 收据的副本，具名助手用 `qbase skill uninstall --target <name>`，自定义目录用 `qbase skill uninstall --dir <skills-dir>`。归属不明、收据损坏或卸载遭拒时停止。核实已退回 beta.3 后，按原路径逐个运行 `qbase skill install --target <name>` 或 `qbase skill install --dir <skills-dir>` 重装。
 
 ## 7. 核心 User Story 集成验证集
 

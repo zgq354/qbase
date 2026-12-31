@@ -164,7 +164,7 @@ node scripts/release/sync-skill-site.mjs --check
 - **桌面壳 OTA 比较**：同轨更新仅接受严格 SemVer 升级，避免降级；跨轨时优先提供与当前通道匹配的目标版本，允许用户将壳对齐到所选通道。非法 SemVer 或 build metadata 视为不可用。
 - Windows 与 macOS `gui_installer` 只产生应用内手动下载提示；`qbase gui install/update` 不下载或替换安装包。Windows 为 EXE，macOS 为 DMG；macOS 自动 OTA 继续使用成对清单中的 ZIP `gui`。安装包及镜像链接均须为 HTTPS、不得含凭据、控制字符或路径穿越，最长 512 字节。
 - `GET /v1/update/check` 从已读取的 v2 清单返回当前平台的 `gui` 版本元数据。统一活跃期感知由主窗在打开、获焦或恢复可见时触发，Core 与 GUI 共用 Daemon 内存缓存，成功检查后 2 小时内不再外联；失败后退避 15 分钟。
-- 被动请求离线失败静默返回，手动检查强制绕过缓存与失败退避并与在途检查合并。`autoCheckUpdates` 默认开启；关闭后，本地服务被动检查与桌面壳 bootstrap 后台自动检查均零网络请求，并清除桌面端缓存提示。主窗将任一组件更新统一提示为「有新版本可用 · 前往更新」，并打开或前置定位到设置页 `#settings-about`。
+- 被动请求离线失败静默返回，手动检查强制绕过缓存与失败退避并与在途检查合并。`autoCheckUpdates` 默认开启；关闭后，本地服务被动检查与桌面壳 bootstrap 后台自动检查均零网络请求，并清除桌面端缓存提示。按 [UI 规范](ui-principles.md) 的优先级，本地服务或桌面端有更新、或 Skill 要求升级本地服务时，主窗提示为「有新版本可用 · 前往更新」，并打开或前置定位到设置页 `#settings-about`。仅 Skill 可更新时显示「Skill 有新版本 · 前往更新」，点击直达「应用接入」，已在该页时隐藏。
 - **切轨保留桌面壳**：`qbase update` 切换或更新至不含本平台 `gui` 组件的通道且本机已装桌面壳时，绝不卸载或改动桌面壳，而是明确提示本地服务与界面已切换、现有桌面壳继续以兼容模式运行。
 
 ---

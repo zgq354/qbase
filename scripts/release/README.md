@@ -51,11 +51,12 @@ pnpm site:sync
 
 ## 手动切轨与降级剧本（`canary → beta`）
 
-先核对 §6.5 的单向边界并备份数据。**退回 `v0.1.0-beta.3` 前**，先保存本地修改，用新版对每个受管助手运行 `qbase skill uninstall --target <name>` 清理 v2 收据。遇到拒绝时停下核查。
+个人切轨只能跟随通道当前指针，不能指定历史版本。不要为个人降级改动公共指针。发布者回滚 CLI/UI 整体计划可能同时改变桌面端和 Skill，独立回滚 Skill 只恢复其引用，客户端仍拒绝同轨直接降版。
 
-1. 执行 `qbase update --channel beta` 切换本地服务，核对版本。
-2. macOS 执行 `qbase gui update`，Windows 用目标 beta 安装包覆盖安装，重启核对桌面版本。
-3. 支持多文件收据的版本执行 `qbase skill update --all`。退回 beta.3 后改用 `qbase skill install --target <name>` 逐个重装。
+1. 对照兼容规范 §6.5 备份数据，执行 `qbase update check --channel beta --json`。核对 `available` 和已装桌面端对应的 `gui.version` 与目标计划一致，缺失或不符立即停止。
+2. 冻结版 `v0.1.0-beta.3` 无法完整拒写未知收据。入口与官网摘要相同时，它会将不同的非空收据改写为纯摘要。退回 beta.3 前，记录原路径并保存本地修改，用新版逐个卸载所有使用 v2 收据的副本，具名助手用 `qbase skill uninstall --target <name>`，自定义目录用 `qbase skill uninstall --dir <skills-dir>`。归属不明、收据损坏或卸载遭拒时停止。
+3. 清除冲突的 `QBASE_CHANNEL`，执行 `qbase update --channel beta`，复核本地服务版本。已装桌面端时，macOS 执行 `qbase gui update`，Windows 用目标安装包覆盖，重启核对版本。
+4. 支持多文件收据的版本复查 `qbase update check --json` 后执行 `qbase skill update --all`。核实已退回 beta.3 后，按原路径逐个运行 `qbase skill install --target <name>` 或 `qbase skill install --dir <skills-dir>` 重装。
 
 跨代安装布局不兼容时，在桌面设置中卸载本地服务，保留知识库、备份、跟踪列表、偏好和 Skill，再重装目标版本。旧版可能丢弃新增偏好项。遇到不支持的备份、仓库协议或收据时停止写入并升级到支持版本，不承诺跨大格式无损降级。不可逆变更须在合入前声明单向边界。
 
@@ -111,7 +112,8 @@ HOME="$trial" "$trial/.local/bin/qbase" --version
 - **Canary 自动发布**：`.github/workflows/release-canary.yml` 与双端桌面壳发布作业共用 `dl-qbase-canary-channel` 互斥组。
   `main` 分支命中 CLI / UI / 发布脚本路径后执行 `node scripts/release/publish-cli.mjs --publish --channel canary`，同一发布作业内按路径在 CLI 成功后发布 Skill，允许仅发布 Skill。CLI 也可手动传 `rollback_plan_id` 或 `init_from`。
   Windows 桌面壳构建 NSIS 安装包并通过 `publish-windows-installer.mjs` 发布。macOS 桌面壳相关 push 触发签名公证并执行 `node scripts/release/publish-shell.mjs --channel canary`；`QBASE_TEAM_ID` 是客户端与发布端共同的 Apple Team ID 信任锚点。此轨仅供开发与前沿自测；
-- **Beta 手动发布与回滚（CLI、Skill 和双端桌面壳，共用互斥组 `dl-qbase-beta-channel`）**：完全从 `main` push 解耦，仅接受手动 `workflow_dispatch` 执行 `node scripts/release/publish-cli.mjs --publish --channel beta`（或传 `rollback_plan_id` 回滚到历史发布计划）及双端桌面壳发布（`publish=true`、`channel=beta`），作为对外默认主轨；
+- **Beta 手动发布与回滚（CLI、Skill 和双端桌面壳，共用互斥组 `dl-qbase-beta-channel`）**：完全从 `main` push 解耦，仅接受手动 `workflow_dispatch` 执行 `node scripts/release/publish-cli.mjs --publish --channel beta --version 0.1.0-beta.4`（正式发布仅限 Actions）及双端桌面壳发布（`publish=true`、`channel=beta`），作为对外默认主轨。
+- **整体回滚**：在 `release-beta.yml` 填写 `rollback_plan_id`，留空 `version`、`notes_file` 和 `init_from`。仅回滚 Skill 时使用 `release-skill.yml`。
 - **完整构建与 macOS 原生签名**：完整构建的受审核发布命令为 `node scripts/release/stage.mjs --publish-reviewed-beta`；macOS 原生精简 Git 的自动签名与公证由独立工作流 `.github/workflows/release-macos-native.yml`（共用 `dl-qbase-beta-channel` 互斥组）经受保护的 `macos-signing` Environment 在 GitHub 官方托管 `macos-15` runner 上执行 `node scripts/release/sign-macos-git.mjs`，默认 `publish=false` 仅产待验收 Artifact，物理 Mac 保留 `com.apple.quarantine` 实测通过后再以 `publish=true` 更新清单。
 
 采用 **纯 `schema_version: 2` 发布**。发布器经 `wrangler r2 object get` 直读 R2 origin，避免 CDN 返回陈旧数据。组件写入 `blobs/<module>/<aa>/<sha256>.<ext>`，计划写入 `channels/history/<channel>/<plan_id>.json`；逐件回读校验后切换 `channels/v2/<channel>.json`。
@@ -122,7 +124,7 @@ HOME="$trial" "$trial/.local/bin/qbase" --version
 
 ## 4. 建轨与回归
 
-`node scripts/release/publish-cli.mjs --dry-run --channel beta` 只读目标轨（经 R2 origin 直读）。缺少清单会停止。新轨必须显式传入 `--init-from <仓库相对路径>`，基础清单须与已审查提交的内容一致，且目标明确返回 404。脚本检查所有平台摘要，校验沿用的 blob，重打 CLI 与静态 UI，生成 v2 计划并更新 v2 通道指针。`canary` 已由 `release-canary.yml` 开放自动发布；`stable` 的公开写入仍需另行授权。
+`node scripts/release/publish-cli.mjs --dry-run --channel beta --version 0.1.0-beta.4` 通过公开域名只读并模拟写入，真实发布才直读 R2 origin。缺少清单会停止。新轨必须显式传入 `--init-from <仓库相对路径>`，基础清单须与已审查提交的内容一致，且目标明确返回 404。脚本检查所有平台摘要，校验沿用的 blob，重打 CLI 与静态 UI，生成 v2 计划并更新 v2 通道指针。`canary` 已由 `release-canary.yml` 开放自动发布；`stable` 的公开写入仍需另行授权。
 
 完整历史 checkout 下运行 `node --test scripts/release/migration.test.mjs`。该测试在 Linux、macOS 和 Windows 使用固定摘要的公开运行时，构建历史提交的 CLI，隔离安装根与数据目录，使用本地清单执行迁移与双向切换。`node --test scripts/release/release.test.mjs` 在 Linux 检查发布策略与 ZIP 反例。
 

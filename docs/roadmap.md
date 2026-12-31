@@ -8,7 +8,7 @@
 
 - **已完成（均已合入 `main`）**：
   - `@qbase/core` 零宿主依赖协议内核（`.qbase/config.yaml`、内容寻址只读素材账本、断链修复、同步兼容性契约与字段级三方合并器）；
-  - `qbase` CLI 全套基础命令：`init`、`snapshot`（含 Binary Guard 与私有精简 Git 隔离）、`backup`（跨平台双通道增量本地镜像）、`asset`（`add / path / ingest / checkout / commit`）、`workspace`（支持多设备路径映射）、`check`、`eject`、`daemon`、`vault`、`skill install`、`update`；
+  - `qbase` CLI 常用命令（完整选项见 `qbase --help`）：`init`、`snapshot`（含 Binary Guard 与私有精简 Git 隔离）、`backup`（跨平台双通道增量本地镜像）、`asset`（`add / path / ingest / checkout / commit`）、`workspace`（支持多设备路径映射）、`check`、`eject`、`daemon`、`vault`、`skill install`、`skill update`、`skill uninstall`、`ui --read-only`、`update`；
   - `qbase-vault` Agent Skill（适配 Codex、Claude Code、Antigravity、Pi、DSH、WorkBuddy，预留仓内 `AGENTS.md` + 可选 `docs/` 用户自定义演进层）；
   - 三平台（Linux x64 / macOS arm64 / Windows x64）免开发环境 `beta` 安装与增量自更新通道、单源文档站 [`qbase.zgq.me`](https://qbase.zgq.me)，以及 macOS 自动代码签名与公证工作流和 Windows 实机安装验收；
   - 本机运行时与生命周期底座：单仓 OS 释放写锁与统一命令上下文、多仓跟踪列表与本地服务自动转发、带安装身份与更新锁的 7 步可回滚自更新状态机、多通道更新预埋与崩溃恢复，以及显式卸载与孤立旧安装拦截；
@@ -36,7 +36,7 @@
 
 ## 阶段 4 · 桌面端与应用接入
 
-已随 `beta` 内测版本与官网下载页开放；桌面端覆盖 macOS（签名公证）与 Windows（x64），并可通过 `qbase gui` 管理桌面端状态与更新。
+已随 `beta` 内测版本与官网下载页开放；桌面端覆盖 macOS（签名公证）与 Windows（x64），可通过 `qbase gui status` 查看状态。两端都可检查更新、单独升级本地服务。macOS 桌面端支持应用内自动更新，Windows 桌面端需下载新版安装包覆盖安装。
 
 - 可选开机自启。后台服务意外退出时会尝试恢复，更新期间或用户主动停服后不会抢先重启。
 - 托盘快捷菜单可直达常用操作。设置页统一管理偏好，可查看更新说明、修复或卸载本地服务、打开本地诊断日志目录。

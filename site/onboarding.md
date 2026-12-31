@@ -107,7 +107,7 @@ qbase skill install
 
 - 如果本机只检测到一个客户端，会自动装入。
 - 如果检测到多个客户端，询问用户要装到哪几个，分别用 `qbase skill install --target <codex|claude|agy|pi|dsh|workbuddy>` 安装；其他客户端用 `--dir <skills-dir>`。
-- 若你是当前正在对话的 Agent 且刚为自己装入了 `qbase-vault` Skill，可直接顺手拉取阅读 `https://qbase.zgq.me/skills/qbase-vault/SKILL.md`，让当前会话立刻具备完整协作规则（下次新会话会自动从本地 Skill 加载）。
+- 刚为当前助手安装后，本次会话优先读取安装目录下的 `qbase-vault/SKILL.md`，按需读取同包文件。仅在确认安装的是官网快照，或版本与摘要均与官网一致时，才读取官网单文件 `https://qbase.zgq.me/skills/qbase-vault/SKILL.md`。
 
 ---
 
@@ -138,7 +138,7 @@ qbase skill install
    3. **会话可以随时丢弃重开**：聊完一个话题、确认已存档后，随时关掉窗口新开对话即可——真正的记忆都在本地知识库文件夹里，不绑死在单条聊天记录上。
    4. **随时可换工具、也可搭配桌面端与本地编辑器**：同一个文件夹随时可以换其他 AI 助手（如 WorkBuddy、Claude Code、Antigravity 等）继续协作，也可以随时用免费的本地笔记软件 **Obsidian** 或 **Typora** 浏览与写长文（打开 Obsidian，点击左下角「仓库切换器 → 管理仓库 → 打开本地仓库」，选择知识库目录）。若已安装 qbase 桌面端，还可在系统托盘一键切换知识库、拉起 Obsidian / AI 助手，并在设置页查看本地服务状态与日志目录。
 4. **顺手交代后续更新方式**：
-   - 已安装桌面端时默认开启自动检查更新，出现新版本提示可在设置页直接升级；
+   - 桌面端默认开启自动检查更新。两端都可检查更新、单独升级本地服务。macOS 桌面端支持应用内自动更新，Windows 桌面端需下载新版安装包覆盖安装。
    - 在对话里直接说「检查一下 qbase 有没有更新」也可由 Agent 走 `qbase update check` → `qbase update`（以及同步新版 Skill）完成升级；旧版解压式 Windows 安装目录不支持 `qbase update`，请先卸载后再安装新版。
 
 ---
@@ -149,7 +149,7 @@ qbase skill install
 - 下载与校验单源（Markdown）：`https://qbase.zgq.me/docs/download.md`
 - 核心方法论：`https://qbase.zgq.me/docs/methodology.md`
 - 人类版快速上手：`https://qbase.zgq.me/docs/quickstart.md`
-- CLI & Skill 完整参考：`https://qbase.zgq.me/docs/skill.md`
+- CLI 常用命令与 Skill 参考：`https://qbase.zgq.me/docs/skill.md`
 - Skill 正文：`https://qbase.zgq.me/skills/qbase-vault/SKILL.md`
 - 协议规范 v0：`https://qbase.zgq.me/spec/protocol-v0.md`
 - 版本与摘要清单：`https://qbase.zgq.me/manifest.json`
