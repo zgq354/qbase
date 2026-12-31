@@ -455,7 +455,62 @@ pub fn refresh() {
         }
     });
 }
-fn download(part: &str, r: &Value, dir: &Path, progress: &mut Progress<'_>) -> Result<File> {
+fn try_cached_archive(
+    root: &Path,
+    hash: &str,
+    format: &str,
+    size: u64,
+    progress: &mut Progress<'_>,
+) -> Result<Option<File>> {
+    let cache_dir = root.join("cache");
+    if !cache_dir.try_exists()? || cache_dir.is_symlink() || paths::plain(&cache_dir, true).is_err() {
+        return Ok(None);
+    }
+    let cached = cache_dir.join(format!("{hash}.{format}"));
+    if !matches!(regular_if_present(&cached), Ok(true)) {
+        return Ok(None);
+    }
+    let Ok(mut file) = File::open(&cached) else {
+        return Ok(None);
+    };
+    if file.metadata().map(|m| m.len()).unwrap_or(0) != size {
+        return Ok(None);
+    }
+    let mut sha = Sha256::new();
+    let mut buf = [0u8; 65536];
+    let mut read_total = 0u64;
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        read_total += n as u64;
+        if read_total > size {
+            return Ok(None);
+        }
+        sha.update(&buf[..n]);
+    }
+    if read_total != size || format!("{:x}", sha.finalize()) != hash {
+        crate::platform::diagnostics::log("WARN", "install", "cache_miss_mismatch");
+        return Ok(None);
+    }
+    let verified = File::open(&cached)?;
+    progress.advance(size);
+    crate::platform::diagnostics::log("INFO", "install", &format!("cache_hit hash={}", &hash[..12]));
+    Ok(Some(verified))
+}
+
+fn acquire_archive_with<R: Read, F>(
+    root: &Path,
+    part: &str,
+    r: &Value,
+    dir: &Path,
+    progress: &mut Progress<'_>,
+    fetch_fn: F,
+) -> Result<File>
+where
+    F: FnOnce(&str) -> Result<R>,
+{
     let hash = r["sha256"].as_str().context("hash")?;
     ensure!(
         hash.len() == 64
@@ -471,11 +526,24 @@ fn download(part: &str, r: &Value, dir: &Path, progress: &mut Progress<'_>) -> R
     let path = format!("blobs/{part}/{}/{hash}.{format}", &hash[..2]);
     let size = r["size"].as_u64().context("size")?;
     ensure!(size > 0 && size <= 96 * 1024 * 1024 && r["path"] == path && r["format"] == format);
+    if let Some(cached) = try_cached_archive(root, hash, format, size, progress)? {
+        return Ok(cached);
+    }
     let file = dir.join(part);
     let mut out = File::create_new(&file)?;
-    stream_archive(fetch(&path, 180)?, &mut out, size, hash, progress)?;
+    stream_archive(fetch_fn(&path)?, &mut out, size, hash, progress)?;
     ensure!(out.metadata()?.len() == size);
     Ok(File::open(file)?)
+}
+
+fn download(
+    root: &Path,
+    part: &str,
+    r: &Value,
+    dir: &Path,
+    progress: &mut Progress<'_>,
+) -> Result<File> {
+    acquire_archive_with(root, part, r, dir, progress, |path| fetch(path, 180))
 }
 
 fn stream_archive(
@@ -623,6 +691,63 @@ pub fn install(
         })
 }
 
+fn probe_runtime_executable(dir: &Path, part: &str) -> bool {
+    let (exe, expected_prefix) = match part {
+        "node" => (
+            dir.join(if cfg!(windows) { "node.exe" } else { "bin/node" }),
+            "v",
+        ),
+        "git" => (
+            dir.join(if cfg!(windows) {
+                "git/bin/git.exe"
+            } else {
+                "git/bin/git"
+            }),
+            "git version ",
+        ),
+        _ => return false,
+    };
+    let mut cmd = Command::new(exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd.arg("--version");
+    if part == "node" {
+        cmd.env_remove("NODE_OPTIONS").env_remove("NODE_PATH");
+    } else if part == "git" {
+        cmd.env("GIT_EXEC_PATH", dir.join("git/bin"));
+        #[cfg(target_os = "linux")]
+        cmd.env("LD_LIBRARY_PATH", dir.join("git/lib"));
+    }
+    cmd.output().ok().is_some_and(|out| {
+        out.status.success()
+            && String::from_utf8_lossy(&out.stdout)
+                .trim_start()
+                .starts_with(expected_prefix)
+    })
+}
+
+fn assess_existing_runtime(root: &Path, part: &str, hash: &str) -> Result<bool> {
+    if !root.try_exists()? && !root.is_symlink() {
+        return Ok(false);
+    }
+    paths::plain(root, true)?;
+    let runtime_root = root.join("runtime");
+    if !runtime_root.try_exists()? && !runtime_root.is_symlink() {
+        return Ok(false);
+    }
+    paths::plain(&runtime_root, true)?;
+    let target = runtime_root.join(format!("{part}.{hash}"));
+    match uninstall::inspect_runtime_part(&target, part)? {
+        uninstall::RuntimePartState::Missing | uninstall::RuntimePartState::IncompleteOwned => {
+            Ok(false)
+        }
+        uninstall::RuntimePartState::Complete => Ok(probe_runtime_executable(&target, part)),
+    }
+}
+
 fn probe_target(node_bin: &Path, dir: &Path, flag: &str) -> Result<Value> {
     let mut cmd = Command::new(node_bin);
     #[cfg(windows)]
@@ -668,28 +793,83 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
         let stage = temp.join(&name);
         fs::create_dir(&stage)?;
         let platform_parts = &m["components"]["platforms"][platform];
-        let parts = [
-            ("node", &platform_parts["node"]),
-            ("git", &platform_parts["git"]),
-            ("cli", &platform_parts["cli"]),
-            ("ui", ui),
-        ];
-        let mut shared_runtime = None;
+        let node_ref = &platform_parts["node"];
+        let git_ref = &platform_parts["git"];
+        let cli_ref = &platform_parts["cli"];
+        let node_sha = node_ref["sha256"].as_str().context("node hash")?;
+        let git_sha = git_ref["sha256"].as_str().context("git hash")?;
+        let mut reuse_node = assess_existing_runtime(&root, "node", node_sha)?;
+        let mut reuse_git = assess_existing_runtime(&root, "git", git_sha)?;
+        crate::platform::diagnostics::log(
+            "INFO",
+            "install",
+            &format!("runtime_reuse node={reuse_node} git={reuse_git}"),
+        );
+        for (part, r) in [("node", node_ref), ("git", git_ref), ("cli", cli_ref)] {
+            v1_receipt[format!("{platform}-{part}")] = r["sha256"].clone();
+            receipt[part] = r["sha256"].clone();
+        }
+        let mut download_parts = vec![("cli", cli_ref), ("ui", ui)];
+        if !reuse_node {
+            download_parts.push(("node", node_ref));
+        }
+        if !reuse_git {
+            download_parts.push(("git", git_ref));
+        }
         // All sizes are positive and bounded by validate_v2_manifest_structure.
-        progress.start_download(parts.iter().map(|(_, r)| r["size"].as_u64().unwrap()).sum());
+        progress.start_download(
+            download_parts
+                .iter()
+                .map(|(_, r)| r["size"].as_u64().unwrap())
+                .sum(),
+        );
         let mut archives = Vec::new();
-        for (part, r) in parts {
-            archives.push((part, download(part, r, &temp, progress)?));
-            if part != "ui" {
-                v1_receipt[format!("{platform}-{part}")] = r["sha256"].clone();
-                receipt[part] = r["sha256"].clone();
-            }
+        for (part, r) in download_parts {
+            archives.push((part, download(&root, part, r, &temp, progress)?));
         }
         progress.stage(Stage::Unpack);
         let ui_dir = stage.join("ui");
         for (part, file) in archives {
             unpack(part, file, if part == "ui" { &ui_dir } else { &stage })?;
         }
+        let node_rel = if cfg!(windows) { "node.exe" } else { "bin/node" };
+        let existing_node_dir = root.join("runtime").join(format!("node.{node_sha}"));
+        let existing_git_dir = root.join("runtime").join(format!("git.{git_sha}"));
+        let probe_node_bin = if reuse_node {
+            existing_node_dir.join(node_rel)
+        } else {
+            stage.join(node_rel)
+        };
+        let initial_capabilities =
+            probe_target(&probe_node_bin, &stage, "--distribution-capabilities")?;
+        let supports_shared = initial_capabilities["shared_runtime_v1"] == true
+            && initial_capabilities["managed_layout"] == true;
+        if !supports_shared && (reuse_node || reuse_git) {
+            let mut missing_parts = Vec::new();
+            if reuse_node {
+                missing_parts.push(("node", node_ref));
+                reuse_node = false;
+            }
+            if reuse_git {
+                missing_parts.push(("git", git_ref));
+                reuse_git = false;
+            }
+            progress.add_download_total(
+                missing_parts
+                    .iter()
+                    .map(|(_, r)| r["size"].as_u64().unwrap())
+                    .sum(),
+            );
+            let mut extra_archives = Vec::new();
+            for (part, r) in missing_parts {
+                extra_archives.push((part, download(&root, part, r, &temp, progress)?));
+            }
+            progress.stage(Stage::Unpack);
+            for (part, file) in extra_archives {
+                unpack(part, file, &stage)?;
+            }
+        }
+        let mut shared_runtime = None;
         progress.stage(Stage::Verify);
         ensure!(
             format!(
@@ -719,8 +899,27 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
         #[cfg(windows)]
         let cli = None;
         verify_then_retire(&root, || {
+            if reuse_node {
+                uninstall::verify_runtime_part(&existing_node_dir, "node")?;
+                ensure!(
+                    probe_runtime_executable(&existing_node_dir, "node"),
+                    "reused node runtime probe failed"
+                );
+            }
+            if reuse_git {
+                uninstall::verify_runtime_part(&existing_git_dir, "git")?;
+                ensure!(
+                    probe_runtime_executable(&existing_git_dir, "git"),
+                    "reused git runtime probe failed"
+                );
+            }
+            let verify_node_bin = if reuse_node {
+                existing_node_dir.join(node_rel)
+            } else {
+                stage.join(node_rel)
+            };
             let capabilities = probe_target(
-                &stage.join(if cfg!(windows) { "node.exe" } else { "bin/node" }),
+                &verify_node_bin,
                 &stage,
                 "--distribution-capabilities",
             )?;
@@ -730,27 +929,44 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
             legacy_preview::write_receipt(&stage, &v1_receipt, capabilities["managed_layout"] == true)?;
             fs::write(stage.join("release-v2.json"), receipt.to_string())?;
             fs::write(stage.join("install.json"),json!({"schema_version":1,"install_kind":"managed","channel":channel,"install_root":root}).to_string())?;
-            let node_sha = platform_parts["node"]["sha256"].as_str().context("node hash")?;
-            let git_sha = platform_parts["git"]["sha256"].as_str().context("git hash")?;
             if capabilities["shared_runtime_v1"] == true && capabilities["managed_layout"] == true {
                 let runtime = temp.join("runtime");
-                fs::create_dir_all(&runtime)?;
-                let node_dir = runtime.join(format!("node.{node_sha}"));
-                let git_dir = runtime.join(format!("git.{git_sha}"));
-                fs::create_dir(&node_dir)?;
-                fs::create_dir(&git_dir)?;
-                fs::rename(stage.join("node.LICENSE"), node_dir.join("node.LICENSE"))?;
-                let node_payload = if cfg!(windows) { "node.exe" } else { "bin" };
-                fs::rename(stage.join(node_payload), node_dir.join(node_payload))?;
-                fs::rename(stage.join("git"), git_dir.join("git"))?;
-                shared_runtime = Some((node_sha.to_owned(), git_sha.to_owned(), node_dir, git_dir));
+                if !reuse_node || !reuse_git {
+                    fs::create_dir_all(&runtime)?;
+                }
+                let node_action = if reuse_node {
+                    RuntimePartAction::Reuse
+                } else {
+                    let node_dir = runtime.join(format!("node.{node_sha}"));
+                    fs::create_dir(&node_dir)?;
+                    fs::rename(stage.join("node.LICENSE"), node_dir.join("node.LICENSE"))?;
+                    let node_payload = if cfg!(windows) { "node.exe" } else { "bin" };
+                    fs::rename(stage.join(node_payload), node_dir.join(node_payload))?;
+                    RuntimePartAction::Stage(node_dir)
+                };
+                let git_action = if reuse_git {
+                    RuntimePartAction::Reuse
+                } else {
+                    let git_dir = runtime.join(format!("git.{git_sha}"));
+                    fs::create_dir(&git_dir)?;
+                    fs::rename(stage.join("git"), git_dir.join("git"))?;
+                    RuntimePartAction::Stage(git_dir)
+                };
+                shared_runtime = Some(RuntimeStage {
+                    node_hash: node_sha.to_owned(),
+                    git_hash: git_sha.to_owned(),
+                    node: node_action,
+                    git: git_action,
+                });
                 if cfg!(windows) {
                     fs::write(stage.join("run.cmd"), crate::platform::windows_run_script(node_sha))?;
                 }
             }
-            let node_bin = shared_runtime.as_ref()
-                .map(|(_, _, node_dir, _)| node_dir.join(if cfg!(windows) { "node.exe" } else { "bin/node" }))
-                .unwrap_or_else(|| stage.join(if cfg!(windows) { "node.exe" } else { "bin/node" }));
+            let node_bin = match shared_runtime.as_ref().map(|r| &r.node) {
+                Some(RuntimePartAction::Reuse) => existing_node_dir.join(node_rel),
+                Some(RuntimePartAction::Stage(node_dir)) => node_dir.join(node_rel),
+                None => stage.join(node_rel),
+            };
             let check = probe_target(&node_bin, &stage, "--verify-ui")?;
             ensure!(check["ui_mode"] == "full" && check["ui_version"] == ui["ui_version"]);
             Ok(())
@@ -760,9 +976,7 @@ fn install_release(channel: &str, progress: &mut Progress<'_>) -> Result<()> {
             &stage,
             &name,
             &m["release_plan_id"],
-            shared_runtime.as_ref().map(|(node, git, node_dir, git_dir)| RuntimeStage {
-                node_hash: node.clone(), git_hash: git.clone(), node_dir: node_dir.clone(), git_dir: git_dir.clone(),
-            }),
+            shared_runtime,
             cli,
             |_| {
                 progress.stage(Stage::Publish);
@@ -799,11 +1013,55 @@ impl std::fmt::Display for RollbackFailed {
 }
 
 // Caller holds the installation and update locks until rollback completes.
+enum RuntimePartAction {
+    Reuse,
+    Stage(std::path::PathBuf),
+}
+
 struct RuntimeStage {
     node_hash: String,
     git_hash: String,
-    node_dir: std::path::PathBuf,
-    git_dir: std::path::PathBuf,
+    node: RuntimePartAction,
+    git: RuntimePartAction,
+}
+
+struct ReplacedRuntime {
+    target: std::path::PathBuf,
+    backup: std::path::PathBuf,
+    published: bool,
+}
+
+fn replace_runtime_dir(
+    target: &Path,
+    staged: &Path,
+    backup: &Path,
+    replaced: &mut Vec<ReplacedRuntime>,
+    mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
+) -> Result<()> {
+    rename(target, backup)?;
+    replaced.push(ReplacedRuntime {
+        target: target.to_owned(),
+        backup: backup.to_owned(),
+        published: false,
+    });
+    rename(staged, target)?;
+    replaced.last_mut().unwrap().published = true;
+    Ok(())
+}
+
+fn rollback_replaced_runtimes(
+    replaced: Vec<ReplacedRuntime>,
+    rollback: &mut impl FnMut(io::Result<()>),
+    mut remove_dir_all: impl FnMut(&Path) -> io::Result<()>,
+    mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
+) {
+    for entry in replaced.into_iter().rev() {
+        if entry.published {
+            rollback(remove_dir_all(&entry.target).and_then(|_| rename(&entry.backup, &entry.target)));
+        } else {
+            rollback(rename(&entry.backup, &entry.target));
+        }
+    }
 }
 
 fn commit_release(
@@ -834,6 +1092,7 @@ fn commit_release(
     let mut created_marker = false;
     let mut created_launcher = false;
     let mut created_runtimes = Vec::new();
+    let mut replaced_runtimes = Vec::new();
     let mut created_runtime_root = false;
     ensure!(!dir.is_symlink() && !dir.try_exists()?);
     fs::rename(stage, &dir)?;
@@ -845,18 +1104,35 @@ fn commit_release(
                 created_runtime_root = true;
             }
             paths::plain(&runtime_root, true)?;
-            for (part, hash, staged) in [
-                ("node", &runtime.node_hash, &runtime.node_dir),
-                ("git", &runtime.git_hash, &runtime.git_dir),
+            for (part, hash, action) in [
+                ("node", &runtime.node_hash, &runtime.node),
+                ("git", &runtime.git_hash, &runtime.git),
             ] {
-                uninstall::verify_runtime_part(staged, part)?;
                 let target = runtime_root.join(format!("{part}.{hash}"));
-                if target.try_exists()? || target.is_symlink() {
-                    uninstall::verify_runtime_part(&target, part)?;
-                    fs::remove_dir_all(staged)?;
-                } else {
-                    fs::rename(staged, &target)?;
-                    created_runtimes.push(target);
+                match action {
+                    RuntimePartAction::Reuse => {
+                        uninstall::verify_runtime_part(&target, part)?;
+                    }
+                    RuntimePartAction::Stage(staged) => {
+                        uninstall::verify_runtime_part(staged, part)?;
+                        match uninstall::inspect_runtime_part(&target, part)? {
+                            uninstall::RuntimePartState::Missing => {
+                                fs::rename(staged, &target)?;
+                                created_runtimes.push(target);
+                            }
+                            uninstall::RuntimePartState::Complete
+                            | uninstall::RuntimePartState::IncompleteOwned => {
+                                let backup = temp.join(format!("runtime-backup.{name}.{part}"));
+                                replace_runtime_dir(
+                                    &target,
+                                    staged,
+                                    &backup,
+                                    &mut replaced_runtimes,
+                                    |from, to| fs::rename(from, to),
+                                )?;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -897,6 +1173,12 @@ fn commit_release(
         }
         finish()
     })();
+    if result.is_ok() {
+        for entry in replaced_runtimes {
+            let _ = fs::remove_dir_all(entry.backup);
+        }
+        return Ok(());
+    }
     if let Err(error) = result {
         let mut failures = Vec::new();
         let mut rollback = |result: io::Result<()>| {
@@ -919,6 +1201,12 @@ fn commit_release(
         if created_bin {
             rollback(fs::remove_dir(bin));
         }
+        rollback_replaced_runtimes(
+            replaced_runtimes,
+            &mut rollback,
+            |path| fs::remove_dir_all(path),
+            |from, to| fs::rename(from, to),
+        );
         for path in created_runtimes.into_iter().rev() {
             rollback(fs::remove_dir_all(path));
         }
@@ -1198,7 +1486,10 @@ mod tests {
             "release.shared",
             &json!("plan"),
             Some(RuntimeStage {
-                node_hash: node_hash.clone(), git_hash: git_hash.clone(), node_dir: node_dir.clone(), git_dir: git_dir.clone(),
+                node_hash: node_hash.clone(),
+                git_hash: git_hash.clone(),
+                node: RuntimePartAction::Stage(node_dir.clone()),
+                git: RuntimePartAction::Stage(git_dir.clone()),
             }),
             None,
             |_| Ok(()),
@@ -1236,7 +1527,12 @@ mod tests {
             &retry,
             "release.retry",
             &json!("retry"),
-            Some(RuntimeStage { node_hash: node_hash.clone(), git_hash: git_hash.clone(), node_dir: staged_node, git_dir: staged_git }),
+            Some(RuntimeStage {
+                node_hash: node_hash.clone(),
+                git_hash: git_hash.clone(),
+                node: RuntimePartAction::Stage(staged_node),
+                git: RuntimePartAction::Stage(staged_git),
+            }),
             None,
             |_| Ok(()),
             || anyhow::bail!("forced rollback"),
@@ -1498,6 +1794,337 @@ mod tests {
             ),
             json!({"state": "unavailable"})
         );
+    }
+
+    #[cfg(unix)]
+    fn write_runtime_fixture(dir: &Path, part: &str, script: &[u8]) -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        if part == "node" {
+            fs::create_dir_all(dir.join("bin"))?;
+            fs::write(dir.join("bin/node"), script)?;
+            fs::set_permissions(dir.join("bin/node"), fs::Permissions::from_mode(0o755))?;
+            fs::write(dir.join("node.LICENSE"), b"license")?;
+        } else {
+            fs::create_dir_all(dir.join("git/bin"))?;
+            fs::write(dir.join("git/bin/git"), script)?;
+            fs::set_permissions(dir.join("git/bin/git"), fs::Permissions::from_mode(0o755))?;
+            fs::write(dir.join("git/COPYING"), b"license")?;
+            std::os::unix::fs::symlink("git", dir.join("git/bin/git-upload-pack"))?;
+            std::os::unix::fs::symlink("git", dir.join("git/bin/git-receive-pack"))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inspect_and_assess_runtime_distinguish_healthy_corrupted_incomplete_and_foreign() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = std::env::temp_dir().join(nonce()?);
+        let root = temp.join("managed");
+        let node_hash = "a".repeat(64);
+        let git_hash = "b".repeat(64);
+        let node_dir = root.join(format!("runtime/node.{node_hash}"));
+        let git_dir = root.join(format!("runtime/git.{git_hash}"));
+
+        // Missing managed root / runtime dir -> not reusable, no error.
+        assert!(!assess_existing_runtime(&root, "node", &node_hash)?);
+        assert_eq!(
+            uninstall::inspect_runtime_part(&node_dir, "node")?,
+            uninstall::RuntimePartState::Missing
+        );
+
+        // Healthy executables -> reusable.
+        // On Linux, bundled Git requires LD_LIBRARY_PATH to point at git/lib.
+        write_runtime_fixture(&node_dir, "node", b"#!/bin/sh\necho v24.22.1\n")?;
+        #[cfg(target_os = "linux")]
+        let git_script = format!(
+            "#!/bin/sh\n[ \"$LD_LIBRARY_PATH\" = \"{}\" ] || exit 1\necho 'git version 2.56.1'\n",
+            git_dir.join("git/lib").display()
+        );
+        #[cfg(not(target_os = "linux"))]
+        let git_script = "#!/bin/sh\necho 'git version 2.56.1'\n".to_string();
+        write_runtime_fixture(&git_dir, "git", git_script.as_bytes())?;
+        assert_eq!(
+            uninstall::inspect_runtime_part(&node_dir, "node")?,
+            uninstall::RuntimePartState::Complete
+        );
+        assert!(assess_existing_runtime(&root, "node", &node_hash)?);
+        assert!(assess_existing_runtime(&root, "git", &git_hash)?);
+
+        // Corrupted binary (structure complete, probe fails) -> not reusable, safe to replace.
+        fs::write(node_dir.join("bin/node"), b"#!/bin/sh\nexit 1\n")?;
+        fs::set_permissions(node_dir.join("bin/node"), fs::Permissions::from_mode(0o755))?;
+        assert_eq!(
+            uninstall::inspect_runtime_part(&node_dir, "node")?,
+            uninstall::RuntimePartState::Complete
+        );
+        assert!(!assess_existing_runtime(&root, "node", &node_hash)?);
+
+        // Missing required file -> IncompleteOwned, not reusable, safe to replace.
+        fs::remove_file(node_dir.join("node.LICENSE"))?;
+        assert_eq!(
+            uninstall::inspect_runtime_part(&node_dir, "node")?,
+            uninstall::RuntimePartState::IncompleteOwned
+        );
+        assert!(!assess_existing_runtime(&root, "node", &node_hash)?);
+
+        // Foreign file inside runtime directory -> fail-closed error.
+        fs::write(node_dir.join("extra.txt"), b"keep")?;
+        assert!(uninstall::inspect_runtime_part(&node_dir, "node").is_err());
+        assert!(assess_existing_runtime(&root, "node", &node_hash).is_err());
+
+        fs::remove_dir_all(temp)?;
+        Ok(())
+    }
+
+    #[test]
+    fn acquire_archive_reuses_verified_cache_and_rejects_corrupted_or_symlink_cache() -> Result<()> {
+        let temp = std::env::temp_dir().join(nonce()?);
+        let root = temp.join("managed");
+        let work = temp.join("work");
+        fs::create_dir_all(root.join("cache"))?;
+        fs::create_dir_all(&work)?;
+
+        let payload = b"verified archive payload";
+        let hash = format!("{:x}", Sha256::digest(payload));
+        let format = if cfg!(windows) { "zip" } else { "tar.gz" };
+        let spec = json!({
+            "sha256": hash,
+            "path": format!("blobs/node/{}/{hash}.{format}", &hash[..2]),
+            "format": format,
+            "size": payload.len() as u64,
+        });
+        let cached_path = root.join("cache").join(format!("{hash}.{format}"));
+        fs::write(&cached_path, payload)?;
+
+        // 1. Valid cache hits without invoking network fetcher.
+        let mut events = Vec::new();
+        let mut send = |e| events.push(e);
+        let mut p = Progress::new(&mut send);
+        p.start_download(payload.len() as u64);
+        let mut fetches = 0usize;
+        let mut file = acquire_archive_with(&root, "node", &spec, &work, &mut p, |_| -> Result<io::Cursor<&[u8]>> {
+            fetches += 1;
+            Ok(io::Cursor::new(payload))
+        })?;
+        let mut read_back = Vec::new();
+        file.read_to_end(&mut read_back)?;
+        drop(file);
+        assert_eq!(fetches, 0);
+        assert_eq!(read_back, payload);
+
+        // 2. Corrupted cache falls back to remote fetch.
+        fs::write(&cached_path, b"corrupted archive bytes!")?;
+        let work2 = temp.join("work2");
+        fs::create_dir_all(&work2)?;
+        let mut p2 = Progress::new(&mut send);
+        p2.start_download(payload.len() as u64);
+        let mut fetches2 = 0usize;
+        let mut file2 = acquire_archive_with(&root, "node", &spec, &work2, &mut p2, |_| -> Result<io::Cursor<&[u8]>> {
+            fetches2 += 1;
+            Ok(io::Cursor::new(payload))
+        })?;
+        let mut read_back2 = Vec::new();
+        file2.read_to_end(&mut read_back2)?;
+        drop(file2);
+        assert_eq!(fetches2, 1);
+        assert_eq!(read_back2, payload);
+
+        // 3. Symlinked cache entry is ignored and falls back to remote fetch.
+        #[cfg(unix)]
+        {
+            let outside = temp.join("outside.bin");
+            fs::write(&outside, payload)?;
+            fs::remove_file(&cached_path)?;
+            std::os::unix::fs::symlink(&outside, &cached_path)?;
+            let work3 = temp.join("work3");
+            fs::create_dir_all(&work3)?;
+            let mut p3 = Progress::new(&mut send);
+            p3.start_download(payload.len() as u64);
+            let mut fetches3 = 0usize;
+            let _ = acquire_archive_with(&root, "node", &spec, &work3, &mut p3, |_| -> Result<io::Cursor<&[u8]>> {
+                fetches3 += 1;
+                Ok(io::Cursor::new(payload))
+            })?;
+            assert_eq!(fetches3, 1);
+        }
+
+        fs::remove_dir_all(temp)?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commit_release_reuses_healthy_and_atomically_replaces_corrupted_runtime() -> Result<()> {
+        let temp = std::env::temp_dir().join(nonce()?);
+        let root = temp.join("managed");
+        fs::create_dir_all(&root)?;
+        let node_hash = "c".repeat(64);
+        let git_hash = "d".repeat(64);
+        let target_platform = platform(std::env::consts::OS, std::env::consts::ARCH)?;
+        let receipt = json!({
+            "schema_version": 1, "version": "1.0.0", "channel": "beta",
+            (format!("{target_platform}-node")): node_hash,
+            (format!("{target_platform}-git")): git_hash,
+            (format!("{target_platform}-cli")): "e".repeat(64),
+        })
+        .to_string();
+
+        // Seed existing corrupted node (structure valid, binary broken) and healthy git.
+        let existing_node = root.join(format!("runtime/node.{node_hash}"));
+        let existing_git = root.join(format!("runtime/git.{git_hash}"));
+        write_runtime_fixture(&existing_node, "node", b"#!/bin/sh\nexit 1\n")?;
+        write_runtime_fixture(&existing_git, "git", b"#!/bin/sh\necho 'git version 2.56.1'\n")?;
+
+        // 1. Reuse healthy git while replacing corrupted node atomically.
+        let stage1 = temp.join("release.repair1");
+        let staged_node = temp.join("staged-node");
+        fs::create_dir_all(&stage1)?;
+        fs::write(stage1.join("release.json"), &receipt)?;
+        write_runtime_fixture(&staged_node, "node", b"#!/bin/sh\necho v24.22.1\n")?;
+        commit_release(
+            &root,
+            &stage1,
+            "release.repair1",
+            &json!("plan1"),
+            Some(RuntimeStage {
+                node_hash: node_hash.clone(),
+                git_hash: git_hash.clone(),
+                node: RuntimePartAction::Stage(staged_node),
+                git: RuntimePartAction::Reuse,
+            }),
+            None,
+            |_| Ok(()),
+            || Ok(()),
+        )?;
+        assert_eq!(fs::read(existing_node.join("bin/node"))?, b"#!/bin/sh\necho v24.22.1\n");
+        assert_eq!(fs::read(existing_git.join("git/bin/git"))?, b"#!/bin/sh\necho 'git version 2.56.1'\n");
+
+        // 2. Replace incomplete owned runtime (missing LICENSE) succeeds.
+        fs::remove_file(existing_node.join("node.LICENSE"))?;
+        let stage2 = temp.join("release.repair2");
+        let staged_node2 = temp.join("staged-node2");
+        fs::create_dir_all(&stage2)?;
+        fs::write(stage2.join("release.json"), &receipt)?;
+        write_runtime_fixture(&staged_node2, "node", b"#!/bin/sh\necho v24.22.1-fixed\n")?;
+        commit_release(
+            &root,
+            &stage2,
+            "release.repair2",
+            &json!("plan2"),
+            Some(RuntimeStage {
+                node_hash: node_hash.clone(),
+                git_hash: git_hash.clone(),
+                node: RuntimePartAction::Stage(staged_node2),
+                git: RuntimePartAction::Reuse,
+            }),
+            None,
+            |_| Ok(()),
+            || Ok(()),
+        )?;
+        assert!(existing_node.join("node.LICENSE").is_file());
+        assert_eq!(fs::read(existing_node.join("bin/node"))?, b"#!/bin/sh\necho v24.22.1-fixed\n");
+
+        // 3. Foreign file in runtime directory causes fail-closed refusal without deleting it.
+        fs::write(existing_node.join("user-file.txt"), b"do-not-delete")?;
+        let stage3 = temp.join("release.repair3");
+        let staged_node3 = temp.join("staged-node3");
+        fs::create_dir_all(&stage3)?;
+        fs::write(stage3.join("release.json"), &receipt)?;
+        write_runtime_fixture(&staged_node3, "node", b"#!/bin/sh\necho v24.22.1-v3\n")?;
+        assert!(commit_release(
+            &root,
+            &stage3,
+            "release.repair3",
+            &json!("plan3"),
+            Some(RuntimeStage {
+                node_hash: node_hash.clone(),
+                git_hash: git_hash.clone(),
+                node: RuntimePartAction::Stage(staged_node3),
+                git: RuntimePartAction::Reuse,
+            }),
+            None,
+            |_| Ok(()),
+            || Ok(()),
+        )
+        .is_err());
+        assert_eq!(fs::read(existing_node.join("user-file.txt"))?, b"do-not-delete");
+        assert_eq!(fs::read(existing_node.join("bin/node"))?, b"#!/bin/sh\necho v24.22.1-fixed\n");
+
+        fs::remove_dir_all(temp)?;
+        Ok(())
+    }
+
+    #[test]
+    fn failed_runtime_publish_tracks_backup_and_propagates_restore_failure() -> Result<()> {
+        let temp = std::env::temp_dir().join(nonce()?);
+        let target = temp.join("runtime/node.target");
+        let staged = temp.join("staged/node.new");
+        let backup = temp.join("backup/node.old");
+        fs::create_dir_all(&target)?;
+        fs::create_dir_all(&staged)?;
+        fs::create_dir_all(backup.parent().unwrap())?;
+        fs::write(target.join("marker"), b"old")?;
+        fs::write(staged.join("marker"), b"new")?;
+
+        let mut replaced = Vec::new();
+        let mut calls = 0usize;
+        let err = replace_runtime_dir(&target, &staged, &backup, &mut replaced, |from, to| {
+            calls += 1;
+            if calls == 1 {
+                fs::rename(from, to)
+            } else {
+                Err(io::Error::new(io::ErrorKind::PermissionDenied, "publish failed"))
+            }
+        });
+        assert!(err.is_err());
+        // Backup is tracked even though publish failed, with published == false.
+        assert_eq!(replaced.len(), 1);
+        assert!(!replaced[0].published);
+        assert!(backup.join("marker").is_file());
+        assert!(!target.exists());
+
+        // If rollback rename also fails, failure is propagated so caller marks RollbackFailed
+        // and preserves the backup directory instead of deleting temp.
+        let mut failures = Vec::new();
+        let mut rollback = |res: io::Result<()>| {
+            if let Err(e) = res {
+                failures.push(e.to_string());
+            }
+        };
+        rollback_replaced_runtimes(
+            replaced,
+            &mut rollback,
+            |_| panic!("unpublished target must not be removed during rollback"),
+            |_, _| Err(io::Error::new(io::ErrorKind::PermissionDenied, "restore failed")),
+        );
+        assert_eq!(failures.len(), 1);
+        assert!(failures[0].contains("restore failed"));
+        assert_eq!(fs::read(backup.join("marker"))?, b"old");
+
+        // When rollback rename succeeds for an unpublished replacement, target is restored directly.
+        let mut restored_list = vec![ReplacedRuntime {
+            target: target.clone(),
+            backup: backup.clone(),
+            published: false,
+        }];
+        let mut restore_failures = Vec::new();
+        let mut ok_rollback = |res: io::Result<()>| {
+            if let Err(e) = res {
+                restore_failures.push(e.to_string());
+            }
+        };
+        rollback_replaced_runtimes(
+            std::mem::take(&mut restored_list),
+            &mut ok_rollback,
+            |_| panic!("unpublished target must not be removed"),
+            |from, to| fs::rename(from, to),
+        );
+        assert!(restore_failures.is_empty());
+        assert_eq!(fs::read(target.join("marker"))?, b"old");
+
+        fs::remove_dir_all(temp)?;
+        Ok(())
     }
 }
 

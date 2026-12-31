@@ -109,6 +109,13 @@ enum Item {
     File(u64, std::time::SystemTime),
     GitHelper,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RuntimePartState {
+    Missing,
+    Complete,
+    IncompleteOwned,
+}
+
 #[derive(Default, PartialEq, Eq)]
 pub(super) struct Plan(BTreeMap<PathBuf, Item>);
 
@@ -249,7 +256,11 @@ impl Plan {
         Ok(())
     }
 
-    fn runtime_part(&mut self, dir: &Path, part: &str) -> Result<()> {
+    fn inspect_runtime_part_inner(&mut self, dir: &Path, part: &str) -> Result<RuntimePartState> {
+        ensure!(matches!(part, "node" | "git"));
+        if !dir.try_exists()? && !dir.is_symlink() {
+            return Ok(RuntimePartState::Missing);
+        }
         let mut allowed = BTreeMap::new();
         let runtime_parts = if part == "node" { NODE_PARTS } else { GIT_PARTS };
         allowed.extend(runtime_parts.iter().map(|name| (name.to_string(), None)));
@@ -265,13 +276,25 @@ impl Plan {
             #[cfg(windows)] { &["git/LICENSE.txt", "git/bin/git.exe", "git/bin/libiconv-2.dll", "git/bin/libintl-8.dll", "git/bin/libpcre2-8-0.dll", "git/bin/libz-1.dll"] }
         };
         for name in required {
-            ensure!(self.0.contains_key(&dir.join(name)), "missing runtime component");
+            if !self.0.contains_key(&dir.join(name)) {
+                return Ok(RuntimePartState::IncompleteOwned);
+            }
         }
         #[cfg(unix)] {
             use std::os::unix::fs::PermissionsExt;
             let executable = dir.join(if part == "node" { "bin/node" } else { "git/bin/git" });
-            ensure!(fs::metadata(executable)?.permissions().mode() & 0o111 != 0);
+            if fs::metadata(executable)?.permissions().mode() & 0o111 == 0 {
+                return Ok(RuntimePartState::IncompleteOwned);
+            }
         }
+        Ok(RuntimePartState::Complete)
+    }
+
+    fn runtime_part(&mut self, dir: &Path, part: &str) -> Result<()> {
+        ensure!(
+            self.inspect_runtime_part_inner(dir, part)? == RuntimePartState::Complete,
+            "missing runtime component"
+        );
         Ok(())
     }
 
@@ -279,6 +302,11 @@ impl Plan {
         ensure!(matches!(part, "node" | "git"));
         let mut plan = Self::default();
         plan.runtime_part(dir, part)
+    }
+
+    pub fn inspect_runtime_part(dir: &Path, part: &str) -> Result<RuntimePartState> {
+        let mut plan = Self::default();
+        plan.inspect_runtime_part_inner(dir, part)
     }
 
     fn parts(
@@ -449,6 +477,10 @@ impl Plan {
 
 pub(crate) fn verify_runtime_part(dir: &Path, part: &str) -> Result<()> {
     Plan::verify_runtime_part(dir, part)
+}
+
+pub(crate) fn inspect_runtime_part(dir: &Path, part: &str) -> Result<RuntimePartState> {
+    Plan::inspect_runtime_part(dir, part)
 }
 
 pub fn internal(root: &Path) -> PathBuf {

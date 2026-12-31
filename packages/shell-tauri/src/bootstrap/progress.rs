@@ -62,6 +62,12 @@ impl<'a> Progress<'a> {
         self.stage(Stage::Download);
     }
 
+    pub fn add_download_total(&mut self, extra: u64) {
+        self.event.total_bytes = self.event.total_bytes.saturating_add(extra);
+        self.event.stage = Stage::Download;
+        self.emit();
+    }
+
     pub fn stage(&mut self, stage: Stage) {
         self.done();
         crate::platform::diagnostics::log("INFO", "install", &format!("stage_start stage={stage:?}"));
