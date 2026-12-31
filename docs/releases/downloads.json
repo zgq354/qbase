@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "channel": "beta",
-  "version": "0.1.0-beta.3",
-  "published_at": "2026-12-30",
-  "release_url": "https://github.com/zgq354/qbase/releases/tag/v0.1.0-beta.3",
-  "checksums_url": "https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.3/SHA256SUMS.txt",
+  "version": "0.1.0-beta.4",
+  "published_at": "2026-12-31",
+  "release_url": "https://github.com/zgq354/qbase/releases/tag/v0.1.0-beta.4",
+  "checksums_url": "https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.4/SHA256SUMS.txt",
   "manifest_url": "https://dl-qbase.zgq.me/channels/v2/beta.json",
   "platforms": [
     {
@@ -13,23 +13,23 @@
       "name": "macOS",
       "arch": "Apple Silicon (arm64)",
       "format": "dmg",
-      "filename": "qbase-0.1.0-beta.3-arm64.dmg",
-      "size_bytes": 5222965,
-      "sha256": "e8751f432d46ded54b0b23eea494a2254bbf8a57658e86a01d52dffbe15d7255",
+      "filename": "qbase-0.1.0-beta.4-arm64.dmg",
+      "size_bytes": 5229604,
+      "sha256": "8bd937c8a45aea2c10feeb9b81d6f0c93e67a56a95cc954dca786b72996dd275",
       "signature_note": "已通过 Apple Developer ID 签名与公证",
       "install_note": "打开 .dmg 将 qbase 拖入「应用程序」，首次启动按引导自动安装本地服务与命令行入口。",
-      "verify_command": "shasum -a 256 qbase-0.1.0-beta.3-arm64.dmg",
+      "verify_command": "shasum -a 256 qbase-0.1.0-beta.4-arm64.dmg",
       "sources": [
         {
           "id": "r2",
           "label": "官方直链（推荐）",
-          "url": "https://dl-qbase.zgq.me/installers/beta/darwin-arm64/qbase-0.1.0-beta.3-arm64.dmg",
+          "url": "https://dl-qbase.zgq.me/installers/beta/darwin-arm64/qbase-0.1.0-beta.4-arm64.dmg",
           "primary": true
         },
         {
           "id": "github",
           "label": "GitHub Releases 备源",
-          "url": "https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.3/qbase-0.1.0-beta.3-arm64.dmg",
+          "url": "https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.4/qbase-0.1.0-beta.4-arm64.dmg",
           "primary": false
         }
       ]
@@ -40,23 +40,23 @@
       "name": "Windows",
       "arch": "x64 (NSIS 安装包)",
       "format": "exe",
-      "filename": "qbase-setup-0.1.0-beta.3.exe",
-      "size_bytes": 4204039,
-      "sha256": "7d1e24060f9569dff6ebbbb9d9325db5860830373b3358dd3c2b206420ac1a9b",
+      "filename": "qbase-setup-0.1.0-beta.4.exe",
+      "size_bytes": 4207994,
+      "sha256": "0b7591bad36c711e08d5e3b7c2e350a1623d126d8c9cab8f90850a854a10f0d4",
       "signature_note": "暂未签发代码签名，功能完整（详见下方安全与校验说明）",
       "install_note": "双击安装器即可安装或覆盖更新；安装程序与运行数据独立存放，重装与升级均保留本地知识库。",
-      "verify_command": "Get-FileHash -Algorithm SHA256 .\\qbase-setup-0.1.0-beta.3.exe",
+      "verify_command": "Get-FileHash -Algorithm SHA256 .\\qbase-setup-0.1.0-beta.4.exe",
       "sources": [
         {
           "id": "r2",
           "label": "官方直链（推荐）",
-          "url": "https://dl-qbase.zgq.me/installers/beta/win32-x64/qbase-setup-0.1.0-beta.3.exe",
+          "url": "https://dl-qbase.zgq.me/installers/beta/win32-x64/qbase-setup-0.1.0-beta.4.exe",
           "primary": true
         },
         {
           "id": "github",
           "label": "GitHub Releases 备源",
-          "url": "https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.3/qbase-setup-0.1.0-beta.3.exe",
+          "url": "https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.4/qbase-setup-0.1.0-beta.4.exe",
           "primary": false
         }
       ]

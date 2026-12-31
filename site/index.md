@@ -82,5 +82,5 @@ Manifest:    https://qbase.zgq.me/manifest.json
 
 - **桌面端下载**：[https://qbase.zgq.me/download.html](https://qbase.zgq.me/download.html) · Markdown：[https://qbase.zgq.me/docs/download.md](https://qbase.zgq.me/docs/download.md)
 - **安装脚本（默认 `beta` 轨）**：macOS / Linux [https://qbase.zgq.me/install.sh](https://qbase.zgq.me/install.sh) · Windows [https://qbase.zgq.me/install.ps1](https://qbase.zgq.me/install.ps1) · Beta 频道清单 [https://dl-qbase.zgq.me/channels/v2/beta.json](https://dl-qbase.zgq.me/channels/v2/beta.json)
-- **当前状态（`0.1.0-beta.3`）**：已开放 macOS Apple Silicon 与 Windows x64 桌面端内测安装包，对外默认推荐 `beta` 轨；Agent 可通过 [`manifest.json`](https://qbase.zgq.me/manifest.json) 随时检查更新。
+- **当前状态（`0.1.0-beta.4`）**：已开放 macOS Apple Silicon 与 Windows x64 桌面端内测安装包，对外默认推荐 `beta` 轨；Agent 可通过 [`manifest.json`](https://qbase.zgq.me/manifest.json) 随时检查更新。
 - **更多链接**：[网页首页](https://qbase.zgq.me/) · [演进日志](https://qbase.zgq.me/changelog.md) · [GitHub (zgq354/qbase)](https://github.com/zgq354/qbase)

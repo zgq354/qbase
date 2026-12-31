@@ -3,10 +3,10 @@
   "name": "qbase",
   "protocol": "qbase/v0",
   "channel": "beta",
-  "version": "0.1.0-beta.3",
-  "revision": "a09b25d",
-  "build_id": "0.1.0-beta.3",
-  "updated_at": "2026-12-31T07:59:59.000Z",
+  "version": "0.1.0-beta.4",
+  "revision": "d2750cf",
+  "build_id": "0.1.0-beta.4",
+  "updated_at": "2026-12-31T19:56:25.000Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -15,10 +15,10 @@
   "download_url": "https://qbase.zgq.me/download.html",
   "downloads": {
     "channel": "beta",
-    "version": "0.1.0-beta.3",
-    "published_at": "2026-12-30",
-    "release_url": "https://github.com/zgq354/qbase/releases/tag/v0.1.0-beta.3",
-    "checksums_url": "https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.3/SHA256SUMS.txt",
+    "version": "0.1.0-beta.4",
+    "published_at": "2026-12-31",
+    "release_url": "https://github.com/zgq354/qbase/releases/tag/v0.1.0-beta.4",
+    "checksums_url": "https://github.com/zgq354/qbase/releases/download/v0.1.0-beta.4/SHA256SUMS.txt",
     "manifest_url": "https://dl-qbase.zgq.me/channels/v2/beta.json"
   },
   "docs": {
@@ -72,10 +72,10 @@
   "skill": {
     "name": "qbase-vault",
     "channel": "beta",
-    "version": "0.1.0-beta.1",
-    "build_id": "0.1.0-beta.1",
+    "version": "0.1.0-beta.4",
+    "build_id": "0.1.0-beta.4",
     "url": "https://qbase.zgq.me/skills/qbase-vault/SKILL.md",
-    "sha256": "f99cf77d4d41b875596455db923158b7e3d9a436bb382dccef71ffc781ad2806"
+    "sha256": "fd24edce7e20a0d9a0aa03b05379941940b0da0224782829421321ffe3b83b3c"
   },
   "cli": {
     "version": "0.1.0",
