@@ -15,11 +15,17 @@ cta_secondary_href: "/manifest.json"
 
 ### 安装、更新与卸载 Skill
 
+Skill 可以独立更新。支持分通道安装的 CLI 跟随本机已安装的通道，预览其他通道不会切换 Skill。默认的 `beta` 通道尚未提供独立包时，CLI 读取官网单文件。旧版 CLI 也使用这个入口，因此官网版本可能晚于通道里的版本。
+
 推荐直接通过 CLI 安装并自动校验 SHA-256（支持 `codex`、`claude`、`agy`、`pi`、`dsh`、`workbuddy` 或任意 `--dir`；已有相同内容自动跳过，发现本地改动安全停止不覆盖）：
 
 ```bash
 qbase skill install --target codex   # 可选: codex | claude | agy | pi | dsh | workbuddy
 ```
+
+若 `qbase --help` 列出了 `skill update`，可运行 `qbase skill update` 或 `qbase skill update --all`，一次更新多个助手已安装的 Skill。用 `--target codex` 只更新 Codex，追加 `--json` 可读取逐项结果。未安装、链接到其他目录、没有安装记录或有本地改动的副本会跳过。若提示本地服务版本过低，先运行 `qbase update`。
+
+在「应用接入」中也可以查看更新摘要。两个以上助手可更新时，点击「全部更新」即可同步。关闭自动检查后，仍可点击「检查更新」。
 
 要卸载 Codex 中的 Skill，运行 `qbase skill uninstall --target codex`。也可用 `--dir <skills-dir>` 指定安装目录。卸载会保留同目录的其他文件。缺少安装凭据或 `SKILL.md` 已修改时，命令会停止。请先备份文件，确认放弃修改后再追加 `--force`。路径包含符号链接时，强制卸载也会停止。
 
@@ -66,7 +72,7 @@ CLI 内置隔离的私有 Node 与精简原生 Git，不依赖用户系统 Git �
 | **本地诊断** | `qbase logs [--source <source>] [--lines <n>] [--path] [--json]` | 离线读取 shell、daemon、cli、ui 或 all（默认）日志，跨上一份 `.1` 按时间合并，默认 100 行，范围 1–1000。`--path` 仅显示目录 |
 | **本地服务** | `qbase daemon start [--foreground] [--json]` / `stop [--json]` / `status [--json]` | 启停或查看本地服务 状态 |
 | **多仓登记** | `qbase vault list [--json]` / `register [dir] [--json]` / `unregister <vaultKey / path> [--json]` | 查看多仓跟踪列表、添加或停止跟踪知识库 |
-| **Skill 与升级** | `qbase skill install` / `qbase skill uninstall` / `qbase update [check] [--channel <name>] [--json]` | 安装、更新或卸载 Skill，检查或原地原子升级 CLI（对外默认 `beta`） |
+| **Skill 与升级** | `qbase skill install` / `qbase skill update [--json]` / `qbase skill uninstall` / `qbase update [check] [--channel <name>] [--json]` | 安装、更新或卸载 Skill，检查或原地原子升级 CLI（对外默认 `beta`） |
 | **图形界面** | `qbase ui [--no-open]` / `qbase gui install` / `update` / `status [--json]` | 打开浏览器工作台，或安装、更新桌面端及查看状态 |
 
 ## 4. 本地服务与可选图形界面

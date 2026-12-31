@@ -26,7 +26,7 @@
 ### 1.2 无常驻 CLI 与转发语义
 
 - CLI 命令集包含 `init`、`snapshot`、`backup`、`asset`、`workspace`、`check`、`eject`、`daemon`、`vault`、`skill`、`update`，以及内置工作台与桌面壳入口 `ui`、`gui`（不强绑桌面端，CLI 与 Skill 保持独立完整可用）。
-- 控制类命令（`daemon`、`vault`、`update`、`skill install`、`skill uninstall`）与 `init` 固定走本地入口。
+- 控制类命令（`daemon`、`vault`、`update`、`skill install`、`skill update`、`skill uninstall`）与 `init` 固定走本地入口。
 - 仓库命令按读写分离：读命令不获取仓写锁；写命令在最外层统一命令边界获取一次单仓互斥权（内部嵌套写调用经执行上下文复用锁防自死锁，超时返回 `LOCK_BUSY`）。
 - CLI 转发发现经 `readDaemonInfo()` 探测用户级 `<DATA_HOME>/runtime/daemon.json`（区别于更新器严格四态探测 [distribution-and-update.md](distribution-and-update.md) §7.1 与桌面壳归属确认 [desktop-shell.md](desktop-shell.md) §2）：
   - 本地服务存活且兼容时，通过 `DaemonExecRequest` 携带 `requestId`、`vaultRoot` 与调用者 `cwd`（禁止在共享本地服务进程内调用 `process.chdir()`）转发执行，并保留部分成功退出码（`0 | 1`）；
@@ -135,8 +135,9 @@
 | `POST /v1/vaults/probe` | `vault.onboarding` | `read` / `read_write` | 否 | 否 | 否 | 探测路径四态分类与云盘风险；浏览器会话受路径白名单约束 |
 | `POST /v1/vaults/:vk/unregister` | `vaults.unregister` | `read_write` | 否 | 是 | 否 | 仅接受 `{}`，按登记键取消本机跟踪，无需访问知识库 |
 | `POST /v1/vaults/{create,attach}` | `vault.onboarding` | `read_write` | 否 | 是 | 否 | 纳入排空追踪但不接受 `requestId`；桌面端受信；浏览器严禁任意路径初始化，越界前置于目录枚举返 `403` |
-| `GET /v1/integrations/status[?checkSkillUpdates=1]` | `integrations.manage`；显式校验另需 `integrations.skill_update_check` | `read` / `read_write` | 否 | 否 | 否 | 默认零网络只读探测，先扩后收返回旧字段与可选 `connectors`；显式校验单次远端比对并附加可选 `skillUpdateCheck` |
+| `GET /v1/integrations/status[?checkSkillUpdates=1]` | `integrations.manage`；显式校验另需 `integrations.skill_update_check` | `read` / `read_write` | 否 | 否 | 否 | 默认零网络只读探测，先扩后收返回旧字段与可选 `connectors`；显式检查与被动检查共享分轨缓存，接入状态可含 `skillUpdateCheck` 和 `skillUpdate` |
 | `POST /v1/integrations/skill/install` | `integrations.manage` | `read_write` | 否 | 是 | 否 | 纳入排空追踪但不接受 `requestId`；仅允许枚举白名单客户端 |
+| `POST /v1/integrations/skills/update-all` | `integrations.skill_bundle.v1` | `read_write` | 否 | 是 | 否 | 仅接受空对象 `{}`，逐客户端返回结果及最新接入状态，见 §8.2 |
 | `POST /v1/integrations/skill/uninstall` | `integrations.manage` | `read_write` | 否 | 是 | 否 | 仅接受单字段 `{ target }`，纳入排空追踪 |
 | `GET /v1/requests/:requestId` | — | 原会话 Bearer | 否 | 否 | — | 查询本会话最近 128 个写请求结果；无法确认返回 `OUTCOME_UNKNOWN` |
 
@@ -167,7 +168,10 @@
 - **协议层与错误收敛**：`@qbase/core/daemon-protocol` 定义 v1 响应、错误码与事件（保持零宿主依赖）。成功响应保留 `exitCode: 0 | 1`；业务异常仅返回白名单错误码，底层安装失败诊断信息应持续收敛，避免向前端透传本机绝对路径或原始堆栈。
 - **界面偏好**：认证健康检查声明 `http.preferences.v1` 时，首屏并行读取可选 `preferences`，失败独立省略。缺项回退 GET。POST 仅接受 `theme`（system、light、dark）、`preferredAiLauncher`（匹配 `^[a-z0-9][a-z0-9_-]{0,31}$` 或 null 清除）与布尔值 `autoCheckUpdates`（默认 true），非法输入返回 400，权限不足返回 403。
 - 串行合并并落盘后广播全局 `preferences.changed`，无 vaultKey，payload 为空对象。各窗口重新读取并更新同源缓存，写入失败回滚。旧服务使用同源缓存并通过存储事件同步主题。支持偏好的窗口在聚焦时补读，即使事件流已达连接上限。写入队列清空前，读取结果不得覆盖乐观修改。
-- **被动更新检查**：健康响应声明 `update.passive_check` 时支持精确 `GET /v1/update/check?mode=passive`。该请求不触碰浏览器会话空闲计时；自动检查关闭时零外联，成功缓存 TTL 为 7,200,000 ms，失败退避为 900,000 ms，在途检查合并。响应为 `{ status, checkedAt, report }`，网络失败以 `status: error` 静默返回。手动无 query 检查忽略 TTL 与退避，成功回填缓存。
+- **被动更新检查**：健康响应声明 `update.passive_check` 时支持精确 `GET /v1/update/check?mode=passive`。请求不刷新浏览器会话的闲置计时。为兼容 `v0.1.0-beta.3`，成功响应的 `data` 严格只有 `status`、`checkedAt`、`report` 三个键。状态为 `checked`、`cached`、`disabled`、`backoff` 或 `error`。没有成功记录时检查时间和报告可为 `null`。关闭自动检查时返回 `disabled` 和空报告，不访问外网。
+- **报告扩展**：被动检查只在非空的 `report` 内增加可选 `skillUpdate`。手动 `GET /v1/update/check` 直接返回报告，保留 `needsUpdate`、`outdatedSkills`、可选 `gui` 与 `releaseNotes` 等字段，按相同结构提供 `skillUpdate`。仅 Skill 有更新不改变本地服务的 `needsUpdate`。接入状态与报告的共享字段见 §8.2。
+- **分轨缓存**：被动检查与显式 Skill 检查按目标通道复用进程内远端清单参考。同轨并发请求共用一次在途检查。成功有效期 2 小时，失败退避 15 分钟。网络失败时被动检查返回 `error`，退避期内返回 `backoff`，可保留上次成功报告。仅 Skill 参考不可用时保留其他组件结果，15 分钟后允许重试。无查询参数的手动更新检查忽略有效期和退避，仍合并在途请求，成功后回填缓存。
+- **写后重算**：安装、卸载或批量更新后立即重探本地副本，重新生成 `outdatedSkills` 与 `skillUpdate`，保留仍有效的本地服务、界面与桌面端远端信息。安装采用实际写入的参考。远端检查按代际校验，较早的检查不得覆盖写入采用的新参考。本地探测期间若参考或副本修订变化，须重新探测再返回。
 - **首屏预注**：仅在认证健康检查声明 `http.bootstrap.v1` 后请求。仅接受一个可选的 `vaultKey`（`^vk_[a-f0-9]{16}$`），非法、重复或未知参数返回 `400 BAD_REQUEST`。返回 `bootstrap_version: 1` 及按会话权限生成的 `vaults`。并行读取 `integrations`，空列表另读 `onboardingContext`。非空时选请求命中的仓库或列表首项，仅就绪时返回 `activeVaultKey` 与 `activeVault`，其 `summary`、`status`、`snapshots`（最近 10 条）、`backups` 沿用逐项接口的身份校验和固定根目录执行。可选项失败时独立省略。客户端只填充已验证的缓存项，缺项、旧服务或未知版本回退逐项读取，升级拒绝仍立即终止。首页和静态资源始终与用户数据无关，匿名健康响应只返回实例标识。
 - **唤醒与重连**：服务每 15 秒发送一次心跳注释。收到任意字节即刷新连接活跃时间。窗口聚焦或页面恢复可见时，立即结束重试等待，仅在流静默超过 35 秒时主动断开并立即重连。后台静默超过 45 秒也触发重连。连接上限响应 429 保持停止自动重试，重连收到 `ready` 后补读权威数据。
 - **薄失效事件流**：`GET /v1/events[?vaultKey=<vk>]` 以 `ready` 事件起始并靠心跳保活，仅发送失效与生命周期通知，不提供历史重放。客户端重连前须匿名核对 `instance_id`，首次连接可复用同次启动的首屏预注，未预注时及重连、窗口聚焦、关键写操作前须重新查询权威状态；实例变化后须重新认证。
@@ -227,13 +231,18 @@
   - Antigravity 使用一个 `agy` 条目，覆盖独立 Antigravity App 2.0、Gemini.app 内嵌的 Antigravity、Antigravity IDE 与 Antigravity CLI。设置 `AGY_HOME` 时仅使用该目录；否则以官方共享目录 `~/.gemini/config` 为主目录，并把 `~/.gemini/antigravity`、`~/.gemini/antigravity-cli`、`~/.gemini/antigravity-ide` 作为历史目录。任一候选目录存在即检出；主目录或任一历史目录存在合法 `skills/qbase-vault/SKILL.md` 即记为已装。主目录缺少 Skill（例如仅装在历史目录中）或任一已装副本摘要不符时标记 `outdated`，未装过副本的历史目录不参与判定，全部缺失时界面仍提示安装。任一路径含链接时按 `linked_external` 处理，禁止写入和卸载。
   - 安装和更新始终写入主目录（尚不存在时安全创建），历史目录仅在其已存在 `skills/qbase-vault` 时一并同步，绝不向未装过副本的旧目录平白写入，各目标保存独立收据。没有候选目录时，显式指定 `--target agy` 同样写入主目录（有覆盖值时使用覆盖目录）。卸载覆盖主目录与所有已装历史副本，先检查全部目标与收据再逐项复验并移除，仅清理空的 `qbase-vault` 目录。
   - `GET /v1/integrations/status`（零网络只读）遵循先扩后收契约：保留既有 `clients`、`codexApp`、`obsidian` 字段 100% 向后兼容，增量提供可选 `connectors?: ExternalAppConnectorStatus[]`（含 `id`、`kind`、`label`、`detected`、`state`、`capabilities` 及可选 `supportsNewChat` / `supportsUninstallSkill` / `guidance` / `detail`）；仅当客户端已检测到或已安装 Skill 且未命中外部软链时声明 `install_skill`；
-  - `GET /v1/integrations/status?checkSkillUpdates=1|true` 是唯一联网路径，健康响应声明 `integrations.skill_update_check` 后才可请求。校验站点 `manifest.json` 的 `schema_version`、`skill.name`、`skill.url` 与 `sha256`，成功后以远端 `{ version, sha256 }` 作为期望参考重探全部客户端与连接器，并附加可选 `skillUpdateCheck: { checkedAt, latestVersion, latestSha256 }`。
-  - 远端参考在进程生命周期内保留，供后续零网络读取继续按远端内容比对；不因时间流逝回退到随二进制发布的内置副本，校验失败也保留上次成功值。其他查询值返回 `400 BAD_REQUEST`，远端校验失败返回 `500 EXEC_FAILED` 且不改变已保留的参考，默认只读路径不受影响。
-  - 注册表 `probeAllDetailed()` 单次探测并对单个 connector 异常与超时（默认 **3000 ms**）独立隔离降级为 `state: "unknown"`，前端优先按 `capabilities` 驱动渲染并在连接旧版服务时平滑回退；
-  - `POST /v1/integrations/skill/install`（`read_write`，纳入排空追踪）采用严格枚举白名单（仅允许 `codex | claude | agy | pi | dsh | workbuddy`），按三阶段守卫执行：安装前校验目标路径链无软链逃逸 → `distribution.ts` 写入前二次复验（`mkdir` 前与 `replaceFile` 前）→ 安装完成后重探最新状态返回。
+  - 健康响应声明 `integrations.skill_update_check` 后可请求 `GET /v1/integrations/status?checkSkillUpdates=1`，也接受值 `true`，其他查询值返回 `400 BAD_REQUEST`。显式检查遵循 §6 的缓存规则，自动检查关闭时仍可由用户发起。按目标轨读取 v2 清单中的 `components.skill`，仅 beta 旧清单缺少该字段时允许校验官网单文件清单。无效引用不得触发回退。
+  - 接入状态保留可选 `skillUpdateCheck: { checkedAt, latestVersion, latestSha256 }`，表示上次成功获取的远端参考。普通读取不因缓存到期而联网或退回内置版本。显式请求遇到整份清单获取失败或退避时返回 `500 EXEC_FAILED`，保留上次成功参考。未能确定远端版本时不得据此宣称已是最新。
+  - 接入状态顶层与更新报告中的可选 `skillUpdate` 包含目标轨 `channel`、可为空的 `latestVersion`、可选 `minCliVersion` 与 `summary`、总体 `status`、可更新目标名列表 `outdatedClients` 和 `clients`。每个客户端分别给出 `target`、可选 `installedVersion` 和 `status`。不汇总为单个已装版本。旧字段 `outdatedSkills` 保留原有内容差异语义，不能据此判断可写目标。
+  - 总体状态依次判断已装 Skill 不兼容 `installed_skill_incompatible`、目标版本需要先更新本地服务 `requires_cli_update`、远端不可用 `unavailable`、有可同步目标 `update_available`。其余情况下，有探测失败、本地改动或无安装记录的副本时为 `unavailable`，否则为 `current`。客户端状态另可为 `not_installed`、`linked`、`local_changes` 或 `unmanaged`。
+  - `probeAllDetailed()` 独立隔离连接器异常与超时（默认 3000 ms）。`state: "unknown"` 时，即使缺少客户端详情，也须标记 `skillOwnership: "unavailable"`，客户端更新状态为 `unavailable`。旧字段 `skillInstalled: false` 在此情况下不能证明未安装。其他客户端继续独立探测与更新。
+  - `POST /v1/integrations/skills/update-all` 仅供具备 `integrations.skill_bundle.v1` 能力的界面调用。要求已认证的 `read_write` 会话和 JSON 空对象，拒绝额外字段（包括 `target`、`requestId`）。校验会话和排空状态后纳入 `trackWrite`，成功返回前调用 `onIntegrationsChanged()`。响应数据为 `{ results, integrations }`，其中 `integrations` 是重探后的接入状态。
+  - `qbase skill update [--target <name> | --all] [--json]` 默认与 `--all` 相同，指定目标时仅处理该助手。与 HTTP 共用版本门禁和更新逻辑。版本不兼容时下载归档前拦截，HTTP 返回 `409 CONFLICT`，CLI 提示先运行 `qbase update`。存在可更新目标时只下载并校验一次 Skill 包，每个助手独立事务，同一助手的多个副本一起提交或回滚。
+  - `results` 每项含 `target`、`status`（`updated`、`skipped` 或 `failed`）及可选 `reason`。跳过未安装、已同步、链接、无安装记录、本地改动或无法确认状态的目标，并区分原因。单个客户端冲突或写入失败不阻断其他目标。CLI 的 `--json` 输出 `{ results }`。
+  - `POST /v1/integrations/skill/install`（`read_write`，纳入排空追踪）采用严格枚举白名单（仅允许 `codex | claude | agy | pi | dsh | workbuddy`），按三阶段守卫执行：安装前校验目标路径链无软链逃逸 → 写入事务内复验路径、收据及受管文件→ 安装完成后重探最新状态返回。
   - 为兼容已发布的客户端，`api_compat: 1` 响应中的 `capabilities` 仅发送 `open_vault`、`install_skill`、`copy_launch_command`、`copy_starter_prompt`。新版解码器按[能力协商规范](capability-and-compatibility.md)校验扩展标识与列表长度。
   - 连接器通过可选字段 `supportsUninstallSkill?: boolean` 声明卸载支持。仅已安装 Skill 且路径无软链时返回 `true`，其他情况省略。字段缺失或为 `false` 时隐藏卸载按钮。`POST /v1/integrations/skill/uninstall` 使用安装接口相同的目标白名单，成功后刷新托盘缓存并返回最新接入状态。遇到软链返回 `400 BAD_REQUEST`。缺少安装凭据或文件内容已变更时，`SkillLocalChangesError` 映射为 `409 CONFLICT`（按会话兼容级别降级）。
-  - `qbase skill uninstall [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>] [--force]` 删除指定目录下的 `qbase-vault/SKILL.md` 和安装凭据，仅清理空目录。文件不存在时仍清理残留凭据。仅 CLI 允许通过 `--force` 跳过内容校验，仍拒绝软链。
+  - `qbase skill uninstall [--target codex|claude|agy|pi|dsh|workbuddy | --dir <skills-dir>] [--force]` 按安装记录删除指定目录下的受管 Skill 文件和安装凭据，保留用户文件，仅清理空目录。文件不存在时仍清理残留凭据。仅 CLI 允许通过 `--force` 跳过内容校验，仍拒绝软链。
 
 ### 8.3 外部应用私有行为依赖与降级契约（Vendor-Private Assumptions）
 
@@ -244,6 +253,17 @@
 | **Obsidian**（跨平台通用稳定版，2026-12-22 核验；Windows 10 `1.16.2`，2026-12-26 实机核验） | `obsidian.json`（上限 2 MiB、512 条），读取 `vaults.<id>.path` 匹配规范仓根（绝不向前端暴露 `vaultId`） | `obsidian://open?vault=<vaultId>`（`vaultId` 仅允许 `/^[A-Za-z0-9_-]{1,128}$/`） | 配置缺失、格式变更或仓未登记时，状态为 `installed_unregistered` / `not_installed`；新装尚未首次启动时系统尚未注册 URL 协议 | 默认只读。仅显式 POST `/v1/vaults/:vk/obsidian/register` 且 Obsidian 未运行时可原子更新配置。Windows 标准路径存在已验证 `Obsidian.exe` 时直接启动并传 URI；否则回退 `rundll32.exe` URL handler | `packages/runtime-node/src/integrations/connectors/obsidian.ts`、`packages/runtime-node/src/integrations/connectors/obsidian-darwin.ts`、`packages/runtime-node/src/integrations/connectors/obsidian-linux.ts`、`packages/runtime-node/src/integrations/connectors/obsidian-win32.ts` |
 | **Codex Desktop**（ChatGPT.app `26.1215.61830` build `46709`，2026-12-22 macOS 实机核验；Windows 10 `OpenAI.Codex` `26.1215.9514.0`，2026-12-26 实机核验） | `$CODEX_HOME/state_<N>.sqlite`（默认 `~/.codex/`，取最大版本号 `N`，主库 ≤ 256 MiB；`node:sqlite { readOnly: true }` 无应用层写入，但 WAL 模式下仍可能打开/创建 `-wal`/`-shm` 边车，故前置拒绝软链/非普通边车）；只读查 `threads(id, cwd, archived, updated_at)` 中 `archived = 0` 行，Windows `cwd` 安全剥离本地盘符 `\\?\` 前缀，拉起前同时复验仓目录 `dev`/`ino` 与应用本体 | 续聊：`codex://threads/<id>`；空白新建：`codex://new?path=<vaultRoot>`；首次引导：`codex://new?path=<vaultRoot>&prompt=<starter>`（上限 4096 字符，禁 `#`/重复键；macOS 经 `open -a <verifiedBundle>`，Windows MSIX alias 经 `--single-argument <uri>` 防劫持） | `state_<N>.sqlite` 缺表/改列/加锁、URI 超长或应用调整 scheme 路由时，查库返回 `null` 或应用打开空白新窗而非目标线程 | 查库失败或不可写 WAL 目录自动降级为 `codex://new?path=...`；首次带文案超 4096 字符自动省略 `prompt`；最终 URI 仍超 4096 字符回退内置 CLI / 应用启动器传入仓路径 | `packages/runtime-node/src/integrations/connectors/codex.ts`、`codex-darwin.ts`、`codex-win32.ts` |
 | **WorkBuddy Desktop**（macOS `5.13.2`，2026-12-22 实机核验；Windows 10 `5.13.1`，2026-12-26 实机核验） | `$WORKBUDDY_HOME/workbuddy.db`（≤256 MiB，`node:sqlite { readOnly: true }`，前置拒软链/非普通 `-wal`/`-shm`）；查未删除 `sessions(id,cwd,updated_at,deleted_at)`，最近 200 条逐字符快路径与 `dev`/`ino` 校验；Windows `cwd` 兼容正斜杠，超出窗口后精确查询普通盘符、扩展前缀与正斜杠三种路径 | 续聊 `workbuddy://chat/<id>`，首次仅预填引导词，新建用空文本块绑定目录 | 查库失败时视为无匹配会话，应用可能忽略目录 | 超过 4096 字符改用空文本块，仍超限则拒绝启动。保留复制提示词入口 | `packages/runtime-node/src/integrations/connectors/workbuddy.ts`、`packages/runtime-node/src/integrations/connectors/workbuddy-darwin.ts`、`packages/runtime-node/src/integrations/connectors/workbuddy-win32.ts` |
+
+### 8.4 Skill 安装与恢复
+
+归档、引用与官网快照遵循[分发规范](distribution-and-update.md) §3。CLI 与 HTTP 共用以下规则。
+
+- 客户端按安装收据所在通道读取合法 v2 清单。仅 beta 缺少 Skill 字段时可用官网单文件。其他通道缺失、网络错误、清单或引用非法均不可用。共享投影隔离引用错误，本地服务和桌面更新仍可独立检查。
+- 切轨预览不授权安装。以正式安装收据中的同轨严格版本核对最低版本，源码构建无正式版本，仅可使用兼容的官网入口。暂不确认任何必需能力。未满足条件报告 requires_cli_update，已安装包因本地服务回滚不兼容时报告 installed_skill_incompatible。同轨拒绝降级及同版本换包，切轨完成后可重新对齐。
+- `archive.ts` 的 skill 策略流式解压至临时目录，执行分发规范 §3.2 的路径、类型、权限与大小限制。核对归档、原始清单、入口及逐文件摘要与大小，文件集合必须完全匹配。内部清单不安装。
+- 每目录沿用 `<DATA_HOME>/skills/` 下以 `SKILL.md` 完整路径 SHA-256 命名的收据。旧纯摘要只证明匹配的入口。升级后仅写 schema_version 为 2 的 JSON，记录 name、channel、skill_version、manifest_sha256、entry_sha256、files 及最低版本。官网单文件使用合成清单。损坏收据拒写，降级到 beta.3 时应先用新客户端卸载。缺失文件可修复，入口缺失仍按清单清理。CLI 强制卸载仅允许处理已有收据登记的普通文件。
+- 下载校验后按去重排序的目标取得跨进程锁，预检全部副本才写入。事务日志保存新旧收据、文件备份与预期摘要。失败逆序回滚，中断后下次操作先恢复。仅删除旧收据登记且新版不含的文件。恢复遇到未知内容或链接时保留日志并停止。
+- 旧收据中的普通文件可以升级为目录，受管子树也可收为普通文件。收为文件前逐层核对目录项，遇到未登记内容或链接即停止。日志区分文件、目录和缺失状态，正向执行和恢复都先从深到浅移除旧项，再从浅到深建立目标。只移除空目录。暂存文件放在副本根目录，恢复时按日志身份与内容摘要核对。
 
 ## 9. 子进程派发节制与 Windows 兼容性边界
 

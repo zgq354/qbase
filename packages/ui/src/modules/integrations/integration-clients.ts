@@ -155,9 +155,14 @@ export function isUnknownConnectorState(connector?: ExternalAppConnectorStatus):
     !["ready", "installed_unregistered", "not_installed", "skill_outdated", "linked_external"].includes(connector.state);
 }
 
+export function serviceUpdateRequired(status?: string) {
+  return status === "requires_cli_update" || status === "installed_skill_incompatible";
+}
+
 export function overviewSkillActions(status: IntegrationsStatus | undefined, primary?: OverviewAiLauncher | null) {
-  if (!status) return [];
+  if (!status || serviceUpdateRequired(status.skillUpdate?.status)) return [];
   return status.clients.flatMap(client => {
+    if (client.skillOwnership && client.skillOwnership !== "managed") return [];
     const connector = status.connectors?.find(c => c.id === client.target);
     if (primary ? client.target !== primary.id : !client.detected && !connector?.detected) return [];
     if (client.linkedExternal || connector?.state === "linked_external" || isUnknownConnectorState(connector) ||
@@ -174,8 +179,13 @@ export function overviewSkillActions(status: IntegrationsStatus | undefined, pri
  * reference was applied, so an identical version can still report "已是最新" even when
  * the published Skill carries no version string.
  */
-export function skillVersionSubtitle(client: IntegrationClientStatus, checkedRemote = false): string {
+export function skillVersionSubtitle(client: IntegrationClientStatus, checkedRemote = false, state?: string): string {
   const current = `当前版本 ${client.installedVersion ?? "未知"}`;
+  if (client.skillOwnership === "local_changes") return current + " · 本地文件已修改，请先备份并恢复原文件";
+  if (client.skillOwnership === "unmanaged") return current + " · 没有安装记录";
+  if (client.skillOwnership === "unavailable") return current + " · 无法确认安装状态";
+  if (serviceUpdateRequired(state)) return current + " · 请先更新本地服务";
+  if (state === "unavailable") return current + " · 暂时无法确认更新";
   if (client.outdated) {
     return client.expectedVersion && client.expectedVersion !== client.installedVersion
       ? `${current} · 可更新至 ${client.expectedVersion}`
@@ -191,6 +201,9 @@ export function statusPillInfo(item: AiAssistantViewItem): StatusPillInfo {
   if (item.connector?.state === "linked_external" || item.client?.linkedExternal) {
     return { label: "由其他目录管理", className: "status-pill status-pill-warn" };
   }
+  if (item.client?.skillOwnership === "local_changes") return { label: "本地有改动", className: "status-pill status-pill-warn" };
+  if (item.client?.skillOwnership === "unmanaged") return { label: "未由 qbase 管理", className: "status-pill status-pill-muted" };
+  if (item.client?.skillOwnership === "unavailable") return { label: "状态未知", className: "status-pill status-pill-muted" };
   if (item.client && !item.client.skillInstalled && item.connector?.state !== "skill_outdated" &&
       (item.detected || item.connector?.detected || item.client.detected)) {
     return { label: "未装 Skill", className: "status-pill status-pill-muted" };

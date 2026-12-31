@@ -314,9 +314,45 @@ export type IntegrationClientStatus = {
   installedVersion?: string;
   expectedVersion: string | null;
   outdated: boolean;
+  skillOwnership?: "managed" | "unmanaged" | "local_changes" | "unavailable";
+  skillRequirements?: { channel: string; minimum: string }[];
   linkedExternal?: boolean;
   installCommand: string;
 };
+export type SkillUpdate = {
+  channel: string;
+  latestVersion: string | null;
+  minCliVersion?: string;
+  summary?: string;
+  status: "current" | "update_available" | "requires_cli_update" | "installed_skill_incompatible" | "unavailable";
+  outdatedClients: SkillClientTarget[];
+  clients: {
+    target: SkillClientTarget;
+    installedVersion?: string;
+    status: SkillUpdate["status"] | "not_installed" | "linked" | "local_changes" | "unmanaged";
+  }[];
+};
+export type SkillUpdateResult = { target: SkillClientTarget; status: "updated" | "skipped" | "failed"; reason?: string };
+export type SkillUpdateBatch = { results: SkillUpdateResult[]; integrations: IntegrationsStatus };
+
+function validSkillUpdate(value: any) {
+  if (value === undefined) return true;
+  const states = ["current", "update_available", "requires_cli_update", "installed_skill_incompatible", "unavailable"];
+  const clientStates = [...states, "not_installed", "linked", "local_changes", "unmanaged"];
+  return string(value?.channel) && (value.latestVersion === null || string(value.latestVersion)) &&
+    (value.minCliVersion === undefined || string(value.minCliVersion)) &&
+    (value.summary === undefined || string(value.summary)) && states.includes(value.status) &&
+    list(value.outdatedClients, target => skillTargets.includes(target)) && Array.isArray(value.clients) &&
+    value.clients.every((c: any) => skillTargets.includes(c?.target) && clientStates.includes(c.status) &&
+      (c.installedVersion === undefined || string(c.installedVersion)));
+}
+
+export function decodeSkillBatch(value: any): SkillUpdateBatch {
+  decodeIntegrationsStatus(value?.integrations);
+  return checked<SkillUpdateBatch>(value, Array.isArray(value.results) && value.results.every((r: any) =>
+    skillTargets.includes(r?.target) && ["updated", "skipped", "failed"].includes(r.status) && (r.reason === undefined || string(r.reason))));
+}
+
 export type SkillUpdateCheck = {
   checkedAt: string;
   latestVersion: string | null;
@@ -328,6 +364,7 @@ export type IntegrationsStatus = {
   codexApp: { installed: boolean };
   obsidian: { installed: boolean; vaultCount: number };
   connectors?: ExternalAppConnectorStatus[];
+  skillUpdate?: SkillUpdate;
   skillUpdateCheck?: SkillUpdateCheck;
 };
 export type VaultSummary = {
@@ -366,6 +403,7 @@ export type BackupTarget = {
   stats?: BackupTargetStats;
 };
 export type UpdateCheckReport = {
+  skillUpdate?: SkillUpdate;
   gui?: UpdateCheckGuiInfo;
   releaseNotes?: ReleaseNotes;
   version: string;
@@ -550,7 +588,7 @@ export function decodeUpdateCheck(x: any) {
         (x.gui.releaseNotes === undefined || isValidReleaseNotes(x.gui.releaseNotes))))) &&
       string(x?.channel) &&
       bool(x?.needsUpdate) &&
-      list(x?.outdatedSkills, string),
+      list(x?.outdatedSkills, string) && validSkillUpdate(x.skillUpdate),
   );
 }
 export function decodePassiveUpdateCheck(x: unknown): PassiveUpdateCheckResponse {
@@ -688,6 +726,8 @@ export function decodeIntegrationsStatus(x: any) {
           (c.installedVersion === undefined || string(c.installedVersion)) &&
           (c.expectedVersion === null || string(c.expectedVersion)) &&
           bool(c.outdated) &&
+          (c.skillOwnership === undefined || ["managed", "unmanaged", "local_changes", "unavailable"].includes(c.skillOwnership)) &&
+          (c.skillRequirements === undefined || list(c.skillRequirements, r => string(r?.channel) && string(r.minimum))) &&
           (c.linkedExternal === undefined || bool(c.linkedExternal)) &&
           string(c.installCommand),
       ) &&
@@ -701,6 +741,7 @@ export function decodeIntegrationsStatus(x: any) {
       bool(x.obsidian.installed) &&
       count(x.obsidian.vaultCount) &&
       (x.connectors === undefined || list(x.connectors, validExternalAppConnector)) &&
+      validSkillUpdate(x.skillUpdate) &&
       (x.skillUpdateCheck === undefined ||
         (x.skillUpdateCheck !== null &&
           typeof x.skillUpdateCheck === "object" &&

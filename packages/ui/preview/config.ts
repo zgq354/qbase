@@ -33,6 +33,8 @@ export type PreviewDisconnectMode = "expired" | "sse-429";
 export type PreviewChannelSkewMode = "not_published" | "unavailable" | "available";
 
 export const TOOL_ENVS = {
+  "skill-batch": "多个助手可更新 Skill",
+  "skill-blocked": "Skill 需要新版服务",
   full: "完整桌面 AI（已装 Skill）",
   "no-skill": "桌面 AI 未装 Skill",
   "cli-only": "仅 CLI/IDE 工具",

@@ -116,5 +116,5 @@ export async function inspectCopy(dir: string) {
     const data = file.path === "SKILL.md" ? entry : await readSkillFile(join(dir, file.path), 2 ** 23);
     if (!data || data.length !== file.size || digest(data) !== file.sha256) damaged = true;
   }
-  return { entry, sha, receipt, damaged, present: !!entry || !!receipt };
+  return { entry, sha, receipt, managed: !!record, damaged, present: !!entry || !!receipt };
 }

@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import type {
   ExternalAppConnectorStatus,
   IntegrationClientStatus,
+  IntegrationsStatus,
   Vault,
   VaultOpenMode,
 } from "@qbase/core/daemon-protocol";
@@ -15,7 +16,7 @@ import { CopyCommandButton } from "../../components/CopyCommandButton";
 import { ObsidianRegisterButton } from "./obsidian-guide";
 import { toast } from "../../components/Toaster";
 import {
-  useCheckSkillUpdatesMutation,
+  useCheckSkillUpdatesMutation, useBatchSkillMutation,
   useInstallSkillMutation,
   useUninstallSkillMutation,
   useIntegrationsStatusQuery,
@@ -28,7 +29,7 @@ import {
   isUnknownConnectorState,
   obsidianStatusPillInfo,
   partitionAiAssistantItems,
-  skillVersionSubtitle,
+  skillVersionSubtitle, serviceUpdateRequired,
   statusPillInfo,
   type AiAssistantViewItem,
 } from "./integration-clients";
@@ -74,6 +75,29 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   const uninstallMutation = useUninstallSkillMutation(client, vault.vaultKey);
   const openVaultMutation = useOpenVaultMutation(client, vault.vaultKey);
   const checkSkillUpdates = useCheckSkillUpdatesMutation(client);
+  const batch = useBatchSkillMutation(client, vault.vaultKey);
+  const supportsBatch = hasDaemonCapability(client.initialHealth, CAPABILITIES.INTEGRATIONS_SKILL_BUNDLE_V1);
+  const skill = status.data?.skillUpdate;
+  const blocked = serviceUpdateRequired(skill?.status);
+  const unknown = !!status.error || checkSkillUpdates.isError || skill?.status === "unavailable";
+  const canBatchUpdate = ({ clients, skillUpdate }: IntegrationsStatus) =>
+    writable && supportsBatch && skillUpdate?.status === "update_available" &&
+    clients.filter(c => c.skillInstalled && !c.linkedExternal &&
+      (!c.skillOwnership || c.skillOwnership === "managed") && skillUpdate.outdatedClients.includes(c.target)).length >= 2;
+  const canBatch = !unknown && status.data && canBatchUpdate(status.data);
+  const updateAll = async () => {
+    try {
+      const { results } = await batch.mutateAsync();
+      const details = results.filter(r => r.status !== "updated")
+        .map(r => (status.data?.clients.find(c => c.target === r.target)?.label ?? r.target) +
+          (r.status === "failed" ? " 更新失败" : " 已跳过") + (r.reason ? "（" + r.reason + "）" : ""));
+      const title = "已更新 " + (results.length - details.length) + " 个客户端的 Skill";
+      if (details.length) toast.info(title, { description: details.join("、") });
+      else toast.success(title);
+    } catch (error) {
+      toast.error("更新 Skill 失败", { description: String(error) });
+    }
+  };
   const checkedRemoteSkill = status.data?.skillUpdateCheck !== undefined;
   const supportsSkillUpdateCheck = hasDaemonCapability(client.initialHealth, CAPABILITIES.INTEGRATIONS_SKILL_UPDATE_CHECK);
   const canCheckSkillUpdates =
@@ -144,6 +168,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     try {
       if (uninstall) await uninstallMutation.mutateAsync(item.target);
       else await installMutation.mutateAsync(item.target);
+      checkSkillUpdates.reset();
       toast.success(`${item.label} Skill 已${action}`);
     } catch (err) {
       toast.error(`${action} ${item.label} Skill 失败`, {
@@ -164,12 +189,20 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     }
     try {
       const checked = await checkSkillUpdates.mutateAsync();
+      if (serviceUpdateRequired(checked.skillUpdate?.status)) return;
+      if (checked.skillUpdate?.status === "unavailable") {
+        toast.info("无法确认全部 Skill 的版本，请检查网络或本地文件");
+        return;
+      }
       if (!checked.skillUpdateCheck) {
         skillUpdateCheckUnsupported();
         return;
       }
       if (checked.clients.some((c) => c.skillInstalled && c.outdated)) {
-        toast.info("发现 Skill 更新", { description: "请点击对应客户端的「更新 Skill」完成同步。" });
+        const description = canBatchUpdate(checked)
+          ? "可点击「全部更新」一键同步，或逐个更新。"
+          : "请点击对应客户端的「更新 Skill」完成同步。";
+        toast.info("发现 Skill 更新", { description });
         return;
       }
       toast.success("已安装的 Skill 均为最新版本");
@@ -210,12 +243,14 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     const isUnknown = isUnknownConnectorState(connector);
     const isClientAvailable = item.detected || Boolean(clientInfo?.skillInstalled);
     const canInstallSkill =
+      !blocked && (!clientInfo?.skillOwnership || clientInfo.skillOwnership === "managed") &&
       !isLinkedExternal &&
       isClientAvailable &&
       (!clientInfo?.skillInstalled || clientInfo.outdated) &&
       (!hasConnectors || connector?.capabilities.includes(CAPABILITIES.INSTALL_SKILL));
     const canUninstallSkill = Boolean(
-      !isLinkedExternal && hasConnectors && connector?.supportsUninstallSkill && clientInfo,
+      !isLinkedExternal && hasConnectors && connector?.supportsUninstallSkill && clientInfo &&
+      (!clientInfo.skillOwnership || clientInfo.skillOwnership === "managed"),
     );
     const openTarget = item.id === "codex" || item.id === "workbuddy" ? item.id : null;
     const canOpenItem = Boolean(
@@ -225,7 +260,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
           : item.id === "codex" && status.data?.codexApp.installed),
     );
     const canNewChatItem = Boolean(openTarget && hasConnectors && connector?.supportsNewChat);
-    const busy = installMutation.isPending || uninstallMutation.isPending;
+    const busy = batch.isPending || checkSkillUpdates.isPending || installMutation.isPending || uninstallMutation.isPending;
     const isInstalling = installMutation.isPending && installMutation.variables === clientInfo?.target;
     const isUninstalling = uninstallMutation.isPending && uninstallMutation.variables === clientInfo?.target;
 
@@ -242,7 +277,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
               : isUnknown
                 ? (connector?.detail ?? "暂时无法读取此工具状态，请稍后重试")
                 : clientInfo?.skillInstalled
-                  ? skillVersionSubtitle(clientInfo, checkedRemoteSkill)
+                  ? skillVersionSubtitle(clientInfo, checkedRemoteSkill, unknown ? "unavailable" : skill?.status)
                   : item.detected
                     ? (connector?.guidance?.summary ?? "已检测到客户端，点击右侧一键安装 qbase-vault Skill")
                     : (connector?.guidance?.summary ?? "未检测到本机安装，安装客户端后即可一键接入")}
@@ -310,11 +345,43 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
       type="button"
       className="mini-btn"
       aria-label={checkSkillUpdates.isPending ? "检查中…" : "检查更新"}
-      disabled={checkSkillUpdates.isPending || isDisconnected || installMutation.isPending || uninstallMutation.isPending}
+      disabled={batch.isPending || checkSkillUpdates.isPending || isDisconnected || installMutation.isPending || uninstallMutation.isPending}
       onClick={() => void handleCheckSkillUpdates()}
     >
       <ActionLabel idle="检查更新" pending="检查中…" loading={checkSkillUpdates.isPending} />
     </button>
+  );
+
+  const skillVersion = skill?.latestVersion ? `（${skill.latestVersion}）` : "";
+  const incompatible = skill?.status === "installed_skill_incompatible";
+  const showSkillBanner = blocked || (skill?.status === "update_available" && (canBatch || skill.summary));
+  const skillBanner = showSkillBanner && (
+    <div className={blocked ? "status-banner banner-warn" : "status-banner"} role="status">
+      <div className="banner-body">
+        <strong className="banner-title">
+          {incompatible ? "本地服务版本过低，无法使用已安装的 Skill"
+            : blocked ? `有新版 Skill${skillVersion}，需先更新本地服务` : `发现新版 Skill${skillVersion}`}
+        </strong>
+        <span className="banner-detail">
+          {skill?.summary || (incompatible ? "更新本地服务后即可继续使用。"
+            : blocked ? "更新本地服务后再同步新版 Skill。" : "多个 AI 助手的 Skill 可以一起更新。")}
+        </span>
+      </div>
+      {(blocked || canBatch) && (
+        <div className="banner-actions">
+          {blocked ? (
+            <button type="button" className="mini-btn" onClick={() => host.openSurface("settings", { section: "about" })}>
+              更新本地服务
+            </button>
+          ) : (
+            <button type="button" className="mini-btn" onClick={() => void updateAll()}
+              disabled={isDisconnected || batch.isPending || installMutation.isPending || uninstallMutation.isPending || checkSkillUpdates.isPending}>
+              <ActionLabel idle="全部更新" pending="更新中…" loading={batch.isPending} />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 
   return (
@@ -365,6 +432,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
                   <div className="integration-group-label">本机已检测到</div>
                   {checkSkillUpdatesButton}
                 </div>
+                {skillBanner}
                 <div className="integration-list">{detectedClients.map(renderClientRow)}</div>
               </div>
             ) : (

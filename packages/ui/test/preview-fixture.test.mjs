@@ -398,7 +398,7 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
 test("production dist contains zero preview/mock contamination and preview copy obeys public guardrails", () => {
   const outputs = ["../dist/", "../../../site/"];
   const forbiddenInProd =
-    /shell-pages|preview-shell-shim|window-fit\.js|invoke\(["']set_window_content_size["']|shellInstallOutcome|qbase 预览|qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|qbase-preview:|preview-chrome-macos|preview-chrome-windows|preview-chrome-browser|preview-module-loader|慢加载模拟|slow=1|["']slow["']/;
+    /shell-pages|preview-shell-shim|window-fit\.js|invoke\(["']set_window_content_size["']|shellInstallOutcome|qbase 预览|qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|skill-batch|skill-blocked|新增整理笔记和保存快照的使用示例|qbase-preview:|preview-chrome-macos|preview-chrome-windows|preview-chrome-browser|preview-module-loader|慢加载模拟|slow=1|["']slow["']/;
   for (const output of outputs) {
     const assetsDir = fileURLToPath(new URL(output, import.meta.url));
     for (const entry of readdirSync(assetsDir, { recursive: true, withFileTypes: true })) {

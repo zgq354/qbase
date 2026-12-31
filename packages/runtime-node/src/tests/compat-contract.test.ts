@@ -103,7 +103,7 @@ test("preview v1 and current readers consume the same authenticated loopback rep
       assert.equal(response.error, "Invalid exec payload");
     }
     for (const name of [
-      "tray.menu", "tray.action", "integrations.skill_uninstall", "integrations.skill_update_check",
+      "tray.menu", "tray.action", "integrations.skill_uninstall", "integrations.skill_update_check", "integrations.skill_bundle.v1",
       "vaults.unregister", "http.bootstrap.v1", "obsidian.register",
     ]) {
       assert.ok(current.hasDaemonCapability(health, name));

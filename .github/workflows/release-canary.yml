@@ -1,22 +1,9 @@
-name: Verify & Publish Canary CLI (dl-qbase R2)
+name: Verify & Publish Canary CLI and Skill (dl-qbase R2)
 
 on:
   push:
     branches:
       - main
-    paths:
-      - "packages/core/**"
-      - "packages/runtime-node/**"
-      - "packages/ui/**"
-      - "scripts/release/release.mjs"
-      - "scripts/release/ui.mjs"
-      - "scripts/release/stage.mjs"
-      - ".github/workflows/release-canary.yml"
-      - "package.json"
-      - "pnpm-workspace.yaml"
-      - "scripts/release/publish-cli.mjs"
-      - "pnpm-lock.yaml"
-      - "LICENSE"
   workflow_dispatch:
     inputs:
       rollback_plan_id:
@@ -31,7 +18,23 @@ on:
         default: ""
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      cli: ${{ steps.paths.outputs.cli }}
+      skill: ${{ steps.paths.outputs.skill }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: paths
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node scripts/release/canary-paths.mjs >> "$GITHUB_OUTPUT"
+
   verify:
+    needs: changes
+    if: needs.changes.outputs.cli == 'true' || needs.changes.outputs.skill == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -58,7 +61,7 @@ jobs:
 
   deploy-canary-cli:
     if: github.ref == 'refs/heads/main'
-    needs: verify
+    needs: [changes, verify]
     runs-on: ubuntu-latest
     concurrency:
       group: dl-qbase-canary-channel
@@ -84,7 +87,9 @@ jobs:
         run: pnpm install --frozen-lockfile --config.strict-dep-builds=false && pnpm build
 
       - run: node --test scripts/release/release.test.mjs scripts/release/sign-macos-git.test.mjs
+      - run: npm i -g wrangler@4
       - name: Publish canary CLI to dl-qbase.zgq.me (R2)
+        if: needs.changes.outputs.cli == 'true'
         env:
           ROLLBACK_PLAN_ID: ${{ inputs.rollback_plan_id }}
           INIT_FROM: ${{ inputs.init_from }}
@@ -96,7 +101,6 @@ jobs:
           if [ -z "$ROLLBACK_PLAN_ID" ] && [ -z "${QBASE_TEAM_ID:-}" ]; then
             echo "::warning::Repository variable QBASE_TEAM_ID is empty; published macOS CLI will reject 'qbase gui install/update' until configured."
           fi
-          npm i -g wrangler@4
           if [ -n "$ROLLBACK_PLAN_ID" ]; then
             node scripts/release/publish-cli.mjs --publish --channel canary --rollback "$ROLLBACK_PLAN_ID"
           elif [ -n "$INIT_FROM" ]; then
@@ -104,3 +108,9 @@ jobs:
           else
             node scripts/release/publish-cli.mjs --publish --channel canary
           fi
+      - name: Publish canary Skill after any CLI publication
+        if: success() && needs.changes.outputs.skill == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/release/publish-skill.mjs --publish --channel canary

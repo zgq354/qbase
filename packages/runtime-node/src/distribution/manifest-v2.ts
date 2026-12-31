@@ -111,6 +111,7 @@ export function onTrack(version: string, channel: string) {
 }
 
 export interface SkillRef {
+  summary?: string;
   path: string;
   sha256: string;
   size: number;

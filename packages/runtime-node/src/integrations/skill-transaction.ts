@@ -5,7 +5,7 @@ import { compareStrictSemver } from "@qbase/core/daemon-protocol";
 import { digest, replaceFile } from "../distribution/distribution-io.js";
 import { checkSkillPath } from "../distribution/archive.js";
 import { onTrack } from "../distribution/manifest-v2.js";
-import { parseReceipt, receiptPath, type Bundle, type Receipt } from "../distribution/skill-bundle.js";
+import { inspectCopy, parseReceipt, receiptPath, type Bundle, type Receipt } from "../distribution/skill-bundle.js";
 import { readSkillFile, SkillInstallError, SkillLocalChangesError, SkillTargetLinkedError } from "../distribution/skill-files.js";
 import { resolveLocalDataHome } from "../vault/data-home.js";
 import { rejectLinks } from "../vault/pinned-root.js";
@@ -194,7 +194,7 @@ async function cleanEmpty(dir: string, changes: Change[]) {
   }
 }
 
-export async function transactSkills(skillsDirs: string[], bundle?: Bundle, force = false) {
+export async function transactSkills(skillsDirs: string[], bundle?: Bundle, force = false, updateOnly = false) {
   const dirs = [...new Set(skillsDirs.map(dir => resolve(dir, "qbase-vault")))].sort();
   const root = join(resolveLocalDataHome(), "runtime", "skill-transactions");
   const guard = join(root, "writer.sqlite");
@@ -211,6 +211,12 @@ export async function transactSkills(skillsDirs: string[], bundle?: Bundle, forc
       await unlink(journal);
     }
     return withLocks(root, dirs, async () => {
+      if (updateOnly) {
+        // A concurrent uninstall or edit between discovery and staging must win.
+        const copies = await Promise.all(dirs.map(inspectCopy));
+        if (!copies.some(c => c.present) || copies.some(c => c.damaged || (c.present && !c.managed)))
+          throw new SkillLocalChangesError(dirs[0]!);
+      }
       const targets = [];
       for (const dir of dirs) targets.push(await prepare(dir, bundle, force));
       const payload = JSON.stringify({ targets, checksum: digest(JSON.stringify(targets)), next: bundle?.receipt });
