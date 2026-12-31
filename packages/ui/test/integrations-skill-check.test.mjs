@@ -233,10 +233,10 @@ test("批量更新后同步清除手动和被动报告的旧提示", async t => 
   assert.equal(banner.querySelector(".banner-detail").textContent, report.skillUpdate.summary);
   assert.ok(!banner.classList.contains("banner-warn"));
   assert.equal(one("检查更新").closest(".integration-group-head").querySelectorAll("button").length, 1);
-  assert.equal(banner.querySelector(".banner-actions button"), one("全部更新"));
-  one("全部更新").click();
-  await until(() => document.body.textContent.includes("已更新 3 个客户端的 Skill"));
-  assert.equal(one("全部更新"), undefined);
+  assert.equal(banner.querySelector(".banner-actions button"), one("一键更新"));
+  one("一键更新").click();
+  await until(() => document.body.textContent.includes("已更新 3 个助手的 Skill"));
+  assert.equal(one("一键更新"), undefined);
   assert.equal(skillBanner(), null);
   assert.deepEqual(queryClient.getQueryData(qbaseKeys.updateCheck).outdatedSkills, []);
   assert.equal(queryClient.getQueryData(qbaseKeys.passiveUpdateCheck).report.skillUpdate.status, "current");
@@ -252,7 +252,7 @@ test("服务需要升级时仅引导宿主打开设置更新区", async t => {
   assert.match(banner.querySelector(".banner-detail").textContent, /新增整理笔记/);
   assert.equal(banner.querySelector(".banner-actions button"), one("更新本地服务"));
   assert.doesNotMatch(document.body.textContent, /已是最新/);
-  assert.equal(one("全部更新"), undefined);
+  assert.equal(one("一键更新"), undefined);
   assert.equal(one("更新 Skill"), undefined);
   one("更新本地服务").click();
   assert.deepEqual(calls, [["settings", { section: "about" }]]);
@@ -263,14 +263,14 @@ test("没有批量能力的服务仍可逐个更新", async t => {
     c.initialHealth.capabilities = c.initialHealth.capabilities.filter(id => id !== "integrations.skill_bundle.v1");
   }, "browser-rw", "skill-batch");
   assert.ok(one("更新 Skill"));
-  assert.equal(one("全部更新"), undefined);
+  assert.equal(one("一键更新"), undefined);
 });
 
 test("默认预览手动检查后可一键同步三个助手，再次检查保持最新", async t => {
   const { client, queryClient } = await openIntegrations(t);
   const state = () => queryClient.getQueryData(qbaseKeys.integrationsStatus);
   assert.equal(state().skillUpdate, undefined);
-  assert.equal(one("全部更新"), undefined);
+  assert.equal(one("一键更新"), undefined);
   one("检查更新").click();
   await until(() => state().skillUpdateCheck);
   const report = state().skillUpdate;
@@ -279,11 +279,11 @@ test("默认预览手动检查后可一键同步三个助手，再次检查保�
   assert.equal(report.latestVersion, state().skillUpdateCheck.latestVersion);
   assert.deepEqual(report.outdatedClients, ["codex", "workbuddy", "claude"]);
   assert.equal(report.clients.filter(c => c.status === "update_available").length, 3);
-  await until(() => document.body.textContent.includes("可点击「全部更新」一键同步，或逐个更新。"));
+  await until(() => document.body.textContent.includes("可点击「一键更新」批量同步，或逐个更新。"));
   assert.equal(skillBanner().querySelector(".banner-detail").textContent, report.summary);
-  assert.equal(skillBanner().querySelector(".banner-actions button"), one("全部更新"));
-  one("全部更新").click();
-  await until(() => state().skillUpdate.status === "current" && !one("全部更新"));
+  assert.equal(skillBanner().querySelector(".banner-actions button"), one("一键更新"));
+  one("一键更新").click();
+  await until(() => state().skillUpdate.status === "current" && !one("一键更新"));
   assert.deepEqual(state().skillUpdate.outdatedClients, []);
   assert.equal(state().clients.filter(c => c.skillInstalled && !c.outdated).length, 3);
   const rechecked = await client.integrationsStatus(new AbortController().signal, { checkSkillUpdates: true });
@@ -294,8 +294,8 @@ test("默认预览手动检查后可一键同步三个助手，再次检查保�
 test("只有一个待更新助手时仍提示逐个更新", async t => {
   await openIntegrations(t, null, "browser-rw", "cli-only");
   one("检查更新").click();
-  await until(() => document.body.textContent.includes("请点击对应客户端的「更新 Skill」完成同步。"));
-  assert.equal(one("全部更新"), undefined);
+  await until(() => document.body.textContent.includes("请点击对应助手的「更新 Skill」完成同步。"));
+  assert.equal(one("一键更新"), undefined);
   assert.equal(buttons("更新 Skill").length, 1);
   assert.ok(skillBanner().querySelector(".banner-detail"));
   assert.equal(skillBanner().querySelector(".banner-actions"), null);
@@ -319,8 +319,8 @@ for (const [env, count] of [["cli-only", 1], ["full", 3]]) {
     assert.equal(buttons("更新 Skill").length, count);
     if (count === 1) return assert.equal(skillBanner(), null);
     assert.equal(skillBanner().querySelector(".banner-title").textContent, "发现新版 Skill");
-    assert.match(skillBanner().querySelector(".banner-detail").textContent, /一起更新/);
-    assert.ok(one("全部更新"));
+    assert.equal(skillBanner().querySelector(".banner-detail").textContent, `当前有 ${count} 个助手待更新。`);
+    assert.ok(one("一键更新"));
   });
 }
 
@@ -330,14 +330,14 @@ test("已安装的 Skill 不兼容时说明本地服务版本过低，不误报�
     client.integrationsStatus = async (...args) => {
       const data = await read(...args);
       data.skillUpdate.status = "installed_skill_incompatible";
-      delete data.skillUpdate.summary;
+      data.skillUpdate.summary = "远端新版摘要";
       return data;
     };
   }, "browser-rw", "skill-blocked");
   await until(() => skillBanner()?.textContent.includes("本地服务版本过低"));
   assert.ok(skillBanner().classList.contains("banner-warn"));
   assert.doesNotMatch(skillBanner().textContent, /有新版/);
-  assert.equal(skillBanner().querySelector(".banner-detail").textContent, "更新本地服务后即可继续使用。");
+  assert.equal(skillBanner().querySelector(".banner-detail").textContent, "更新本地服务后即可恢复使用。");
   assert.equal(skillBanner().querySelector(".banner-actions button"), one("更新本地服务"));
 });
 
@@ -357,7 +357,7 @@ test("仅 Skill 有更新时从概览直达应用接入，页内隐藏顶栏提�
   await until(() => skillBanner() && document.querySelector(".page-heading h1").textContent === "应用接入");
   assert.deepEqual(calls, []);
   assert.equal(document.querySelector(".update-hint-btn"), null);
-  assert.ok(one("全部更新"));
+  assert.ok(one("一键更新"));
   one("概览").click();
   await until(() => one("Skill 有新版本 · 前往更新"));
 });

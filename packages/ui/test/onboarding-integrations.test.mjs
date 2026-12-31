@@ -266,7 +266,7 @@ test("UI dialog CSS, zero runtime <style> CSP across dist, safe quoting, and pub
   assert.doesNotMatch(integrationsSrc, /codex-quick-card/);
   assert.match(integrationsSrc, /connector\?\.supportsNewChat/);
   assert.match(integrationsSrc, /const isClientAvailable = item\.detected \|\| Boolean\(clientInfo\?\.skillInstalled\)/);
-  assert.match(integrationsSrc, /未检测到本机安装，安装客户端后即可一键接入/);
+  assert.match(integrationsSrc, /未检测到本机安装，安装后即可一键接入/);
   assert.match(integrationsSrc, /暂未检测到本机已安装的 AI 助手。Codex、WorkBuddy、Antigravity 等桌面客户端和 Claude Code 等终端工具均可协作；任选一款安装后点击「刷新」，即可一键安装 qbase-vault Skill。/);
   assert.match(integrationsSrc, /disabled=\{status\.isFetching\} onClick=\{\(\) => void status\.refetch\(\)\}[\s\S]*status\.isFetching \? "刷新中…" : "刷新"/);
   const starterChecklistSrc = readFileSync(new URL("../src/modules/overview/starter-checklist.tsx", import.meta.url), "utf8");
