@@ -96,6 +96,9 @@ output.error { color: light-dark(#ad342b, #ffaaa2); }
 #installation { font-size: 13px; }
 .summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
 #amount { color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (max-width: 440px) {
+  #amount:not(:empty) { flex-basis: 100%; }
+}
 #installation .progress { margin-top: 7px; }
 .progress[aria-valuenow]::before {
   width: 100%;

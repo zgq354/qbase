@@ -12,6 +12,25 @@ channel.addEventListener("change", () => {
   document.querySelector("#current").textContent = channel.selectedOptions[0].text.split("（")[0];
 });
 
+const mb = n => (n / 1e6).toFixed(1);
+const speedWindowMs = 1500;
+const samples = [];
+let speedTimeout;
+
+function downloadSpeed(bytes) {
+  const time = window.performance?.now?.() ?? Date.now();
+  const last = samples.at(-1);
+  if (last && (bytes < last.bytes || time < last.time)) samples.length = 0;
+  while (samples.length && time - samples[0].time > speedWindowMs) samples.shift();
+  samples.push({ time, bytes });
+
+  const elapsed = time - samples[0].time;
+  const delta = bytes - samples[0].bytes;
+  if (elapsed < 250 || delta <= 0) return "";
+  const rate = delta * 1000 / elapsed;
+  return rate < 1e6 ? Math.round(rate / 1000) + " KB/s" : mb(rate) + " MB/s";
+}
+
 function render({ stage, downloaded_bytes: bytes, total_bytes: total, failed = false }) {
   const index = steps.findIndex(step => step.dataset.stage === stage);
   if (index < 0) return;
@@ -25,10 +44,19 @@ function render({ stage, downloaded_bytes: bytes, total_bytes: total, failed = f
     bar.setAttribute("aria-label", title.textContent);
   }
   bar.classList.toggle("failed", failed);
+  clearTimeout(speedTimeout);
+  const downloading = stage === "download" && !failed && bytes < total;
+  if (!downloading) samples.length = 0;
   if (stage === "download" && total > 0) {
-    const mb = n => (n / 1e6).toFixed(1);
     const percent = bytes === total ? 100 : Math.min(99, Math.round(100 * bytes / total));
-    amount.textContent = `${percent}% · ${mb(bytes)} / ${mb(total)} MB`;
+    const progress = `${percent}% · ${mb(bytes)} / ${mb(total)} MB`;
+    const speed = downloading ? downloadSpeed(bytes) : "";
+    amount.textContent = speed ? progress + " · " + speed : progress;
+    // 停滞时可能没有下一帧来淘汰旧速率。
+    if (speed) speedTimeout = setTimeout(() => {
+      amount.textContent = progress;
+      samples.length = 0;
+    }, speedWindowMs);
     bar.style.setProperty("--fraction", bytes / total);
     bar.setAttribute("aria-valuenow", percent);
   } else {
