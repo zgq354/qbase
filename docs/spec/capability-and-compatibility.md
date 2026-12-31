@@ -122,6 +122,7 @@
 |---|---|---|---|
 | `v0.1.0-beta.3` | 本地服务 → UI，`GET /v1/update/check?mode=passive` | 旧 `decodePassiveUpdateCheck` 要求 `data` 外层恰含 `status`、`checkedAt`、`report` 三键，不得追加第四键 | `http/loopback.test.ts` 检查真实响应的键集合 |
 | `v0.1.0-beta.3` | 本地服务 → UI，SSE | `preferences.changed` 的 `payload` 必须为 `{}`。事件不带 `vaultKey`，此作用域限制在退役后仍有效 | `http/loopback.test.ts` 检查偏好变更事件 |
+| `v0.1.0-beta.3` | 通道 → CLI，独立 Skill 发布 | 新增可选 `components.skill` 和更换计划 ID 不触发本地服务更新。通道、版本、Node、Git、CLI 与 UI 均不变时 `needsUpdate` 为 false | 仓库根目录 `scripts/release/migration.test.mjs` 从固定提交构建旧 CLI，检查更新并从官网快照安装单文件 |
 | `v0.1.0-beta.3` | 站点 → CLI，Skill 安装与更新 | 旧 `skill-files.ts` 仅读 `qbase.zgq.me/manifest.json` 中的单文件 `SKILL.md` 入口，不检查 `min_cli_version`。保留原地址、版本与摘要，不得依赖该字段阻止旧 CLI 获取不兼容内容 | `tests/compat-contract.test.ts` 校验站点清单与单文件摘要 |
 
 ### 6.3 机械兼容门禁

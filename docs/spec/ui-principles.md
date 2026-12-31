@@ -80,6 +80,8 @@ GUI 将 `stable`、`beta`、`canary` 分别显示为「稳定版」「内测版�
 
 ### Skill 更新入口与操作
 
+Skill 版本独立于本地服务版本。按[安装通道与兼容性检查](runtime-and-ipc.md)的结果展示提示，界面不自行比较跨通道版本号。
+
 - 开启自动检查后，根据[本地服务更新报告](runtime-and-ipc.md)选择一个顶栏入口。每次报告变化后重新判断，关闭自动检查时隐藏被动提示。
 - `needsUpdate` 为真、桌面端有可用更新或 Skill 状态为 `requires_cli_update` / `installed_skill_incompatible` 时优先显示「有新版本可用 · 前往更新」。即使同时有 Skill 更新或正在「应用接入」，点击仍打开设置「关于」。桌面端通过宿主 `openSurface("settings", { section: "about" })` 打开，浏览器使用设置路由。
 - 仅剩 Skill 可更新（`update_available`）时显示「Skill 有新版本 · 前往更新」。点击保留当前知识库，在主窗切换到「应用接入」，不打开设置窗。已在「应用接入」时隐藏该提示，由页内卡片或行内操作承接。

@@ -1,3 +1,4 @@
+import { skillPackage } from "./fixtures/release-store.mjs";
 import { packUi, reference } from "./ui.mjs";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
@@ -25,6 +26,7 @@ const write = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2
 const testEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !["PSMODULEPATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "QBASE_CHANNEL", "QBASE_DATA_HOME"].includes(key.toUpperCase())));
 const refs = ["c889898", "b69c2fd", "a98d963","48c5b86"];
+const beta3 = "670b7b90fd1c98ce9a3b4761075ce4701e4a465a";
 const frozenPreviewRef = "d21a38e";
 
 test("beta cutover keeps preview receipts uninstallable while active identity is three-track only", () => {
@@ -113,7 +115,7 @@ async function bundle(ref, folder) {
     execFileSync("git", ["archive", "--format=tar", "-o", archive, ref, "packages", "tsconfig.base.json"]);
     execFileSync("tar", ["-xf", archive], { cwd: folder });
   }
-  const version = ref === "current" ? "0.1.0-beta.d1d" : ref === frozenPreviewRef ? "0.1.0-preview.d1d" : "0.1.0-preview." + ref;
+  const version = ref === beta3 ? "0.1.0-beta.3" : ref === "current" ? "0.1.0-beta.d1d" : ref === frozenPreviewRef ? "0.1.0-preview.d1d" : "0.1.0-preview." + ref;
   const source = ref === "current" ? process.cwd() : folder;
   await build({
     entryPoints: [join(source, "packages/runtime-node/src/cli.ts")],
@@ -146,7 +148,7 @@ async function migrate(t, root) {
     assert.equal(sha(file), digest);
   }
   const releases = {};
-  for (const ref of [...refs, "8711f72", frozenPreviewRef, "current"]) {
+  for (const ref of [...refs, "8711f72", beta3, frozenPreviewRef, "current"]) {
     const dir = join(root, ref);
     const version = await bundle(ref, dir);
     const archive = join(dir, "cli." + ext);
@@ -229,6 +231,36 @@ async function migrate(t, root) {
     return pointer;
   }
   const historicalArgs = args.map(arg => arg.endsWith("install.sh") || arg.endsWith("install.ps1") ? historical : arg);
+  await t.test("beta.3 ignores Skill-only plans and installs the public single file", () => {
+    const home = join(root, "beta3");
+    const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
+    const managed = join(home, win ? "Programs/qbase/managed" : ".local/share/qbase/managed");
+    const pointer = publishV2(beta3, "beta");
+    execFileSync(installer, args, { env });
+    const active = join(managed, readFileSync(join(managed, win ? "bin/qbase.cmd" : "bin/qbase"), "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0]);
+    const remote = read(pointer);
+    remote.release_plan_id = "skill-only";
+    remote.components.skill = skillPackage(4).ref;
+    write(pointer, remote);
+    const offline = join(home, "offline.mjs");
+    writeFileSync(offline, `import {readFileSync} from "node:fs";
+      const files = ${JSON.stringify({
+        "https://dl-qbase.zgq.me/channels/v2/beta.json": pointer,
+        "https://qbase.zgq.me/manifest.json": resolve("site/manifest.json"),
+        "https://qbase.zgq.me/skills/qbase-vault/SKILL.md": resolve("site/skills/qbase-vault/SKILL.md"),
+      })};
+      globalThis.fetch = async url => new Response(readFileSync(files[url]));`);
+    const run = (...params) => execFileSync(process.execPath, ["--import", pathToFileURL(offline).href, join(active, "cli.mjs"), ...params], { env, encoding: "utf8" });
+    const check = () => JSON.parse(run("update", "check", "--json"));
+    const report = check();
+    assert.equal(report.needsUpdate, false);
+    assert.equal(report.skillSha256, sha("site/skills/qbase-vault/SKILL.md"));
+    run("skill", "install", "--dir", join(home, "skills"));
+    assert.deepEqual(readFileSync(join(home, "skills/qbase-vault/SKILL.md")), readFileSync("site/skills/qbase-vault/SKILL.md"));
+    remote.version = "0.1.0-beta.4";
+    write(pointer, remote);
+    assert.equal(check().needsUpdate, true);
+  });
   await t.test("current first install negotiates and removes a pure shared runtime layout", async scope => {
     const home = join(root, "shared-first-install");
     const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: join(home, "data") };
