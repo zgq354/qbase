@@ -171,6 +171,22 @@ export function PreviewShell() {
     slow,
     nonce,
   ].join("/");
+  const [installHandoff, setInstallHandoff] = useState<string | null>(null);
+  const visibleSurface = showWindowFrame ? front : config.surface;
+  useLayoutEffect(() => {
+    if (installHandoff === null) return;
+    if (installHandoff !== fixtureKey || visibleSurface !== "shell-wait") {
+      setInstallHandoff(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInstallHandoff(null);
+      store.close("shell-wait");
+      handleSurfaceChange("main");
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [installHandoff, fixtureKey, visibleSurface, store, handleSurfaceChange]);
+
   const preferences = useMemo(() => createPreviewPreferences(config.theme), [fixtureKey]);
   const [vaults, setVaults] = useState(() => initialTrayVaults(config.scenario));
   useLayoutEffect(() => {
@@ -274,6 +290,7 @@ export function PreviewShell() {
         }
         if (from !== "shell-upgrade" && from !== "shell-retry" &&
             !(from === "shell-install" && data.surface === "shell-wait")) return;
+        if (from === "shell-install") setInstallHandoff(fixtureKey);
         store.close(from);
         handleSurfaceChange(data.surface);
       } else if (data.type === "qbase-preview:theme-changed" && VALID_THEMES.has(data.theme)) {
@@ -306,7 +323,7 @@ export function PreviewShell() {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [handleSurfaceChange, owner, store, showWindowFrame, config.viewport, config.host, preferences]);
+  }, [fixtureKey, handleSurfaceChange, owner, store, showWindowFrame, config.viewport, config.host, preferences]);
 
   function postToIframe(message: Exclude<ParentToIframeMessage, DirectoryResult>) {
     document

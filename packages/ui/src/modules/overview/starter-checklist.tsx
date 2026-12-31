@@ -58,7 +58,7 @@ export function StarterChecklist({
             aria-busy={install.isPending}
             onClick={() => install.mutate(action.target, {
               onSuccess: () => setJustInstalledSkill(true),
-              onError: () => toast.error("安装 Skill 失败，请在应用接入中检查安装状态。"),
+              onError: () => toast.error("安装 qbase-vault Skill 失败，请在应用接入中检查安装状态。"),
             })}>
             {install.isPending ? "正在安装…" : `为 ${action.label} 安装 Skill`}
           </button>

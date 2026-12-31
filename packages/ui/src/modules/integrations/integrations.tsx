@@ -95,12 +95,12 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
         (r.status === "skipped" && r.reason !== "未安装" && r.reason !== "无需更新"))
         .map(r => (status.data?.clients.find(c => c.target === r.target)?.label ?? r.target) +
           (r.status === "failed" ? " 更新失败" : " 已跳过") + (r.reason ? "（" + r.reason + "）" : ""));
-      const title = updatedCount ? `已更新 ${updatedCount} 个助手的 Skill` : "未更新任何助手的 Skill";
+      const title = updatedCount ? `已更新 ${updatedCount} 个助手的 qbase-vault Skill` : "未更新任何助手的 qbase-vault Skill";
       if (details.length) toast.info(title, { description: details.join("、") });
       else if (updatedCount) toast.success(title);
       else toast.info(title);
     } catch (error) {
-      toast.error("更新 Skill 失败", { description: String(error) });
+      toast.error("更新 qbase-vault Skill 失败", { description: String(error) });
     }
   };
   const checkedRemoteSkill = status.data?.skillUpdateCheck !== undefined;
@@ -163,7 +163,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
     if (uninstall) {
       const handle = confirm({
         title: `卸载 ${item.label} 的 qbase-vault Skill？`,
-        description: `将移除 ${item.label} 目录中由 qbase 安装的 Skill 文件，不会影响你的知识库或本地笔记；之后可随时在此页面重新安装。`,
+        description: `将移除 ${item.label} 目录中由 qbase 安装的 qbase-vault Skill 文件，不会影响你的知识库或本地笔记；之后可随时在此页面重新安装。`,
         confirmLabel: "确认卸载",
         cancelLabel: "取消",
         destructive: true,
@@ -174,16 +174,16 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
       if (uninstall) await uninstallMutation.mutateAsync(item.target);
       else await installMutation.mutateAsync(item.target);
       checkSkillUpdates.reset();
-      toast.success(`${item.label} Skill 已${action}`);
+      toast.success(`已${action} ${item.label} 的 qbase-vault Skill`);
     } catch (err) {
-      toast.error(`${action} ${item.label} Skill 失败`, {
+      toast.error(`${action} ${item.label} 的 qbase-vault Skill 失败`, {
         description: err instanceof Error ? err.message : String(err),
       });
     }
   };
 
   const skillUpdateCheckUnsupported = () =>
-    toast.info("当前本地服务版本暂不支持检查 Skill 更新");
+    toast.info("当前本地服务版本暂不支持检查 qbase-vault Skill 更新");
 
   const handleCheckSkillUpdates = async () => {
     // Older services advertise no capability and reject the query with 400 BAD_REQUEST;
@@ -196,7 +196,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
       const checked = await checkSkillUpdates.mutateAsync();
       if (serviceUpdateRequired(checked.skillUpdate?.status)) return;
       if (checked.skillUpdate?.status === "unavailable") {
-        toast.info("无法确认全部 Skill 的版本，请检查网络或本地文件");
+        toast.info("无法确认所有助手的 qbase-vault Skill 版本，请检查网络或本地文件");
         return;
       }
       if (!checked.skillUpdateCheck) {
@@ -207,16 +207,16 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
         const description = countBatchTargets(checked) >= 2
           ? "可点击「一键更新」批量同步，或逐个更新。"
           : "请点击对应助手的「更新 Skill」完成同步。";
-        toast.info("发现 Skill 更新", { description });
+        toast.info("发现 qbase-vault Skill 更新", { description });
         return;
       }
-      toast.success("已安装的 Skill 均为最新版本");
+      toast.success("已安装的 qbase-vault Skill 均为最新版本");
     } catch (err) {
       if ((err as { code?: unknown } | null)?.code === "BAD_REQUEST") {
         skillUpdateCheckUnsupported();
         return;
       }
-      toast.error("检查 Skill 更新失败", {
+      toast.error("检查 qbase-vault Skill 更新失败", {
         description: err instanceof Error ? err.message : String(err),
       });
     }

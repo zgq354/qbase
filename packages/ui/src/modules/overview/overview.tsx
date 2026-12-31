@@ -427,7 +427,7 @@ export default function OverviewHealthModule({
       aria-label="AI 助手操作"
       onKeyDown={handleAiMenuKeyDown}
     >
-      {skillActions.map(({ target, title }) => (
+      {skillActions.map(({ target, title, success, failure }) => (
         <button
           key={target}
           type="button"
@@ -438,9 +438,9 @@ export default function OverviewHealthModule({
             onSuccess: () => {
               setAiMenuOpen(false);
               aiMenuTriggerRef.current?.focus();
-              toast.success(`${title}成功`);
+              toast.success(success);
             },
-            onError: error => toast.error(`${title}失败：${error.message}`),
+            onError: error => toast.error(`${failure}：${error.message}`),
           })}
         >
           {installSkill.isPending && installSkill.variables === target ? "正在安装…" : title}
