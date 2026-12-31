@@ -42,7 +42,7 @@ jobs:
           logs="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           body=$(cat <<EOF
           <!-- qbase-ui-preview -->
-          ### qbase 界面预览
+          ### qbase UI 真机模拟
 
           | 项目 | 详情 |
           | --- | --- |
