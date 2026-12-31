@@ -170,7 +170,12 @@ export function overviewSkillActions(status: IntegrationsStatus | undefined, pri
     const update = (client.skillInstalled && client.outdated) || connector?.state === "skill_outdated";
     if (client.skillInstalled && !update) return [];
     const label = primary?.label ?? client.label;
-    return [{ target: client.target, title: update ? `更新 ${label} Skill` : `为 ${label} 安装 Skill` }];
+    return [{
+      target: client.target,
+      title: update ? `更新 ${label} Skill` : `为 ${label} 安装 Skill`,
+      success: update ? `已更新 ${label} 的 qbase-vault Skill` : `已为 ${label} 安装 qbase-vault Skill`,
+      failure: update ? `更新 ${label} 的 qbase-vault Skill 失败` : `为 ${label} 安装 qbase-vault Skill 失败`,
+    }];
   });
 }
 

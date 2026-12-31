@@ -1094,6 +1094,50 @@ test("shell accepts main snapshots, isolates modal focus and resets hidden windo
   assert.equal(find(".os-window").dataset.surface, "settings");
 });
 
+test("only install hands wait off to main, and navigation or reset cancels it", async t => {
+  const { vite, dom, root, createElement, flushSync } = await mountPreviewDom(t);
+  const { PreviewShell } = await vite.ssrLoadModule("/preview/shell/PreviewShell.tsx");
+  flushSync(() => root.render(createElement(PreviewShell)));
+  const select = document.querySelector('option[value="shell-install"]').closest("select");
+  function choose(surface) {
+    select.value = surface;
+    flushSync(() => select.dispatchEvent(new dom.Event("change", { bubbles: true })));
+  }
+  function finishInstall() {
+    choose("shell-install");
+    const frame = document.querySelector('[data-preview-surface="shell-install"]');
+    const source = new dom.EventTarget();
+    Object.defineProperty(frame, "contentWindow", { value: source, configurable: true });
+    flushSync(() => dom.dispatchEvent(new dom.MessageEvent("message", {
+      source, origin: dom.location.origin,
+      data: { type: "qbase-preview:navigate-surface", surface: "shell-wait" },
+    })));
+    assert.equal(select.value, "shell-wait");
+  }
+
+  choose("shell-wait");
+  await new Promise(resolve => setTimeout(resolve, 850));
+  assert.equal(select.value, "shell-wait");
+  finishInstall();
+  await t.waitFor(() => assert.equal(select.value, "main"), { timeout: 2000 });
+  assert.equal(document.querySelector('[data-preview-surface="shell-wait"]'), null);
+
+  finishInstall();
+  choose("settings");
+  const scenario = document.querySelector('option[value="disconnected"]').closest("select");
+  scenario.value = "disconnected";
+  flushSync(() => scenario.dispatchEvent(new dom.Event("change", { bubbles: true })));
+  choose("shell-wait");
+  await new Promise(resolve => setTimeout(resolve, 850));
+  assert.equal(select.value, "shell-wait");
+
+  finishInstall();
+  flushSync(() => [...document.querySelectorAll(".preview-toolbar button")]
+    .find(button => button.textContent === "重置场景").click());
+  await new Promise(resolve => setTimeout(resolve, 850));
+  assert.equal(select.value, "shell-wait");
+});
+
 test("frame=0 keeps fixed viewport dimensions and switches to fluid without reloading", async t => {
   const { vite, dom, root, createElement, flushSync } = await mountPreviewDom(t);
   const { PreviewShell } = await vite.ssrLoadModule("/preview/shell/PreviewShell.tsx");
@@ -1996,12 +2040,18 @@ test("shared tool presets retain launcher, Skill actions and Obsidian registrati
     if (env === "no-skill") {
       for (const id of ["codex", "workbuddy"]) {
         const selected = resolveOverviewAiLaunchers(status, id).primary;
-        assert.equal(overviewSkillActions(status, selected)[0].title, `为 ${selected.label} 安装 Skill`);
+        const action = overviewSkillActions(status, selected)[0];
+        assert.equal(action.success, `已为 ${selected.label} 安装 qbase-vault Skill`);
+        assert.equal(action.failure, `为 ${selected.label} 安装 qbase-vault Skill 失败`);
+        assert.equal(action.title, `为 ${selected.label} 安装 Skill`);
       }
       const installed = await client.installIntegrationSkill("codex");
       assert.deepEqual(overviewSkillActions(installed, primary), []);
       installed.clients.find(c => c.target === "codex").outdated = true;
-      assert.equal(overviewSkillActions(installed, primary)[0].title, "更新 Codex Skill");
+      const update = overviewSkillActions(installed, primary)[0];
+      assert.equal(update.success, "已更新 Codex 的 qbase-vault Skill");
+      assert.equal(update.failure, "更新 Codex 的 qbase-vault Skill 失败");
+      assert.equal(update.title, "更新 Codex Skill");
     } else if (env === "cli-only") {
       assert.deepEqual(actions.map(a => a.title), ["为 Antigravity 安装 Skill", "更新 Claude Code Skill"]);
       const updated = await client.installIntegrationSkill("claude");

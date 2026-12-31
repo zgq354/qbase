@@ -256,9 +256,9 @@ export default function SettingsModule({ client, active, showHeader = true, them
                 <input type="checkbox" defaultChecked={false}
                   onChange={event => { dropSkills = event.currentTarget.checked; }} />
                 <span className="confirm-option-text">
-                  <span className="confirm-option-title">同时卸载已安装的 AI 助手 Skill</span>
+                  <span className="confirm-option-title">同时卸载已安装的 qbase-vault Skill</span>
                   <span className="confirm-option-hint">
-                    将移除 {skills.map(item => item.label).join("、")} 中通过 qbase 安装的 Skill，不会影响你的知识库或笔记；若有本地改动将安全中止。
+                    将移除 {skills.map(item => item.label).join("、")} 中的 qbase-vault Skill，不会影响你的知识库或笔记；若有本地改动将安全中止。
                   </span>
                 </span>
               </label>}
@@ -281,7 +281,7 @@ export default function SettingsModule({ client, active, showHeader = true, them
             } catch (error) {
               // Stop before touching the service: it must stay up while a Skill
               // is still installed.
-              toast.error(`未能卸载 ${item.label} Skill，已取消卸载。`, {
+              toast.error(`未能卸载 ${item.label} 的 qbase-vault Skill，已取消卸载。`, {
                 description: error instanceof Error ? error.message : String(error),
               });
               return;

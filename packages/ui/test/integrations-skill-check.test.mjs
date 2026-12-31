@@ -107,12 +107,12 @@ test("检查更新 probes the remote Skill, then 更新 Skill closes the loop", 
   // Same version string, different published bytes: the row must not repeat the version twice.
   assert.equal(rowOf("Codex").querySelector(".integration-row-meta").textContent, "当前版本 0.2.0 · 发现内容更新");
   assert.ok(one("更新 Skill"));
-  await until(() => document.body.textContent.includes("发现 Skill 更新"));
+  await until(() => document.body.textContent.includes("发现 qbase-vault Skill 更新"));
 
   one("更新 Skill").click();
   await until(() => rowOf("Codex").querySelector(".status-pill")?.textContent === "已接入");
   assert.equal(rowOf("Codex").querySelector(".integration-row-meta").textContent, "当前版本 0.2.0 · 已是最新");
-  await until(() => document.body.textContent.includes("Skill 已更新"));
+  await until(() => document.body.textContent.includes("已更新 Codex 的 qbase-vault Skill"));
 });
 
 test("a failed 检查更新 keeps the local client rows and reports the reason", async t => {
@@ -129,7 +129,7 @@ test("a failed 检查更新 keeps the local client rows and reports the reason",
 
   const check = await until(() => one("检查更新"));
   check.click();
-  await until(() => document.body.textContent.includes("检查 Skill 更新失败"));
+  await until(() => document.body.textContent.includes("检查 qbase-vault Skill 更新失败"));
   assert.ok(document.body.textContent.includes("无法从更新服务获取 Skill 版本信息"));
   assert.equal(rows(), before);
   assert.ok(rowOf("Codex"));
@@ -202,8 +202,8 @@ test("older services without the capability get the unsupported-version hint, no
 
   const check = await until(() => one("检查更新"));
   check.click();
-  await until(() => document.body.textContent.includes("当前本地服务版本暂不支持检查 Skill 更新"));
-  assert.doesNotMatch(document.body.textContent, /检查 Skill 更新失败/);
+  await until(() => document.body.textContent.includes("当前本地服务版本暂不支持检查 qbase-vault Skill 更新"));
+  assert.doesNotMatch(document.body.textContent, /检查 qbase-vault Skill 更新失败/);
   assert.equal(queryClient.getQueryData(qbaseKeys.integrationsStatus).skillUpdateCheck, undefined);
   assert.ok(rowOf("Codex"));
 });
@@ -218,8 +218,8 @@ test("a 400 from an older service during the check still reads as unsupported", 
   });
   const check = await until(() => one("检查更新"));
   check.click();
-  await until(() => document.body.textContent.includes("当前本地服务版本暂不支持检查 Skill 更新"));
-  assert.doesNotMatch(document.body.textContent, /检查 Skill 更新失败/);
+  await until(() => document.body.textContent.includes("当前本地服务版本暂不支持检查 qbase-vault Skill 更新"));
+  assert.doesNotMatch(document.body.textContent, /检查 qbase-vault Skill 更新失败/);
   assert.ok(rowOf("Codex"));
 });
 
@@ -235,7 +235,7 @@ test("批量更新后同步清除手动和被动报告的旧提示", async t => 
   assert.equal(one("检查更新").closest(".integration-group-head").querySelectorAll("button").length, 1);
   assert.equal(banner.querySelector(".banner-actions button"), one("一键更新"));
   one("一键更新").click();
-  await until(() => document.body.textContent.includes("已更新 3 个助手的 Skill"));
+  await until(() => document.body.textContent.includes("已更新 3 个助手的 qbase-vault Skill"));
   assert.equal(one("一键更新"), undefined);
   assert.equal(skillBanner(), null);
   assert.deepEqual(queryClient.getQueryData(qbaseKeys.updateCheck).outdatedSkills, []);
@@ -315,7 +315,7 @@ for (const [env, count] of [["cli-only", 1], ["full", 3]]) {
       };
     }, "browser-rw", env);
     one("检查更新").click();
-    await until(() => document.body.textContent.includes("发现 Skill 更新"));
+    await until(() => document.body.textContent.includes("发现 qbase-vault Skill 更新"));
     assert.equal(buttons("更新 Skill").length, count);
     if (count === 1) return assert.equal(skillBanner(), null);
     assert.equal(skillBanner().querySelector(".banner-title").textContent, "发现新版 Skill");
@@ -403,8 +403,8 @@ for (const outcome of ["成功", "冲突和失败", "全部跳过"]) {
     (await until(() => one("一键更新"))).click();
     const message = await until(() => document.querySelector('[data-sonner-toast][data-type="' + (outcome === "成功" ? "success" : "info") + '"]'));
     assert.doesNotMatch(message.textContent, /未安装|无需更新/);
-    if (outcome === "全部跳过") assert.equal(message.textContent, "未更新任何助手的 Skill");
-    else if (outcome === "冲突和失败") assert.match(message.textContent, /未更新任何助手的 Skill.*本地文件已修改.*更新失败.*写入失败/);
-    else assert.match(message.textContent, /已更新 3 个助手的 Skill/);
+    if (outcome === "全部跳过") assert.equal(message.textContent, "未更新任何助手的 qbase-vault Skill");
+    else if (outcome === "冲突和失败") assert.match(message.textContent, /未更新任何助手的 qbase-vault Skill.*本地文件已修改.*更新失败.*写入失败/);
+    else assert.match(message.textContent, /已更新 3 个助手的 qbase-vault Skill/);
   });
 }

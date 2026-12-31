@@ -192,7 +192,7 @@ function optionCards(content) {
   return cards;
 }
 
-const SKILL_OPTION = "同时卸载已安装的 AI 助手 Skill";
+const SKILL_OPTION = "同时卸载已安装的 qbase-vault Skill";
 const AUTOSTART_OPTION = "同时关闭桌面端开机自动启动";
 
 /** Mount, open the uninstall dialog and return its captured options. */
@@ -277,7 +277,7 @@ test("uninstall dialog only offers the Skill card when removal is provably safe"
   const options = openUninstall(withSkills);
   assert.deepEqual(optionCards(options.content).map(card => card.title), [SKILL_OPTION]);
   assert.equal(optionCards(options.content)[0].hint,
-    "将移除 Codex、Claude Code 中通过 qbase 安装的 Skill，不会影响你的知识库或笔记；若有本地改动将安全中止。");
+    "将移除 Codex、Claude Code 中的 qbase-vault Skill，不会影响你的知识库或笔记；若有本地改动将安全中止。");
   assert.equal(optionCards(options.content)[0].input.props.checked, undefined);
   assert.equal(optionCards(options.content)[0].input.props.defaultChecked, false);
   assert.match(options.description, /AI 助手 Skill 默认保留，勾选下方选项可一并清理/);
@@ -374,7 +374,7 @@ test("a failed Skill removal cancels the whole uninstall and refreshes the list"
   assert.equal(harness.refetches.length, 1);
   assert.deepEqual(harness.toasts, [[
     "error",
-    "未能卸载 Claude Code Skill，已取消卸载。",
+    "未能卸载 Claude Code 的 qbase-vault Skill，已取消卸载。",
     { description: "Skill 目录存在本地改动" },
   ]]);
 });

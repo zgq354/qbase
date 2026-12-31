@@ -466,7 +466,7 @@ test("uninstall removes installed Skills before the service stops", async t => {
   const trigger = await until(() => button("卸载服务…"));
   await until(() => !trigger.disabled && trigger.getAttribute("aria-disabled") !== "true");
   trigger.click();
-  const skillCard = await until(() => dialogOption("同时卸载已安装的 AI 助手 Skill"));
+  const skillCard = await until(() => dialogOption("同时卸载已安装的 qbase-vault Skill"));
   assert.match(skillCard.textContent, /Codex、WorkBuddy、Claude Code/);
   const box = skillCard.querySelector('input[type="checkbox"]');
   assert.equal(box.checked, false);
@@ -497,7 +497,7 @@ test("uninstall reads newly cached Skills before React flushes", async t => {
   // Deliberately click in the same stack as the cache write. React has not
   // rendered the updated query result yet, so the action must read the cache.
   trigger.click();
-  const card = await until(() => dialogOption("同时卸载已安装的 AI 助手 Skill"));
+  const card = await until(() => dialogOption("同时卸载已安装的 qbase-vault Skill"));
   assert.match(card.textContent, /Codex、Claude Code/);
 });
 
@@ -527,11 +527,11 @@ test("a failed Skill removal keeps the service running and returns focus", async
   await until(() => !trigger.disabled && trigger.getAttribute("aria-disabled") !== "true");
   trigger.focus();
   trigger.click();
-  const skillCard = await until(() => dialogOption("同时卸载已安装的 AI 助手 Skill"));
+  const skillCard = await until(() => dialogOption("同时卸载已安装的 qbase-vault Skill"));
   skillCard.querySelector('input[type="checkbox"]').click();
   const before = statusReads;
   await click("卸载本地服务");
-  await until(() => document.body.textContent.includes("未能卸载 Codex Skill，已取消卸载。"));
+  await until(() => document.body.textContent.includes("未能卸载 Codex 的 qbase-vault Skill，已取消卸载。"));
   await until(() => document.body.textContent.includes("Skill 目录存在本地改动"));
   // Nothing after the failed Skill may run, and the uninstall button takes focus back.
   await until(() => document.activeElement === trigger);

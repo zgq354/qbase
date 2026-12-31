@@ -1,6 +1,6 @@
 # Delta: WorkBuddy 可插拔 Connector、概览 AI Split Button 与应用接入通用直开
 
-- **Status**: Draft
+- **Status**: Implemented
 - **Target Spec**: [../runtime-and-ipc.md](../runtime-and-ipc.md)（§4.2、§8）、[../ui-principles.md](../ui-principles.md)
 
 ## ADDED
