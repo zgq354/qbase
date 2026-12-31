@@ -108,12 +108,12 @@ my-qbase/
 
 ## 8. 运行态、桌面壳、分发与开源边界
 
-- **两档运行态与模块化权威子规范**：`qbase` 围绕零宿主依赖的 `@qbase/core` 提供「无常驻 CLI」与「按用户与数据根单实例托管多仓的本地服务」两档运行态；在此之上叠加可选的纯静态 Web UI（`qbase ui`）、薄 Tauri v2 桌面托盘壳（`qbase gui`）以及多通道原子自更新体系。各子领域的权威契约按主体拆分至以下子规范独立演进：
+- **两档运行态与模块化权威子规范**：`qbase` 围绕零宿主依赖的 `@qbase/core` 提供「无常驻 CLI」与「按用户与数据根单实例托管多仓的本地服务」两档运行态；在此之上叠加可选的纯静态 Web UI（`qbase ui`）、薄 Tauri v2 桌面壳（`qbase gui`）以及多通道原子自更新体系。各子领域的权威契约按主体拆分至以下子规范独立演进：
 
 | 子规范 | 覆盖主体 | 适用范围 |
 |---|---|---|
 | [runtime-and-ipc.md](runtime-and-ipc.md) | 两档运行态、`<DATA_HOME>/runtime/` 隔离、单仓写锁与 `registry.yaml`、私有 IPC、按需 Loopback HTTP/SSE、浏览器可写工作台双层 TTL、业务路由安全矩阵、排空、零命令行引导与外部应用 `AppConnector` | `packages/core/src/daemon-protocol.ts`、`packages/runtime-node/**` |
-| [desktop-shell.md](desktop-shell.md) | 薄 Tauri v2 托盘壳边界、窄 OS 宿主胶水 ACL、单实例托盘与命名业务窗、纯内存会话、安全退出、跨平台开机自启、后台礼让保活、跨通道/跨版本偏斜兼容与桌面端首装引导 | `packages/shell-tauri/**`、`packages/ui/**`（宿主注入边界） |
+| [desktop-shell.md](desktop-shell.md) | 薄 Tauri v2 桌面壳边界、窄 OS 宿主胶水 ACL、单实例托盘与命名业务窗、纯内存会话、安全退出、跨平台开机自启、后台礼让保活、跨通道/跨版本偏斜兼容与桌面端首装引导 | `packages/shell-tauri/**`、`packages/ui/**`（宿主注入边界） |
 | [distribution-and-update.md](distribution-and-update.md) | 安装身份与收据、静态 UI 托管校验、纯 v2 清单发布与回滚、更新检查与两阶段迁移、内部受管入口与跨安装器锁、原子换壳、四态探测与 7 步原子事务、5 态崩溃恢复、目录所有权与有界 GC、首装守卫与卸载 | `scripts/release/**`、`site/install.{sh,ps1}`、`packages/runtime-node/src/distribution/{distribution,gui}.ts` |
 | [capability-and-compatibility.md](capability-and-compatibility.md) | 能力协商、通道兼容边界与跨版本验证 | 桌面壳、本地服务与 CLI、Web UI、Agent Skill |
 | [diagnostics.md](diagnostics.md) | 本地诊断日志、隐私与排障入口 | 桌面端、本地服务、CLI 与 Web UI |
