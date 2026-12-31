@@ -315,7 +315,7 @@ export async function application(
       const notice = await (context.trackWrite ? context.trackWrite(run) : run());
       const response = success({ notice });
       // A restored main window can consume the change before settings sees update_core.
-      if (notice && notice.scope !== "gui") credentials.serviceNoticeDelivered = true;
+      if (!request.signal.aborted && notice && notice.scope !== "gui") credentials.serviceNoticeDelivered = true;
       else if (!notice && credentials.serviceNoticeDelivered) response.headers.set("X-Qbase-Service-Notice", "delivered");
       return response;
     } catch { return fail("EXEC_FAILED"); }

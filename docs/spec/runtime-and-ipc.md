@@ -145,8 +145,8 @@
 ### 4.3 关键只读聚合契约
 
 - **`POST /v1/update/version-notice`** 仅接收 JSON 对象 `{}` 或 `{ guiVersion?: string | null }`。字符串去首尾空白后限 1–64 字符，拒绝控制字符、换行和多余字段（400）。服务版本与通道取自运行实例。省略或传 null 保留桌面历史，首次补录该维度不计变化。
-  - `<DATA_HOME>/runtime/seen-versions.json` 仅含 `schema_version: 1` 和可选的 `service_version`、`gui_version`、`channel`，独立于偏好与被动检查。进程内串行读改写，读写前拒绝链接、非普通文件及超过 4 KiB 的文件。缺失或内容损坏时静默建种，同目录临时文件原子替换成功后才返回提示。
-  - 首次及无变化返回 `{ notice: null }`。同一实例已发出服务版本提示时，空结果附带 `X-Qbase-Service-Notice: delivered`，供恢复中的设置窗去重。变化时 `notice` 含 `scope`（`service`、`gui` 或 `all`）、`kind`、`serviceVersion`、`guiVersion`、`previousServiceVersion`、`previousGuiVersion`、`channel`，未知版本用 null。同通道且所有变化项严格按 SemVer 递增才为 `upgraded`，其余为 `switched`。
+  - `<DATA_HOME>/runtime/seen-versions.json` 仅含 `schema_version: 1` 和可选的 `service_version`、`gui_version`、`channel`、`gui_channel`，独立于偏好与被动检查。服务和桌面端分别按上次观察各自版本时的通道比较，旧记录缺少 `gui_channel` 时沿用原 `channel`。浏览器切轨保留桌面端通道。进程内串行读改写，读取、临时写入及替换前检查 `runtime` 为真实目录，拒绝链接、非普通文件及超过 4 KiB 的文件。缺失或内容损坏时静默建种，同目录临时文件原子替换成功后才返回提示。
+  - 首次及无变化返回 `{ notice: null }`。写入完成时请求仍未中止才标记服务版本提示已发出。同一实例已有此标记时，空结果附带 `X-Qbase-Service-Notice: delivered`，供恢复中的设置窗去重。变化时 `notice` 含 `scope`（`service`、`gui` 或 `all`）、`kind`、`serviceVersion`、`guiVersion`、`previousServiceVersion`、`previousGuiVersion`、`channel`，未知版本用 null。同通道且所有变化项严格按 SemVer 递增才为 `upgraded`，其余为 `switched`。
 - **`GET /v1/update/check`** 将 v2 顶层 `release_notes` 映射到可选的 `releaseNotes`。旧清单、字段缺失或全部无效时省略。消费端容错针对合法 JSON 文档中的可选字段异常。各字段独立清洗，异常说明不改变安装、更新判定或升级结果。
   - `summary` 去除首尾空白后为 1–280 个 Unicode 码点。`items` 含 1–20 条，每条去除首尾空白后为 1–240 个码点，任一条非法即忽略整个列表。原文和链接均禁用 ASCII 控制字符与未配对的 UTF-16 代理项。
   - `url` 原始输入与规范序列化结果均不得超过 512 个 UTF-8 字节，发布和读取均输出规范序列化后的 ASCII 地址（包括路径的百分号编码），仅接受无凭据、无非默认端口的 HTTPS 地址。主机须为 `qbase.zgq.me` 或 `github.com`，后者的规范化路径须以 `/zgq354/qbase/` 开头。

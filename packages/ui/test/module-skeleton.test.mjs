@@ -851,8 +851,22 @@ test("settings serializes same-render mutations and restart never queries /v1/up
   assert.deepEqual(calls.slice(3), ["update_core", "health", "/v1/update/check"]);
 });
 
-test("settings rechecks updates after core and GUI failure recovery results", () => {
-  for (const serviceResult of ["update_core", "update_all_gui_failed"]) {
+test("settings rechecks updates after core and GUI failure recovery results", async () => {
+  for (const [serviceResult, delivery] of [
+    ["update_core", "legacy"], ["update_all_gui_failed", "legacy"],
+    ["update_all_gui_failed", "main"], ["update_all_gui_target_missing", "settings"],
+  ]) {
+    const messages = [];
+    let requests = 0;
+    const client = {
+      scope: "read_write", isActive: () => true,
+      initialHealth: { capabilities: delivery === "legacy" ? [] : ["update.version_notice"] },
+      async versionNotice() {
+        requests++;
+        return delivery === "main" ? { serviceNoticeDelivered: true, notice: null }
+          : { notice: { scope: "service", kind: "upgraded", serviceVersion: "2.0.0" } };
+      },
+    };
     let refetches = 0;
     const host = {
       cliLauncher: { supported: false }, autostart: { supported: false },
@@ -872,7 +886,7 @@ test("settings rechecks updates after core and GUI failure recovery results", ()
       "../../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
       "../../store/app-store": { useAppStore: Object.assign(select => select({ autoCheckUpdates: true }), { getState: () => ({ setAutoCheckUpdates() {} }) }) },
       "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => ({ result: Promise.resolve(false) }) },
-      "../../components/Toaster": { toast: { success() {}, error() {} } },
+      "../../components/Toaster": { toast: { success: text => messages.push(text), error: text => messages.push(text) } },
       "../../components/Tooltip": { Tooltip: "span" },
       "../../components/ActionLabel": { ActionLabel: ({ idle }) => idle },
       "../../components/StableCopyLabel": { StableCopyLabel: "span" },
@@ -883,7 +897,16 @@ test("settings rechecks updates after core and GUI failure recovery results", ()
         useIntegrationsStatusQuery: () => ({ data: undefined }),
       },
     })[id] ?? {});
-    Settings({ active: true, desktop: true, client: { isActive: () => true }, guiUpdate: {} });
+    Settings({ active: true, desktop: true, client, guiUpdate: {} });
+    await new Promise(setImmediate);
+    assert.equal(requests, delivery === "legacy" ? 0 : 1);
+    if (delivery === "settings") {
+      assert.equal(messages.length, 2);
+      assert.equal(messages[0], "本地服务已更新至 2.0.0");
+      assert.match(messages[1], /^未在「应用程序」目录找到 qbase。.*再试。$/);
+    } else if (delivery === "main") assert.deepEqual(messages, ["桌面端更新失败，请稍后重试。"]);
+    else if (serviceResult === "update_core") assert.deepEqual(messages, ["本地服务已更新"]);
+    else assert.deepEqual(messages, ["本地服务已更新。桌面端更新失败，请稍后重试。"]);
     assert.equal(refetches, 1, `${serviceResult} should trigger one automatic check`);
   }
 });

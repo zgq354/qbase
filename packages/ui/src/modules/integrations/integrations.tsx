@@ -98,6 +98,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
       const title = updatedCount ? `已更新 ${updatedCount} 个助手的 Skill` : "未更新任何助手的 Skill";
       if (details.length) toast.info(title, { description: details.join("、") });
       else if (updatedCount) toast.success(title);
+      else toast.info(title);
     } catch (error) {
       toast.error("更新 Skill 失败", { description: String(error) });
     }

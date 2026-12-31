@@ -36,7 +36,7 @@ export function formatVersionNoticeToast({ kind, scope, serviceVersion, guiVersi
   if (scope === "service") return { level, title: `本地服务${prefix} ${serviceVersion}` };
   if (serviceVersion === guiVersion) return { level, title: `${prefix} ${serviceVersion}` };
   return {
-    level, title: upgraded ? "已更新至最新版" : "已切换版本",
+    level, title: upgraded ? "本地服务和桌面端已更新" : "已切换版本",
     description: `桌面端 ${guiVersion} · 本地服务 ${serviceVersion}`,
   };
 }
@@ -49,11 +49,12 @@ export async function showVersionNotice(client: Client, guiVersion: string | nul
   if (hasDaemonCapability(client.initialHealth, CAPABILITIES.UPDATE_VERSION_NOTICE)) {
     const input = guiVersion === undefined ? {} : { guiVersion };
     const response = await client.versionNotice(input).catch(() => undefined);
-    if (!response || response.serviceNoticeDelivered) return;
+    if (!response) return false;
+    if (response.serviceNoticeDelivered) return true;
     if (response.notice) {
       const { level, title, description } = formatVersionNoticeToast(response.notice);
       notify[level](title, description ? { description } : undefined);
-      return;
+      return response.notice.scope !== "gui";
     }
   }
   if (updateCore) notify.success("本地服务已更新");

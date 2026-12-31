@@ -24,7 +24,7 @@ const bundle = buildSync({
     export { createMemoryHistory } from "@tanstack/react-router";
     export { createMockClient, createPreviewHost } from "./preview/mocks/mock-client";
     export { DEFAULT_PREVIEW_CONFIG } from "./preview/config";
-    export { createDaemonQueryClient, qbaseKeys } from "./src/data/queries";
+    export { createDaemonQueryClient, publishSkills, qbaseKeys } from "./src/data/queries";
   ` },
   bundle: true, write: false, format: "cjs", jsx: "automatic", loader: { ".css": "empty" },
   define: { "process.env.NODE_ENV": '"production"' },
@@ -295,6 +295,27 @@ test("older authenticated services hide all unregister controls but keep onboard
   await router.navigate({ to: "/settings" });
   await until(() => document.querySelector(".setting-row .pill"));
   assert.ok(!button("取消跟踪"));
+});
+
+test("publishing Skill results cancels a manual check without confirming cached data", async t => {
+  const messages = [];
+  t.mock.method(mod.exports.toast, "success", title => messages.push(title));
+  let pending;
+  const { queryClient } = await mount(t, "desktop", "settings", false, client => {
+    client.checkUpdates = signal => new Promise(resolve => { pending = { signal, resolve }; });
+  });
+  await until(() => button("检查更新"));
+  const cached = { needsUpdate: false, channel: "beta", gui: { published: false }, outdatedSkills: ["codex"] };
+  queryClient.setQueryData(qbaseKeys.updateCheck, cached);
+  await until(() => document.body.textContent.includes("已是最新"));
+  await click("检查更新");
+  await until(() => pending);
+  mod.exports.publishSkills(queryClient, { clients: [] });
+  assert.ok(pending.signal.aborted);
+  pending.resolve(cached);
+  await delay(0);
+  assert.deepEqual(queryClient.getQueryData(qbaseKeys.updateCheck).outdatedSkills, []);
+  assert.deepEqual(messages, []);
 });
 
 test("only successful manual checks confirm the current version, including repeat clicks", async t => {

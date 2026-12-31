@@ -1762,10 +1762,34 @@ test("version notice serializes authenticated updates and preserves unseen dimen
   }
   assert.equal(await post(), null);
   assert.equal(await post(" 1.0.0 "), null);
+
+  // Abort after persistence, before the handler can mark the notice delivered.
+  const grant = await http.issue("http.issue_session", "read_write", true);
+  assert.ok("session_token" in grant);
+  const controller = new AbortController();
+  health.daemon_version = "1.1.0";
+  const aborted = await application(new Request(grant.origin + path, {
+    method: "POST", body: "{}", signal: controller.signal,
+    headers: { Authorization: "Bearer " + grant.session_token, "Content-Type": "application/json" },
+  }), {
+    credentials: http["credentials"], clientErrors: http["clientErrors"], events: http.events,
+    health: () => health, outcome: () => null,
+    async execute() { throw Error("unexpected exec"); },
+    async trackWrite(run) {
+      const result = await run();
+      controller.abort();
+      return result;
+    },
+  });
+  assert.equal((await aborted.json()).data.notice.scope, "service");
+  const recovery = await write(path, {});
+  assert.equal((await recovery.json()).data.notice, null);
+  assert.equal(recovery.headers.get("X-Qbase-Service-Notice"), null);
+
   health.daemon_version = "2.0.0";
   const notices = (await Promise.all([post("2.0.0"), post("2.0.0")])).filter(Boolean);
   assert.deepEqual(notices, [{ kind: "upgraded", scope: "all", serviceVersion: "2.0.0", guiVersion: "2.0.0",
-    previousServiceVersion: "1.0.0", previousGuiVersion: "1.0.0", channel: "canary" }]);
+    previousServiceVersion: "1.1.0", previousGuiVersion: "1.0.0", channel: "canary" }]);
   assert.equal((await write(path, {})).headers.get("X-Qbase-Service-Notice"), "delivered");
   health.daemon_version = "3.0.0";
   assert.equal((await post())?.scope, "service");
@@ -1789,4 +1813,17 @@ test("version notice serializes authenticated updates and preserves unseen dimen
   assert.equal((await write(path, {})).ok, false);
   assert.equal(await readFile(file + ".target", "utf8"), "untouched");
   await rm(file);
+
+  const target = await mkdtemp(join(home, "redirect-"));
+  const redirected = join(target, "seen-versions.json");
+  await writeFile(redirected, "untouched");
+  await rename(runtimeDir, runtimeDir + ".saved");
+  try {
+    await symlink(target, runtimeDir, "junction");
+    assert.equal((await write(path, {})).ok, false);
+    assert.equal(await readFile(redirected, "utf8"), "untouched");
+  } finally {
+    await rm(runtimeDir, { force: true });
+    await rename(runtimeDir + ".saved", runtimeDir);
+  }
 });

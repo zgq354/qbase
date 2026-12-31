@@ -69,7 +69,8 @@ export default function SettingsModule({ client, active, showHeader = true, them
   const vaults = useVaultsQuery(client, active);
   const health = useDaemonHealthQuery(client, active);
   const unregister = useUnregisterVault(client, active, vaults.data, health.data);
-  const updateCheck = useUpdateCheckQuery(client);
+  const checkSignal = useRef<AbortSignal | undefined>(undefined);
+  const updateCheck = useUpdateCheckQuery(client, signal => { checkSignal.current = signal; });
   const showAutoCheckRow = supportsPreferences(client) && supportsPassiveUpdateCheck(client);
   const autoCheckUpdates = useAppStore(s => s.autoCheckUpdates);
   const [savingAutoCheck, setSavingAutoCheck] = useState(false);
@@ -179,7 +180,10 @@ export default function SettingsModule({ client, active, showHeader = true, them
         update_all_gui_version_mismatch: "当前运行的桌面端版本与「应用程序」目录中的版本不一致。请先完全退出 qbase，再从「应用程序」重新打开后重试更新。",
         update_all_gui_duplicate_app: "检测到多个 qbase 桌面端副本。请仅保留「应用程序」目录中的一份，退出其他副本后重试更新。",
       } as const;
-      toast.error(result in notices ? `本地服务已更新。${notices[result as keyof typeof notices]}` : "本地服务已更新，桌面端更新失败，请稍后重试。");
+      const reason = result in notices ? notices[result as keyof typeof notices] : "桌面端更新失败，请稍后重试。";
+      void showVersionNotice(client, host.guiVersion ?? null, toast).then(delivered => {
+        toast.error(delivered ? reason : `本地服务已更新。${reason}`);
+      });
       void updateCheck.refetch();
     }
   }, [result, updateCheck.refetch, client, host.guiVersion]);
@@ -436,7 +440,12 @@ export default function SettingsModule({ client, active, showHeader = true, them
 
   async function handleCheckUpdates() {
     if (!active || pending.current || !client.isActive() || updateCheck.isFetching) return;
-    const result = await updateCheck.refetch();
+    // A cancelled refetch can resolve successfully with the previous cached report.
+    const previous = checkSignal.current;
+    const request = updateCheck.refetch();
+    const signal = checkSignal.current;
+    const result = await request;
+    if (!signal || signal === previous || signal.aborted || signal !== checkSignal.current) return;
     if (!result.isSuccess || !mounted.current || !client.isActive()) return;
     const feedback = formatManualCheckToast(result.data, desktop, resolveGuiUpdate(result.data));
     if (feedback) toast.success(feedback.title, feedback.description ? { description: feedback.description } : undefined);

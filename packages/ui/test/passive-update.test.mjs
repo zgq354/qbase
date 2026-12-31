@@ -64,7 +64,7 @@ test("version feedback distinguishes upgrades from switches for each scope", () 
     assert.deepEqual(format("all", "1"), { level, title: prefix + " 1" });
     assert.deepEqual(format("gui"), { level, title: "桌面端" + prefix + " 2" });
     assert.deepEqual(format("service"), { level, title: "本地服务" + prefix + " 1" });
-    assert.deepEqual(format("all"), { level, title: level === "success" ? "已更新至最新版" : "已切换版本",
+    assert.deepEqual(format("all"), { level, title: level === "success" ? "本地服务和桌面端已更新" : "已切换版本",
       description: "桌面端 2 · 本地服务 1" });
   }
 });

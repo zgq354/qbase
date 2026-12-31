@@ -10,6 +10,7 @@ interface Seen {
   service_version?: string;
   gui_version?: string;
   channel?: string;
+  gui_channel?: string;
 }
 
 export function safeVersion(value: unknown): value is string {
@@ -39,35 +40,49 @@ async function readSeen(file: string): Promise<Seen | undefined> {
     try {
       const data = JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(buffer.subarray(0, bytesRead)));
       if (data?.schema_version !== 1 ||
-        Object.keys(data).some(key => !["schema_version", "service_version", "gui_version", "channel"].includes(key)) ||
+        Object.keys(data).some(key => !["schema_version", "service_version", "gui_version", "channel", "gui_channel"].includes(key)) ||
         (data.service_version !== undefined && !safeVersion(data.service_version)) ||
         (data.gui_version !== undefined && !safeVersion(data.gui_version))) return;
       if (data.channel !== undefined) parseChannel(data.channel);
+      if (data.gui_channel !== undefined) parseChannel(data.gui_channel);
       return data;
     } catch { return; }
   } finally { await handle.close(); }
 }
 
 async function consume(serviceVersion: string, guiVersion: string | null, channel: string): Promise<VersionNotice | null> {
-  const file = join((await resolveRegistryPaths()).runtimeDir, "seen-versions.json");
+  const { runtimeDir } = await resolveRegistryPaths();
+  const file = join(runtimeDir, "seen-versions.json");
+  const checkDirectory = async () => {
+    if (!(await lstat(runtimeDir)).isDirectory()) throw Error("Unsafe version history directory");
+  };
+  await checkDirectory();
   const prev = await readSeen(file);
   const gui = guiVersion ?? prev?.gui_version;
+  const previousGuiChannel = prev?.gui_channel ?? prev?.channel;
+  const guiChannel = guiVersion ? channel : previousGuiChannel;
   const serviceChanged = !!prev?.service_version && prev.service_version !== serviceVersion;
   const guiChanged = !!guiVersion && !!prev?.gui_version && guiVersion !== prev.gui_version;
-  if (prev?.service_version === serviceVersion && prev.gui_version === gui && prev.channel === channel) return null;
+  if (prev?.service_version === serviceVersion && prev.gui_version === gui && prev.channel === channel &&
+      (!gui || prev.gui_channel === guiChannel)) return null;
 
-  const next: Seen = { schema_version: 1, service_version: serviceVersion, ...(gui && { gui_version: gui }), channel };
+  const next: Seen = {
+    schema_version: 1, service_version: serviceVersion, channel,
+    ...(gui && { gui_version: gui }), ...(gui && guiChannel && { gui_channel: guiChannel }),
+  };
+  await checkDirectory();
   const temp = file + "." + randomUUID();
   try {
     await writeFile(temp, JSON.stringify(next), { flag: "wx", mode: 0o600 });
+    await checkDirectory();
     await inspect(file);
     await rename(temp, file);
   } finally { await rm(temp, { force: true }); }
 
   if (!prev || (!serviceChanged && !guiChanged)) return null;
-  const upgraded = prev.channel === channel &&
-    (!serviceChanged || compareStrictSemver(serviceVersion, prev.service_version!) === 1) &&
-    (!guiChanged || compareStrictSemver(guiVersion!, prev.gui_version!) === 1);
+  const upgraded =
+    (!serviceChanged || (prev.channel === channel && compareStrictSemver(serviceVersion, prev.service_version!) === 1)) &&
+    (!guiChanged || (previousGuiChannel === channel && compareStrictSemver(guiVersion!, prev.gui_version!) === 1));
   return {
     kind: upgraded ? "upgraded" : "switched",
     scope: serviceChanged ? guiChanged ? "all" : "service" : "gui",

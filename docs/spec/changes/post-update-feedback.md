@@ -1,6 +1,6 @@
 # 更新后版本反馈
 
-- Status: Proposed
+- Status: Implemented
 - Target Spec: runtime-and-ipc.md §4、ui-principles.md §5
 - ADDED: 仅 UI 消费的 HTTP 软能力 `update.version_notice`，由本地服务串行比较并原子保存独立版本历史。
 - MODIFIED: 主窗和设置共用版本提示，批量 Skill 更新只列异常原因。
