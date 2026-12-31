@@ -1,3 +1,4 @@
+import { packSkill } from "./skill-bundle.mjs";
 import { skillPackage } from "./fixtures/release-store.mjs";
 import { packUi, reference } from "./ui.mjs";
 import assert from "node:assert/strict";
@@ -6,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { execFile, execFileSync as exec, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -108,20 +109,20 @@ try {
   }
 });
 
-async function bundle(ref, folder) {
+async function bundle(ref, folder, { targetVersion, preload } = {}) {
   mkdirSync(folder, { recursive: true });
   if (ref !== "current") {
     const archive = join(folder, "source.tar");
     execFileSync("git", ["archive", "--format=tar", "-o", archive, ref, "packages", "tsconfig.base.json"]);
     execFileSync("tar", ["-xf", archive], { cwd: folder });
   }
-  const version = ref === beta3 ? "0.1.0-beta.3" : ref === "current" ? "0.1.0-beta.d1d" : ref === frozenPreviewRef ? "0.1.0-preview.d1d" : "0.1.0-preview." + ref;
+  const version = targetVersion ?? (ref === beta3 ? "0.1.0-beta.3" : ref === "current" ? "0.1.0-beta.d1d" : ref === frozenPreviewRef ? "0.1.0-preview.d1d" : "0.1.0-preview." + ref);
   const source = ref === "current" ? process.cwd() : folder;
   await build({
     entryPoints: [join(source, "packages/runtime-node/src/cli.ts")],
     outfile: join(folder, "cli.mjs"), platform: "node", target: "node24", format: "esm", bundle: true, minify: true,
     alias: { "@qbase/core": join(source, "packages/core/src"), yaml: resolve("packages/runtime-node/node_modules/yaml") },
-    banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+    banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' + (preload ? `import ${JSON.stringify(pathToFileURL(preload).href)};` : '') },
     define: { QBASE_BUNDLED: "true", QBASE_VERSION: JSON.stringify(version) },
   });
   return version;
@@ -148,15 +149,16 @@ async function migrate(t, root) {
     assert.equal(sha(file), digest);
   }
   const releases = {};
-  for (const ref of [...refs, "8711f72", beta3, frozenPreviewRef, "current"]) {
-    const dir = join(root, ref);
-    const version = await bundle(ref, dir);
+  async function buildRelease(ref, key = ref, options) {
+    const dir = join(root, key);
+    const version = await bundle(ref, dir, options);
     const archive = join(dir, "cli." + ext);
     execFileSync("tar", [win ? "-acf" : "-czf", archive, "cli.mjs"], { cwd: dir });
     const hash = sha(archive);
     copyFileSync(archive, join(objects, hash + "." + ext));
-    releases[ref] = { ...base, version, [platform + "-cli"]: hash };
+    releases[key] = { ...base, version, [platform + "-cli"]: hash };
   }
+  for (const ref of [...refs, "8711f72", beta3, frozenPreviewRef, "current"]) await buildRelease(ref);
   const mock = join(root, "offline.mjs");
   writeFileSync(mock, `import {readFileSync,existsSync} from "node:fs";
     globalThis.fetch = async url => {
@@ -210,7 +212,7 @@ async function migrate(t, root) {
   const args = win ? ["-NoProfile", "-File", resolve("site/install.ps1"), "-SourceDir", root, "-NoPath"] : [resolve("site/install.sh"), root];
   const historical = join(root, win ? "historical.ps1" : "historical.sh");
   writeFileSync(historical, execFileSync("git", ["show", "48c5b86:site/install." + (win ? "ps1" : "sh")]));
-  function publishV2(refName = frozenPreviewRef, channel = "preview") {
+  function publishV2(refName = frozenPreviewRef, channel = "preview", skill) {
     const ui = packUi();
     const refs = {};
     const store = (ref,bytes) => {
@@ -219,6 +221,7 @@ async function migrate(t, root) {
       writeFileSync(path,bytes);
     };
     store(ui.ref,ui.bytes);
+    if (skill) store(skill.ref, skill.bytes);
     for (const part of ["node","git","cli"]) {
       const bytes = readFileSync(join(objects,releases[refName][platform+"-"+part]+"."+ext));
       refs[part] = reference(part,bytes,ext);
@@ -227,7 +230,8 @@ async function migrate(t, root) {
     const pointer = join(root,"channels/v2",channel+".json");
     mkdirSync(dirname(pointer),{recursive:true});
     write(pointer,{schema_version:2,channel,version:releases[refName].version,
-      release_plan_id:"first",published_at:new Date().toISOString(),components:{ui:ui.ref,platforms:{[platform]:refs}}});
+      release_plan_id: skill ? "upgrade" : "first", published_at: new Date().toISOString(),
+      components: { ui: ui.ref, platforms: { [platform]: refs }, skill: skill?.ref }});
     return pointer;
   }
   const historicalArgs = args.map(arg => arg.endsWith("install.sh") || arg.endsWith("install.ps1") ? historical : arg);
@@ -260,6 +264,159 @@ async function migrate(t, root) {
     remote.version = "0.1.0-beta.4";
     write(pointer, remote);
     assert.equal(check().needsUpdate, true);
+  });
+  await t.test("frozen beta.3 upgrades in place with a live daemon, vault and v1 Skill receipts", async scope => {
+    const home = join(root, "b3");
+    const data = join(home, "data");
+    const vault = join(home, "vault");
+    const managed = join(home, win ? "Programs/qbase/managed" : ".local/share/qbase/managed");
+    const launcher = join(managed, win ? "bin/qbase.cmd" : "bin/qbase");
+    const active = () => join(managed, readFileSync(launcher, "utf8").match(/release\.[a-zA-Z0-9_-]+/)[0]);
+    const env = { ...testEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, QBASE_DATA_HOME: data,
+      CODEX_HOME: join(home, "codex"), CLAUDE_CONFIG_DIR: join(home, "claude"), AGY_HOME: join(home, "agy"),
+      PI_CODING_AGENT_DIR: join(home, "pi"), DSH_HOME: join(home, "dsh"), WORKBUDDY_HOME: join(home, "workbuddy") };
+    // The public beta installer shipped after 670b7b9, whose scripts still select preview.
+    publishV2(beta3, "beta");
+    execFileSync(installer, args, { env });
+    const runtime = part => join(managed, "runtime", part + "." + base[platform + "-" + part]);
+    const node = join(runtime("node"), win ? "node.exe" : "bin/node");
+    const git = join(runtime("git"), "git/bin", win ? "git.exe" : "git");
+    const runtimeState = () => [node, git].map(file => [statSync(file).ino, sha(file)]);
+    const originalRuntime = runtimeState();
+    const offline = join(root, "beta-offline.mjs");
+    writeFileSync(offline, `import { readFileSync } from "node:fs";
+      const site = ${JSON.stringify({
+        "/manifest.json": resolve("site/manifest.json"),
+        "/skills/qbase-vault/SKILL.md": resolve("site/skills/qbase-vault/SKILL.md"),
+      })};
+      globalThis.fetch = async url => {
+        const { origin, pathname } = new URL(url);
+        if (origin === "https://qbase.zgq.me" && site[pathname]) return new Response(readFileSync(site[pathname]));
+        if (origin === "https://dl-qbase.zgq.me" && /^\\/(channels\\/v2|blobs)\\//.test(pathname))
+          return new Response(readFileSync(new URL("." + pathname, import.meta.url)));
+        throw Error("Unexpected offline URL: " + url);
+      };`);
+    env.NODE_OPTIONS = "--import=" + pathToFileURL(offline).href;
+    const cli = (...params) => execFileSync(node, [join(active(), "cli.mjs"), ...params],
+      { env, cwd: vault, encoding: "utf8" });
+    const json = (...params) => JSON.parse(cli(...params, "--json"));
+    mkdirSync(vault);
+    assert.equal(cli("--version").trim(), "qbase 0.1.0-beta.3");
+    cli("init", ".", "--name", "Migration");
+    const note = join(vault, "inbox/upgrade.md");
+    mkdirSync(dirname(note), { recursive: true });
+    const body = Buffer.from("# Before upgrade\n\n保留笔记正文。\n");
+    writeFileSync(note, body);
+    assert.equal(json("snapshot", "save", "-m", "before-upgrade").backups[0].status, "synced");
+    const history = json("snapshot", "log");
+    assert.equal(history[0].message, "before-upgrade");
+    const backups = join(data, "backups");
+    const mirror = join(backups, readdirSync(backups)[0], "repo.git");
+    const mirrorHead = () => execFileSync("git", ["rev-parse", "HEAD"], { cwd: mirror, env, encoding: "utf8" }).trim();
+    const head = mirrorHead();
+    assert.ok(head.startsWith(history[0].commit));
+    const preferences = join(data, "preferences.json");
+    write(preferences, { schema_version: 1, theme: "dark", autoCheckUpdates: true, preferredAiLauncher: "codex" });
+    const prefs = readFileSync(preferences);
+    function install(target, baseDir) {
+      cli("skill", "install", "--target", target);
+      const dir = join(baseDir, "skills/qbase-vault");
+      const file = join(dir, "SKILL.md");
+      const receipt = join(data, "skills", createHash("sha256").update(file).digest("hex"));
+      const v1 = readFileSync(receipt, "utf8");
+      assert.match(v1, /^[a-f0-9]{64}$/);
+      assert.equal(v1, sha(file));
+      return { dir, file, receipt, v1 };
+    }
+    const clean = install("codex", env.CODEX_HOME);
+    const edited = install("claude", env.CLAUDE_CONFIG_DIR);
+    const custom = Buffer.concat([readFileSync(edited.file), Buffer.from("\r\nlocal edit\r\n")]);
+    writeFileSync(edited.file, custom);
+
+    async function session(version) {
+      const status = json("daemon", "status");
+      assert.equal(status.running, true);
+      assert.equal(status.channel, "beta");
+      assert.equal(status.daemon_version, version);
+      const { origin, hash } = new URL(cli("ui", "--no-open").trim());
+      const exchange = await fetch(origin + "/v1/auth/exchange", {
+        method: "POST", headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ ticket: hash.slice(8) }),
+      });
+      assert.equal(exchange.status, 200);
+      const { session_token } = (await exchange.json()).data;
+      const get = async path => {
+        const response = await fetch(origin + path, { headers: { Authorization: "Bearer " + session_token } });
+        assert.equal(response.status, 200, path);
+        return (await response.json()).data;
+      };
+      assert.equal((await get("/v1/health")).instance_id, status.instance_id);
+      const vaults = await get("/v1/vaults");
+      assert.equal(vaults.length, 1);
+      assert.equal(vaults[0].status, "ready");
+      assert.equal(vaults[0].name, "Migration");
+      return { status, vaults, get };
+    }
+
+    registerShutdown(scope, env);
+    try {
+      cli("daemon", "start");
+      const before = await session(releases[beta3].version);
+      const dir = join(home, "package");
+      mkdirSync(join(dir, "references"), { recursive: true });
+      for (const name of ["SKILL.md", "skill.json"]) copyFileSync(join("skills/qbase-vault", name), join(dir, name));
+      writeFileSync(join(dir, "references/upgrade.md"), "# Upgrade\n");
+      const version = "0.1.0-beta.4";
+      const skill = packSkill({ dir, channel: "beta", version });
+      // The updater drops NODE_OPTIONS. Import the offline transport in the new
+      // entry point so the replacement daemon cannot contact the public channel.
+      await buildRelease("current", "upgrade", { targetVersion: version, preload: offline });
+      publishV2("upgrade", "beta", skill);
+      const result = json("update");
+      assert.equal(result.updated, true);
+      assert.equal(result.daemonRestarted, true);
+      const log = readFileSync(join(data, "runtime/logs/daemon.log"), "utf8");
+      const stages = [...log.matchAll(/\[daemon\.update\] stage stage=(\d+)\/7/g)].map(match => Number(match[1]));
+      assert.deepEqual([...new Set(stages)], [1, 2, 3, 4, 5, 6, 7]);
+      assert.match(log, /\[daemon\.update\] stop stopped=true drained=true/);
+      assert.equal(read(join(managed, "update-state.json")).state, "committed");
+      assert.equal(sha(join(active(), "cli.mjs")), sha(join(root, "upgrade/cli.mjs")));
+      const release = read(join(active(), "release.json"));
+      for (const part of ["node", "git"]) assert.equal(release[platform + "-" + part], base[platform + "-" + part]);
+      assert.deepEqual(runtimeState(), originalRuntime);
+      const after = await session(version);
+      assert.equal(after.status.install_id, before.status.install_id);
+      for (const key of ["pid", "release_id", "instance_id"]) assert.notEqual(after.status[key], before.status[key]);
+      assert.deepEqual(after.vaults, before.vaults);
+      assert.deepEqual(readFileSync(note), body);
+      assert.deepEqual(json("snapshot", "log"), history);
+      assert.equal(mirrorHead(), head);
+      assert.deepEqual(execFileSync("git", ["show", "HEAD:inbox/upgrade.md"], { cwd: mirror, env }), body);
+      assert.deepEqual(readFileSync(preferences), prefs);
+
+      const passive = await after.get("/v1/update/check?mode=passive");
+      assert.deepEqual(Object.keys(passive).sort(), ["checkedAt", "report", "status"]);
+      assert.equal(passive.status, "checked");
+      assert.ok(passive.checkedAt);
+      assert.equal(passive.report.skillUpdate.status, "update_available");
+      assert.equal(passive.report.skillUpdate.latestVersion, version);
+      assert.ok(passive.report.skillUpdate.outdatedClients.includes("codex"));
+      const { results } = json("skill", "update", "--all");
+      assert.equal(results.find(r => r.target === "codex")?.status, "updated");
+      assert.equal(results.find(r => r.target === "claude")?.status, "skipped");
+      const receipt = read(clean.receipt);
+      assert.equal(receipt.schema_version, 2);
+      assert.equal(receipt.entry_sha256, skill.ref.entry_sha256);
+      assert.equal(receipt.manifest_sha256, skill.ref.manifest_sha256);
+      assert.deepEqual(receipt.files, JSON.parse(skill.manifestBytes).files);
+      for (const file of receipt.files) assert.equal(sha(join(clean.dir, file.path)), file.sha256);
+      assert.deepEqual(readFileSync(edited.file), custom);
+      assert.equal(readFileSync(edited.receipt, "utf8"), edited.v1);
+      assert.ok(!existsSync(join(edited.dir, "references")));
+    } finally {
+      cli("daemon", "stop");
+      assert.equal(json("daemon", "status").running, false);
+    }
   });
   await t.test("current first install negotiates and removes a pure shared runtime layout", async scope => {
     const home = join(root, "shared-first-install");

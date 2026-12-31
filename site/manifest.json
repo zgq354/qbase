@@ -4,9 +4,9 @@
   "protocol": "qbase/v0",
   "channel": "beta",
   "version": "0.1.0-beta.3",
-  "revision": "08ce510",
+  "revision": "40a392d",
   "build_id": "0.1.0-beta.3",
-  "updated_at": "2026-12-31T03:47:50.000Z",
+  "updated_at": "2026-12-31T04:12:24.000Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -40,7 +40,7 @@
       {
         "id": "capability-and-compatibility",
         "url": "https://qbase.zgq.me/spec/capability-and-compatibility.md",
-        "sha256": "fb0f708d6bf31ddfee6611b0cd8e32e61d3e835a9787cb6a685f2b0c39a63a32"
+        "sha256": "58d43533252e53cd88ece2e7adcd5c215bdfe569f5c5e4ff8feb717880302af7"
       },
       {
         "id": "desktop-shell",
