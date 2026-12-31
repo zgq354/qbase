@@ -16,6 +16,7 @@ const bundle = buildSync({
   absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
   stdin: { resolveDir: fileURLToPath(new URL("..", import.meta.url)), contents: `
     export { useAppStore } from "./src/store/app-store";
+    export { toast } from "./src/components/Toaster";
     export { AppRoot } from "./src/AppRoot";
     export { createAppRouter } from "./src/router";
     export { createRoot } from "react-dom/client";
@@ -294,6 +295,46 @@ test("older authenticated services hide all unregister controls but keep onboard
   await router.navigate({ to: "/settings" });
   await until(() => document.querySelector(".setting-row .pill"));
   assert.ok(!button("取消跟踪"));
+});
+
+test("only successful manual checks confirm the current version, including repeat clicks", async t => {
+  const messages = [];
+  t.mock.method(mod.exports.toast, "success", (title, options) => messages.push([title, options?.description]));
+  const current = { needsUpdate: false, channel: "beta", gui: { published: false } };
+  let report = current;
+  const { queryClient, bridge } = await mount(t, "desktop", "settings", false, client => {
+    client.checkUpdates = async () => {
+      if (!report) throw Error("offline");
+      return report;
+    };
+  });
+  const key = qbaseKeys.updateCheck;
+  const check = async () => {
+    const counter = report ? "dataUpdateCount" : "errorUpdateCount";
+    const before = queryClient.getQueryState(key)[counter];
+    await click("检查更新");
+    await until(() => queryClient.getQueryState(key)[counter] > before);
+    await until(() => button("检查更新") && !button("检查更新").disabled);
+  };
+  await until(() => button("检查更新"));
+  await check();
+  report = { ...current, gui: { published: true, version: bridge.guiVersion } };
+  await check();
+  report = { ...current, skillUpdate: { status: "update_available" } };
+  await check();
+  report = null; // A failed refetch still has the last successful data.
+  await check();
+  report = { ...current, needsUpdate: true, available: "3.0.0" };
+  await check();
+  report = { ...current, gui: { published: true, version: "3.0.0" } };
+  await check();
+  report = { ...current, gui: { published: true, version: "invalid" } };
+  await check();
+  assert.deepEqual(messages, [
+    ["当前已是最新版本", undefined],
+    ["当前已是最新版本", undefined],
+    ["当前已是最新版本", "另有新版 Skill，可在「应用接入」中更新。"],
+  ]);
 });
 
 test("settings derives notes from the target channel and restores focus when the update disappears", async t => {

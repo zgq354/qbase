@@ -20,6 +20,14 @@ export function updateNoticeTarget(
   return skill === "update_available" ? "integrations" : null;
 }
 
+export function formatManualCheckToast(report: UpdateCheckReport, desktop: boolean, gui: GuiUpdate) {
+  if (report.needsUpdate || (desktop && gui.state !== "up_to_date" && gui.state !== "not_published_on_channel")) return null;
+  return {
+    title: "当前已是最新版本",
+    ...(report.skillUpdate?.status === "update_available" && { description: "另有新版 Skill，可在「应用接入」中更新。" }),
+  };
+}
+
 export function formatVersionNoticeToast({ kind, scope, serviceVersion, guiVersion }: VersionNotice) {
   const upgraded = kind === "upgraded";
   const level = upgraded ? "success" as const : "info" as const;

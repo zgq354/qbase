@@ -911,7 +911,7 @@ test("settings about anchor scrolls, highlights, and checks once; invalid anchor
     "../../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
     "../../store/app-store": { useAppStore: Object.assign(select => select({ autoCheckUpdates: true }), { getState: () => ({ setAutoCheckUpdates() {} }) }) },
     "../../components/windows/ConfirmDialog": { useConfirmDialog: () => () => ({ result: Promise.resolve(false) }) },
-    "../../components/Toaster": { toast: { success() {}, error() {} } },
+    "../../components/Toaster": { toast: { success() { assert.fail("anchor checks must stay silent"); }, error() {} } },
     "../../components/Tooltip": { Tooltip: "span" },
     "../../components/ActionLabel": { ActionLabel: ({ idle }) => idle },
     "../../components/StableCopyLabel": { StableCopyLabel: "span" },
@@ -934,7 +934,7 @@ test("settings about anchor scrolls, highlights, and checks once; invalid anchor
   assert.equal(scrollCalls.length, 0);
   assert.equal(highlights, 0);
   assert.equal(refetches, 1);
-  finishRefetch();
+  finishRefetch({ isSuccess: true, data: { needsUpdate: false } });
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(scrollCalls.length, 1);

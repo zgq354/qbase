@@ -1,4 +1,4 @@
-import { showVersionNotice } from "../../data/update-notice";
+import { formatManualCheckToast, showVersionNotice } from "../../data/update-notice";
 import { offerDisableAutostart, disableBeforeUninstall, removableSkills } from "./uninstall";
 import { ActionLabel } from "../../components/ActionLabel";
 import { CopyTextButton } from "../../components/CopyTextButton";
@@ -434,9 +434,12 @@ export default function SettingsModule({ client, active, showHeader = true, them
     );
   }
 
-  function handleCheckUpdates() {
+  async function handleCheckUpdates() {
     if (!active || pending.current || !client.isActive() || updateCheck.isFetching) return;
-    void updateCheck.refetch();
+    const result = await updateCheck.refetch();
+    if (!result.isSuccess || !mounted.current || !client.isActive()) return;
+    const feedback = formatManualCheckToast(result.data, desktop, resolveGuiUpdate(result.data));
+    if (feedback) toast.success(feedback.title, feedback.description ? { description: feedback.description } : undefined);
   }
 
   const info = health.data;
@@ -457,12 +460,13 @@ export default function SettingsModule({ client, active, showHeader = true, them
   const updateReport = updateCheck.data;
   const hasCoreUpdate = !updateCheck.isError && Boolean(updateReport?.needsUpdate);
   // Ignore cached shell GUI hint if its channel disagrees with authenticated daemon health.
-  const effectiveGuiUpdate: GuiUpdate = (() => {
-    const live = updateReport?.gui !== undefined
-      ? resolveGuiUpdateFromManifest(updateReport.gui, updateReport.channel, host.guiVersion)
+  function resolveGuiUpdate(report: typeof updateReport): GuiUpdate {
+    const live = report?.gui !== undefined
+      ? resolveGuiUpdateFromManifest(report.gui, report.channel, host.guiVersion)
       : guiUpdate;
     return live.channel && info?.channel && live.channel !== info.channel ? { state: "unavailable" } : live;
-  })();
+  }
+  const effectiveGuiUpdate = resolveGuiUpdate(updateReport);
   // The shell hint is available at startup. Reveal it only with the manual check.
   const checked = Boolean(updateReport) || updateCheck.isError;
   const hasGuiUpdate = checked && effectiveGuiUpdate.state === "available";
