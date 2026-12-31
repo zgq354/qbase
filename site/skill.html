@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>CLI &amp; Skill — qbase</title>
-  <meta name="description" content="qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、七种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。" />
+  <meta name="description" content="qbase-vault Agent Skill 安装、七种交互模式、更新流程与常用 CLI 命令。" />
   <meta name="robots" content="index, follow" />
   <meta name="theme-color" content="#1F6E82" />
   <link rel="canonical" href="https://qbase.zgq.me/skill.html" />
@@ -13,7 +13,7 @@
   <meta property="og:site_name" content="qbase" />
   <meta property="og:locale" content="zh_CN" />
   <meta property="og:title" content="CLI &amp; Skill — qbase" />
-  <meta property="og:description" content="qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、七种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。" />
+  <meta property="og:description" content="qbase-vault Agent Skill 安装、七种交互模式、更新流程与常用 CLI 命令。" />
   <meta property="og:url" content="https://qbase.zgq.me/skill.html" />
   <meta property="og:image" content="https://qbase.zgq.me/assets/og-image.png" />
   <meta property="og:image:width" content="1200" />
@@ -21,9 +21,9 @@
   <meta property="og:image:alt" content="CLI &amp; Skill — qbase" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="CLI &amp; Skill — qbase" />
-  <meta name="twitter:description" content="qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、七种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。" />
+  <meta name="twitter:description" content="qbase-vault Agent Skill 安装、七种交互模式、更新流程与常用 CLI 命令。" />
   <meta name="twitter:image" content="https://qbase.zgq.me/assets/og-image.png" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"CLI & Skill","description":"qbase-vault Agent Skill 与 qbase CLI 完整参考：Skill 安装、七种交互模式、Skill 驱动的自主更新闭环，以及全部确定性 CLI 命令。","url":"https://qbase.zgq.me/skill.html","inLanguage":"zh-CN","isPartOf":{"@type":"WebSite","name":"qbase","url":"https://qbase.zgq.me/"}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"CLI & Skill","description":"qbase-vault Agent Skill 安装、七种交互模式、更新流程与常用 CLI 命令。","url":"https://qbase.zgq.me/skill.html","inLanguage":"zh-CN","isPartOf":{"@type":"WebSite","name":"qbase","url":"https://qbase.zgq.me/"}}</script>
   <link rel="stylesheet" href="/assets/style.css?v=c187e2c5" />
   <script>(function(){try{var t=localStorage.getItem("qbase-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
   <script src="/assets/theme.js?v=7f522284" defer></script>
@@ -69,17 +69,17 @@
 
 <p>Skill 可以独立更新。支持分通道安装的 CLI 跟随本机已安装的通道，预览其他通道不会切换 Skill。默认的 <code>beta</code> 通道尚未提供独立包时，CLI 读取官网单文件。旧版 CLI 也使用这个入口，因此官网版本可能晚于通道里的版本。</p>
 
-<p>推荐直接通过 CLI 安装并自动校验 SHA-256（支持 <code>codex</code>、<code>claude</code>、<code>agy</code>、<code>pi</code>、<code>dsh</code>、<code>workbuddy</code> 或任意 <code>--dir</code>；已有相同内容自动跳过，发现本地改动安全停止不覆盖）：</p>
+<p>推荐直接通过 CLI 安装并自动校验 SHA-256（支持 <code>codex</code>、<code>claude</code>、<code>agy</code>、<code>pi</code>、<code>dsh</code>、<code>workbuddy</code> 或任意 <code>--dir</code>；仅当受管副本与清单均已同步时自动跳过，发现本地改动安全停止不覆盖）：</p>
 
 <pre><code>qbase skill install --target codex   # 可选: codex | claude | agy | pi | dsh | workbuddy</code></pre>
 
-<p>若 <code>qbase --help</code> 列出了 <code>skill update</code>，可运行 <code>qbase skill update</code> 或 <code>qbase skill update --all</code>，一次更新多个助手已安装的 Skill。用 <code>--target codex</code> 只更新 Codex，追加 <code>--json</code> 可读取逐项结果。未安装、链接到其他目录、没有安装记录或有本地改动的副本会跳过。若提示本地服务版本过低，先运行 <code>qbase update</code>。</p>
+<p>若 <code>qbase --help</code> 列出了 <code>skill update</code>，可运行 <code>qbase skill update</code> 或 <code>qbase skill update --all</code>，一次更新多个助手已安装的 Skill。用 <code>--target codex</code> 只更新 Codex，追加 <code>--json</code> 可读取逐项结果。未安装、链接到其他目录、没有安装记录或有本地改动的副本会跳过。若提示本地服务版本过低，经用户确认后运行 <code>qbase update</code> 并复查。</p>
 
 <p>在「应用接入」中也可以查看更新摘要。关闭自动检查后，仍可点击「检查更新」。</p>
 
 <p>「一键更新」需要界面和本地服务都支持 Skill 独立更新通道。至少两个助手可更新时，可点击「一键更新」批量同步。使用旧版（如 <code>beta.3</code>）时，可在「应用接入」中逐个更新，或先运行 <code>qbase update</code> 更新本地服务。</p>
 
-<p>要卸载 Codex 中的 Skill，运行 <code>qbase skill uninstall --target codex</code>。也可用 <code>--dir &lt;skills-dir&gt;</code> 指定安装目录。卸载会保留同目录的其他文件。缺少安装凭据或 <code>SKILL.md</code> 已修改时，命令会停止。请先备份文件，确认放弃修改后再追加 <code>--force</code>。路径包含符号链接时，强制卸载也会停止。</p>
+<p>要卸载 Codex 中的 Skill，运行 <code>qbase skill uninstall --target codex</code>。也可用 <code>--dir &lt;skills-dir&gt;</code> 指定安装目录。卸载会保留同目录的其他文件。没有安装记录、收据损坏或路径含符号链接时，停止并核查归属，不能用 <code>--force</code> 绕过。仅当收据已登记的文件内容发生变化时，才可在备份并确认放弃修改后追加 <code>--force</code>。</p>
 
 <p>如需手动拉取，原始地址如下：</p>
 
@@ -101,9 +101,9 @@ Changelog: https://qbase.zgq.me/changelog.md</code></pre>
 <p>当对 Agent 说「检查 qbase 有没有更新 / 升级 qbase」时，Skill 会驱动 CLI 完成整套检查与安全升级：</p>
 
 <ol>
-<li>运行 <code>qbase update check</code> 同时比对目标通道 CLI 与本机各客户端 <code>SKILL.md</code> 的 SHA-256；</li>
-<li>拉取 <code>/changelog.md</code> 简报本次改动内容与原因；</li>
-<li>旧版解压式 Windows 安装目录不支持原地更新，先卸载再安装受管版本。受管版获确认后执行 <code>qbase update</code>（仅下载变化的组件，默认复用本机已缓存的 Node 与 Git，校验 SHA-256 并通过离线自检后原子切换，遇到身份冲突时保留两份 release 并提示人工检查）与 <code>qbase skill install</code> 同步最新 Skill。</li>
+<li>运行 <code>qbase update check --json</code>，优先核对目标通道的独立更新摘要。官网更新日志仅作补充。</li>
+<li>旧版解压式 Windows 安装目录须先卸载再安装正式版。正式版经用户确认后执行 <code>qbase update</code>，切轨时指定 <code>--channel &lt;name&gt;</code>。升级或切轨完成后，重新运行 <code>qbase update check --json</code>。若提示版本不足或已装 Skill 不兼容，先升级到满足要求的同轨 CLI 再复查。状态不可用时先排查，不能据此判定已是最新。</li>
+<li>若 <code>qbase --help</code> 列出 <code>skill update</code>，用 <code>qbase skill update --all</code> 批量更新或用 <code>qbase skill update --target &lt;name&gt;</code> 指定助手。旧版（如 beta.3）用 <code>qbase skill install --target &lt;name&gt;</code> 逐个更新。逐项报告更新、跳过与失败。</li>
 </ol>
 
 <h2>3. <code>qbase</code> CLI 命令参考</h2>
@@ -119,15 +119,17 @@ Changelog: https://qbase.zgq.me/changelog.md</code></pre>
 <tr><td><strong>素材</strong></td><td><code>qbase asset ingest [--dry-run]</code></td><td>收编未纳管图片/附件到 <code>assets/blobs/</code>、改写引用并清理原文件</td></tr>
 <tr><td><strong>素材</strong></td><td><code>qbase asset checkout &lt;id&gt;</code> / <code>commit &lt;sid&gt;</code></td><td>通过临时可写会话安全修订已入库只读素材并更新引用</td></tr>
 <tr><td><strong>体检</strong></td><td><code>qbase check [--fix] [--clean-junk]</code></td><td>查缺失/孤儿 Blob、修断链，<code>--clean-junk</code> 按需清理 <code>.DS_Store</code> / <code>Thumbs.db</code></td></tr>
-<tr><td><strong>备份</strong></td><td><code>qbase backup list</code> / <code>add &lt;dir&gt; --name &lt;名&gt;</code> / <code>sync</code></td><td>管理本机备份目标；失败返回退出码 1 但保留本地快照，排除故障后重跑 <code>sync</code> 即可</td></tr>
+<tr><td><strong>备份</strong></td><td><code>qbase backup list</code> / <code>add &lt;dir&gt; --name &lt;名&gt;</code> / <code>remove &lt;name&gt;</code> / <code>sync</code></td><td>管理本机备份目标；失败返回退出码 1 但保留本地快照，排除故障后重跑 <code>sync</code> 即可</td></tr>
 <tr><td><strong>工作区</strong></td><td><code>qbase workspace init &lt;slug&gt;</code> / <code>list</code> / <code>archive &lt;slug&gt;</code></td><td>在仓库外生成、登记并归档代码/草稿工作区</td></tr>
 <tr><td><strong>导出</strong></td><td><code>qbase eject &lt;out-dir&gt;</code></td><td>无损导出人类可读文件名与普通目录结构的脱离 qbase 快照</td></tr>
 <tr><td><strong>本地诊断</strong></td><td><code>qbase logs [--source &lt;source&gt;] [--lines &lt;n&gt;] [--path] [--json]</code></td><td>离线读取 shell、daemon、cli、ui 或 all（默认）日志，跨上一份 <code>.1</code> 按时间合并，默认 100 行，范围 1–1000。<code>--path</code> 仅显示目录</td></tr>
 <tr><td><strong>本地服务</strong></td><td><code>qbase daemon start [--foreground] [--json]</code> / <code>stop [--json]</code> / <code>status [--json]</code></td><td>启停或查看本地服务 状态</td></tr>
 <tr><td><strong>多仓登记</strong></td><td><code>qbase vault list [--json]</code> / <code>register [dir] [--json]</code> / <code>unregister &lt;vaultKey / path&gt; [--json]</code></td><td>查看多仓跟踪列表、添加或停止跟踪知识库</td></tr>
 <tr><td><strong>Skill 与升级</strong></td><td><code>qbase skill install</code> / <code>qbase skill update [--json]</code> / <code>qbase skill uninstall</code> / <code>qbase update [check] [--channel &lt;name&gt;] [--json]</code></td><td>安装、更新或卸载 Skill，检查或原地原子升级 CLI（对外默认 <code>beta</code>）</td></tr>
-<tr><td><strong>图形界面</strong></td><td><code>qbase ui [--no-open]</code> / <code>qbase gui install</code> / <code>update</code> / <code>status [--json]</code></td><td>打开浏览器工作台，或安装、更新桌面端及查看状态</td></tr>
+<tr><td><strong>图形界面</strong></td><td><code>qbase ui [--no-open] [--read-only]</code> / <code>qbase gui install</code> / <code>update</code> / <code>status [--json]</code></td><td>打开浏览器工作台，或安装、更新桌面端及查看状态</td></tr>
 </tbody></table></div>
+
+<p>两端都可检查更新、单独升级本地服务。macOS 桌面端支持应用内自动更新，Windows 桌面端需下载新版安装包覆盖安装。完整选项见 <code>qbase --help</code>。</p>
 
 <h2>4. 本地服务与可选图形界面</h2>
 

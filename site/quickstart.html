@@ -105,6 +105,8 @@ mkdir -p ~/.local/bin
 chmod +x packages/runtime-node/dist/cli.js
 ln -sf &quot;$(pwd)/packages/runtime-node/dist/cli.js&quot; ~/.local/bin/qbase
 qbase --help</code></pre>
+
+<p>目标通道已有独立 Skill 包时，源码构建无法确认发行版本，不能直接执行下一节的 <code>qbase skill install</code>。请先切换到该通道正式安装的 CLI，确认命令指向正式版本。</p>
 </div>
 </div>
 
@@ -117,7 +119,7 @@ qbase --help</code></pre>
 <li><strong>Windows（x64）</strong> 安装包暂未签发代码签名，通过浏览器下载与首次运行时可能先后触发两道 Microsoft Defender SmartScreen 提示：浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」，双击运行弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。可在<a href="/download.html">下载页</a>查看 SHA-256 校验说明及<a href="https://github.com/zgq354/qbase/releases" rel="noopener">发布页</a>中的 <code>SHA256SUMS.txt</code>，或通过上方 PowerShell 脚本安装后运行 <code>qbase ui</code> 打开浏览器工作台。</li>
 </ul>
 
-<p>在桌面端「设置」中可以一键重启、修复或安全卸载本地服务。卸载默认保留知识库、备份、跟踪列表、偏好与 Skill，也可在确认框里勾选一并卸载已安装的 AI 助手 Skill。需要排障时，点「打开日志目录」。安装或连接失败时也能从失败页打开目录。只要命令行入口仍在，即使服务未启动，也能用 <code>qbase logs</code> 离线查看本地诊断日志。</p>
+<p>在桌面端「设置」中可以一键重启、修复或安全卸载本地服务。卸载默认保留知识库、备份、跟踪列表、偏好与 Skill，也可在确认框里勾选「同时卸载已安装的 qbase-vault Skill」。需要排障时，点「打开日志目录」。安装或连接失败时也能从失败页打开目录。只要命令行入口仍在，即使服务未启动，也能用 <code>qbase logs</code> 离线查看本地诊断日志。</p>
 
 <h3>已安装用户如何升级</h3>
 
@@ -182,7 +184,7 @@ Remove-Item -LiteralPath $managed -Recurse -Force</code></pre>
 <li><strong>素材收编</strong>：「把我刚在 Obsidian / Typora 里粘贴的截图整理一下」</li>
 <li><strong>知识提炼</strong>：「把 <code>raw/</code> 里这篇摘录提炼成一页 wiki，并更新目录和日志」</li>
 <li><strong>存档与备份</strong>：「刚才的方案差不多定下来了，帮我存个快照」（如需追加外接硬盘备份，告诉 Agent 绑定目录即可）</li>
-<li><strong>持续升级</strong>：「检查一下 qbase 有没有更新，顺便看看最新 changelog 写了什么」（确认后由 Agent 调 <code>qbase update</code> 与 <code>qbase skill install</code> 一键完成升级）</li>
+<li><strong>持续升级</strong>：先运行 <code>qbase update check --json</code>，优先核对目标通道的独立更新摘要。经用户确认后执行 <code>qbase update</code>，切轨时指定 <code>--channel &lt;name&gt;</code>。完成后重新运行 <code>qbase update check --json</code>。若提示版本不足或已装 Skill 不兼容，先升级到满足要求的同轨 CLI 再复查。状态不可用时先排查，不能据此判定已是最新。若 <code>qbase --help</code> 列出 <code>skill update</code>，用 <code>qbase skill update --all</code> 批量更新或用 <code>qbase skill update --target &lt;name&gt;</code> 指定助手。旧版（如 beta.3）用 <code>qbase skill install --target &lt;name&gt;</code> 逐个更新。</li>
 </ul>
 
 <p>想查阅全部底层命令、备份恢复细节或手动安装方式，见 <a href="/skill.html">CLI &amp; Skill 参考</a>。</p>

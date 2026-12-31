@@ -19,7 +19,7 @@
 
 1. **只管内核，不绑定工具**：模型按月换代，上下文按年沉淀。将个人判断、决策推导与长期经验留在开放目录中，避免被单一软件或模型默认值锁定。
 2. **协议与方法论合一**：清晰区分只读原件（`raw/`）、时间捕获（`daily/`）、有界行动（`projects/`）、长期责任边界（`domains/`）与跨领域稳定沉淀（`wiki/`），并内置 LLM-Wiki 轻量闭环（`wiki/index.md` + `wiki/log.md`）。
-3. **保留纯人类慢思考空间**：可选 `inbox/`（待消化队列）与 `works/`（纯人类写作区）受 `human-only` 边界保护；即使彻底关闭所有 AI，纯编辑器 / Obsidian / Typora + Git 仍可独立运转。
+3. **保留纯人类慢思考空间**：默认 `human_only_paths` 只包含 `works/`。用户主导 `inbox/` 的分流，助手可按规则轻记录。额外只读区以本仓配置为准。即使彻底关闭所有 AI，纯编辑器 / Obsidian / Typora + Git 仍可独立运转。
 4. **清晰数据面，备份极简**：
    - **文本与协议配置**（`AGENTS.md`、Markdown、`.qbase/config.yaml`、轻量文本账本 `.qbase/data/`）→ 进 Git
    - **不可变二进制素材**（`assets/blobs/<前2位>/<sha256>.<ext>`，默认只读）→ 出 Git，内容寻址去重
@@ -57,11 +57,9 @@ qbase skill install
 
 # 2. 初始化个人知识库目录（或直接映射已有 Obsidian Vault）
 qbase init ~/qbase/my-qbase --name my-qbase
-
-# 3. 后续按需自更新 CLI 与 Skill
-qbase update
-qbase skill install
 ```
+
+后续更新时，先运行 `qbase update check --json`，优先核对目标通道的独立更新摘要。经用户确认后执行 `qbase update`，切轨时指定 `--channel <name>`。完成后重新运行 `qbase update check --json`。若提示版本不足或已装 Skill 不兼容，先升级到满足要求的同轨 CLI 再复查。状态不可用时先排查，不能据此判定已是最新。若 `qbase --help` 列出 `skill update`，用 `qbase skill update --all` 批量更新或用 `qbase skill update --target <name>` 指定助手。旧版（如 beta.3）用 `qbase skill install --target <name>` 逐个更新。
 
 完整上手步骤见 [`docs/quickstart.md`](docs/quickstart.md)，CLI 命令与 Skill 协作契约见 [`docs/skill.md`](docs/skill.md)。
 
@@ -110,7 +108,7 @@ qbase/
 日常安装与升级以 **`beta`** 为准。`canary` 供开发自测。本地文件夹、CLI 与 Agent Skill 可以独立完成记录、素材整理、快照和备份。
 
 - 运行 `qbase ui` 可打开浏览器工作台，与桌面端共用本地服务，支持新建或接入知识库、管理跟踪列表及连接常用应用。
-- 桌面端构建覆盖 macOS（签名公证）与 Windows（x64），也可用 `qbase gui` 查询状态与更新。
+- 桌面端构建覆盖 macOS（签名公证）与 Windows（x64），可用 `qbase gui status` 查询状态。两端都可检查更新、单独升级本地服务。macOS 桌面端支持应用内自动更新，Windows 桌面端需下载新版安装包覆盖安装。
 - 设置页支持重启、修复和安全卸载本地服务。服务无法启动时，可运行 `qbase logs` 离线排障。
 
 详见 [`docs/spec/protocol-v0.md`](docs/spec/protocol-v0.md)、[`docs/skill.md`](docs/skill.md)、[`docs/roadmap.md`](docs/roadmap.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。

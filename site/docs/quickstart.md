@@ -52,6 +52,8 @@ chmod +x packages/runtime-node/dist/cli.js
 ln -sf "$(pwd)/packages/runtime-node/dist/cli.js" ~/.local/bin/qbase
 qbase --help
 ```
+
+目标通道已有独立 Skill 包时，源码构建无法确认发行版本，不能直接执行下一节的 `qbase skill install`。请先切换到该通道正式安装的 CLI，确认命令指向正式版本。
 :::endtabs
 
 ### 桌面端安装与恢复（可选）
@@ -61,7 +63,7 @@ qbase --help
 - **macOS（Apple Silicon）** 打开经签名公证的 `.dmg`，将 qbase 拖入「应用程序」。首次打开时按引导自动安装本地服务和命令行入口，随后就能新建或接入知识库，全程无需输入命令。
 - **Windows（x64）** 安装包暂未签发代码签名，通过浏览器下载与首次运行时可能先后触发两道 Microsoft Defender SmartScreen 提示：浏览器拦截下载时点击「删除 ▾ → 保留 → 显示详细信息 → 仍然保留」，双击运行弹出「Windows 已保护你的电脑」时点击「更多信息 → 仍要运行」。可在[下载页](/download.html)查看 SHA-256 校验说明及[发布页](https://github.com/zgq354/qbase/releases)中的 `SHA256SUMS.txt`，或通过上方 PowerShell 脚本安装后运行 `qbase ui` 打开浏览器工作台。
 
-在桌面端「设置」中可以一键重启、修复或安全卸载本地服务。卸载默认保留知识库、备份、跟踪列表、偏好与 Skill，也可在确认框里勾选一并卸载已安装的 AI 助手 Skill。需要排障时，点「打开日志目录」。安装或连接失败时也能从失败页打开目录。只要命令行入口仍在，即使服务未启动，也能用 `qbase logs` 离线查看本地诊断日志。
+在桌面端「设置」中可以一键重启、修复或安全卸载本地服务。卸载默认保留知识库、备份、跟踪列表、偏好与 Skill，也可在确认框里勾选「同时卸载已安装的 qbase-vault Skill」。需要排障时，点「打开日志目录」。安装或连接失败时也能从失败页打开目录。只要命令行入口仍在，即使服务未启动，也能用 `qbase logs` 离线查看本地诊断日志。
 
 ### 已安装用户如何升级
 
@@ -130,6 +132,6 @@ qbase init ~/qbase/my-qbase --name my-qbase
 - **素材收编**：「把我刚在 Obsidian / Typora 里粘贴的截图整理一下」
 - **知识提炼**：「把 `raw/` 里这篇摘录提炼成一页 wiki，并更新目录和日志」
 - **存档与备份**：「刚才的方案差不多定下来了，帮我存个快照」（如需追加外接硬盘备份，告诉 Agent 绑定目录即可）
-- **持续升级**：「检查一下 qbase 有没有更新，顺便看看最新 changelog 写了什么」（确认后由 Agent 调 `qbase update` 与 `qbase skill install` 一键完成升级）
+- **持续升级**：先运行 `qbase update check --json`，优先核对目标通道的独立更新摘要。经用户确认后执行 `qbase update`，切轨时指定 `--channel <name>`。完成后重新运行 `qbase update check --json`。若提示版本不足或已装 Skill 不兼容，先升级到满足要求的同轨 CLI 再复查。状态不可用时先排查，不能据此判定已是最新。若 `qbase --help` 列出 `skill update`，用 `qbase skill update --all` 批量更新或用 `qbase skill update --target <name>` 指定助手。旧版（如 beta.3）用 `qbase skill install --target <name>` 逐个更新。
 
 想查阅全部底层命令、备份恢复细节或手动安装方式，见 [CLI & Skill 参考](/skill.html)。
