@@ -4,9 +4,9 @@
   "protocol": "qbase/v0",
   "channel": "beta",
   "version": "0.1.0-beta.3",
-  "revision": "80bd654",
+  "revision": "da7f9e9",
   "build_id": "0.1.0-beta.3",
-  "updated_at": "2026-12-31T06:54:35.000Z",
+  "updated_at": "2026-12-31T07:13:20.000Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -30,12 +30,12 @@
   "spec": {
     "version": "v0",
     "url": "https://qbase.zgq.me/spec/protocol-v0.md",
-    "sha256": "b60e74de256f3e73ac8b402fe81907a5cc49ed35dfd13b7cdd454ab6af4a81b2",
+    "sha256": "9fa581968a4fce1f149ef58318046c3c961a182b5708d814796761bf04f61c12",
     "modules": [
       {
         "id": "protocol-v0",
         "url": "https://qbase.zgq.me/spec/protocol-v0.md",
-        "sha256": "b60e74de256f3e73ac8b402fe81907a5cc49ed35dfd13b7cdd454ab6af4a81b2"
+        "sha256": "9fa581968a4fce1f149ef58318046c3c961a182b5708d814796761bf04f61c12"
       },
       {
         "id": "capability-and-compatibility",
@@ -45,7 +45,7 @@
       {
         "id": "desktop-shell",
         "url": "https://qbase.zgq.me/spec/desktop-shell.md",
-        "sha256": "fbd1d639112776f450dcb1e72dcb457ff3140972cbaad97074b05f0979369ce2"
+        "sha256": "292c68dff26b09a2f9d826faae8246806282ae84d879921b1760543cc179d36a"
       },
       {
         "id": "diagnostics",
@@ -55,17 +55,17 @@
       {
         "id": "distribution-and-update",
         "url": "https://qbase.zgq.me/spec/distribution-and-update.md",
-        "sha256": "b7d5745ed606e4cf65a06b819479131806cab1a988306d75cfcfd3648908e7ba"
+        "sha256": "91ddf0de751bd085168d7e72ad51fa2768a826735adeca0ad45f74ce1765be0b"
       },
       {
         "id": "runtime-and-ipc",
         "url": "https://qbase.zgq.me/spec/runtime-and-ipc.md",
-        "sha256": "68948c498bfddc5014218ef81b5468603a7fa853633844e5dc8e54bf394f94f1"
+        "sha256": "61bacf84e687cd7117d5c1b0e89ef20bd593c533648608747f1cbd679aa58ba1"
       },
       {
         "id": "ui-principles",
         "url": "https://qbase.zgq.me/spec/ui-principles.md",
-        "sha256": "e8367e8d41662d8116865acdf83919702b6ff1a77d4f70356629b040581ce409"
+        "sha256": "bdde0977178555fb00272f347f4651b1e059f31adabbbc0dc39beee0d8017548"
       }
     ]
   },

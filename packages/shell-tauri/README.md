@@ -1,4 +1,4 @@
-# qbase 托盘壳
+# qbase 桌面壳
 
 本目录独立使用 Rust 与 Tauri v2，依赖系统 WebView。安装 [Tauri 构建前置依赖](https://v2.tauri.app/start/prerequisites/) 后，在此目录执行以下命令。
 
@@ -8,11 +8,15 @@ cargo test --locked
 npx --yes @tauri-apps/cli@2.13.1 build
 ```
 
-运行时使用当前用户已安装的受管 CLI。启动后常驻托盘，选择 **Open qbase** 打开完整静态 Web UI（缺失或损坏时安全降级为只读探针）。未检测到 CLI 时显示本地安装说明。关闭窗口会销毁 WebView 并尝试注销会话。选择 **Quit** 会请求当前安装的服务排空并退出。若仍在启动、排空或无法确认实例身份，请看托盘状态并稍后重试。调试构建或显式设置 `QBASE_DEV=1` 时提供浏览器入口。
+桌面壳常驻菜单栏或系统托盘，复用当前用户的本地服务。未检测到本地服务时，桌面壳会打开图形安装页，引导用户一键安装。
+
+- 选择「打开 qbase」打开主窗口。关闭窗口会销毁对应的 WebView 并尝试注销会话。
+- 选择「退出」会请求本地服务排空并退出。若服务仍在启动、排空或无法确认实例身份，请查看托盘状态并稍后重试。
+- 调试构建或显式设置 `QBASE_DEV=1` 时，托盘菜单还提供「在浏览器中打开」。
 
 ## 验证
 
-- 无桌面构建依赖时可在本目录运行 `cargo test --locked --no-default-features`。
-- 在仓库根执行 `pnpm build` 后，回到本目录运行 `node tests/smoke.mjs` 或 `node tests/smoke.mjs --no-default-features`。脚本在 `target/` 创建一次性受管安装，单独运行标记为 ignored 的联调测试，结束时清理。请勿直接对日常数据目录运行该用例。
-- CI 构建调试包。受保护的 macOS 工作流单独构建 arm64 发布包，签名、公证并装订票据后输出保留应用结构的 ZIP 和 DMG。
-- 真机验收按照 [D2b 场景](../../docs/spec/changes/shell-d2b-tauri-tray.md#verification-scenarios) 执行，重点检查 LaunchServices、WebView2、窗口回收、升级与关窗竞态。
+- 未安装桌面构建依赖时，可在本目录运行 `cargo test --locked --no-default-features`。
+- 在仓库根目录执行 `pnpm build` 后，回到本目录运行 `node tests/smoke.mjs` 或 `node tests/smoke.mjs --no-default-features`。脚本编译 Rust 测试程序，在 `target/` 下创建临时用户目录，单独运行标记为 `ignored` 的测试，验证修复安装后的自更新状态恢复、安装锁互斥以及桌面壳与本地服务的通信。结束时脚本会尝试停止测试服务并清理临时目录。请勿直接对日常数据目录运行这些用例。
+- CI 运行 Cargo 检查、测试和上述联调脚本，并用 Tauri CLI 构建调试包（Linux DEB、Windows NSIS、macOS app）。macOS 和 Windows 发布包由各自的发布工作流构建。
+- 真机验收参见[桌面壳验证场景](../../docs/spec/changes/shell-d2b-tauri-tray.md#verification-scenarios)，重点检查 LaunchServices、WebView2、窗口回收、升级与关窗竞态。

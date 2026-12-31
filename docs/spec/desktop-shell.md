@@ -1,18 +1,18 @@
-# qbase 薄桌面托盘壳、窗口会话与自启保活（Spec）
+# qbase 薄桌面壳、窗口会话与自启保活（Spec）
 
 - **Status**: Active（2026-12-22 拆出独立维护）
 - **Applies To**: `packages/shell-tauri/**`、`packages/ui/**`（宿主能力注入与窗口表面边界）
 - **Related**: [能力协商与跨版本兼容](capability-and-compatibility.md)（跨层演进规则）、[protocol-v0.md](protocol-v0.md)（协议总览）、[runtime-and-ipc.md](runtime-and-ipc.md)（本地运行态与 IPC/HTTP）、[distribution-and-update.md](distribution-and-update.md)（分发、换壳与自更新）、[ui-principles.md](ui-principles.md)（UI 原则）
 
-本规范定义 `qbase` 薄 Tauri v2 桌面托盘壳（`qbase gui`）的职责边界、窄 OS 宿主胶水 ACL、窗口与纯内存会话管理、安全退出、跨平台开机自启、后台礼让保活及壳侧偏斜兼容契约。
+本规范定义 `qbase` 薄 Tauri v2 桌面壳（`qbase gui`）的职责边界、窄 OS 宿主胶水 ACL、窗口与纯内存会话管理、安全退出、跨平台开机自启、后台礼让保活及壳侧偏斜兼容契约。
 
 桌面应用标识统一为 `me.zgq.app.qbase`，Rust 包与可执行文件名为 `qbase`。Windows NSIS 默认安装到 `%LOCALAPPDATA%\Programs\qbase\`，受管 CLI 位于其 `managed\` 子目录；运行数据仍位于 `%LOCALAPPDATA%\qbase\`。macOS 包标识为 `me.zgq.app.qbase`，可执行文件为 `Contents/MacOS/qbase`。历史 LaunchAgent `me.zgq.qbase.tray` 仅用于旧登录项迁移探测，见 §6。
 
 ---
 
-## 1. 薄托盘壳边界与窄 OS 宿主 ACL
+## 1. 薄桌面壳边界与窄 OS 宿主 ACL
 
-- Tauri v2 托盘壳不打包 Node、Git 或业务前端，不提供任何仓库业务 `tauri::command`。
+- Tauri v2 桌面壳不打包 Node、Git 或业务前端，不提供任何仓库业务 `tauri::command`。
 - 所有 OS 宿主胶水命令必须同时受显式 Tauri v2 Capability ACL 与 Rust 侧运行时窗口信任门禁约束，且绝不暴露至 Loopback HTTP：
 
 | 窗口槽位 | Capability Identifier / 门禁 | 允许命令 | 作用域与撤销条件 |
@@ -54,9 +54,9 @@
 - 通信前校验私有运行态目录、元数据文件及 Windows 命名管道 ACL，并以规范化安装根的 SHA-256 前 **12** 位十六进制值核对 `install_id`（安装身份定义见 [distribution-and-update.md](distribution-and-update.md) §1）。
 - 仅在实例锁内确认本地服务缺失或已死亡后才允许启动；身份不明、排空中或归属其他安装的实例不得接管。
 
-### 2.1 托盘壳原生 IPC 与常驻进程模型
+### 2.1 桌面壳原生 IPC 与常驻进程模型
 
-- 托盘壳常驻热路径中的 keepalive 探活、私有运行态记录读取、Named Pipe / Unix Socket IPC，以及控制目录 ACL 固化，统一由壳进程内原生 OS 系统调用完成。Unix 使用 POSIX 能力与 `UnixStream`；Windows 使用 Win32 API 与 `windows-sys`。
+- 桌面壳常驻热路径中的 keepalive 探活、私有运行态记录读取、Named Pipe / Unix Socket IPC，以及控制目录 ACL 固化，统一由壳进程内原生 OS 系统调用完成。Unix 使用 POSIX 能力与 `UnixStream`；Windows 使用 Win32 API 与 `windows-sys`。
 - 常驻热路径不得为上述操作派生 `powershell.exe` 或其他脚本子进程，避免周期探活和状态读取引入额外进程启动开销。平台适配封装在 `platform/`，由 `daemon/` 通过窄接口调用。
 
 ---
@@ -65,9 +65,9 @@
 
 - **托盘与双窗口拓扑**：单实例托盘在零窗口时常驻，常规最多管理 `main` 与 `settings` 两扇命名业务窗（外加低频 `aux` 引导/等待窗）；Windows 左键单击直接打开或激活主窗口，进入 `UpgradeRequired` 时打开升级指引，右键单击打开托盘菜单；macOS 及其他非 Windows 平台左键与右键均展开或切换托盘菜单，悬停或点击时按既有节流策略请求动态项刷新；macOS 仅在全部窗口关闭时切回 `Accessory`。
 - **声明式托盘菜单与壳侧零业务逻辑**：
-  - 托盘壳不解析 `registry.yaml`，不感知外部应用或仓库路径；仅在本地服务 `health.capabilities` 同时声明 `tray.menu` 与 `tray.action` 时，经私有 IPC（0 TCP 端口，不提前触发 `http.ensure`）异步拉取声明式菜单树，并在点击动态项时将不透明 `action_id` 盲透传回本地服务执行；
+  - 桌面壳不解析 `registry.yaml`，不感知外部应用或仓库路径；仅在本地服务 `health.capabilities` 同时声明 `tray.menu` 与 `tray.action` 时，经私有 IPC（0 TCP 端口，不提前触发 `http.ensure`）异步拉取声明式菜单树，并在点击动态项时将不透明 `action_id` 盲透传回本地服务执行；
   - 纵深护栏强制限制最大嵌套深度 **3**、总节点上限 **256**（与本地服务整仓预算对齐）、单标签最长 **120** 字符（剔除 ASCII 控制字符 `\x00-\x1f` 与 `\x7f`，空标签跳过，`enabled` 仅接受布尔或缺失），折叠首尾与连续分隔线，并在 Windows/Linux 渲染层将 `&` 转义为 `&&` 防助记键误解析；
-  - 常规模式下，托盘壳固定首项为 `打开 qbase`。动态知识库区非空时紧随其后，区块前后各放一条分隔线。动态区为空或旧版服务不支持时省略整个区块和两条分隔线。底部依次为 `设置…`、仅开发态的 `在浏览器中打开`、`服务 · <status>`、`退出`。固定项由壳独占，动态动作按单调渲染代次分配独立壳内前缀 `dyn:<gen>:<idx>` 并保留最近 2 代映射表隔离，免疫内置 ID 碰撞与晚到旧点击误路由；
+  - 常规模式下，桌面壳固定首项为 `打开 qbase`。动态知识库区非空时紧随其后，区块前后各放一条分隔线。动态区为空或旧版服务不支持时省略整个区块和两条分隔线。底部依次为 `设置…`、仅开发态的 `在浏览器中打开`、`服务 · <status>`、`退出`。固定项由壳独占，动态动作按单调渲染代次分配独立壳内前缀 `dyn:<gen>:<idx>` 并保留最近 2 代映射表隔离，免疫内置 ID 碰撞与晚到旧点击误路由；
   - 后台异步差量刷新与无锁安全：在启动确认运行、开窗呈现后、关窗、快捷动作执行完成及约 15 秒低频巡检时按 `revision` 差量重建菜单。主窗口失焦、指针进入或点击托盘时也通过私有 IPC 请求刷新，距上次刷新不足 1 秒或处于升级指引模式时跳过。这些刷新不触发 `http.ensure`（绝不持互斥锁调用同步 Tauri API，且仅在主线程 `set_menu` 成功且未被更新序号覆盖时提交 `installed_revision`），严格遵守 §6 两类强制礼让（更新中不探测、用户显式停服后永不复活）；除版本不兼容外，动作失败仅更新托盘状态提示，不强行弹主窗口；连接旧版服务或服务停止/排空时静默回退纯底座菜单，零报错。
 - **会话协商与单次注入**：打开窗口前校验 v1 健康响应与运行记录，向未排空的本安装实例按 `api_compat: 1` 和 `max_scope` 为每扇窗口协商独立内存会话。凭证连同只读 `surface`（`"main"` / `"settings"`）、`gui_update` 与可选 `host_capabilities`（遵循先扩后收契约，新 UI 探测能力后再调用壳侧命令以兼容旧壳）只在已验证的 `http://127.0.0.1:<port>/` 顶层文档初始化时交给已核验页面，禁止二次导航。
 - **新建窗口拦截**：`main` 窗口的 `on_new_window` 仅精确拦截同源 `/#surface=settings` 以打开独立设置窗，并始终拒绝新建 WebView。仅设置窗口可将符合 [更新说明链接规则](runtime-and-ipc.md#43-关键只读聚合契约) 的新窗口请求交给系统浏览器，仍拒绝新建 WebView。
