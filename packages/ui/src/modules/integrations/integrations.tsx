@@ -80,18 +80,20 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
   const skill = status.data?.skillUpdate;
   const blocked = serviceUpdateRequired(skill?.status);
   const unknown = !!status.error || checkSkillUpdates.isError || skill?.status === "unavailable";
-  const canBatchUpdate = ({ clients, skillUpdate }: IntegrationsStatus) =>
-    writable && supportsBatch && skillUpdate?.status === "update_available" &&
-    clients.filter(c => c.skillInstalled && !c.linkedExternal &&
-      (!c.skillOwnership || c.skillOwnership === "managed") && skillUpdate.outdatedClients.includes(c.target)).length >= 2;
-  const canBatch = !unknown && status.data && canBatchUpdate(status.data);
+  const countBatchTargets = ({ clients, skillUpdate }: IntegrationsStatus) =>
+    writable && supportsBatch && skillUpdate?.status === "update_available"
+      ? clients.filter(c => c.skillInstalled && !c.linkedExternal &&
+        (!c.skillOwnership || c.skillOwnership === "managed") && skillUpdate.outdatedClients.includes(c.target)).length
+      : 0;
+  const batchCount = !unknown && status.data ? countBatchTargets(status.data) : 0;
+  const canBatch = batchCount >= 2;
   const updateAll = async () => {
     try {
       const { results } = await batch.mutateAsync();
       const details = results.filter(r => r.status !== "updated")
         .map(r => (status.data?.clients.find(c => c.target === r.target)?.label ?? r.target) +
           (r.status === "failed" ? " 更新失败" : " 已跳过") + (r.reason ? "（" + r.reason + "）" : ""));
-      const title = "已更新 " + (results.length - details.length) + " 个客户端的 Skill";
+      const title = "已更新 " + (results.length - details.length) + " 个助手的 Skill";
       if (details.length) toast.info(title, { description: details.join("、") });
       else toast.success(title);
     } catch (error) {
@@ -199,9 +201,9 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
         return;
       }
       if (checked.clients.some((c) => c.skillInstalled && c.outdated)) {
-        const description = canBatchUpdate(checked)
-          ? "可点击「全部更新」一键同步，或逐个更新。"
-          : "请点击对应客户端的「更新 Skill」完成同步。";
+        const description = countBatchTargets(checked) >= 2
+          ? "可点击「一键更新」批量同步，或逐个更新。"
+          : "请点击对应助手的「更新 Skill」完成同步。";
         toast.info("发现 Skill 更新", { description });
         return;
       }
@@ -279,8 +281,8 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
                 : clientInfo?.skillInstalled
                   ? skillVersionSubtitle(clientInfo, checkedRemoteSkill, unknown ? "unavailable" : skill?.status)
                   : item.detected
-                    ? (connector?.guidance?.summary ?? "已检测到客户端，点击右侧一键安装 qbase-vault Skill")
-                    : (connector?.guidance?.summary ?? "未检测到本机安装，安装客户端后即可一键接入")}
+                    ? (connector?.guidance?.summary ?? "已检测到此助手，点击右侧一键安装 qbase-vault Skill")
+                    : (connector?.guidance?.summary ?? "未检测到本机安装，安装后即可一键接入")}
           </span>
         </div>
         <div className="integration-row-actions">
@@ -363,8 +365,8 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
             : blocked ? `有新版 Skill${skillVersion}，需先更新本地服务` : `发现新版 Skill${skillVersion}`}
         </strong>
         <span className="banner-detail">
-          {skill?.summary || (incompatible ? "更新本地服务后即可继续使用。"
-            : blocked ? "更新本地服务后再同步新版 Skill。" : "多个 AI 助手的 Skill 可以一起更新。")}
+          {incompatible ? "更新本地服务后即可恢复使用。"
+            : skill?.summary || (blocked ? "更新本地服务后再同步新版 Skill。" : `当前有 ${batchCount} 个助手待更新。`)}
         </span>
       </div>
       {(blocked || canBatch) && (
@@ -376,7 +378,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
           ) : (
             <button type="button" className="mini-btn" onClick={() => void updateAll()}
               disabled={isDisconnected || batch.isPending || installMutation.isPending || uninstallMutation.isPending || checkSkillUpdates.isPending}>
-              <ActionLabel idle="全部更新" pending="更新中…" loading={batch.isPending} />
+              <ActionLabel idle="一键更新" pending="更新中…" loading={batch.isPending} />
             </button>
           )}
         </div>
@@ -448,7 +450,7 @@ export default function IntegrationsModule({ client, vault, showHeader = true }:
 
             {otherClients.length > 0 && (
               <div className="integration-group integration-group-secondary">
-                <div className="integration-group-label">其他支持的客户端</div>
+                <div className="integration-group-label">其他支持的助手</div>
                 <div className="integration-list">{otherClients.map(renderClientRow)}</div>
               </div>
             )}

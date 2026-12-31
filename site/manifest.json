@@ -4,9 +4,9 @@
   "protocol": "qbase/v0",
   "channel": "beta",
   "version": "0.1.0-beta.3",
-  "revision": "58362dc",
+  "revision": "08ce510",
   "build_id": "0.1.0-beta.3",
-  "updated_at": "2026-12-31T03:34:41.000Z",
+  "updated_at": "2026-12-31T03:47:50.000Z",
   "site_url": "https://qbase.zgq.me",
   "index_md_url": "https://qbase.zgq.me/index.md",
   "llms_txt_url": "https://qbase.zgq.me/llms.txt",
@@ -65,7 +65,7 @@
       {
         "id": "ui-principles",
         "url": "https://qbase.zgq.me/spec/ui-principles.md",
-        "sha256": "3e3928b99ffd44b5b881753df95f2a30d9800818ef2ef939372b989f00db8a4d"
+        "sha256": "0821f6287dd20e8c1cf49f9cabc4717d4f657872af0b4d551c28d756df3f333b"
       }
     ]
   },

@@ -25,7 +25,7 @@ qbase skill install --target codex   # 可选: codex | claude | agy | pi | dsh |
 
 若 `qbase --help` 列出了 `skill update`，可运行 `qbase skill update` 或 `qbase skill update --all`，一次更新多个助手已安装的 Skill。用 `--target codex` 只更新 Codex，追加 `--json` 可读取逐项结果。未安装、链接到其他目录、没有安装记录或有本地改动的副本会跳过。若提示本地服务版本过低，先运行 `qbase update`。
 
-在「应用接入」中也可以查看更新摘要。两个以上助手可更新时，点击「全部更新」即可同步。关闭自动检查后，仍可点击「检查更新」。
+在「应用接入」中也可以查看更新摘要。两个以上助手可更新时，点击「一键更新」即可同步。关闭自动检查后，仍可点击「检查更新」。
 
 要卸载 Codex 中的 Skill，运行 `qbase skill uninstall --target codex`。也可用 `--dir <skills-dir>` 指定安装目录。卸载会保留同目录的其他文件。缺少安装凭据或 `SKILL.md` 已修改时，命令会停止。请先备份文件，确认放弃修改后再追加 `--force`。路径包含符号链接时，强制卸载也会停止。
 
