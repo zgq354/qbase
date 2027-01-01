@@ -20,7 +20,8 @@ import {
   type VaultChange,
 } from "../config";
 import { MockDirectoryPicker } from "../mocks/MockDirectoryPicker";
-import { createMockClient, createPreviewHost, getMockDirectoryPresets } from "../mocks/mock-client";
+import { createMockClient } from "../mocks/mock-client";
+import { createMockHost, getMockDirectoryPresets } from "../mocks/mock-host";
 import "./preview.css";
 
 export type PreviewAppProps = {
@@ -78,7 +79,7 @@ export function PreviewApp({ config }: PreviewAppProps) {
 
   const previewHost = useMemo(
     () =>
-      createPreviewHost({
+      createMockHost({
         config,
         ...(initialSettingsSection && { initialSettingsSection }),
         onInstall: () => postToParent({ type: "qbase-preview:navigate-surface", surface: "shell-install" }),

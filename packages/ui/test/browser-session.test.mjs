@@ -1,6 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { connect as connectClient } from "../src/client.ts";
+import { initializeHostSession } from "../src/platform/host-session.ts";
+import { createProductionHost } from "../src/platform/production-host.ts";
+
+function createSession() {
+  const { connection, presentation } = initializeHostSession();
+  return {
+    host: createProductionHost(presentation),
+    shellHint: connection.shellHint,
+    connect: (...args) => connectClient(connection, ...args),
+  };
+}
+
 const VALID_TOKEN = "a".repeat(64);
 const OTHER_TOKEN = "b".repeat(64);
 const STORAGE_KEY = "qbase:browser-session:v1";
@@ -92,7 +105,7 @@ test("browser ticket exchange persists real scope and expires_at in localStorage
     throw Error("Unexpected fetch: " + url);
   };
 
-  const mod = await import("../src/client.ts?ticket-persist=" + Date.now() + Math.random());
+  const mod = createSession();
   assert.equal(env.getReplacedUrl(), "/");
   let stopped = false;
   const client = await mod.connect(() => {
@@ -133,7 +146,7 @@ test("browser reload rehydrates valid session and rejects mismatched instance_id
       }
       throw Error("Unexpected fetch: " + url);
     };
-    const mod = await import(`../src/client.ts?rehydrate-${scenario}=` + Date.now() + Math.random());
+    const mod = createSession();
     await assert.rejects(() => mod.connect(() => {}));
     assert.equal(seenAuth.length, 0, `${scenario} must never send old Bearer token`);
     assert.equal(env.storage.store.has(STORAGE_KEY), false, `${scenario} must clear localStorage`);
@@ -154,7 +167,7 @@ test("browser reload rehydrates valid session and rejects mismatched instance_id
     if (url === "/v1/health") return Response.json({ ok: true, exitCode: 0, data: { instance_id: "inst-ok" } });
     throw Error("Unexpected fetch: " + url);
   };
-  const mod = await import("../src/client.ts?rehydrate-ok=" + Date.now() + Math.random());
+  const mod = createSession();
   const client = await mod.connect(() => {});
   assert.equal(client.scope, "read_write");
   assert.equal(client.isActive(), true);
@@ -173,7 +186,7 @@ test("storage event disconnects tab on clear or token replacement without wiping
       if (url === "/v1/health") return Response.json({ ok: true, exitCode: 0, data: { instance_id: "inst-s" } });
       throw Error("Unexpected fetch: " + url);
     };
-    const mod = await import("../src/client.ts?storage-clear=" + Date.now() + Math.random());
+    const mod = createSession();
     let stopped = 0;
     const client = await mod.connect(() => {
       stopped++;
@@ -195,7 +208,7 @@ test("storage event disconnects tab on clear or token replacement without wiping
       if (url === "/v1/health") return Response.json({ ok: true, exitCode: 0, data: { instance_id: "inst-s" } });
       throw Error("Unexpected fetch: " + url);
     };
-    const mod = await import("../src/client.ts?storage-replace=" + Date.now() + Math.random());
+    const mod = createSession();
     let stopped = 0;
     const client = await mod.connect(() => {
       stopped++;
@@ -228,7 +241,7 @@ test("SSE 429 LIMIT degrades gracefully without expiring session or clearing loc
     if (url === "/v1/events") return new Response(JSON.stringify({ ok: false, code: "LIMIT" }), { status: 429 });
     throw Error("Unexpected fetch: " + url);
   };
-  const mod = await import("../src/client.ts?sse-429=" + Date.now() + Math.random());
+  const mod = createSession();
   let stopped = false;
   let limited = 0;
   let reconnected = 0;
@@ -277,7 +290,7 @@ test("disconnect posts /v1/auth/logout, clears localStorage and stops client", a
     }
     throw Error("Unexpected fetch: " + url);
   };
-  const mod = await import("../src/client.ts?disconnect=" + Date.now() + Math.random());
+  const mod = createSession();
   let stopped = 0;
   const client = await mod.connect(() => {
     stopped++;
@@ -314,7 +327,7 @@ test("disconnect verifies instance_id before sending /v1/auth/logout and never l
     }
     throw Error("Unexpected fetch: " + url);
   };
-  const mod = await import("../src/client.ts?disconnect-port-reuse=" + Date.now() + Math.random());
+  const mod = createSession();
   let stopped = 0;
   const client = await mod.connect(() => {
     stopped++;
@@ -335,6 +348,7 @@ test("delayed 401 on an old tab never deletes a newer session written by another
     STORAGE_KEY,
     JSON.stringify({ instanceId: "inst-race", token: VALID_TOKEN, scope: "read_write", expiresAt: future }),
   );
+  let otherTab;
   const newer = JSON.stringify({
     instanceId: "inst-race",
     token: OTHER_TOKEN,
@@ -343,14 +357,18 @@ test("delayed 401 on an old tab never deletes a newer session written by another
   });
   globalThis.fetch = async (url) => {
     if (url === "/v1/health") return Response.json({ ok: true, exitCode: 0, data: { instance_id: "inst-race" } });
+    if (url === "/v1/auth/exchange") return Response.json({
+      data: { session_token: OTHER_TOKEN, scope: "read_write", expires_at: future + 60_000 },
+    });
     if (url === "/v1/vaults") {
-      // Simulate another tab writing a new session before this tab's 401 returns.
-      env.storage.store.set(STORAGE_KEY, newer);
+      // Delay the old response until a second connection has exchanged its own ticket.
+      location.hash = "#ticket=second";
+      otherTab = await createSession().connect(() => assert.fail("new tab stopped"));
       return new Response(JSON.stringify({ ok: false, code: "UNAUTHORIZED" }), { status: 401 });
     }
     throw Error("Unexpected fetch: " + url);
   };
-  const mod = await import("../src/client.ts?delayed-401-race=" + Date.now() + Math.random());
+  const mod = createSession();
   let stopped = 0;
   const client = await mod.connect(() => {
     stopped++;
@@ -358,6 +376,7 @@ test("delayed 401 on an old tab never deletes a newer session written by another
   await assert.rejects(() => client.read("vaults", (x) => x, new AbortController().signal));
   assert.equal(stopped, 1);
   assert.equal(client.isActive(), false);
+  assert.equal(otherTab.isActive(), true);
   assert.equal(env.storage.store.get(STORAGE_KEY), newer);
 });
 
@@ -372,7 +391,7 @@ test("in-memory expiresAt check stops expired browser session before sending Bea
       }
       throw Error("Unexpected fetch: " + url);
     };
-    const mod = await import("../src/client.ts?bad-exchange-exp=" + Date.now() + Math.random());
+    const mod = createSession();
     await assert.rejects(() => mod.connect(() => {}));
     assert.equal(env.storage.store.has(STORAGE_KEY), false);
   }
@@ -382,7 +401,7 @@ test("in-memory expiresAt check stops expired browser session before sending Bea
     const env = setupBrowserEnv(t, { hash: "" });
     // Load the module before stamping expiresAt so the dynamic import cost cannot
     // eat the short lifetime this case is asserting on.
-    const mod = await import("../src/client.ts?runtime-exp=" + Date.now() + Math.random());
+    const mod = createSession();
     env.storage.store.set(
       STORAGE_KEY,
       JSON.stringify({
@@ -420,8 +439,8 @@ test("desktop mode never touches localStorage or attaches storage listeners", as
     if (url === "/v1/vaults") return new Response(JSON.stringify({ ok: false, code: "UNAUTHORIZED" }), { status: 401 });
     throw Error("Unexpected fetch: " + url);
   };
-  const mod = await import("../src/client.ts?desktop-isolation=" + Date.now() + Math.random());
-  assert.equal(mod.desktop, true);
+  const mod = createSession();
+  assert.equal(mod.host.desktop, true);
   let stopped = 0;
   const client = await mod.connect(() => {
     stopped++;
@@ -443,7 +462,7 @@ test("unregister posts only an empty object and decodes additive response fields
     assert.equal(init.body, "{}");
     return Response.json({ ok: true, exitCode: 0, data: { vaultKey, removed: true, future: 1 } });
   };
-  const { connect } = await import("../src/client.ts?unregister");
+  const { connect } = createSession();
   const client = await connect(() => {});
   assert.equal((await client.unregisterVault(vaultKey)).removed, true);
   const { decodeVaultUnregister } = await import("@qbase/core/daemon-protocol");
@@ -464,7 +483,7 @@ test("unknown SSE without vaultKey skips full refresh and preserves the next eve
     if (url === "/v1/events") return new Response(frames.join(""));
     throw Error("Unexpected fetch: " + url);
   };
-  const { connect } = await import("../src/client.ts?sse-future=" + Date.now());
+  const { connect } = createSession();
   const { createDaemonQueryClient, invalidateAllOperational, invalidateForDaemonEvent, qbaseKeys } =
     await import("../src/data/queries.ts");
   const qc = createDaemonQueryClient();
@@ -487,6 +506,9 @@ test("unknown SSE without vaultKey skips full refresh and preserves the next eve
 for (const route of ["events", "vaults/demo/snapshot", "health", "vaults", "bootstrap"]) {
   test("upgrade refusal halts " + route + " without retry, receipt lookup or credential loss", async (t) => {
     const env = setupBrowserEnv(t, { hash: "#/settings" });
+    let reloadKey;
+    globalThis.sessionStorage = { getItem: () => null, setItem(key) { reloadKey = key; } };
+    t.after(() => { delete globalThis.sessionStorage; });
     const stored = JSON.stringify({
       instanceId: "same", token: VALID_TOKEN, scope: "read_write", expiresAt: Date.now() + 60000,
     });
@@ -506,7 +528,7 @@ for (const route of ["events", "vaults/demo/snapshot", "health", "vaults", "boot
         ok: false, code: "UPGRADE_REQUIRED", error: "upgrade", target: "ui", min_ui_rev: 2,
       }, { status: 409 });
     };
-    const { connect } = await import("../src/client.ts?upgrade=" + route);
+    const { connect } = createSession();
     let upgrade, expired = 0, retries = 0;
     const connecting = connect(() => expired++, (state) => { upgrade = state; });
     if (route === "health") {
@@ -529,7 +551,11 @@ for (const route of ["events", "vaults/demo/snapshot", "health", "vaults", "boot
       assert.equal(client.isActive(), false);
       await assert.rejects(client.read("vaults", x => x, signal));
     }
-    assert.equal(upgrade.instanceId, "same");
+    assert.equal("instanceId" in upgrade, false);
+    assert.equal("token" in upgrade, false);
+    assert.equal(typeof upgrade.reload, "function");
+    upgrade.reload();
+    assert.equal(reloadKey, "qbase:upgrade-reload:same");
     assert.equal(upgrade.target, "ui");
     assert.equal(upgrade.canReload, true);
     assert.equal(upgrade.minUiRev, 2);
@@ -544,7 +570,7 @@ for (const route of ["events", "vaults/demo/snapshot", "health", "vaults", "boot
 for (const hash of ["", "#/settings"]) {
   test("authenticated health must confirm the instance before mounting " + (hash || "main"), async (t) => {
     const env = setupBrowserEnv(t, { hash });
-    const { connect } = await import("../src/client.ts?missing-instance=" + Math.random());
+    const { connect } = createSession();
     for (const data of [{}, { instance_id: "" }, { instance_id: "other" }]) {
       env.storage.store.set(STORAGE_KEY, JSON.stringify({
         instanceId: "same", token: VALID_TOKEN, scope: "read", expiresAt: Date.now() + 60000,
@@ -576,7 +602,7 @@ test("ticket exchange with failed persistence cannot offer reload", async (t) =>
     if (init.headers?.Authorization) Object.assign(data, { api_rev: 2, min_ui_rev: 2 });
     return Response.json({ ok: true, exitCode: 0, data });
   };
-  const { connect } = await import("../src/client.ts?quota");
+  const { connect } = createSession();
   let upgrade;
   await assert.rejects(connect(() => {}, state => { upgrade = state; }));
   assert.equal(attempts, 1);
@@ -601,7 +627,7 @@ for (const reason of ["upgrade", "expired"]) {
       }
       return Response.json({ ok: false, code: "UPGRADE_REQUIRED", error: "upgrade" }, { status: 409 });
     };
-    const { connect } = await import("../src/client.ts?manual-check=" + reason);
+    const { connect } = createSession();
     let upgrade;
     const client = await connect(() => {}, state => { upgrade = state; });
     const caller = AbortSignal.timeout(30000);
@@ -626,7 +652,7 @@ for (const status of [200, 404, 409, 503]) {
     setupBrowserEnv(t, { desktopSession: {
       token: VALID_TOKEN, scope: "read", surface: "main", shell_hint: "welcome",
     } });
-    const { connect, shellHint } = await import("../src/client.ts?cold=" + status);
+    const { connect, shellHint } = createSession();
     const { hydrateBootstrap } = await import("../src/data/bootstrap.ts");
     const { createDaemonQueryClient, qbaseKeys } = await import("../src/data/queries.ts");
     const cache = createDaemonQueryClient();
@@ -666,7 +692,7 @@ test("a vault unregistered during bootstrap causes a membership refresh and a gl
   setupBrowserEnv(t, { desktopSession: { token: VALID_TOKEN, scope: "read", surface: "main" } });
   const { createDaemonQueryClient, qbaseKeys } = await import("../src/data/queries.ts");
   const { hydrateBootstrap } = await import("../src/data/bootstrap.ts");
-  const { connect } = await import("../src/client.ts?watch-conflict");
+  const { connect } = createSession();
   const key = "vk_1234567890abcdef";
   const vault = { vaultKey: key, name: "demo", writable: false, status: "ready", warnings: [], vaultFingerprint: null };
   const cache = createDaemonQueryClient();
@@ -702,7 +728,7 @@ for (const phase of ["headers", "body", "cache commit"]) {
     const env = setupBrowserEnv(t);
     const { createDaemonQueryClient } = await import("../src/data/queries.ts");
     const { hydrateBootstrap } = await import("../src/data/bootstrap.ts");
-    const { connect } = await import("../src/client.ts?bootstrap-expiry-" + phase);
+    const { connect } = createSession();
     const cache = createDaemonQueryClient();
     t.after(() => cache.clear());
     let now = Date.now();
@@ -744,7 +770,7 @@ for (const changed of [false, true]) {
   test("SSE conflict " + (changed ? "stops retries when selection changes" : "recovers a ready same-key watch"),
     { timeout: 3000 }, async (t) => {
       setupBrowserEnv(t, { desktopSession: { token: VALID_TOKEN, scope: "read", surface: "main" } });
-      const { connect } = await import("../src/client.ts?recover-watch=" + changed);
+      const { connect } = createSession();
       const key = "vk_1234567890abcdef";
       const watches = [];
       const controller = new AbortController();
@@ -776,7 +802,7 @@ for (const changed of [false, true]) {
 for (const phase of ["health", "bootstrap-error", "fallback", "connect-return"]) {
   test("browser expiry during " + phase + " terminates the session", async (t) => {
     const env = setupBrowserEnv(t);
-    const { connect } = await import("../src/client.ts?expire-read=" + phase);
+    const { connect } = createSession();
     let now = Date.now();
     t.mock.method(Date, "now", () => now);
     const expiresAt = now + 1000;
@@ -819,11 +845,11 @@ test("legacy settings grants do not invoke maintenance commands", async t => {
     token: VALID_TOKEN, scope: "read_write", surface: "settings", host_capabilities: { autostart: true },
   } });
   window.__TAURI_INTERNALS__ = { invoke: () => assert.fail("legacy command") };
-  const client = await import("../src/client.ts?legacy-settings");
+  const { host: client } = createSession();
   assert.equal(client.guiVersion, undefined);
-  assert.deepEqual(await client.cliLauncher(), { supported: false });
-  assert.deepEqual(await client.cliLauncher(true), { supported: false });
-  assert.deepEqual(await client.runServiceAction("repair"), { supported: false });
+  assert.deepEqual(await client.cliLauncher.getStatus(), { supported: false });
+  assert.deepEqual(await client.cliLauncher.ensure(), { supported: false });
+  assert.deepEqual(await client.serviceLifecycle.run("repair"), { supported: false });
 });
 
 test("settings sends only the parameterless launcher repair and service action", async t => {
@@ -838,11 +864,11 @@ test("settings sends only the parameterless launcher repair and service action",
     return cmd === "run_service_action" ? { completed: true } :
       { supported: true, state: cmd === "ensure_cli_launcher" ? "enabled" : "disabled", path: "qbase" };
   } };
-  const client = await import("../src/client.ts?modern-settings");
+  const { host: client } = createSession();
   assert.equal(client.guiVersion, "0.2.0-preview.3");
-  assert.equal((await client.cliLauncher()).state, "disabled");
-  assert.equal((await client.cliLauncher(true)).state, "enabled");
-  assert.equal((await client.runServiceAction("restart")).supported, true);
+  assert.equal((await client.cliLauncher.getStatus()).state, "disabled");
+  assert.equal((await client.cliLauncher.ensure()).state, "enabled");
+  assert.equal((await client.serviceLifecycle.run("restart")).supported, true);
   assert.deepEqual(calls, [
     ["get_cli_launcher_status", {}],
     ["ensure_cli_launcher", {}],
@@ -854,7 +880,7 @@ for (const key of ["release_notes", "releaseNotes"]) {
   test("desktop update preserves version and safe text from " + key, async t => {
     const gui_update = { state: "available", available: " 2.1 ", [key]: { summary: "更新", url: "javascript:bad" } };
     setupBrowserEnv(t, { desktopSession: { gui_update } });
-    const { guiUpdate } = await import("../src/client.ts?notes=" + key);
+    const { guiUpdate } = createSession().host;
     assert.deepEqual(guiUpdate, { state: "available", available: "2.1", releaseNotes: { summary: "更新" } });
   });
 }
@@ -862,13 +888,13 @@ for (const key of ["release_notes", "releaseNotes"]) {
 test("desktop manual GUI hints retain only an allowed download URL", async t => {
   const downloadUrl = "https://dl-qbase.zgq.me/installers/beta/win32-x64/qbase-setup-2.1.exe";
   setupBrowserEnv(t, { desktopSession: { gui_update: { state: "available", available: "2.1", delivery: "manual", download_url: downloadUrl } } });
-  const { guiUpdate } = await import("../src/client.ts?manual-gui");
+  const { guiUpdate } = createSession().host;
   assert.deepEqual(guiUpdate, { state: "available", available: "2.1", delivery: "manual", downloadUrl });
 });
 
 test("desktop manual GUI hint with an invalid URL becomes unavailable", async t => {
   setupBrowserEnv(t, { desktopSession: { gui_update: { state: "available", available: "2.1", delivery: "manual", download_url: "https://bad.example/setup.exe" } } });
-  const { guiUpdate } = await import("../src/client.ts?manual-gui-invalid");
+  const { guiUpdate } = createSession().host;
   assert.deepEqual(guiUpdate, { state: "unavailable" });
 });
 
@@ -893,7 +919,7 @@ for (const wake of ["focus", "visible", "watchdog", "retry"]) {
         start(controller) { streams.push({ controller, signal: init.signal }); },
       }));
     };
-    const { connect } = await import("../src/client.ts?sse-wake=" + wake);
+    const { connect } = createSession();
     const client = await connect(() => {});
     const abort = new AbortController();
     t.after(() => abort.abort());
@@ -956,7 +982,7 @@ test("SSE wake and watchdog interrupt stalled response headers before ready", { 
     if (attempts.length === 4) return new Response("data: " + JSON.stringify(ready) + "\n\n");
     return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
   };
-  const { connect } = await import("../src/client.ts?sse-headers");
+  const { connect } = createSession();
   const client = await connect(() => {});
   const abort = new AbortController();
   t.after(() => abort.abort());
@@ -992,7 +1018,7 @@ test("open logs posts only an empty object to the authenticated endpoint", async
     opened = true;
     return Response.json({ ok: true, exitCode: 0, data: null });
   };
-  const { connect } = await import("../src/client.ts?logs");
+  const { connect } = createSession();
   await (await connect(() => {})).openLogs();
   assert.ok(opened);
 });
@@ -1014,7 +1040,7 @@ test("external GUI requests yield foreground first in desktop sessions and grace
     }
     return Response.json({ ok: true, exitCode: 0, data: null });
   };
-  const { connect } = await import("../src/client.ts?foreground-desktop=" + Date.now() + Math.random());
+  const { connect } = createSession();
   const client = await connect(() => {});
   await client.openVault("v1");
   await client.openBackupDir("v1", "backup");
@@ -1060,11 +1086,33 @@ test("external GUI requests yield foreground first in desktop sessions and grace
     }
     return Response.json({ ok: true, exitCode: 0, data: null });
   };
-  const browserMod = await import("../src/client.ts?foreground-browser=" + Date.now() + Math.random());
+  const browserMod = createSession();
   const browserClient = await browserMod.connect(() => {});
   await browserClient.openVault("v1");
   await browserClient.openBackupDir("v1", "backup");
   await browserClient.openLogs();
   await browserClient.registerObsidianVault("v1");
   assert.deepEqual(browserCalls, []);
+});
+
+test("startup timeout aborts identity without reusing the captured desktop grant", async t => {
+  setupBrowserEnv(t, { desktopSession: VALID_TOKEN });
+  const { connection } = initializeHostSession();
+  const timeout = new AbortController();
+  t.mock.method(AbortSignal, "timeout", ms => {
+    assert.equal(ms, 5000);
+    return timeout.signal;
+  });
+  let calls = 0;
+  globalThis.fetch = async (path, { signal }) => {
+    calls++;
+    assert.equal(path, "/v1/health");
+    assert.equal(signal, timeout.signal);
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  };
+  const starting = connectClient(connection, () => {});
+  timeout.abort(new DOMException("timeout", "TimeoutError"));
+  await assert.rejects(starting, { name: "TimeoutError" });
+  assert.equal(calls, 1);
+  assert.deepEqual(connection.takeCredentials(), { grant: undefined, ticket: null });
 });

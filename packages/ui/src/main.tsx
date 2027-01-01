@@ -2,7 +2,8 @@ import { createRoot } from "react-dom/client";
 import { AppRoot } from "./AppRoot";
 import { isNavKey, preloadMain } from "./surfaces/MainWindowSurface";
 import { hydrateBootstrap } from "./data/bootstrap";
-import { connect, shellHint } from "./client";
+import { initializeHostSession } from "./platform/host-session";
+import { connect } from "./client";
 import { createDaemonQueryClient, qbaseKeys } from "./data/queries";
 import { createProductionHost } from "./platform/production-host";
 import { createAppRouter } from "./router";
@@ -10,12 +11,13 @@ import { useAppStore } from "./store/app-store";
 import { startLazyModule } from "./platform/module-loader";
 import { loadSettingsModule } from "./surfaces/SettingsWindowSurface";
 
-const queryClient = createDaemonQueryClient();
+const { presentation, connection } = initializeHostSession();
 const router = createAppRouter();
-const host = createProductionHost();
+const host = createProductionHost(presentation);
+const queryClient = createDaemonQueryClient();
 const [,, vaultKey = "", section = ""] = router.history.location.pathname.split("/");
 if (host.initialSurface === "main") {
-  preloadMain(shellHint, isNavKey(section) ? section : "overview");
+  preloadMain(connection.shellHint, isNavKey(section) ? section : "overview");
 } else if (host.initialSurface === "settings") {
   startLazyModule(loadSettingsModule);
 }
@@ -32,7 +34,7 @@ const onExpired = () => {
   );
 };
 
-connect(onExpired, (upgradeRequired) => {
+connect(connection, onExpired, (upgradeRequired) => {
   useAppStore.setState({ upgradeRequired, sessionExpired: false });
   void queryClient.cancelQueries();
 }, async (reader, health, signal) => {

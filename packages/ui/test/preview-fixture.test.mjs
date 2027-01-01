@@ -28,10 +28,10 @@ import {
 } from "../preview/config.ts";
 import {
   createMockAutostartController,
-  createMockClient,
-  createPreviewHost,
+  createMockHost,
   getMockDirectoryPresets,
-} from "../preview/mocks/mock-client.ts";
+} from "../preview/mocks/mock-host.ts";
+import { createMockClient } from "../preview/mocks/mock-client.ts";
 import { detectHostPlatform } from "../src/platform/runtime.ts";
 
 const FIXED_NOW = () => new Date("2026-12-22T08:00:00.000Z");
@@ -323,10 +323,10 @@ test("channel-skew and disconnected SSE 429 scenarios behave as expected", async
   assert.equal(limited, true);
 });
 
-test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and browser modes", async () => {
+test("createMockHost provides pure HostBridge DI across macOS, Windows, and browser modes", async () => {
   let openedSettings = false;
   let lastAutostart = "";
-  const macDesktop = createPreviewHost({
+  const macDesktop = createMockHost({
     config: {
       ...DEFAULT_PREVIEW_CONFIG,
       platform: "macos",
@@ -355,7 +355,7 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
   macDesktop.host.openSurface("settings");
   assert.equal(openedSettings, true);
 
-  const browserRo = createPreviewHost({
+  const browserRo = createMockHost({
     config: {
       ...DEFAULT_PREVIEW_CONFIG,
       platform: "windows",
@@ -398,11 +398,11 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
 test("production dist contains zero preview/mock contamination and preview copy obeys public guardrails", () => {
   const outputs = ["../dist/", "../../../site/"];
   const forbiddenInProd =
-    /shell-pages|preview-shell-shim|window-fit\.js|invoke\(["']set_window_content_size["']|shellInstallOutcome|qbase 预览|qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|skill-batch|skill-blocked|新增整理笔记和保存快照的使用示例|qbase-preview:|preview-chrome-macos|preview-chrome-windows|preview-chrome-browser|preview-module-loader|慢加载模拟|slow=1|["']slow["']/;
+    /shell-pages|preview-shell-shim|window-fit\.js|invoke\(["']set_window_content_size["']|shellInstallOutcome|qbase 预览|qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|createMockHost|createMockAutostartController|skill-batch|skill-blocked|新增整理笔记和保存快照的使用示例|qbase-preview:|preview-chrome-macos|preview-chrome-windows|preview-chrome-browser|preview-module-loader|慢加载模拟|slow=1|["']slow["']/;
   for (const output of outputs) {
     const assetsDir = fileURLToPath(new URL(output, import.meta.url));
     for (const entry of readdirSync(assetsDir, { recursive: true, withFileTypes: true })) {
-      assert.doesNotMatch(entry.name, /shell-pages|preview-shell-shim|window-fit\.js|dist-preview|mock-client/);
+      assert.doesNotMatch(entry.name, /shell-pages|preview-shell-shim|window-fit\.js|dist-preview|mock-client|mock-host/);
       if (!entry.isFile()) continue;
       const name = join(entry.parentPath, entry.name);
       assert.doesNotMatch(readFileSync(name, "utf8"), forbiddenInProd, `Preview/mock code leaked into ${name}`);
@@ -2068,7 +2068,7 @@ test("shared tool presets retain launcher, Skill actions and Obsidian registrati
 
 test("settings maintenance respects launcher conflicts, legacy hosts and browser isolation", async () => {
   let installs = 0;
-  const make = query => createPreviewHost({
+  const make = query => createMockHost({
     config: parsePreviewConfig("?surface=settings&" + query),
     onInstall: () => { installs++; },
   }).host;
@@ -2090,7 +2090,7 @@ test("settings maintenance respects launcher conflicts, legacy hosts and browser
 
 test("preview maintenance is exclusive to the desktop settings surface", async () => {
   for (const surface of ["main", "shell-install", "shell-retry", "shell-upgrade", "shell-wait"]) {
-    const { host } = createPreviewHost({
+    const { host } = createMockHost({
       config: parsePreviewConfig("?host=desktop&surface=" + surface),
       onInstall: () => assert.fail("unexpected handoff"),
     });

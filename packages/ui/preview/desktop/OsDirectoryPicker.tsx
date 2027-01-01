@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import type { PreviewPlatform } from "../config";
-import { getMockDirectoryPresets } from "../mocks/mock-client";
+import { getMockDirectoryPresets } from "../mocks/mock-host";
 import "./directory-picker.css";
 
 type Props = {

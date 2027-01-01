@@ -1,3 +1,4 @@
+import { prepareUpgradeReload } from "../src/platform/upgrade-reload.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "vite";
@@ -20,14 +21,14 @@ test("desktop has no reload action and browser grants one reload per verified in
     window.close();
   });
   const screen = (desktop, instanceId, target = "ui", canReload = true) =>
-    createElement(UpgradeScreen, { desktop, state: { target, instanceId, canReload, message: "internal" } });
+    createElement(UpgradeScreen, { desktop, state: { target, reload: instanceId && prepareUpgradeReload(instanceId), canReload, message: "internal" } });
   const desktop = renderToStaticMarkup(screen(true, "a"));
   assert.match(desktop, /系统托盘/);
   assert.doesNotMatch(desktop, /button|重新加载|qbase ui|internal|Daemon|style=/);
   assert.doesNotMatch(renderToStaticMarkup(screen(false)), /button/);
   assert.doesNotMatch(renderToStaticMarkup(screen(false, "a", "service")), /button/);
   const unspecified = renderToStaticMarkup(createElement(UpgradeScreen, {
-    desktop: false, state: { instanceId: "a", canReload: true, message: "upgrade" },
+    desktop: false, state: { reload: prepareUpgradeReload("a"), canReload: true, message: "upgrade" },
   }));
   assert.match(unspecified, /重启/);
   assert.doesNotMatch(unspecified, /button/);

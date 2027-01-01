@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { prefetchSectionQueries, qbaseKeys, refreshPreferences } from "../data/queries";
 import { loadLazyModule, startLazyModule } from "../platform/module-loader";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
-import type { SettingsSection } from "../client";
+import type { SettingsSection } from "../platform/runtime";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
 import { useHostBridge, type Client } from "../platform/runtime";
 import { CopyCommandButton } from "../components/CopyCommandButton";

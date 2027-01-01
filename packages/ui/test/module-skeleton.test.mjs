@@ -436,7 +436,7 @@ test("desktop hint starts the welcome or requested workspace module synchronousl
   surface.preloadMain("workspace", "versions");
   assert.match(String(started[0]), /onboarding/);
   assert.match(String(started[1]), /snapshots/);
-  assert.ok(source("main.tsx").indexOf("preloadMain(shellHint") < source("main.tsx").indexOf("connect(onExpired"));
+  assert.match(source("main.tsx"), /preloadMain\(connection\.shellHint[\s\S]*connect\(connection, onExpired/);
 });
 
 for (const scenario of ["zero-vault", "active-workspace"]) {
@@ -451,7 +451,10 @@ async function checkReadyRefresh(t, scenario) {
   const { hydrateBootstrap } = await import("../src/data/bootstrap.ts");
   const { DEFAULT_PREVIEW_CONFIG } = await import("../preview/config.ts");
   const { createMockClient } = await import("../preview/mocks/mock-client.ts");
-  const fixture = createMockClient({ config: { ...DEFAULT_PREVIEW_CONFIG, scenario } });
+  const { createMockHost } = await import("../preview/mocks/mock-host.ts");
+  const config = { ...DEFAULT_PREVIEW_CONFIG, scenario, host: "desktop", surface: "main" };
+  const { host } = createMockHost({ config });
+  const fixture = createMockClient({ config });
   const cache = queries.createDaemonQueryClient();
   const keys = queries.qbaseKeys;
   await hydrateBootstrap(cache, fixture, fixture.initialHealth, "", t.signal);
@@ -492,7 +495,7 @@ async function checkReadyRefresh(t, scenario) {
     "@qbase/core/daemon-protocol": await import("@qbase/core/daemon-protocol"),
     "../store/app-store": { useAppStore: Object.assign(select => select(store), { getState: () => store }) },
     "../platform/module-loader": { startLazyModule() {} },
-    "../platform/runtime": { useHostBridge: () => ({}) },
+    "../platform/runtime": { useHostBridge: () => host },
     "../data/useUnregisterVault": { useUnregisterVault: () => ({ allowed: false }) },
     "../data/update-notice": versionFeedback,
     "../data/preferences": { supportsPreferences: () => false, supportsPassiveUpdateCheck: () => false },
@@ -508,7 +511,7 @@ async function checkReadyRefresh(t, scenario) {
   let emit;
   const client = { isActive: () => true, events: (_key, _signal, onEvent) => { emit = onEvent; } };
   renderToStaticMarkup(React.createElement(MainWindowSurface, {
-    client, routeNav: "overview", routeVaultKey: key, guiUpdate: {}, desktop: true,
+    client, routeNav: "overview", routeVaultKey: key, guiUpdate: host.guiUpdate, desktop: host.desktop,
   }));
   for (const effect of effects) {
     const cleanup = effect();

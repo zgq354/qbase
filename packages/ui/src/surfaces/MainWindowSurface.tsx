@@ -105,7 +105,7 @@ export type MainWindowSurfaceProps = {
   routeVaultKey: string;
   routeNav: NavKey;
   onNavigate: (vaultKey: string, section: NavKey, replace?: boolean) => void;
-  onOpenSettings: (section?: import("../client").SettingsSection) => void;
+  onOpenSettings: (section?: import("../platform/runtime").SettingsSection) => void;
 };
 
 function SwitcherActionIcon({ kind }: { kind: "plus" | "minus" }) {

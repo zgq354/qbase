@@ -2,8 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { Window } from "happy-dom";
-import { buildSync } from "esbuild";
-import { fileURLToPath } from "node:url";
+import { buildTestApp } from "./app-bundle.mjs";
 
 const dom = new Window({ url: "http://localhost/" });
 for (const name of ["window", "document", "self", "location", "history", "HTMLElement", "Element", "Node",
@@ -12,30 +11,9 @@ for (const name of ["window", "document", "self", "location", "history", "HTMLEl
   globalThis[name] = dom[name];
 }
 
-// Bundle the real router, AppRoot and preview client in one React runtime.
-const bundle = buildSync({
-  absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
-  stdin: { resolveDir: fileURLToPath(new URL("..", import.meta.url)), contents: `
-    export { AppRoot } from "./src/AppRoot";
-    export { createAppRouter, setRouteErrorReporter } from "./src/router";
-    export { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
-    export { createRoot } from "react-dom/client";
-    export { flushSync } from "react-dom";
-    export { createElement, useEffect } from "react";
-    export { useWindows } from "./src/platform/windows/WindowProvider";
-    export { createMockClient, createPreviewHost } from "./preview/mocks/mock-client";
-    export { DEFAULT_PREVIEW_CONFIG } from "./preview/config";
-    export { createDaemonQueryClient } from "./src/data/queries";
-    export { useAppStore } from "./src/store/app-store";
-  ` },
-  bundle: true, write: false, format: "cjs", jsx: "automatic", loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"' },
-});
-const mod = {};
-new Function("module", bundle.outputFiles[0].text)(mod);
 const { AppRoot, createAppRouter, setRouteErrorReporter, RouterProvider, createMemoryHistory, createRoot,
-  createElement, useEffect, useWindows, createMockClient, createPreviewHost, DEFAULT_PREVIEW_CONFIG,
-  createDaemonQueryClient, useAppStore, flushSync } = mod.exports;
+  createElement, useEffect, useWindows, createMockClient, createMockHost, DEFAULT_PREVIEW_CONFIG,
+  createDaemonQueryClient, useAppStore, flushSync } = buildTestApp();
 test.after(() => dom.close());
 
 const cardText = () => document.body.textContent;
@@ -63,7 +41,7 @@ test("a render throw inside the routed settings surface shows the recovery card 
   router.update({ history: createMemoryHistory({ initialEntries: ["/"] }) });
   const queryClient = createDaemonQueryClient();
   await router.load();
-  const host = createPreviewHost({ config }).host;
+  const host = createMockHost({ config }).host;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   t.after(() => {
     root.unmount();
@@ -128,7 +106,7 @@ test("a render throw inside an imperative WindowSlot window is caught by the rec
   router.update({ history: createMemoryHistory({ initialEntries: ["/"] }) });
   await router.load();
   const queryClient = createDaemonQueryClient();
-  const host = createPreviewHost({ config }).host;
+  const host = createMockHost({ config }).host;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   t.after(() => {
     root.unmount();

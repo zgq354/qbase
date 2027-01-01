@@ -6,6 +6,9 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
+import { initializeHostSession, parseSettingsSection } from "../src/platform/host-session.ts";
+import { createProductionHost } from "../src/platform/production-host.ts";
+
 const uiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 test("browser mode strips one-time ticket while preserving settings surface hash", async (t) => {
@@ -34,13 +37,14 @@ test("browser mode strips one-time ticket while preserving settings surface hash
     delete globalThis.history;
   });
 
-  const mod = await import("../src/client.ts?browser-settings-test=" + Date.now());
+  const { presentation, subscribeBrowserSurface } = initializeHostSession();
+  const mod = createProductionHost(presentation);
   assert.equal(mod.desktop, false);
   assert.equal(mod.initialSurface, "settings");
   assert.equal(replacedUrl, "#/settings");
 
   let observed = "";
-  const unsub = mod.subscribeBrowserSurface((surface) => {
+  const unsub = subscribeBrowserSurface((surface) => {
     observed = surface;
   });
   mod.openSurface("main");
@@ -54,8 +58,8 @@ test("browser mode strips one-time ticket while preserving settings surface hash
   assert.equal(observed, "settings");
   mod.openSurface("settings", { section: "cli" });
   assert.equal(globalThis.location.hash, "#/settings?section=cli");
-  assert.equal(mod.parseSettingsSection("about"), "about");
-  assert.equal(mod.parseSettingsSection("settings"), undefined);
+  assert.equal(parseSettingsSection("about"), "about");
+  assert.equal(parseSettingsSection("settings"), undefined);
   unsub();
 });
 
@@ -161,7 +165,7 @@ test("browser mode preserves hash route path when no one-time ticket is present"
     delete globalThis.history;
   });
 
-  const mod = await import("../src/client.ts?browser-hash-route-test=" + Date.now());
+  const mod = createProductionHost(initializeHostSession().presentation);
   assert.equal(mod.desktop, false);
   assert.equal(mod.initialSurface, "main");
   assert.equal(replacedUrl, "#/v/vault-demo/versions");
@@ -173,7 +177,7 @@ test("desktop settings anchors fall back when an older shell lacks the capabilit
   globalThis.location = { hash: "", origin: "http://127.0.0.1:4321" };
   globalThis.history = { replaceState() {} };
   t.after(() => { delete globalThis.window; delete globalThis.location; delete globalThis.history; });
-  const mod = await import("../src/client.ts?old-shell-anchor=" + Date.now());
+  const mod = createProductionHost(initializeHostSession().presentation);
   mod.openSurface("settings", { section: "about" });
   assert.equal(opened, "http://127.0.0.1:4321/#surface=settings");
 });
@@ -184,7 +188,7 @@ test("desktop settings anchors use the advertised whitelist capability", async (
   globalThis.location = { hash: "", origin: "http://127.0.0.1:4321" };
   globalThis.history = { replaceState() {} };
   t.after(() => { delete globalThis.window; delete globalThis.location; delete globalThis.history; });
-  const mod = await import("../src/client.ts?new-shell-anchor=" + Date.now());
+  const mod = createProductionHost(initializeHostSession().presentation);
   mod.openSurface("settings", { section: "cli" });
   assert.equal(opened, "http://127.0.0.1:4321/#surface=settings&section=cli");
 });
@@ -351,3 +355,63 @@ test("desktop titlebar seams align across main, welcome, and settings surfaces",
   assert.match(css.split("@media (max-width: 720px)")[1], /\.desk\.desk-desktop \.sidebar\s*\{[^}]*top:\s*1px;/);
   assert.match(css, /:root\[data-platform="windows"\] \.desk\.desk-desktop \.sidebar-inner\s*\{[^}]*padding-top:\s*17px;/);
 });
+
+for (const [scenario, hash, normalized] of [
+  ["desktop", "#surface=settings", "/"],
+  ["browser ticket", "#ticket=once&surface=settings&section=about", "#/settings?section=about"],
+  ["settings anchor", "#/settings?section=about", "#/settings?section=about"],
+  ["vault route", "#/v/vault-demo/versions", "#/v/vault-demo/versions"],
+]) {
+  test("main consumes credentials synchronously before router creation: " + scenario, t => {
+    const grant = { token: "a".repeat(64), scope: "read", surface: "settings", settings_section: "about" };
+    const desktop = scenario === "desktop";
+    const calls = [];
+    globalThis.window = desktop ? { qbaseSession: grant } : {};
+    globalThis.location = { hash };
+    globalThis.history = {
+      replaceState(_state, _title, url) {
+        calls.push("replace");
+        location.hash = url === "/" ? "" : url;
+      },
+    };
+    globalThis.document = { getElementById() {} };
+    t.after(() => {
+      for (const key of ["window", "document", "location", "history"]) delete globalThis[key];
+    });
+    const modules = {
+      "./platform/host-session": { initializeHostSession },
+      "./router": { createAppRouter() {
+        calls.push("router");
+        assert.equal("qbaseSession" in window, false);
+        assert.equal(location.hash || "/", normalized);
+        return { history: { location: { pathname: location.hash.slice(1) } } };
+      } },
+      "./platform/production-host": { createProductionHost(presentation) {
+        calls.push("host");
+        const host = createProductionHost(presentation);
+        assert.equal(host.desktop, desktop);
+        if (scenario !== "vault route") assert.equal(host.initialSettingsSection, "about");
+        assert.equal("takeCredentials" in host, false);
+        assert.doesNotMatch(JSON.stringify(host), /once|a{64}/);
+        return host;
+      } },
+      "./client": { connect(connection) {
+        calls.push("connect");
+        const credentials = connection.takeCredentials();
+        assert.equal(credentials.grant?.token, desktop ? grant.token : undefined);
+        assert.equal(credentials.ticket, scenario === "browser ticket" ? "once" : null);
+        assert.deepEqual(connection.takeCredentials(), { grant: undefined, ticket: null });
+        return Promise.resolve({ isActive: () => false });
+      } },
+      "./data/queries": { createDaemonQueryClient() {} },
+      "./platform/module-loader": { startLazyModule() {} },
+      "./surfaces/MainWindowSurface": { isNavKey: () => true, preloadMain() {} },
+      "react-dom/client": { createRoot() {} },
+    };
+    const { outputText } = ts.transpileModule(readFileSync(resolve(uiRoot, "src/main.tsx"), "utf8"), {
+      compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
+    });
+    new Function("require", "exports", outputText)(id => modules[id] ?? {}, {});
+    assert.deepEqual(calls, ["replace", "router", "host", "connect"]);
+  });
+}
