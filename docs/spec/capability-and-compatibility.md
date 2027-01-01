@@ -117,10 +117,11 @@
 
 ### 6.2 活跃兼容基线台账
 
-首个公开活跃基线为 `beta` 轨的 `v0.1.0-beta.3`（标签指向 `670b7b9`）。以下各行共同适用 §6.1 的退役条件，即对应正式版上线且完成迁移引导，或完成已公告的受控断代。测试路径相对于 `packages/runtime-node/src/`。
+`beta` 轨同时保留 `v0.1.0-beta.3`（`670b7b9`）与 `v0.1.0-beta.4`（`d2750cf`）两条活跃基线。以下各行共同适用 §6.1 的退役条件，即对应正式版上线且完成迁移引导，或完成已公告的受控断代。测试路径相对于 `packages/runtime-node/src/`。
 
 | 基线 | 通信面 | 已知历史硬约束与发送端责任 | 机械回归真源 |
 |---|---|---|---|
+| `v0.1.0-beta.4 → HEAD` | `beta` 原地升级 | CLI 与运行中的本地服务同步换代，保留知识库、快照、v1 备份目标与备份、偏好和 `runtime/seen-versions.json`。批量更新兼容 v1 与 v2 Skill 收据，两代均跳过本地改动 | 仓库根目录 `scripts/release/migration.test.mjs` 从冻结提交安装，执行 `qbase update` 和 `qbase skill update --all`。搭配当前 UI 验证版本偏斜，未冻结历史 UI 构建 |
 | `v0.1.0-beta.3 → HEAD` | `beta` 原地升级 | 本地服务排空请求并完成换代，复用 Node 与 Git，保留知识库、笔记、快照、默认备份和偏好。被动检查外层保持三键，`report.skillUpdate` 提示更新。批量更新将未修改的 Skill 收据从 v1 迁至 v2，跳过本地改动 | 仓库根目录 `scripts/release/migration.test.mjs` 从冻结提交安装并执行 `qbase update` 和 `qbase skill update --all` |
 | `v0.1.0-beta.3` | 本地服务 → UI，`GET /v1/update/check?mode=passive` | 旧 `decodePassiveUpdateCheck` 要求 `data` 外层恰含 `status`、`checkedAt`、`report` 三键，不得追加第四键 | `http/loopback.test.ts` 检查真实响应的键集合 |
 | `v0.1.0-beta.3` | 本地服务 → UI，SSE | `preferences.changed` 的 `payload` 必须为 `{}`。事件不带 `vaultKey`，此作用域限制在退役后仍有效 | `http/loopback.test.ts` 检查偏好变更事件 |
