@@ -1,6 +1,6 @@
 ---
 name: qbase-vault
-version: 0.1.0-beta.1
+version: 0.1.0-beta.4
 manifest_url: https://qbase.zgq.me/manifest.json
 description: >-
   在 qbase 仓库（包含 `.qbase/config.yaml` 的本地优先 Obsidian vault + Git + Agent 工作区）中协作时必须加载。
@@ -120,7 +120,7 @@ description: >-
 - `qbase asset add <file>` / `qbase asset path <assetId> --from <md>` — 导入只读素材并计算准确的相对路径引用。
 - `qbase asset ingest [--dry-run]` — 收编直接粘贴进 Obsidian 默认目录的未纳管附件，批量改写 Markdown 引用，并在安全落盘后自动清理原未纳管文件（`--dry-run` 仅预览不改动）。
 - `qbase asset checkout <assetId>` / `qbase asset commit <sessionId>` — 通过临时可写会话安全修订已入库只读素材。
-- `qbase workspace init / list / archive` — 在仓库外生成、查看并归档外部代码/草稿工作区。
+- `qbase workspace init <slug> / list / archive <slug>` — 在仓库外生成、查看并归档外部代码/草稿工作区。
 - `qbase daemon status / stop`（以及 `start`）— 查看本地服务运行状态或优雅停服（日常写命令会自动透明联动，仅排障或手动启停时调用）。
 - `qbase init [dir]` — 初始化本地知识库。协助用户新建知识库时，**默认推荐落盘在独立本机目录 `~/qbase/<name>`（Windows 为 `%USERPROFILE%\qbase\<name>`）**，主动避开易被 iCloud「桌面与文稿同步」或 OneDrive 接管的 `~/Documents`、`~/Desktop` 与云盘同步目录，防止云盘占位符破坏本地版本库。
 - `qbase vault list / register [dir] / unregister <vaultKey|path>` — 查看本机多仓跟踪列表、添加或停止跟踪知识库。
@@ -145,7 +145,7 @@ description: >-
 - **临时一次性修改**（改单个文件、整理一批临时附件）：直接建议在 `~/Desktop/` 等桌面临时目录操作，**不强求登记台账**；改完后按需把结论写回 `daily/` 或 `projects/`、需随仓引用的终稿再入 `assets/blobs/`（也可由用户自行外部归档），原临时目录直接删除即可（提示用户勿把带 `node_modules/` 或大体积工程放进开启了 iCloud / OneDrive 同步的桌面）。
 - **中长期 / 较大规模作业区**：默认推荐 `~/workspaces/<slug>`，也完全支持用户指定的其他目录；按以下四步推进：
   1. 在 `qbase`（`projects/` 或 `domains/`）完成讨论与立项；
-  2. 通过 `qbase workspace init` 生成或绑定外部工作区并登记台账；
+  2. 通过 `qbase workspace init <slug>` 生成或绑定外部工作区并登记台账；
   3. 阶段完成后显式**毕业回流**——稳定结论与复盘写回 `projects/` / `domains/` / `wiki/`；需要随知识库引用的终稿二进制按需经 `qbase asset add` 入 `assets/blobs/`，其余产物可由用户自行外部归档，随后归档或清理工作区；
   4. **跨设备命名引导**：当首次在多台设备间登记或查看外部路径、且 `.qbase/local/device.yaml` 尚未配置可读设备名时，主动询问用户起一个顺手的 `device_id` 短名（如 `mba`、`home-pc`），避免直接照搬 `DESKTOP-XXXX` 这类杂乱默认主机名。
 
@@ -155,12 +155,13 @@ description: >-
 
 当用户要求「检查 qbase 有没有更新 / 升级 qbase / 看看最近改了什么」时，按以下 4 步完成安全升级：
 
-1. 优先运行 `qbase update check`（若未装 CLI 则直接读取 `https://qbase.zgq.me/manifest.json` 比对本机 `SKILL.md` 的实际 `sha256`），一次看清 CLI 组件与各客户端 `SKILL.md` 是否有新版本。检查 `channelSource`，明确告知用户 `QBASE_CHANNEL` 覆盖。对外默认推荐 `beta` 通道（`canary` 仅作开发与前沿自测，不主动向普通用户推荐）；切轨须经用户明确确认，`--channel` 优先于环境变量。
+1. 优先运行 `qbase update check --json`（若未装 CLI 则直接读取 `https://qbase.zgq.me/manifest.json` 比对本机 `SKILL.md` 的实际 `sha256`），一次看清 CLI 组件与各客户端 `SKILL.md` 是否有新版本。检查 `channelSource`，明确告知用户 `QBASE_CHANNEL` 覆盖。对外默认推荐 `beta` 通道（`canary` 仅作开发与前沿自测，不主动向普通用户推荐）；切轨须经用户明确确认，`--channel` 优先于环境变量。
    - **必查 Skill 过期状态**：即使 `qbase update check` 显示 `needsUpdate=false` 或 `qbase update` 显示 CLI 已是最新（`Already up to date`），也**必须核对 `outdatedSkills` 与各 `skill:*` 状态**，不得只看 CLI 版本就结束更新流程。
-2. 若 CLI 或任一客户端 Skill 存在新版本，拉取 `https://qbase.zgq.me/changelog.md` 向用户简报：改了什么、为什么改、以及当前仓库的 `.gitignore` 或 `AGENTS.md` 是否建议顺手补齐。
+2. 优先核对目标通道及 Skill 的独立更新摘要，向用户简报改动与原因。官网更新日志仅作补充。
 3. 获用户确认后（若联网或写入客户端 Skill 目录被沙箱拦截，复用 §4「沙箱与权限拦截处理」先用人话引导放行再由 Agent 代劳）：
    - 升级 CLI（当 CLI 需要更新时）：受管版运行 `qbase update`（仅增量下载变化组件、校验 SHA-256 并通过离线自检后原子切换，恢复未完成时按诊断提示检查入口与本地服务）；
-   - 升级 Skill（只要 `outdatedSkills` 非空或对应客户端 `skill:<name>` 为 `different`，即主动帮用户同步）：运行 `qbase skill install --target <codex|claude|agy|pi|dsh|workbuddy>`；**尊重本地改动不强行覆盖**（若检测到用户手工改动，按提示告知并让用户决定如何保留；若客户端通过本地 git 仓软链安装，则提示拉取对应仓库更新）。
+   - 升级或切轨后移除冲突的 `QBASE_CHANNEL` 覆盖，重跑 `qbase update check --json`。`requires_cli_update` 表示需完成切轨或升级 CLI，`installed_skill_incompatible` 表示已装包要求更高版本。经确认处理后再复查。`unavailable` 需排查，不能仅凭 `outdatedSkills` 为空判断已同步。
+   - 若 `qbase --help` 列出 `skill update`，用 `qbase skill update --all` 批量更新或用 `qbase skill update --target <name>` 指定助手。旧版（如 beta.3）用 `qbase skill install --target <name>` 逐个更新。逐项说明跳过和失败，保留本地改动，软链接副本由其来源仓库更新。
 4. 升级完成后：
    - 若升级了 Skill，**明确提醒用户新开一个会话即可生效新版 Skill**；
    - 如涉及当前仓库模板微调，走 `qbase snapshot save` 留痕，确保全程可审查、可回退。`qbase update` 与 `qbase skill install` 只更新 CLI 与通用 Skill，**绝不覆盖用户仓库内的 `AGENTS.md` 与 `docs/`**。
@@ -171,5 +172,5 @@ description: >-
 
 - **解释设计理念 / 目录边界取舍 / LLM-Wiki 原则**：`https://qbase.zgq.me/docs/methodology.md`
 - **查阅完整 `.qbase/config.yaml` 字段、schema 或外部应用备份契约**：`https://qbase.zgq.me/spec/protocol-v0.md`
-- **查阅全部 CLI 选项与手动安装方式**：`https://qbase.zgq.me/docs/skill.md`
+- **完整选项**见 `qbase --help`（含 `qbase ui --read-only`、`qbase skill uninstall`）。手动安装见 `https://qbase.zgq.me/docs/skill.md`。
 - **为全新环境引导人类用户从零安装与初始化**：`https://qbase.zgq.me/onboarding.md`
