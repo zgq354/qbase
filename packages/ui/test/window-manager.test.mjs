@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createLayerStore } from "../src/platform/layers/LayerStore.ts";
 import { createWindowStore } from "../src/platform/windows/WindowStore.ts";
-import { syncNativeWindowTheme } from "../src/platform/runtime.ts";
+import { consumeDesktopSession, hasDesktopInvoke, invokeDesktopCommand } from "../src/platform/host/desktop-shell.ts";
+import { createProductionHost } from "../src/platform/host/production-host.ts";
 
 test("layer order uses rank, explicit order and registration order, then compacts on cleanup", () => {
   const layers = createLayerStore();
@@ -122,22 +123,55 @@ test("Skill uninstall requires an affirmative destructive confirmation", () => {
   assert.ok(gate > 0 && gate < ui.indexOf("await uninstallMutation.mutateAsync(item.target)"));
 });
 
-test('native theme sync is fire-and-forget and ignores older shell rejection', async () => {
-  let called;
-  assert.doesNotThrow(() => syncNativeWindowTheme(true, (command, args) => {
-    called = [command, args];
-    return Promise.reject(new Error('older shell'));
-  }, 'dark'));
-  assert.deepEqual(called, ['set_window_theme', { theme: 'dark' }]);
+test("production theme sync is fire-and-forget, tolerates older shells and skips browsers", async t => {
+  const calls = [];
+  globalThis.window = { __TAURI_INTERNALS__: { invoke(command, args) {
+    calls.push([command, args]);
+    return Promise.reject(Error("older shell"));
+  } } };
+  t.after(() => { delete globalThis.window; });
+  const options = { initialSurface: "main", hostCapabilities: {} };
+  const desktop = createProductionHost({ ...options, desktop: true });
+  const browser = createProductionHost({ ...options, desktop: false });
+  assert.equal(desktop.syncWindowTheme("dark"), undefined);
+  browser.syncWindowTheme?.("light");
+  assert.equal(browser.subscribeSettingsSection, undefined);
   await new Promise(resolve => setImmediate(resolve));
-  assert.doesNotThrow(() => syncNativeWindowTheme(false, () => Promise.reject(new Error('unused')), 'light'));
-});
-
-test('production host wires theme sync to the native command', () => {
-  const host = readFileSync(new URL('../src/platform/production-host.ts', import.meta.url), 'utf8');
-  const root = source('AppRoot.tsx');
-  assert.match(host, /syncWindowTheme:\s*\(theme: ThemeMode\)/);
-  assert.match(host, /syncNativeWindowTheme\(desktop, window\.__TAURI_INTERNALS__\?\.invoke, theme\)/);
+  assert.deepEqual(calls, [["set_window_theme", { theme: "dark" }]]);
+  delete window.__TAURI_INTERNALS__;
+  assert.equal(hasDesktopInvoke(), false);
+  assert.doesNotThrow(() => desktop.syncWindowTheme("light"));
+  await assert.rejects(invokeDesktopCommand("yield_foreground", {}));
+  const root = source("AppRoot.tsx");
   assert.match(root, /runtime\?\.host\.syncWindowTheme\?\.\(theme\)/);
   assert.match(root, /\[runtime, theme\]/);
+});
+
+test("the desktop session slot is deleted even if the shell getter throws", t => {
+  globalThis.window = { get qbaseSession() { throw Error("bad injection"); } };
+  t.after(() => { delete globalThis.window; });
+  assert.throws(consumeDesktopSession, /bad injection/);
+  assert.equal("qbaseSession" in window, false);
+  assert.equal(consumeDesktopSession(), undefined);
+});
+
+test("desktop settings and main preserve native autostart and picker payloads", async t => {
+  const calls = [];
+  globalThis.window = { __TAURI_INTERNALS__: { async invoke(command, args) {
+    calls.push([command, args]);
+    if (command === "pick_vault_directory") return "chosen";
+    return { supported: true, enabled: args.enabled ?? false };
+  } } };
+  t.after(() => { delete globalThis.window; });
+  assert.equal(hasDesktopInvoke(), true);
+  const settings = createProductionHost({ desktop: true, initialSurface: "settings", hostCapabilities: { autostart: true } });
+  const main = createProductionHost({ desktop: true, initialSurface: "main", hostCapabilities: { directory_picker: true } });
+  assert.deepEqual(await settings.autostart.getStatus(), { supported: true, enabled: false });
+  assert.deepEqual(await settings.autostart.setEnabled(true), { supported: true, enabled: true });
+  assert.equal(await main.directoryPicker.pick(), "chosen");
+  assert.equal(await settings.directoryPicker.pick(), null);
+  assert.equal((await main.autostart.getStatus()).supported, false);
+  assert.deepEqual(calls, [
+    ["get_autostart_status", {}], ["set_autostart_enabled", { enabled: true }], ["pick_vault_directory", {}],
+  ]);
 });

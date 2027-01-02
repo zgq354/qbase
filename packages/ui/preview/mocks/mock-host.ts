@@ -1,4 +1,4 @@
-import { resolveGuiUpdateForConfig, type PreviewAutostartMode, type PreviewConfig, type PreviewPlatform } from "../config.ts";
+import { resolveGuiUpdateForConfig, type ParentToIframeMessage, type IframeToParentMessage, type PreviewAutostartMode, type PreviewConfig, type PreviewPlatform } from "../config.ts";
 import type { AutostartStatus, HostBridge, SettingsSection, Surface } from "../../src/platform/runtime";
 
 export type MockDirectoryPreset = {
@@ -123,7 +123,23 @@ export type MockHostController = {
   readonly setAutostartMode: (mode: PreviewAutostartMode) => void;
 };
 
+function subscribePreviewSettings(frame: Window, onSection: (section: SettingsSection) => void) {
+  const parent = frame.parent;
+  const origin = frame.location.origin;
+  const receive = (event: MessageEvent<ParentToIframeMessage>) => {
+    if (event.origin !== origin || event.source !== parent) return;
+    const data = event.data;
+    if (data?.type === "qbase-preview:settings-section" && (data.section === "about" || data.section === "cli")) {
+      onSection(data.section);
+    }
+  };
+  frame.addEventListener("message", receive);
+  parent.postMessage({ type: "qbase:settings-surface-ready" } satisfies IframeToParentMessage, origin);
+  return () => frame.removeEventListener("message", receive);
+}
+
 export type CreateMockHostOptions = {
+  frame?: Window;
   config: PreviewConfig;
   initialSettingsSection?: SettingsSection;
   onCliReady?: () => void;
@@ -134,6 +150,7 @@ export type CreateMockHostOptions = {
 };
 
 export function createMockHost({
+  frame,
   config,
   initialSettingsSection,
   onCliReady,
@@ -166,6 +183,9 @@ export function createMockHost({
     platform: config.platform,
     initialSurface: config.surface === "settings" ? "settings" : "main",
     ...(initialSettingsSection && { initialSettingsSection }),
+    ...(settings && frame && frame.parent !== frame && {
+      subscribeSettingsSection: onSection => subscribePreviewSettings(frame, onSection),
+    }),
     guiUpdate,
     ...(isDesktop && config.scenario === "manual-gui-update" && { runtimeLocation: "mounted_volume" as const }),
     ...(isDesktop && config.cli !== "legacy" && { guiVersion: config.scenario === "channel-skew" ? "0.2.0" : "0.2.0-preview.3" }),

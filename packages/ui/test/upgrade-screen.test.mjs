@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { readFileSync } from "node:fs";
-import { prepareUpgradeReload } from "../src/platform/upgrade-reload.ts";
+import { prepareUpgradeReload } from "../src/platform/host/upgrade-reload.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "vite";
@@ -89,7 +89,7 @@ test("preview prepares reload only for a browser UI upgrade", () => {
       let calls = 0, state;
       const modules = {
         "../config": { parsePreviewConfig: () => ({ host, upgradeTarget, scenario: "upgrade-required" }) },
-        "../../src/platform/upgrade-reload": { prepareUpgradeReload() { calls++; return {}; } },
+        "../../src/platform/host/upgrade-reload": { prepareUpgradeReload() { calls++; return {}; } },
         "../../src/store/app-store": { useAppStore: {
           getState: () => ({ resetForTest() {} }),
           setState(next) { state = next.upgradeRequired; },

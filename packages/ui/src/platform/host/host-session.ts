@@ -1,42 +1,11 @@
-import { isAllowedGuiDownloadUrl, parseReleaseNotes, type GuiUpdate, type ShellHint, type Scope } from "@qbase/core/daemon-protocol";
-import { parseStoredBrowserSession, type ConnectionHost, type StoredBrowserSession } from "../client.ts";
-import type { Surface, SettingsSection } from "./runtime";
+import { isAllowedGuiDownloadUrl, parseReleaseNotes, type GuiUpdate, type ShellHint } from "@qbase/core/daemon-protocol";
+import { parseStoredBrowserSession, type ConnectionHost, type StoredBrowserSession } from "../../client.ts";
+import type { Surface, SettingsSection } from "../runtime";
+import { consumeDesktopSession, yieldNativeForeground, type HostCapabilities } from "./desktop-shell.ts";
 import { prepareUpgradeReload } from "./upgrade-reload.ts";
 
 export function parseSettingsSection(value: unknown): SettingsSection | undefined {
   return value === "about" || value === "cli" ? value : undefined;
-}
-
-export type HostCapabilities = {
-  cli_launcher?: boolean;
-  service_lifecycle?: boolean;
-  service_update_all?: boolean;
-  autostart?: boolean;
-  directory_picker?: boolean;
-  settings_section_anchor?: boolean;
-};
-
-type Grant = {
-  token: string;
-  scope: Scope;
-  expiresAt?: number;
-  shell_hint?: ShellHint;
-  gui_update?: GuiUpdate;
-  gui_version?: string;
-  runtime_location?: "app_translocation" | "mounted_volume";
-  surface?: Surface;
-  settings_section?: string;
-  service_result?: "restart" | "update_core" | "update_all_gui_failed" | "update_all_gui_alternate_or_mounted_running" | "update_all_gui_target_missing" | "update_all_gui_version_mismatch" | "update_all_gui_duplicate_app" | "failed";
-  host_capabilities?: HostCapabilities;
-};
-
-declare global {
-  interface Window {
-    qbaseSession?: string | Grant;
-    __TAURI_INTERNALS__?: {
-      invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
-    };
-  }
 }
 
 function parseSurfaceFromHash(hash: string): Surface {
@@ -168,8 +137,7 @@ export function initializeHostSession() {
 }
 
 export function createHostSession() {
-  let injected = window.qbaseSession;
-  delete window.qbaseSession;
+  let injected = consumeDesktopSession();
 
   const hint = typeof injected === "object" && injected?.surface === "main" ? injected.shell_hint : undefined;
   const shellHint: ShellHint | undefined = hint === "welcome" || hint === "workspace" ? hint : undefined;
@@ -242,8 +210,7 @@ export function createHostSession() {
     },
     // Best-effort foreground handoff for external GUI launches (runtime-and-ipc.md §9.2).
     async yieldForeground() {
-      const invoke = window.__TAURI_INTERNALS__?.invoke;
-      if (desktop && invoke) await invoke("yield_foreground", {}).catch(() => {});
+      if (desktop) await yieldNativeForeground();
     },
   };
   return {

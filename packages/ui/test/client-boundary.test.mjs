@@ -37,11 +37,11 @@ const badGlobals = [
   'matchMedia("print")', "({ history })",
 ].map((expression, i) => fixture("global" + i, `function nested() { return () => ${expression}; }`));
 const badImports = [
-  'import { createProductionHost } from "../platform/production-host";',
+  'import { createProductionHost } from "../platform/host/production-host";',
   'export * from "../AppRoot";',
   'import("react-dom/client");',
   'require("../surfaces/MainWindowSurface");',
-  'type Host = import("../platform/production-host").Host;',
+  'type Host = import("../platform/host/production-host").Host;',
   'import { type UpgradeRequired, useAppStore } from "../store/app-store";',
 ].map((code, i) => fixture("dependency" + i, code));
 
@@ -63,6 +63,20 @@ const drift = [
   apiFixture("alias", base, "{ read(): void; extra(): void }"),
   apiFixture("union", base, "{ read(): void } | { read(): void; extra(): void }"),
 ];
+
+const commandFixture = fixture("commands", `
+  import { invokeDesktopCommand } from "../platform/host/desktop-shell";
+  const directory: Promise<string | null> = invokeDesktopCommand("pick_vault_directory", {});
+  invokeDesktopCommand("run_service_action", { request: { action: "restart" } });
+  // @ts-expect-error unknown command
+  invokeDesktopCommand("open_vault", {});
+  // @ts-expect-error parameterless command
+  invokeDesktopCommand("yield_foreground", { enabled: true });
+  // @ts-expect-error service actions are nested
+  invokeDesktopCommand("run_service_action", { action: "restart" });
+  // @ts-expect-error enabled must be a boolean
+  invokeDesktopCommand("set_autostart_enabled", { enabled: 1 });
+`);
 
 const load = host.getSourceFile.bind(host);
 host.getSourceFile = (file, ...args) => files.has(file)
@@ -162,4 +176,38 @@ test("resolved spreads, index signatures, masked returns, union drift and diagno
   checkMembers(valid, ["read"]);
   assert.throws(() => checkMembers(invalid, ["read"]), /type diagnostics/);
   for (const path of drift) assert.throws(() => checkMembers(path, ["read"]), /Client (index signature|member drift)/, path);
+});
+
+const shellFile = root + "src/platform/host/desktop-shell.ts";
+const shellMarkers = [
+  "__TAURI_INTERNALS__", "qbaseSession", "__qbasePendingSettingsSection", "qbase:settings-section",
+  "set_window_theme", "yield_foreground", "get_cli_launcher_status", "ensure_cli_launcher",
+  "run_service_action", "get_autostart_status", "set_autostart_enabled", "pick_vault_directory",
+];
+
+function checkShellBoundary(path, source) {
+  assert.ok(!source.includes("qbase:settings-surface-ready"), path + ": preview handshake");
+  if (path === shellFile) return;
+  for (const marker of shellMarkers) {
+    assert.ok(!source.includes(marker), path + ": shell access " + marker);
+  }
+  assert.doesNotMatch(source, /\binterface\s+Window\b/, path + ": Window extension");
+}
+
+test("desktop-shell owns all native globals and commands, preview handshake stays outside src", () => {
+  checkedFile(commandFixture);
+  const files = ts.sys.readDirectory(root + "src", [".ts", ".tsx"]);
+  assert.ok(files.includes(shellFile));
+  assert.ok(files.includes(root + "src/surfaces/SettingsWindowSurface.tsx"));
+  for (const file of files) checkShellBoundary(file, ts.sys.readFile(file));
+  const surface = root + "src/example.tsx";
+  checkShellBoundary(surface, "host.subscribeSettingsSection?.(receive)");
+  checkShellBoundary(shellFile, "interface Window { qbaseSession?: string }");
+  for (const name of shellMarkers) {
+    assert.throws(() => checkShellBoundary(surface, `window["${name}"]`), /shell access/);
+  }
+  assert.throws(() => checkShellBoundary(surface, "interface Window {}"), /Window extension/);
+  for (const file of [surface, shellFile]) {
+    assert.throws(() => checkShellBoundary(file, "qbase:settings-surface-ready"), /preview handshake/);
+  }
 });

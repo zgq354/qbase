@@ -3,8 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { connect as connectClient } from "../src/client.ts";
-import { createHostSession } from "../src/platform/host-session.ts";
-import { createProductionHost } from "../src/platform/production-host.ts";
+import { createHostSession } from "../src/platform/host/host-session.ts";
+import { createProductionHost } from "../src/platform/host/production-host.ts";
 
 function createSession() {
   const { connection, presentation } = createHostSession();

@@ -45,27 +45,15 @@ export function SettingsWindowSurface({
   const suppressedInitialSection = useRef<SettingsSection | undefined>(undefined);
   const [requestedSection, setRequestedSection] = useState<{ section: SettingsSection; nonce: number }>();
   useEffect(() => {
-    const applySection = (value: unknown) => {
-      if (value !== "about" && value !== "cli") return;
+    // 订阅时同步送达的是宿主保留的新请求，不能再用旧的初始区段覆盖它。
+    let subscribing = true;
+    const stop = host.subscribeSettingsSection?.(value => {
+      if (subscribing) suppressedInitialSection.current = section;
       setRequestedSection({ section: value, nonce: ++sectionNonce.current });
-    };
-    const receive = (event: Event) => {
-      const value = (event as CustomEvent<{ section?: unknown }>).detail?.section;
-      delete (window as any).__qbasePendingSettingsSection;
-      applySection(value);
-    };
-    window.addEventListener("qbase:settings-section", receive);
-    const pending = (window as any).__qbasePendingSettingsSection;
-    delete (window as any).__qbasePendingSettingsSection;
-    if (pending === "about" || pending === "cli") {
-      suppressedInitialSection.current = section;
-      applySection(pending);
-    }
-    if (window.parent !== window) {
-      window.parent.postMessage({ type: "qbase:settings-surface-ready" }, window.location.origin);
-    }
-    return () => window.removeEventListener("qbase:settings-section", receive);
-  }, []);
+    });
+    subscribing = false;
+    return stop;
+  }, [host]);
   useEffect(() => {
     if (section !== "about" && section !== "cli") {
       suppressedInitialSection.current = undefined;

@@ -1049,6 +1049,57 @@ test("main client snapshots replace stale tray entries, including after reload i
   assert.equal(updateTrayVaults(tray, { action: "snapshot", vaults: [tray[0], tray[0]] }), tray);
 });
 
+test("preview settings subscribes before ready, replays the latest pending anchor and reuses its frame", async t => {
+  const { vite, dom, root, createElement, flushSync } = await mountPreviewDom(t);
+  const { PreviewShell } = await vite.ssrLoadModule("/preview/shell/PreviewShell.tsx");
+  flushSync(() => root.render(createElement(PreviewShell)));
+  const origin = dom.location.origin;
+  const find = surface => document.querySelector(`[data-preview-surface="${surface}"]`);
+  const send = (source, data) => flushSync(() =>
+    dom.dispatchEvent(new dom.MessageEvent("message", { source, origin, data })));
+  const main = new dom.EventTarget();
+  Object.defineProperty(find("main"), "contentWindow", { value: main });
+  const open = section => send(main, { type: "qbase-preview:open-settings", section });
+  open("about");
+  const frame = find("settings");
+  assert.equal(new URL(frame.src).searchParams.get("section"), "about");
+  const child = new dom.EventTarget();
+  Object.defineProperty(frame, "contentWindow", { value: child });
+  child.location = { origin };
+  const handshake = [];
+  child.parent = { postMessage(data, target) {
+    handshake.push([data, target]);
+    send(child, data);
+  } };
+  const receive = (section, source = child.parent, from = origin) =>
+    child.dispatchEvent(new dom.MessageEvent("message", {
+      source, origin: from, data: { type: "qbase-preview:settings-section", section },
+    }));
+  child.postMessage = (data, target) => {
+    assert.equal(target, origin);
+    assert.equal(data.type, "qbase-preview:settings-section");
+    receive(data.section);
+  };
+  const { host } = createMockHost({
+    config: { ...DEFAULT_PREVIEW_CONFIG, host: "desktop", surface: "settings" }, frame: child,
+  });
+  open("about");
+  open("cli");
+  const delivered = [];
+  const stop = host.subscribeSettingsSection(section => delivered.push(section));
+  assert.deepEqual(handshake, [[{ type: "qbase:settings-surface-ready" }, origin]]);
+  assert.deepEqual(delivered, ["cli"]);
+  receive("about", main);
+  receive("about", child.parent, "https://example.invalid");
+  receive("invalid");
+  for (const section of ["about", "cli", "cli"]) open(section);
+  assert.equal(find("settings"), frame);
+  assert.deepEqual(delivered, ["cli", "about", "cli", "cli"]);
+  stop();
+  open("about");
+  assert.equal(delivered.length, 4);
+});
+
 test("shell accepts main snapshots, isolates modal focus and resets hidden windows while unframed", async t => {
   const { vite, dom, root, createElement, flushSync } = await mountPreviewDom(t);
   const { PreviewShell } = await vite.ssrLoadModule("/preview/shell/PreviewShell.tsx");
@@ -1209,6 +1260,43 @@ async function assertDisclosurePanels(container) {
 // Playwright module entry when using an external browser installation.
 if (process.env.QBASE_PREVIEW_URL) {
   for (const engine of ["chromium", "firefox"]) {
+    test(`${engine} settings iframe handshake forwards pending and repeated anchors`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+      page.setDefaultTimeout(6000);
+      const url = new URL(process.env.QBASE_PREVIEW_URL);
+      url.search = "?host=desktop&surface=main&frame=1&env=skill-blocked&cli=disabled";
+      const resume = Promise.withResolvers();
+      t.after(() => resume.resolve());
+      await page.route("**/app.html?*", async route => {
+        if (new URL(route.request().url()).searchParams.get("surface") === "settings") await resume.promise;
+        await route.continue();
+      });
+      await page.goto(url.href);
+      const main = page.frameLocator('[data-preview-surface="main"]');
+      await main.getByText("应用接入", { exact: true }).first().click();
+      const cli = main.getByText("前往设置补齐", { exact: true });
+      const about = main.getByText("更新本地服务", { exact: true });
+      await about.waitFor();
+      await cli.click();
+      const settings = page.locator('[data-preview-surface="settings"]');
+      await settings.waitFor();
+      assert.equal(new URL(await settings.getAttribute("src"), url).searchParams.get("section"), "cli");
+      // Keep the settings document pending while the mounted main window sends a newer intent.
+      await about.dispatchEvent("click");
+      resume.resolve();
+      const frame = settings.contentFrame();
+      await frame.locator("#settings-about.settings-anchor-highlight").waitFor();
+      await cli.dispatchEvent("click");
+      await frame.locator("#settings-cli.settings-anchor-highlight").waitFor();
+      await about.dispatchEvent("click");
+      await frame.locator("#settings-about.settings-anchor-highlight").waitFor();
+      assert.equal(await settings.count(), 1);
+      assert.equal(new URL(await settings.getAttribute("src"), url).searchParams.get("section"), "cli");
+    });
+
     test(`${engine} contains overflow across consecutive viewport resizes`, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();

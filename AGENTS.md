@@ -55,7 +55,8 @@
 - 功能模块以 `modules/<module>/<module>.tsx` 为同名入口，使用 kebab-case，不建 `index.ts(x)` 聚合导出。共享的非 React 逻辑按语义放在同级文件，如 `integrations/integration-clients.ts`，避免 `helpers.ts`、`common.ts`。
 - 通用单文件组件平铺在 `components/`。由窗口系统命令式管理的复用组件放在 `components/windows/`，如 `ConfirmDialog.tsx`。多文件复杂组件或成组基础组件按需在 `components/` 下建并列分类目录，不预建空目录。
 - `platform/` 封装宿主与平台服务（`HostBridge`、`layers/`、`windows/`、`module-loader.ts`），不承载业务规则。`data/` 集中管理 API 与 Query 契约，`store/` 只存 UI 交互状态，`surfaces/` 组装窗口。`preview/` 与生产 `dist/` 严格隔离。
-- UI 入口须在创建路由前同步调用 `initializeHostSession()`，消费桌面注入和浏览器一次性票据并规范化 URL。宿主调用、存储和唤醒订阅由 `platform/` 适配。连接私有回调与公开 `HostBridge` 分开传递，令牌、实例绑定、写回执和停止控制留在连接内。
+- UI 入口须在创建路由前同步调用 `initializeHostSession()`，消费桌面注入和浏览器一次性票据并规范化 URL。宿主调用、存储和唤醒订阅由 `platform/host/` 适配。连接私有回调与公开 `HostBridge` 分开传递，令牌、实例绑定、写回执和停止控制留在连接内。
+- `platform/runtime.ts` 定义公共 `HostBridge` 与 `AppRuntime`。生产源码中只有 `platform/host/desktop-shell.ts` 可声明桌面壳注入、调用原生命令、打开壳拦截的设置窗与接收壳事件。设置表面只通过 `HostBridge.subscribeSettingsSection` 接收入站请求，预览父子窗握手留在 `preview/`。
 - `src/client.ts` 和后续 `src/api/<domain>.ts` 禁止直接访问宿主全局或反向导入生产宿主与渲染模块。冻结 `Client` 扁平成员，素材库、工作区等独立业务域需在 `api/<domain>.ts` 实现，不向 `connect()` 追加。边界由 `packages/ui/test/client-boundary.test.mjs` 随 `pnpm verify` 检查。
 
 ## 3. 分支保护、Trunk-Based 协作与发布兼容原则

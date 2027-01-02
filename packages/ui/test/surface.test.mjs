@@ -6,8 +6,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-import { initializeHostSession, createHostSession, parseSettingsSection } from "../src/platform/host-session.ts";
-import { createProductionHost } from "../src/platform/production-host.ts";
+import { initializeHostSession, createHostSession, parseSettingsSection } from "../src/platform/host/host-session.ts";
+import { createProductionHost } from "../src/platform/host/production-host.ts";
 
 const uiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -73,7 +73,7 @@ test("settings anchors connect the update CTA, integration CTA, and update refre
   assert.match(settings, /id="settings-cli"/);
   assert.match(settings, /id="settings-about"/);
   const settingsSurface = readFileSync(resolve(uiRoot, "src/surfaces/SettingsWindowSurface.tsx"), "utf8");
-  assert.match(settingsSurface, /qbase:settings-section/);
+  assert.match(settingsSurface, /host\.subscribeSettingsSection/);
   assert.match(settingsSurface, /sectionRequest=\{requestedSection\}/);
   assert.match(settings, /selected === "about"[\s\S]*?updateCheck\.refetch\(\)/);
 });
@@ -81,16 +81,15 @@ test("settings anchors connect the update CTA, integration CTA, and update refre
 test("settings surface retains section events before its lazy module mounts", () => {
   const surface = readFileSync(resolve(uiRoot, "src/surfaces/SettingsWindowSurface.tsx"), "utf8");
   const settings = readFileSync(resolve(uiRoot, "src/modules/settings/settings.tsx"), "utf8");
-  assert.match(surface, /addEventListener\("qbase:settings-section", receive\)/);
+  assert.match(surface, /host\.subscribeSettingsSection\?\.\(/);
   assert.match(surface, /setRequestedSection\(\{ section: value, nonce: \+\+sectionNonce\.current \}\)/);
   assert.match(surface, /sectionRequest=\{requestedSection\}/);
-  assert.match(surface, /const pending = \(window as any\).__qbasePendingSettingsSection/);
-  assert.match(surface, /delete \(window as any\).__qbasePendingSettingsSection/);
+  assert.doesNotMatch(surface, /window as any|postMessage|__qbasePendingSettingsSection|qbase:settings-section/);
   assert.match(settings, /sectionRequest\.nonce === handledSectionNonce\.current/);
   assert.match(settings, /focusSettingsSection\(sectionRequest\.section\)/);
 });
 
-test("a retained CLI request wins over an initial About prop under StrictMode effects", () => {
+test("a retained CLI request wins over an initial About prop under StrictMode effects", t => {
   const surfaceSource = readFileSync(resolve(uiRoot, "src/surfaces/SettingsWindowSurface.tsx"), "utf8");
   const { outputText } = ts.transpileModule(surfaceSource, {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
@@ -106,12 +105,15 @@ test("a retained CLI request wins over an initial About prop under StrictMode ef
   fakeWindow.parent = fakeWindow;
   fakeWindow.__qbasePendingSettingsSection = "cli";
   globalThis.window = fakeWindow;
+  t.after(() => { delete globalThis.window; });
+  const host = createProductionHost({ desktop: true, initialSurface: "settings", hostCapabilities: {} });
+  const cleanups = [];
   const react = {
     Suspense: "suspense",
     lazy: () => function LazySettings() {},
     useRef: current => ({ current }),
     useState: initial => [initial, request => consumed.push(request)],
-    useEffect: effect => { effect()?.(); effect(); },
+    useEffect: effect => { effect()?.(); cleanups.push(effect()); },
   };
   const mocks = {
     "../data/preferences": { supportsPreferences: () => false },
@@ -122,7 +124,7 @@ test("a retained CLI request wins over an initial About prop under StrictMode ef
     react,
     "../client": {},
     "@qbase/core/daemon-protocol": {},
-    "../platform/runtime": { useHostBridge: () => ({ autostart: { supported: false } }) },
+    "../platform/runtime": { useHostBridge: () => host },
     "../components/CopyCommandButton": { CopyCommandButton: "copy" },
     "../store/app-store": { useAppStore: selector => selector({ sessionExpired: false }) },
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
@@ -141,7 +143,17 @@ test("a retained CLI request wins over an initial About prop under StrictMode ef
   assert.deepEqual(consumed, [{ section: "cli", nonce: 1 }]);
   assert.equal(fakeWindow.__qbasePendingSettingsSection, undefined);
   assert.equal(eventListeners.has("qbase:settings-section"), true);
-  delete globalThis.window;
+  for (const section of ["invalid", "about", "cli", "cli"]) {
+    fakeWindow.__qbasePendingSettingsSection = section;
+    eventListeners.get("qbase:settings-section")(new CustomEvent("qbase:settings-section", { detail: { section } }));
+    assert.equal("__qbasePendingSettingsSection" in fakeWindow, false);
+  }
+  assert.deepEqual(consumed, [
+    { section: "cli", nonce: 1 }, { section: "about", nonce: 2 },
+    { section: "cli", nonce: 3 }, { section: "cli", nonce: 4 },
+  ]);
+  for (const cleanup of cleanups) cleanup?.();
+  assert.equal(eventListeners.has("qbase:settings-section"), false);
 });
 
 test("browser mode preserves hash route path when no one-time ticket is present", async (t) => {
@@ -385,14 +397,14 @@ for (const [scenario, hash, normalized] of [
       for (const key of ["window", "document", "location", "history"]) delete globalThis[key];
     });
     const modules = {
-      "./platform/host-session": { initializeHostSession },
+      "./platform/host/host-session": { initializeHostSession },
       "./router": { createAppRouter() {
         calls.push("router");
         assert.equal("qbaseSession" in window, false);
         assert.equal(location.hash || "/", normalized);
         return { history: { location: { pathname: location.hash.slice(1) } } };
       } },
-      "./platform/production-host": { createProductionHost(presentation) {
+      "./platform/host/production-host": { createProductionHost(presentation) {
         calls.push("host");
         const host = createProductionHost(presentation);
         assert.equal(host.desktop, desktop);

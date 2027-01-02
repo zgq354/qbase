@@ -1,4 +1,4 @@
-import { prepareUpgradeReload } from "../../src/platform/upgrade-reload";
+import { prepareUpgradeReload } from "../../src/platform/host/upgrade-reload";
 import { createRoot } from "react-dom/client";
 import { useAppStore } from "../../src/store/app-store";
 import { parsePreviewConfig } from "../config";
