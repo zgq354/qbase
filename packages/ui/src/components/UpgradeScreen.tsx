@@ -3,7 +3,7 @@ import type { UpgradeRequired } from "../store/app-store";
 
 export function UpgradeScreen({ desktop, state }: { desktop: boolean; state: UpgradeRequired }) {
   const [attempted, setAttempted] = useState(false);
-  const reload = !attempted && !desktop && state.canReload && state.target === "ui" && state.reload;
+  const reload = !attempted && !desktop && state.canReload && state.target === "ui" && state.reload?.available() && state.reload;
 
   return (
     <main className="expired-screen">
@@ -13,7 +13,7 @@ export function UpgradeScreen({ desktop, state }: { desktop: boolean; state: Upg
         {desktop ? (
           <p>请关闭此窗口，从系统托盘重新打开。如果仍有提示，请从 <strong>https://<wbr />qbase.zgq.me/</strong> 下载最新版。</p>
         ) : reload ? (
-          <button type="button" className="primary" onClick={() => { setAttempted(true); reload(); }}>重新加载页面</button>
+          <button type="button" className="primary" onClick={() => { setAttempted(true); reload.run(); }}>重新加载页面</button>
         ) : (
           <p>请更新并重启 qbase，然后从应用重新打开页面。</p>
         )}

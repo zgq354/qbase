@@ -48,10 +48,15 @@ type Grant = { token: string; scope: Scope; expiresAt?: number };
 
 type BrowserSessionHost = {
   readBrowserSession(): StoredBrowserSession | null;
-  writeBrowserSession(session: StoredBrowserSession): void;
-  clearBrowserSession(expectedInstance?: string, expectedToken?: string): void;
+  snapshotBrowserSession(): {
+    session: StoredBrowserSession | null;
+    isCurrent(): boolean;
+    publish(session: StoredBrowserSession): "saved" | "changed" | "unavailable";
+    discard(): void;
+  };
+  clearBrowserSession(expectedInstance: string, expectedToken: string): void;
   subscribeStorage(change: (session: StoredBrowserSession | null) => void): () => void;
-  prepareUpgradeReload(instanceId: string): (() => void) | undefined;
+  prepareUpgradeReload(instanceId: string): UpgradeRequired["reload"];
 };
 
 export type ConnectionHost = {
@@ -138,12 +143,13 @@ export async function connect(
   let token = "";
   let unsubscribeStorage: (() => void) | undefined;
   let verifiedInstance: string | undefined;
+  let persisted = false;
   let halted = false;
 
   function upgrade(target: UpgradeRequired["target"], message: string, minUiRev?: number): never {
     if (!halted) {
       halted = true;
-      const stored = target === "ui" && verifiedInstance && browser ? browser.readBrowserSession() : null;
+      const stored = target === "ui" && verifiedInstance && persisted && browser ? browser.readBrowserSession() : null;
       const canReload = stored !== null && stored.instanceId === verifiedInstance &&
         stored.token === token && stored.expiresAt > Date.now();
       token = "";
@@ -179,8 +185,9 @@ export async function connect(
     return id;
   }
 
+  const snapshot = browser?.snapshotBrowserSession();
   const instance = await identity(AbortSignal.timeout(5000));
-  if (browser) {
+  if (snapshot) {
     if (currentTicket) {
       const r = await send("/v1/auth/exchange", {
         method: "POST",
@@ -207,14 +214,18 @@ export async function connect(
       }
       const scope: Scope = isValidScope(data.scope) ? data.scope : "read";
       const expiresAt = data.expires_at;
-      browser.writeBrowserSession({ instanceId: instance, token: data.session_token, scope, expiresAt });
+      const result = snapshot.publish({ instanceId: instance, token: data.session_token, scope, expiresAt });
+      if (result === "changed") throw Error(expired);
+      persisted = result === "saved";
       grant = { token: data.session_token, scope, expiresAt };
     } else {
-      const stored = browser.readBrowserSession();
+      if (!snapshot.isCurrent()) throw Error(expired);
+      const stored = snapshot.session;
       if (!stored || stored.instanceId !== instance || stored.expiresAt <= Date.now() || !isValidToken(stored.token)) {
-        browser.clearBrowserSession();
+        snapshot.discard();
         throw Error();
       }
+      persisted = true;
       grant = { token: stored.token, scope: stored.scope, expiresAt: stored.expiresAt };
     }
   }

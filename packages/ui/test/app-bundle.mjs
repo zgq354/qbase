@@ -22,7 +22,7 @@ export function buildTestApp() {
         export { QueryObserver } from "@tanstack/react-query";
         export { decodeVaults } from "@qbase/core/daemon-protocol";
         export { createDaemonQueryClient, publishSkills, qbaseKeys } from "./src/data/queries";
-        export { createMockClient } from "./preview/mocks/mock-client";
+        export { createMockClient, createMockRegistry } from "./preview/mocks/mock-client";
         export { createMockHost } from "./preview/mocks/mock-host";
         export { DEFAULT_PREVIEW_CONFIG } from "./preview/config";
       `,

@@ -44,43 +44,56 @@ function parseSurfaceFromHash(hash: string): Surface {
   if (trimmed === "/settings" || trimmed.startsWith("/settings?") || trimmed === "surface=settings") {
     return "settings";
   }
+  if (trimmed.startsWith("/")) return "main";
   const params = new URLSearchParams(trimmed);
   return params.get("surface") === "settings" ? "settings" : "main";
 }
 
 const BROWSER_SESSION_STORAGE_KEY = "qbase:browser-session:v1";
 
-function readBrowserSession(): StoredBrowserSession | null {
+// null 表示确实没有记录，undefined 表示无法读取，后者不得授权覆盖或清除。
+function readRawSession(): string | null | undefined {
   try {
-    if (typeof localStorage === "undefined") return null;
-    return parseStoredBrowserSession(localStorage.getItem(BROWSER_SESSION_STORAGE_KEY));
+    return localStorage.getItem(BROWSER_SESSION_STORAGE_KEY);
   } catch {
-    return null;
+    return undefined;
   }
 }
 
-function writeBrowserSession(session: StoredBrowserSession): void {
-  try {
-    if (typeof localStorage === "undefined") return;
-    localStorage.setItem(BROWSER_SESSION_STORAGE_KEY, JSON.stringify(session));
-  } catch {}
+function readBrowserSession(): StoredBrowserSession | null {
+  return parseStoredBrowserSession(readRawSession() ?? null);
 }
 
-function clearBrowserSession(expectedInstance?: string, expectedToken?: string): void {
-  try {
-    if (typeof localStorage === "undefined") return;
-    if (expectedInstance !== undefined || expectedToken !== undefined) {
-      const current = parseStoredBrowserSession(localStorage.getItem(BROWSER_SESSION_STORAGE_KEY));
-      if (
-        current &&
-        ((expectedInstance !== undefined && current.instanceId !== expectedInstance) ||
-          (expectedToken !== undefined && current.token !== expectedToken))
-      ) {
-        return;
+// 比对等待网络期间的变更。localStorage 没有跨标签的原子比较交换。
+function snapshotBrowserSession() {
+  const raw = readRawSession();
+  const isCurrent = () => raw !== undefined && readRawSession() === raw;
+  return {
+    session: parseStoredBrowserSession(raw ?? null),
+    isCurrent,
+    publish(session: StoredBrowserSession): "saved" | "changed" | "unavailable" {
+      const current = readRawSession();
+      if (current === undefined || raw === undefined) return "unavailable";
+      if (current !== raw) return "changed";
+      try {
+        localStorage.setItem(BROWSER_SESSION_STORAGE_KEY, JSON.stringify(session));
+        return "saved";
+      } catch {
+        return "unavailable";
       }
-    }
-    localStorage.removeItem(BROWSER_SESSION_STORAGE_KEY);
-  } catch {}
+    },
+    discard() {
+      if (raw !== null && isCurrent()) {
+        try { localStorage.removeItem(BROWSER_SESSION_STORAGE_KEY); } catch {}
+      }
+    },
+  };
+}
+
+function clearBrowserSession(expectedInstance: string, expectedToken: string): void {
+  const current = readBrowserSession();
+  if (current?.instanceId !== expectedInstance || current.token !== expectedToken) return;
+  try { localStorage.removeItem(BROWSER_SESSION_STORAGE_KEY); } catch {}
 }
 
 function subscribeStorage(change: (session: StoredBrowserSession | null) => void) {
@@ -145,8 +158,16 @@ function parseHostCapabilities(raw: unknown): HostCapabilities {
   };
 }
 
-// 必须在路由读取 hash 前同步执行。公开宿主只接收 presentation。
+const initializedDocuments = new WeakSet<Document>();
+
+// 在入口第一次读路由前执行。即使清理失败，同一文档也不能降级为浏览器重新启动。
 export function initializeHostSession() {
+  if (initializedDocuments.has(document)) throw Error("宿主会话已初始化");
+  initializedDocuments.add(document);
+  return createHostSession();
+}
+
+export function createHostSession() {
   let injected = window.qbaseSession;
   delete window.qbaseSession;
 
@@ -154,11 +175,14 @@ export function initializeHostSession() {
   const shellHint: ShellHint | undefined = hint === "welcome" || hint === "workspace" ? hint : undefined;
   const desktop = !!injected;
   const rawHash = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
-  let ticket = new URLSearchParams(rawHash).get("ticket");
+  const route = rawHash.startsWith("/");
+  const queryStart = rawHash.indexOf("?");
+  const params = new URLSearchParams(route ? (queryStart < 0 ? "" : rawHash.slice(queryStart + 1)) : rawHash);
+  let ticket = route ? null : params.get("ticket");
 
   const initialSettingsSection: SettingsSection | undefined = typeof injected === "object"
     ? parseSettingsSection(injected?.settings_section)
-    : parseSettingsSection(new URLSearchParams(rawHash.startsWith("/") ? rawHash.split("?")[1] ?? "" : rawHash).get("section"));
+    : parseSettingsSection(params.get("section"));
 
   const initialSurface: Surface =
     typeof injected === "object" && injected?.surface === "settings"
@@ -170,7 +194,13 @@ export function initializeHostSession() {
   function resolveInitialBrowserUrl(): string {
     if (desktop) return "/";
     if (initialSurface === "settings") return initialSettingsSection ? `#/settings?section=${initialSettingsSection}` : "#/settings";
-    if (!ticket && rawHash.startsWith("/")) return "#" + rawHash;
+    if (route) {
+      if (!params.has("ticket")) return "#" + rawHash;
+      // 只剥离保留键，避免重编码其余路由参数。
+      const remaining = rawHash.slice(queryStart + 1).split("&")
+        .filter(part => !new URLSearchParams(part).has("ticket")).join("&");
+      return "#" + rawHash.slice(0, queryStart) + (remaining ? "?" + remaining : "");
+    }
     return "/";
   }
 
@@ -199,14 +229,15 @@ export function initializeHostSession() {
   const connection: ConnectionHost = {
     shellHint, expired, onWake,
     browser: desktop ? undefined : {
-      readBrowserSession, writeBrowserSession, clearBrowserSession, subscribeStorage, prepareUpgradeReload,
+      readBrowserSession, snapshotBrowserSession, clearBrowserSession, subscribeStorage, prepareUpgradeReload,
     },
     takeCredentials() {
-      const grant = typeof injected === "string" ? { token: injected, scope: "read" as const }
-        : injected && { token: injected.token, scope: injected.scope };
-      injected = undefined;
+      const current = injected;
       const currentTicket = ticket;
+      injected = undefined;
       ticket = null;
+      const grant = typeof current === "string" ? { token: current, scope: "read" as const }
+        : current && { token: current.token, scope: current.scope };
       return { grant, ticket: currentTicket };
     },
     // Best-effort foreground handoff for external GUI launches (runtime-and-ipc.md §9.2).

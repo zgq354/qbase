@@ -12,7 +12,7 @@ for (const name of ["window", "document", "self", "location", "history", "HTMLEl
 
 const { AppRoot, createAppRouter, createRoot, createElement, createMemoryHistory, createMockClient,
   createMockHost, DEFAULT_PREVIEW_CONFIG, createDaemonQueryClient, qbaseKeys, useAppStore, toast,
-  publishSkills, QueryObserver, decodeVaults } = buildTestApp();
+  publishSkills, QueryObserver, decodeVaults, createMockRegistry } = buildTestApp();
 test.after(() => dom.close());
 
 async function until(check) {
@@ -29,10 +29,10 @@ const dialogOption = title => [...document.querySelectorAll('[role="dialog"] .co
   .find(card => card.textContent.includes(title));
 const click = async label => (await until(() => button(label))).click();
 
-async function mount(t, host = "browser-rw", surface = "main", missing = false, configureClient, overrides = {}) {
+async function mount(t, host = "browser-rw", surface = "main", missing = false, configureClient, overrides = {}, registry) {
   useAppStore.getState().resetForTest();
   const config = { ...DEFAULT_PREVIEW_CONFIG, host, surface, ...overrides };
-  const client = createMockClient({ config });
+  const client = createMockClient({ config, registry });
   configureClient?.(client);
   const read = client.read.bind(client);
   if (missing) client.read = async (path, ...args) => {
@@ -107,53 +107,79 @@ test("desktop settings becomes interactive with an empty registry", async t => {
   assert.equal(button("取消跟踪"), undefined);
 });
 
-test("independent windows reconcile a missed registry change on focus and a stream gap on ready", async t => {
+test("independent mock subscriptions reconcile only the settings cache on focus and resumed ready", async t => {
+  const config = { ...DEFAULT_PREVIEW_CONFIG, host: "desktop", surface: "main" };
+  const registry = createMockRegistry();
+  const mainClient = createMockClient({ config, registry });
+  const main = createDaemonQueryClient();
+  const mainStream = new AbortController();
+  const mainEvents = [];
+  const observer = new QueryObserver(main, {
+    queryKey: qbaseKeys.vaults,
+    queryFn: ({ signal }) => mainClient.read("vaults", decodeVaults, signal),
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  const watching = mainClient.events("", mainStream.signal, event => {
+    mainEvents.push(event.type);
+    if (event.type === "vaults.changed") void main.invalidateQueries({ queryKey: qbaseKeys.vaults });
+  }, () => assert.fail("main stream interrupted"));
+  t.after(async () => { mainStream.abort(); await watching; unsubscribe(); main.clear(); });
+  const [first, second] = (await observer.refetch()).data;
+
+  // Exercise the real settings surface and its cache. We control mock delivery here,
+  // not HTTP retry timing (covered by browser-session.test.mjs).
   const outage = new AbortController();
   const resume = Promise.withResolvers();
   t.after(() => resume.resolve());
-  const dropped = [];
+  const settingsEvents = [];
+  let reconnect;
   const settings = await mount(t, "desktop", "settings", false, client => {
     const events = client.events.bind(client);
-    client.events = async (key, signal, emit, reconnect) => {
-      assert.equal(key, "");
+    client.events = async (key, signal, emit, onReconnect) => {
+      reconnect = t.mock.fn(onReconnect);
+      const deliver = event => { settingsEvents.push(event.type); emit(event); };
       await events(key, AbortSignal.any([signal, outage.signal]), event => {
-        if (event.type === "vaults.changed") dropped.push(event);
-        else emit(event);
+        if (event.type === "vaults.changed") settingsEvents.push("dropped");
+        else deliver(event);
       }, reconnect);
       if (signal.aborted) return;
       reconnect();
       await resume.promise;
-      return events(key, signal, emit, reconnect);
+      return events(key, signal, deliver, reconnect);
     };
-  });
-  await until(() => settings.list()?.length === 2 && !settings.queryClient.isFetching());
-  // Share the mock service's registry only. No events reach the settings window during writes.
-  const main = createDaemonQueryClient();
-  const observer = new QueryObserver(main, {
-    queryKey: qbaseKeys.vaults,
-    queryFn: ({ signal }) => settings.client.read("vaults", decodeVaults, signal),
-  });
-  const unsubscribe = observer.subscribe(() => {});
-  t.after(() => { unsubscribe(); main.clear(); });
-  const [first, second] = (await observer.refetch()).data;
-  const remove = async key => {
-    await settings.client.unregisterVault(key);
-    await main.invalidateQueries({ queryKey: qbaseKeys.vaults });
-    return observer.getCurrentResult().data;
-  };
-  assert.deepEqual(await remove(first.vaultKey), [second]);
-  assert.equal(dropped.length, 1);
-  assert.equal(settings.list().length, 2);
+  }, {}, registry);
+  assert.notEqual(mainClient, settings.client);
+  assert.notEqual(main, settings.queryClient);
+  await until(() => settings.list() && !settings.queryClient.isFetching());
+  assert.deepEqual(settings.list(), [first, second]);
+  const mainList = () => observer.getCurrentResult().data;
+  const updates = cache => cache.getQueryState(qbaseKeys.vaults).dataUpdateCount;
+
+  await mainClient.unregisterVault(first.vaultKey);
+  await until(() => mainList().length === 1);
+  assert.deepEqual(mainList(), [second]);
+  assert.deepEqual(settingsEvents, ["ready", "dropped"]);
+  assert.deepEqual(settings.list(), [first, second]);
   window.dispatchEvent(new Event("focus"));
   await until(() => settings.list().length === 1);
   assert.deepEqual(settings.list(), [second]);
 
   outage.abort();
-  assert.deepEqual(await remove(second.vaultKey), []);
+  await until(() => reconnect.mock.callCount() === 1);
+  const before = updates(settings.queryClient);
+  await mainClient.unregisterVault(second.vaultKey);
+  await until(() => mainList().length === 0);
+  assert.deepEqual(mainEvents, ["ready", "vaults.changed", "vaults.changed"]);
+  assert.deepEqual(settingsEvents, ["ready", "dropped"]);
   assert.deepEqual(settings.list(), [second]);
-  assert.equal(dropped.length, 1);
+  const mainBeforeResume = updates(main);
   resume.resolve();
   await until(() => settings.list().length === 0);
+  assert.deepEqual(settingsEvents, ["ready", "dropped", "ready"]);
+  assert.equal(updates(settings.queryClient), before + 1);
+  assert.equal(updates(main), mainBeforeResume);
+  assert.equal(main.isFetching(), 0);
+  assert.equal(reconnect.mock.callCount(), 1);
 });
 
 test("standalone settings removes a single registration", async t => {

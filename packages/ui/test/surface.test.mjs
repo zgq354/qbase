@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-import { initializeHostSession, parseSettingsSection } from "../src/platform/host-session.ts";
+import { initializeHostSession, createHostSession, parseSettingsSection } from "../src/platform/host-session.ts";
 import { createProductionHost } from "../src/platform/production-host.ts";
 
 const uiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,7 +37,7 @@ test("browser mode strips one-time ticket while preserving settings surface hash
     delete globalThis.history;
   });
 
-  const { presentation, subscribeBrowserSurface } = initializeHostSession();
+  const { presentation, subscribeBrowserSurface } = createHostSession();
   const mod = createProductionHost(presentation);
   assert.equal(mod.desktop, false);
   assert.equal(mod.initialSurface, "settings");
@@ -165,7 +165,7 @@ test("browser mode preserves hash route path when no one-time ticket is present"
     delete globalThis.history;
   });
 
-  const mod = createProductionHost(initializeHostSession().presentation);
+  const mod = createProductionHost(createHostSession().presentation);
   assert.equal(mod.desktop, false);
   assert.equal(mod.initialSurface, "main");
   assert.equal(replacedUrl, "#/v/vault-demo/versions");
@@ -177,7 +177,7 @@ test("desktop settings anchors fall back when an older shell lacks the capabilit
   globalThis.location = { hash: "", origin: "http://127.0.0.1:4321" };
   globalThis.history = { replaceState() {} };
   t.after(() => { delete globalThis.window; delete globalThis.location; delete globalThis.history; });
-  const mod = createProductionHost(initializeHostSession().presentation);
+  const mod = createProductionHost(createHostSession().presentation);
   mod.openSurface("settings", { section: "about" });
   assert.equal(opened, "http://127.0.0.1:4321/#surface=settings");
 });
@@ -188,7 +188,7 @@ test("desktop settings anchors use the advertised whitelist capability", async (
   globalThis.location = { hash: "", origin: "http://127.0.0.1:4321" };
   globalThis.history = { replaceState() {} };
   t.after(() => { delete globalThis.window; delete globalThis.location; delete globalThis.history; });
-  const mod = createProductionHost(initializeHostSession().presentation);
+  const mod = createProductionHost(createHostSession().presentation);
   mod.openSurface("settings", { section: "cli" });
   assert.equal(opened, "http://127.0.0.1:4321/#surface=settings&section=cli");
 });
@@ -361,6 +361,11 @@ for (const [scenario, hash, normalized] of [
   ["browser ticket", "#ticket=once&surface=settings&section=about", "#/settings?section=about"],
   ["settings anchor", "#/settings?section=about", "#/settings?section=about"],
   ["vault route", "#/v/vault-demo/versions", "#/v/vault-demo/versions"],
+  ["nested ticket", "#/v/x/versions?ticket=once", "#/v/x/versions"],
+  ["mixed query", "#/v/x/versions?x=1&ticket=a&ticket=b", "#/v/x/versions?x=1"],
+  ["encoded key", "#/v/x/versions?%74icket=once&q=a%20b&surface=settings", "#/v/x/versions?q=a%20b&surface=settings"],
+  ["untouched", "#/vaults/a/b?q=a%20b", "#/vaults/a/b?q=a%20b"],
+  ["replace failure", "#ticket=once", null],
 ]) {
   test("main consumes credentials synchronously before router creation: " + scenario, t => {
     const grant = { token: "a".repeat(64), scope: "read", surface: "settings", settings_section: "about" };
@@ -371,6 +376,7 @@ for (const [scenario, hash, normalized] of [
     globalThis.history = {
       replaceState(_state, _title, url) {
         calls.push("replace");
+        if (normalized === null) throw new DOMException("blocked", "SecurityError");
         location.hash = url === "/" ? "" : url;
       },
     };
@@ -390,7 +396,8 @@ for (const [scenario, hash, normalized] of [
         calls.push("host");
         const host = createProductionHost(presentation);
         assert.equal(host.desktop, desktop);
-        if (scenario !== "vault route") assert.equal(host.initialSettingsSection, "about");
+        if (desktop || normalized.startsWith("#/settings")) assert.equal(host.initialSettingsSection, "about");
+        else assert.equal(host.initialSurface, "main");
         assert.equal("takeCredentials" in host, false);
         assert.doesNotMatch(JSON.stringify(host), /once|a{64}/);
         return host;
@@ -411,7 +418,15 @@ for (const [scenario, hash, normalized] of [
     const { outputText } = ts.transpileModule(readFileSync(resolve(uiRoot, "src/main.tsx"), "utf8"), {
       compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
     });
-    new Function("require", "exports", outputText)(id => modules[id] ?? {}, {});
+    const start = () => new Function("require", "exports", outputText)(id => modules[id] ?? {}, {});
+    if (normalized === null) {
+      assert.throws(start, { name: "SecurityError" });
+      assert.deepEqual(calls, ["replace"]);
+      assert.throws(start, /已初始化/);
+      return;
+    }
+    start();
+    assert.throws(start, /已初始化/);
     assert.deepEqual(calls, ["replace", "router", "host", "connect"]);
   });
 }

@@ -150,7 +150,9 @@ export function createMockHost({
   );
 
   const guiUpdate = resolveGuiUpdateForConfig(config);
-  const supported = isDesktop && config.surface === "settings" && config.cli !== "legacy";
+  const settings = isDesktop && config.surface === "settings";
+  const main = isDesktop && config.surface === "main";
+  const supported = settings && config.cli !== "legacy";
   let state = config.cli;
   const cliStatus = (): Awaited<ReturnType<HostBridge["cliLauncher"]["getStatus"]>> =>
     !supported || state === "legacy" ? { supported: false } : {
@@ -191,7 +193,7 @@ export function createMockHost({
     },
     serviceLifecycle: {
       supported,
-      supportsUpdateAll: supported && config.host === "desktop" && config.cli !== "legacy",
+      supportsUpdateAll: supported,
       async run(action) {
         if (!supported) return { supported };
         await new Promise(resolve => setTimeout(resolve, 650));
@@ -200,21 +202,21 @@ export function createMockHost({
       },
     },
     autostart: {
-      supported: isDesktop,
+      supported: settings,
       async getStatus() {
-        if (!isDesktop) return { supported: false, enabled: false };
+        if (!settings) return { supported: false, enabled: false };
         return autostartController.getStatus();
       },
       async setEnabled(enabled: boolean) {
-        if (!isDesktop) return { supported: false, enabled: false };
+        if (!settings) return { supported: false, enabled: false };
         await new Promise(resolve => setTimeout(resolve, 350));
         return autostartController.setEnabled(enabled);
       },
     },
     directoryPicker: {
-      supported: isDesktop,
+      supported: main,
       async pick() {
-        if (!isDesktop || !onPickDirectory) return null;
+        if (!main || !onPickDirectory) return null;
         return onPickDirectory();
       },
     },

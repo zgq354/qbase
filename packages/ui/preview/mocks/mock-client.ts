@@ -51,6 +51,7 @@ export type MockNativeActionEvent = {
 };
 
 export type CreateMockClientOptions = {
+  registry?: ReturnType<typeof createMockRegistry>;
   preferences?: PreviewPreferences;
   config: PreviewConfig;
   now?: () => Date;
@@ -435,10 +436,22 @@ type MockClient = Client & {
   reportedClientErrors: ClientErrorReport[];
 };
 
+// 每个模拟服务只初始化一次注册表。窗口各自保留会话、权限和事件订阅。
+export function createMockRegistry() {
+  return {
+    seeded: false,
+    vaultsMap: new Map<string, VaultFixtureState>(),
+    listeners: new Set<(event: DaemonEvent) => void>(),
+    nextVaultSeq: 3,
+    commitSeq: 100,
+  };
+}
+
 export function createMockClient({
   config,
   preferences = createPreviewPreferences(config.theme),
   now = () => new Date(),
+  registry = createMockRegistry(),
   isObsidianRunning,
   onVaultChange,
   onNativeAction,
@@ -449,8 +462,7 @@ export function createMockClient({
   const scope: Scope = config.host === "browser-ro" ? "read" : "read_write";
   let active = true;
   const isActive = () => active && !getUpgradeRequired?.();
-  let nextVaultSeq = 3;
-  let commitSeq = 100;
+  const { vaultsMap, listeners } = registry;
 
   const integrations: IntegrationsStatus = buildInitialIntegrations(config);
   const installedClientsSummary = () => {
@@ -499,10 +511,10 @@ export function createMockClient({
   });
 
   const obsidianVaults: ObsidianDiscoveredVault[] = paths.discoveredObsidian.map((v) => ({ ...v }));
-  const listeners = new Set<(event: DaemonEvent) => void>();
-  const vaultsMap = new Map<string, VaultFixtureState>();
 
-  const seedWorkspaces = config.scenario !== "zero-vault";
+  // 第一个窗口决定初始内容。后续窗口不能把已清空的注册表重新填满。
+  const seedWorkspaces = !registry.seeded && config.scenario !== "zero-vault";
+  registry.seeded = true;
   if (seedWorkspaces) {
     const currentNow = now();
     const fp1 = makeFingerprint("1000000000000001");
@@ -669,6 +681,10 @@ export function createMockClient({
     });
   }
 
+  function notifyVaultsChanged() {
+    for (const emit of listeners) emit({ v: 1, type: "vaults.changed", ts: Date.now(), payload: {} });
+  }
+
   function getRegisteredCanonicalSet(): Set<string> {
     const out = new Set<string>();
     for (const entry of vaultsMap.values()) {
@@ -680,7 +696,7 @@ export function createMockClient({
   function createVaultState(vaultKey: string, name: string, canonicalPath: string, hasObsidian: boolean): VaultFixtureState {
     const currentNow = now();
     const fp = makeFingerprint(vaultKey.slice(3));
-    const initCommit = makeCommitHash(++commitSeq);
+    const initCommit = makeCommitHash(++registry.commitSeq);
     const displayPath = toDisplayPath(config.platform, canonicalPath);
     const backupPath = joinPlatformPath(
       config.platform,
@@ -1093,10 +1109,11 @@ export function createMockClient({
       if (getRegisteredCanonicalSet().has(pathKey(config.platform, fullCanonical))) {
         throw Object.assign(new Error("目标目录已存在且不为空，请更换名称或切换至「接入已有文件夹」"), { code: "CONFLICT" });
       }
-      const vaultKey = `vk_${(nextVaultSeq++).toString(16).padStart(16, "0")}`;
+      const vaultKey = `vk_${(registry.nextVaultSeq++).toString(16).padStart(16, "0")}`;
       const state = createVaultState(vaultKey, name, fullCanonical, false);
       vaultsMap.set(vaultKey, state);
       onVaultChange?.({ action: "register", vaultKey, name });
+      notifyVaultsChanged();
       return decodeVaultCreate({
         vaultKey,
         name,
@@ -1107,7 +1124,7 @@ export function createMockClient({
       requireWritable();
       if (!vaultsMap.delete(vaultKey)) throw Object.assign(new Error("NOT_FOUND"), { code: "NOT_FOUND" });
       onVaultChange?.({ action: "remove", vaultKey });
-      for (const emit of listeners) emit({ v: 1, type: "vaults.changed", ts: Date.now(), payload: {} });
+      notifyVaultsChanged();
       return { vaultKey, removed: true };
     },
     async attachVault(payload: { path: string; confirmCodeRepo?: boolean }): Promise<VaultAttachResult> {
@@ -1130,10 +1147,11 @@ export function createMockClient({
         }
       }
       const name = basenameOf(canonical);
-      const vaultKey = `vk_${(nextVaultSeq++).toString(16).padStart(16, "0")}`;
+      const vaultKey = `vk_${(registry.nextVaultSeq++).toString(16).padStart(16, "0")}`;
       const state = createVaultState(vaultKey, name, canonical, probe.hasObsidian);
       vaultsMap.set(vaultKey, state);
       onVaultChange?.({ action: "register", vaultKey, name });
+      notifyVaultsChanged();
       for (const item of obsidianVaults) {
         if (toCanonicalPath(config.platform, item.path) === canonical) {
           item.registered = true;
@@ -1215,7 +1233,7 @@ export function createMockClient({
             },
           };
         }
-        const commit = makeCommitHash(++commitSeq);
+        const commit = makeCommitHash(++registry.commitSeq);
         state.snapshots.unshift({
           commit,
           date: currentNow,

@@ -1,89 +1,165 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import ts from "typescript";
+import { members } from "./client-members.mjs";
 
-const src = new URL("../src/", import.meta.url);
-const globals = new Set(["window", "document", "location", "history", "localStorage", "sessionStorage", "globalThis", "self"]);
-const protocol = new Set(["@qbase/core/daemon-protocol", "@qbase/core/capabilities"]);
-const types = new Set(["./store/app-store", "./platform/error-reporting"]);
+const root = fileURLToPath(new URL("../", import.meta.url)).replaceAll("\\", "/");
+const client = root + "src/client.ts";
+const config = ts.getParsedCommandLineOfConfigFile(root + "tsconfig.json", {}, ts.sys);
+const host = ts.createCompilerHost(config.options);
+const transport = new Set([
+  "fetch", "AbortSignal", "AbortController", "URL", "URLSearchParams", "Event", "Error",
+  "TextDecoder", "TextEncoder", "Request", "Response", "Headers", "ReadableStream",
+  "DOMException", "crypto", "setTimeout", "clearTimeout",
+]);
 
-function checkDependencies(source, file = "client.ts") {
-  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+// 夹具与真实入口共用 UI 的模块解析、DOM 声明、全局增强与严格类型选项。
+const files = new Map();
+function fixture(name, code) {
+  const path = root + "src/api/__fixture_" + name + ".ts";
+  assert.ok(!ts.sys.fileExists(path));
+  files.set(path, code + "\nexport {};");
+  return path;
+}
+const good = fixture("valid", `
+  import { type UpgradeRequired } from "../store/app-store";
+  import type { ClientErrorReport } from "../platform/error-reporting.ts";
+  type Value = typeof window.document;
+  const item = { history: 1 };
+  function f(location: string) { return location; }
+  void item.history;
+  void [${[...transport].join(",")}];
+`);
+const badGlobals = [
+  "window", "document", "location", "history", "localStorage", "sessionStorage", "globalThis",
+  "self", "top?.qbaseSession", 'parent["localStorage"]', "frames", "opener", "navigator.userAgent",
+  'matchMedia("print")', "({ history })",
+].map((expression, i) => fixture("global" + i, `function nested() { return () => ${expression}; }`));
+const badImports = [
+  'import { createProductionHost } from "../platform/production-host";',
+  'export * from "../AppRoot";',
+  'import("react-dom/client");',
+  'require("../surfaces/MainWindowSurface");',
+  'type Host = import("../platform/production-host").Host;',
+  'import { type UpgradeRequired, useAppStore } from "../store/app-store";',
+].map((code, i) => fixture("dependency" + i, code));
+
+function apiFixture(name, body, alias = "Awaited<ReturnType<typeof connect>>") {
+  return fixture(name, `
+    import type { DaemonHealth } from "@qbase/core/daemon-protocol";
+    export async function connect() { ${body} }
+    export type Client = ${alias};
+  `);
+}
+const base = "return { read() {} };";
+const valid = apiFixture("plain", base);
+const invalid = apiFixture("invalid", "return { read: missing };");
+const drift = [
+  apiFixture("spread", `return { read() {}, ...({ instance_id: "id" } as
+    Pick<DaemonHealth, Extract<keyof DaemonHealth, "instance_id">>) };`),
+  apiFixture("index", base, 'Awaited<ReturnType<typeof connect>> & Record<string, unknown>'),
+  apiFixture("masked", "return { read() {}, extra() {} };", 'Omit<Awaited<ReturnType<typeof connect>>, "extra">'),
+  apiFixture("alias", base, "{ read(): void; extra(): void }"),
+  apiFixture("union", base, "{ read(): void } | { read(): void; extra(): void }"),
+];
+
+const load = host.getSourceFile.bind(host);
+host.getSourceFile = (file, ...args) => files.has(file)
+  ? ts.createSourceFile(file, files.get(file), config.options.target, true)
+  : load(file, ...args);
+const program = ts.createProgram([...config.fileNames, ...files.keys()], config.options, host);
+const checker = program.getTypeChecker();
+function checkedFile(path) {
+  const file = program.getSourceFile(path);
+  assert.ok(file, path);
+  const errors = [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)];
+  assert.equal(errors.length, 0, "type diagnostics: " + ts.formatDiagnostics(errors, host));
+  return file;
+}
+
+function target(path, from) {
+  const resolved = ts.resolveModuleName(path, from, config.options, host).resolvedModule;
+  assert.ok(resolved, "unresolved import " + path);
+  return resolved.resolvedFileName;
+}
+const protocol = new Set(["@qbase/core/daemon-protocol", "@qbase/core/capabilities"].map(id => target(id, client)));
+const types = new Set(["./store/app-store", "./platform/error-reporting"].map(id => target(id, client)));
+
+function typeOnly(node) {
+  const clause = ts.isImportDeclaration(node) ? node.importClause : node;
+  if (clause?.isTypeOnly) return true;
+  if (clause?.name) return false;
+  const bindings = ts.isImportDeclaration(node) ? clause?.namedBindings : node.exportClause;
+  return bindings?.elements?.length && bindings.elements.every(member => member.isTypeOnly);
+}
+
+function checkDependencies(file) {
   function visit(node) {
-    if (ts.isIdentifier(node) && globals.has(node.text)) {
-      assert.fail(`${file}: host global ${node.text}`);
-    }
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-      const path = node.moduleSpecifier?.text;
-      const typeOnly = node.importClause?.isTypeOnly || node.isTypeOnly;
-      if (path !== undefined && !protocol.has(path) && !(typeOnly && types.has(path))) {
-        assert.fail(`${file}: forbidden dependency ${path}`);
+      if (node.moduleSpecifier) {
+        const path = target(node.moduleSpecifier.text, file.fileName);
+        assert.ok(protocol.has(path) || (types.has(path) && typeOnly(node)),
+          "forbidden dependency " + node.getText());
       }
+      return;
     }
     if (ts.isImportEqualsDeclaration(node) || ts.isImportTypeNode(node) ||
         (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
           (ts.isIdentifier(node.expression) && node.expression.text === "require")))) {
-      assert.fail(`${file}: forbidden dependency ${node.getText(tree)}`);
+      assert.fail("forbidden dependency " + node.getText());
+    }
+    if (ts.isTypeQueryNode(node)) return;
+    if (ts.isIdentifier(node) && !transport.has(node.text) && !ts.isPartOfTypeNode(node)) {
+      const symbol = ts.isShorthandPropertyAssignment(node.parent)
+        ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
+      const declaration = symbol?.valueDeclaration;
+      if ((node.text === "globalThis" && symbol && !symbol.declarations?.length) ||
+          (declaration && program.isSourceFileDefaultLibrary(declaration.getSourceFile()) &&
+            declaration.getSourceFile().fileName.endsWith("lib.dom.d.ts") &&
+            (ts.isVariableDeclaration(declaration) || ts.isFunctionDeclaration(declaration)))) {
+        assert.fail("host global " + node.text);
+      }
     }
     ts.forEachChild(node, visit);
   }
-  visit(tree);
+  visit(file);
 }
 
-// 素材库、工作区等独立业务域进入 api/<domain>.ts，不向 connect 追加扁平成员。
-const members = [
-  "initialHealth", "preferences", "shellHint", "readBootstrap", "scope", "isActive",
-  "disconnect", "read", "integrationsStatus", "readHealth", "checkUpdates", "checkUpdatesPassive",
-  "openBackupDir", "registerObsidianVault", "openVault", "probeVault", "createVault", "versionNotice",
-  "openLogs", "reportClientError", "unregisterVault", "attachVault", "updateAllSkills",
-  "installIntegrationSkill", "uninstallIntegrationSkill", "write", "events",
-];
-
-function checkMembers(source, expected) {
-  // Inspect the inferred type, including spreads and members introduced through aliases.
-  const options = { noResolve: true, types: [], lib: ["lib.es5.d.ts"] };
-  const host = ts.createCompilerHost(options);
-  const load = host.getSourceFile.bind(host);
-  host.getSourceFile = (file, ...args) => file === "client.ts"
-    ? ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
-    : load(file, ...args);
-  const program = ts.createProgram(["client.ts"], options, host);
-  const checker = program.getTypeChecker();
-  const tree = program.getSourceFile("client.ts");
-  const alias = tree.statements.find(node => ts.isTypeAliasDeclaration(node) && node.name.text === "Client");
-  assert.ok(alias, "missing Client");
-  const names = checker.getTypeAtLocation(alias).getProperties().map(property => property.name);
-  assert.deepEqual(names.sort(), [...expected].sort(), "Client member drift");
+function checkMembers(path, expected) {
+  const file = checkedFile(path);
+  const exports = checker.getExportsOfModule(checker.getSymbolAtLocation(file));
+  const connect = exports.find(symbol => symbol.name === "connect");
+  const alias = exports.find(symbol => symbol.name === "Client");
+  assert.ok(connect && (alias?.flags & ts.SymbolFlags.TypeAlias));
+  function check(type) {
+    assert.ok(type && !(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)));
+    if (type.isUnion()) return type.types.forEach(check);
+    assert.equal(checker.getIndexInfosOfType(type).length, 0, "Client index signature");
+    assert.deepEqual(type.getProperties().map(p => p.name).sort(), [...expected].sort(), "Client member drift");
+  }
+  const signatures = checker.getTypeOfSymbolAtLocation(connect, file).getCallSignatures();
+  assert.ok(signatures.length);
+  for (const signature of signatures) check(checker.getAwaitedType(signature.getReturnType()));
+  check(checker.getDeclaredTypeOfSymbol(alias));
 }
 
 test("client and API domains use only protocol runtime imports and injected host callbacks", () => {
-  checkDependencies(readFileSync(new URL("client.ts", src), "utf8"));
-  const api = new URL("api/", src);
-  if (existsSync(api)) {
-    for (const file of readdirSync(api, { recursive: true }).filter(name => /\.tsx?$/.test(name))) {
-      checkDependencies(readFileSync(new URL(file, api), "utf8"), file);
-    }
+  checkDependencies(checkedFile(client));
+  for (const path of config.fileNames) {
+    if (path.startsWith(root + "src/api/")) checkDependencies(checkedFile(path));
   }
 });
-
-test("Client flat API is frozen", () => {
-  checkMembers(readFileSync(new URL("client.ts", src), "utf8"), members);
-});
-
-test("boundary fixtures reject host access, reverse dependencies and extra methods", () => {
-  checkDependencies('import type { UpgradeRequired } from "./store/app-store"; // window\nconst label = "history";');
-  for (const name of globals) {
-    assert.throws(() => checkDependencies(`const value = ${name};`), /host global/);
+test("Client alias and awaited connect result are frozen", () => checkMembers(client, members));
+test("local bindings, properties, type positions and transport are allowed, host globals are rejected", () => {
+  checkDependencies(checkedFile(good));
+  for (const path of badGlobals) assert.throws(() => checkDependencies(checkedFile(path)), /host global/, path);
+  for (const path of badImports) {
+    assert.throws(() => checkDependencies(program.getSourceFile(path)), /forbidden dependency/, path);
   }
-  for (const code of [
-    'import { createProductionHost } from "./platform/production-host";',
-    'export * from "./AppRoot";',
-    'import("react-dom/client");',
-    'require("./surfaces/MainWindowSurface");',
-    'type Host = import("./platform/production-host").Host;',
-  ]) assert.throws(() => checkDependencies(code), /forbidden dependency/);
-  const fixture = "type Client = { read(): void }";
-  checkMembers(fixture, ["read"]);
-  assert.throws(() => checkMembers(fixture + " & { extra(): void }", ["read"]), /Client member drift/);
+});
+test("resolved spreads, index signatures, masked returns, union drift and diagnostics fail", () => {
+  checkMembers(valid, ["read"]);
+  assert.throws(() => checkMembers(invalid, ["read"]), /type diagnostics/);
+  for (const path of drift) assert.throws(() => checkMembers(path, ["read"]), /Client (index signature|member drift)/, path);
 });

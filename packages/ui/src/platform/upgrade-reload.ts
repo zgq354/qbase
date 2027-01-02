@@ -1,18 +1,23 @@
-// 每个浏览器标签页对同一实例至多重载一次。界面只持有操作，不保存实例标识。
-export function prepareUpgradeReload(instanceId: string): (() => void) | undefined {
+// 每个浏览器标签页对同一实例至多重载一次。渲染与执行分别检查标记，界面不保存实例标识。
+export function prepareUpgradeReload(instanceId: string, reload = () => window.location.reload()) {
   const key = "qbase:upgrade-reload:" + instanceId;
-  try {
-    if (sessionStorage.getItem(key) !== null) return;
-  } catch {
-    return;
-  }
-  return () => {
+  function available() {
     try {
-      if (sessionStorage.getItem(key) !== null) return;
-      sessionStorage.setItem(key, "1");
-      window.location.reload();
+      return sessionStorage.getItem(key) === null;
     } catch {
-      // 存储不可用时保留重启提示。
+      return false;
     }
+  }
+  return {
+    available,
+    run() {
+      if (!available()) return;
+      try {
+        sessionStorage.setItem(key, "1");
+        reload();
+      } catch {
+        // 存储或重载不可用时保留重启提示。
+      }
+    },
   };
 }

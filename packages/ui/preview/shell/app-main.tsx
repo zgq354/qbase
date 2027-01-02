@@ -23,11 +23,12 @@ if (config.host !== "desktop") {
 useAppStore.getState().resetForTest();
 
 if (config.scenario === "upgrade-required") {
-  const reload = prepareUpgradeReload(`preview-${config.host}-${config.nonce}`);
+  const canReload = config.host !== "desktop" && config.upgradeTarget === "ui";
+  const reload = canReload && prepareUpgradeReload(`preview-${config.host}-${config.nonce}`);
   useAppStore.setState({
     upgradeRequired: {
       target: config.upgradeTarget === "daemon" ? "service" : "ui",
-      canReload: config.upgradeTarget === "ui",
+      canReload,
       ...(reload && { reload }),
       message: "当前页面和本地服务的版本不兼容。",
     },

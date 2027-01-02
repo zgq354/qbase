@@ -323,14 +323,15 @@ test("channel-skew and disconnected SSE 429 scenarios behave as expected", async
   assert.equal(limited, true);
 });
 
-test("createMockHost provides pure HostBridge DI across macOS, Windows, and browser modes", async () => {
+test("desktop main can pick a directory and open settings but cannot change autostart", async () => {
   let openedSettings = false;
-  let lastAutostart = "";
+
   const macDesktop = createMockHost({
     config: {
       ...DEFAULT_PREVIEW_CONFIG,
       platform: "macos",
       host: "desktop",
+      surface: "main",
       scenario: "channel-skew",
       autostart: "pending_approval",
     },
@@ -338,7 +339,7 @@ test("createMockHost provides pure HostBridge DI across macOS, Windows, and brow
       openedSettings = true;
     },
     onAutostartChanged: (next) => {
-      lastAutostart = next;
+      assert.fail("unexpected main autostart change " + next);
     },
     onPickDirectory: async () => "/Users/demo/Obsidian/ReadingNotes",
   });
@@ -346,31 +347,56 @@ test("createMockHost provides pure HostBridge DI across macOS, Windows, and brow
   assert.equal(macDesktop.host.desktop, true);
   assert.equal(macDesktop.host.platform, "macos");
   assert.deepEqual(macDesktop.host.guiUpdate, { state: "not_published_on_channel", channel: "beta" });
-  assert.equal(macDesktop.host.autostart.supported, true);
-  assert.equal((await macDesktop.host.autostart.getStatus()).pending_approval, true);
-  assert.equal((await macDesktop.host.autostart.setEnabled(false)).enabled, false);
-  assert.equal(lastAutostart, "disabled");
+  assert.equal(macDesktop.host.autostart.supported, false);
+  assert.deepEqual(await macDesktop.host.autostart.getStatus(), { supported: false, enabled: false });
+  assert.deepEqual(await macDesktop.host.autostart.setEnabled(true), { supported: false, enabled: false });
   assert.equal(macDesktop.host.directoryPicker.supported, true);
   assert.equal(await macDesktop.host.directoryPicker.pick(), "/Users/demo/Obsidian/ReadingNotes");
   macDesktop.host.openSurface("settings");
   assert.equal(openedSettings, true);
+});
 
-  const browserRo = createMockHost({
-    config: {
-      ...DEFAULT_PREVIEW_CONFIG,
-      platform: "windows",
-      host: "browser-ro",
-      scenario: "active-workspace",
-    },
+test("desktop settings can manage autostart and maintenance but cannot pick directories", async () => {
+  const changes = [];
+  const { host } = createMockHost({
+    config: { ...DEFAULT_PREVIEW_CONFIG, platform: "macos", host: "desktop", surface: "settings",
+      cli: "disabled", autostart: "pending_approval" },
+    onAutostartChanged: next => changes.push(next),
+    onPickDirectory: async () => assert.fail("unexpected settings picker"),
   });
-  assert.equal(browserRo.host.desktop, false);
-  assert.equal(browserRo.host.platform, "windows");
-  assert.equal(browserRo.host.autostart.supported, false);
-  assert.equal(browserRo.host.directoryPicker.supported, false);
-  assert.equal(await browserRo.host.directoryPicker.pick(), null);
-  assert.deepEqual(await browserRo.host.autostart.getStatus(), { supported: false, enabled: false });
+  assert.equal(host.autostart.supported, true);
+  assert.equal((await host.autostart.getStatus()).pending_approval, true);
+  assert.equal((await host.autostart.setEnabled(false)).enabled, false);
+  assert.deepEqual(changes, ["disabled"]);
+  assert.equal(host.cliLauncher.supported, true);
+  assert.equal(host.serviceLifecycle.supported, true);
+  assert.equal(host.directoryPicker.supported, false);
+  assert.equal(await host.directoryPicker.pick(), null);
+});
 
-  // Host platform detection and desktop sidebar brand suppression
+test("browser surfaces refuse every native action", async () => {
+  for (const browser of ["browser-ro", "browser-rw"]) {
+    for (const surface of ["main", "settings"]) {
+      const fail = () => assert.fail("unexpected native action");
+      const { host } = createMockHost({
+        config: { ...DEFAULT_PREVIEW_CONFIG, host: browser, surface, platform: "windows", cli: "disabled" },
+        onAutostartChanged: fail, onPickDirectory: fail, onCliReady: fail, onInstall: fail,
+      });
+      assert.equal(host.desktop, false);
+      assert.equal(host.platform, "windows");
+      for (const capability of [host.directoryPicker, host.autostart, host.cliLauncher, host.serviceLifecycle]) {
+        assert.equal(capability.supported, false);
+      }
+      assert.equal(await host.directoryPicker.pick(), null);
+      assert.deepEqual(await host.autostart.getStatus(), { supported: false, enabled: false });
+      assert.deepEqual(await host.autostart.setEnabled(true), { supported: false, enabled: false });
+      assert.deepEqual(await host.cliLauncher.ensure(), { supported: false });
+      assert.deepEqual(await host.serviceLifecycle.run("repair"), { supported: false });
+    }
+  }
+});
+
+test("host platform detection and desktop sidebar brand suppression", () => {
   assert.equal(detectHostPlatform({ userAgentData: { platform: "Windows" } }), "windows");
   assert.equal(detectHostPlatform({ platform: "MacIntel" }), "macos");
   assert.equal(detectHostPlatform({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }), "linux");

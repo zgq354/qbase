@@ -1,12 +1,13 @@
+import { members } from "./client-members.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 
 import { connect as connectClient } from "../src/client.ts";
-import { initializeHostSession } from "../src/platform/host-session.ts";
+import { createHostSession } from "../src/platform/host-session.ts";
 import { createProductionHost } from "../src/platform/production-host.ts";
 
 function createSession() {
-  const { connection, presentation } = initializeHostSession();
+  const { connection, presentation } = createHostSession();
   return {
     host: createProductionHost(presentation),
     shellHint: connection.shellHint,
@@ -111,6 +112,7 @@ test("browser ticket exchange persists real scope and expires_at in localStorage
   const client = await mod.connect(() => {
     stopped = true;
   });
+  assert.deepEqual(Object.keys(client).sort(), [...members].sort());
   assert.equal(stopped, false);
   assert.equal(client.scope, "read_write");
   assert.equal(client.isActive(), true);
@@ -506,8 +508,12 @@ test("unknown SSE without vaultKey skips full refresh and preserves the next eve
 for (const route of ["events", "vaults/demo/snapshot", "health", "vaults", "bootstrap"]) {
   test("upgrade refusal halts " + route + " without retry, receipt lookup or credential loss", async (t) => {
     const env = setupBrowserEnv(t, { hash: "#/settings" });
-    let reloadKey;
-    globalThis.sessionStorage = { getItem: () => null, setItem(key) { reloadKey = key; } };
+    const actions = [];
+    window.location = { reload() { actions.push("reload"); } };
+    globalThis.sessionStorage = {
+      getItem: () => actions.length ? "1" : null,
+      setItem(key, value) { actions.push([key, value]); },
+    };
     t.after(() => { delete globalThis.sessionStorage; });
     const stored = JSON.stringify({
       instanceId: "same", token: VALID_TOKEN, scope: "read_write", expiresAt: Date.now() + 60000,
@@ -553,9 +559,10 @@ for (const route of ["events", "vaults/demo/snapshot", "health", "vaults", "boot
     }
     assert.equal("instanceId" in upgrade, false);
     assert.equal("token" in upgrade, false);
-    assert.equal(typeof upgrade.reload, "function");
-    upgrade.reload();
-    assert.equal(reloadKey, "qbase:upgrade-reload:same");
+    assert.equal(upgrade.reload.available(), true);
+    upgrade.reload.run();
+    upgrade.reload.run();
+    assert.deepEqual(actions, [["qbase:upgrade-reload:same", "1"], "reload"]);
     assert.equal(upgrade.target, "ui");
     assert.equal(upgrade.canReload, true);
     assert.equal(upgrade.minUiRev, 2);
@@ -589,6 +596,10 @@ for (const hash of ["", "#/settings"]) {
 
 test("ticket exchange with failed persistence cannot offer reload", async (t) => {
   const env = setupBrowserEnv(t, { hash: "#ticket=" + "c".repeat(64) });
+  // Even a coincidentally matching prior record does not prove this publication worked.
+  env.storage.store.set(STORAGE_KEY, JSON.stringify({
+    instanceId: "same", token: VALID_TOKEN, scope: "read", expiresAt: Date.now() + 60000,
+  }));
   let attempts = 0;
   env.storage.api.setItem = () => {
     attempts++;
@@ -1097,7 +1108,7 @@ test("external GUI requests yield foreground first in desktop sessions and grace
 
 test("startup timeout aborts identity without reusing the captured desktop grant", async t => {
   setupBrowserEnv(t, { desktopSession: VALID_TOKEN });
-  const { connection } = initializeHostSession();
+  const { connection } = createHostSession();
   const timeout = new AbortController();
   t.mock.method(AbortSignal, "timeout", ms => {
     assert.equal(ms, 5000);
@@ -1115,4 +1126,88 @@ test("startup timeout aborts identity without reusing the captured desktop grant
   await assert.rejects(starting, { name: "TimeoutError" });
   assert.equal(calls, 1);
   assert.deepEqual(connection.takeCredentials(), { grant: undefined, ticket: null });
+});
+
+for (const phase of ["health", "exchange"]) {
+  test("late startup " + phase + " cannot remove or replace a connected successor", async t => {
+    const env = setupBrowserEnv(t, { hash: phase === "exchange" ? "#ticket=A" : "" });
+    const expiresAt = Date.now() + 60_000;
+    const record = (instanceId, token) => JSON.stringify({ instanceId, token, scope: "read", expiresAt });
+    env.storage.store.set(STORAGE_KEY, record("old", VALID_TOKEN));
+    const pending = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let instance = "A";
+    const authorized = [];
+    globalThis.fetch = async (url, init) => {
+      const serving = instance;
+      const bearer = init.headers?.Authorization;
+      if (bearer) authorized.push([serving, url, bearer]);
+      if (serving === "A" && url.endsWith("/" + phase)) {
+        pending.resolve();
+        await release.promise;
+      }
+      if (url === "/v1/health") return Response.json({
+        ok: true, exitCode: 0, data: { instance_id: serving },
+      });
+      if (url === "/v1/auth/exchange") {
+        assert.equal(JSON.parse(init.body).ticket, serving);
+        return Response.json({ data: {
+          session_token: serving === "B" ? OTHER_TOKEN : VALID_TOKEN, scope: "read", expires_at: expiresAt,
+        } });
+      }
+      throw Error("unexpected request");
+    };
+    const old = createSession().connect(() => {});
+    await pending.promise;
+    instance = "B";
+    location.hash = "#ticket=B";
+    const successor = await createSession().connect(() => {});
+    const expected = record("B", OTHER_TOKEN);
+    assert.equal(env.storage.store.get(STORAGE_KEY), expected);
+    const before = env.storage.calls.length;
+    release.resolve();
+    await assert.rejects(old);
+    // Deliver every mutation by the old tab, including transient writes before cleanup.
+    const mutations = env.storage.calls.slice(before).filter(([op]) => op !== "getItem");
+    for (const [, key, value] of mutations) {
+      await Promise.resolve();
+      env.dispatchStorage({ key, newValue: value ?? null });
+    }
+    assert.equal(env.storage.store.get(STORAGE_KEY), expected);
+    assert.equal(successor.isActive(), true);
+    assert.deepEqual(mutations, []);
+    assert.deepEqual(authorized, [["B", "/v1/health", "Bearer " + OTHER_TOKEN]]);
+  });
+}
+
+for (const field of ["token", "scope"]) {
+  test("credential slots are consumed before a throwing " + field + " getter", t => {
+    const desktopSession = { token: VALID_TOKEN, scope: "read" };
+    Object.defineProperty(desktopSession, field, { get() { throw Error("projection failed"); } });
+    setupBrowserEnv(t, { desktopSession, hash: "#ticket=once" });
+    const { connection } = createHostSession();
+    assert.throws(() => connection.takeCredentials(), /projection failed/);
+    assert.deepEqual(connection.takeCredentials(), { grant: undefined, ticket: null });
+  });
+}
+
+test("desktop UI upgrade neither touches storage nor offers a reload action", async t => {
+  const env = setupBrowserEnv(t, { desktopSession: VALID_TOKEN });
+  const actions = [];
+  window.location = { reload: () => actions.push("reload") };
+  globalThis.sessionStorage = {
+    getItem() { actions.push("read"); return null; },
+    setItem() { actions.push("write"); },
+  };
+  t.after(() => { delete globalThis.sessionStorage; });
+  globalThis.fetch = async () => Response.json({
+    ok: true, exitCode: 0, data: { instance_id: "desktop", api_rev: 2, min_ui_rev: 2 },
+  });
+  let upgrade;
+  await assert.rejects(createSession().connect(() => {}, state => { upgrade = state; }), { name: "UpgradeRefusal" });
+  assert.equal(upgrade.target, "ui");
+  assert.equal(upgrade.canReload, false);
+  assert.equal(upgrade.reload, undefined);
+  assert.deepEqual(actions, []);
+  assert.deepEqual(env.storage.calls, []);
 });

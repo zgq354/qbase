@@ -20,7 +20,7 @@ export type UpgradeRequired = {
   canReload?: boolean;
   message: string;
   minUiRev?: number;
-  reload?: () => void;
+  reload?: { available(): boolean; run(): void };
 };
 
 export type AppStoreState = {
