@@ -28,10 +28,10 @@ import {
 } from "../preview/config.ts";
 import {
   createMockAutostartController,
-  createMockClient,
-  createPreviewHost,
+  createMockHost,
   getMockDirectoryPresets,
-} from "../preview/mocks/mock-client.ts";
+} from "../preview/mocks/mock-host.ts";
+import { createMockClient } from "../preview/mocks/mock-client.ts";
 import { detectHostPlatform } from "../src/platform/runtime.ts";
 
 const FIXED_NOW = () => new Date("2026-12-22T08:00:00.000Z");
@@ -323,14 +323,15 @@ test("channel-skew and disconnected SSE 429 scenarios behave as expected", async
   assert.equal(limited, true);
 });
 
-test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and browser modes", async () => {
+test("desktop main can pick a directory and open settings but cannot change autostart", async () => {
   let openedSettings = false;
-  let lastAutostart = "";
-  const macDesktop = createPreviewHost({
+
+  const macDesktop = createMockHost({
     config: {
       ...DEFAULT_PREVIEW_CONFIG,
       platform: "macos",
       host: "desktop",
+      surface: "main",
       scenario: "channel-skew",
       autostart: "pending_approval",
     },
@@ -338,7 +339,7 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
       openedSettings = true;
     },
     onAutostartChanged: (next) => {
-      lastAutostart = next;
+      assert.fail("unexpected main autostart change " + next);
     },
     onPickDirectory: async () => "/Users/demo/Obsidian/ReadingNotes",
   });
@@ -346,31 +347,56 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
   assert.equal(macDesktop.host.desktop, true);
   assert.equal(macDesktop.host.platform, "macos");
   assert.deepEqual(macDesktop.host.guiUpdate, { state: "not_published_on_channel", channel: "beta" });
-  assert.equal(macDesktop.host.autostart.supported, true);
-  assert.equal((await macDesktop.host.autostart.getStatus()).pending_approval, true);
-  assert.equal((await macDesktop.host.autostart.setEnabled(false)).enabled, false);
-  assert.equal(lastAutostart, "disabled");
+  assert.equal(macDesktop.host.autostart.supported, false);
+  assert.deepEqual(await macDesktop.host.autostart.getStatus(), { supported: false, enabled: false });
+  assert.deepEqual(await macDesktop.host.autostart.setEnabled(true), { supported: false, enabled: false });
   assert.equal(macDesktop.host.directoryPicker.supported, true);
   assert.equal(await macDesktop.host.directoryPicker.pick(), "/Users/demo/Obsidian/ReadingNotes");
   macDesktop.host.openSurface("settings");
   assert.equal(openedSettings, true);
+});
 
-  const browserRo = createPreviewHost({
-    config: {
-      ...DEFAULT_PREVIEW_CONFIG,
-      platform: "windows",
-      host: "browser-ro",
-      scenario: "active-workspace",
-    },
+test("desktop settings can manage autostart and maintenance but cannot pick directories", async () => {
+  const changes = [];
+  const { host } = createMockHost({
+    config: { ...DEFAULT_PREVIEW_CONFIG, platform: "macos", host: "desktop", surface: "settings",
+      cli: "disabled", autostart: "pending_approval" },
+    onAutostartChanged: next => changes.push(next),
+    onPickDirectory: async () => assert.fail("unexpected settings picker"),
   });
-  assert.equal(browserRo.host.desktop, false);
-  assert.equal(browserRo.host.platform, "windows");
-  assert.equal(browserRo.host.autostart.supported, false);
-  assert.equal(browserRo.host.directoryPicker.supported, false);
-  assert.equal(await browserRo.host.directoryPicker.pick(), null);
-  assert.deepEqual(await browserRo.host.autostart.getStatus(), { supported: false, enabled: false });
+  assert.equal(host.autostart.supported, true);
+  assert.equal((await host.autostart.getStatus()).pending_approval, true);
+  assert.equal((await host.autostart.setEnabled(false)).enabled, false);
+  assert.deepEqual(changes, ["disabled"]);
+  assert.equal(host.cliLauncher.supported, true);
+  assert.equal(host.serviceLifecycle.supported, true);
+  assert.equal(host.directoryPicker.supported, false);
+  assert.equal(await host.directoryPicker.pick(), null);
+});
 
-  // Host platform detection and desktop sidebar brand suppression
+test("browser surfaces refuse every native action", async () => {
+  for (const browser of ["browser-ro", "browser-rw"]) {
+    for (const surface of ["main", "settings"]) {
+      const fail = () => assert.fail("unexpected native action");
+      const { host } = createMockHost({
+        config: { ...DEFAULT_PREVIEW_CONFIG, host: browser, surface, platform: "windows", cli: "disabled" },
+        onAutostartChanged: fail, onPickDirectory: fail, onCliReady: fail, onInstall: fail,
+      });
+      assert.equal(host.desktop, false);
+      assert.equal(host.platform, "windows");
+      for (const capability of [host.directoryPicker, host.autostart, host.cliLauncher, host.serviceLifecycle]) {
+        assert.equal(capability.supported, false);
+      }
+      assert.equal(await host.directoryPicker.pick(), null);
+      assert.deepEqual(await host.autostart.getStatus(), { supported: false, enabled: false });
+      assert.deepEqual(await host.autostart.setEnabled(true), { supported: false, enabled: false });
+      assert.deepEqual(await host.cliLauncher.ensure(), { supported: false });
+      assert.deepEqual(await host.serviceLifecycle.run("repair"), { supported: false });
+    }
+  }
+});
+
+test("host platform detection and desktop sidebar brand suppression", () => {
   assert.equal(detectHostPlatform({ userAgentData: { platform: "Windows" } }), "windows");
   assert.equal(detectHostPlatform({ platform: "MacIntel" }), "macos");
   assert.equal(detectHostPlatform({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }), "linux");
@@ -398,11 +424,11 @@ test("createPreviewHost provides pure HostBridge DI across macOS, Windows, and b
 test("production dist contains zero preview/mock contamination and preview copy obeys public guardrails", () => {
   const outputs = ["../dist/", "../../../site/"];
   const forbiddenInProd =
-    /shell-pages|preview-shell-shim|window-fit\.js|invoke\(["']set_window_content_size["']|shellInstallOutcome|qbase 预览|qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|skill-batch|skill-blocked|新增整理笔记和保存快照的使用示例|qbase-preview:|preview-chrome-macos|preview-chrome-windows|preview-chrome-browser|preview-module-loader|慢加载模拟|slow=1|["']slow["']/;
+    /shell-pages|preview-shell-shim|window-fit\.js|invoke\(["']set_window_content_size["']|shellInstallOutcome|qbase 预览|qbase Fixture|PreviewShell|MockDirectoryPicker|createMockClient|createMockHost|createMockAutostartController|skill-batch|skill-blocked|新增整理笔记和保存快照的使用示例|qbase-preview:|preview-chrome-macos|preview-chrome-windows|preview-chrome-browser|preview-module-loader|慢加载模拟|slow=1|["']slow["']/;
   for (const output of outputs) {
     const assetsDir = fileURLToPath(new URL(output, import.meta.url));
     for (const entry of readdirSync(assetsDir, { recursive: true, withFileTypes: true })) {
-      assert.doesNotMatch(entry.name, /shell-pages|preview-shell-shim|window-fit\.js|dist-preview|mock-client/);
+      assert.doesNotMatch(entry.name, /shell-pages|preview-shell-shim|window-fit\.js|dist-preview|mock-client|mock-host/);
       if (!entry.isFile()) continue;
       const name = join(entry.parentPath, entry.name);
       assert.doesNotMatch(readFileSync(name, "utf8"), forbiddenInProd, `Preview/mock code leaked into ${name}`);
@@ -1023,6 +1049,57 @@ test("main client snapshots replace stale tray entries, including after reload i
   assert.equal(updateTrayVaults(tray, { action: "snapshot", vaults: [tray[0], tray[0]] }), tray);
 });
 
+test("preview settings subscribes before ready, replays the latest pending anchor and reuses its frame", async t => {
+  const { vite, dom, root, createElement, flushSync } = await mountPreviewDom(t);
+  const { PreviewShell } = await vite.ssrLoadModule("/preview/shell/PreviewShell.tsx");
+  flushSync(() => root.render(createElement(PreviewShell)));
+  const origin = dom.location.origin;
+  const find = surface => document.querySelector(`[data-preview-surface="${surface}"]`);
+  const send = (source, data) => flushSync(() =>
+    dom.dispatchEvent(new dom.MessageEvent("message", { source, origin, data })));
+  const main = new dom.EventTarget();
+  Object.defineProperty(find("main"), "contentWindow", { value: main });
+  const open = section => send(main, { type: "qbase-preview:open-settings", section });
+  open("about");
+  const frame = find("settings");
+  assert.equal(new URL(frame.src).searchParams.get("section"), "about");
+  const child = new dom.EventTarget();
+  Object.defineProperty(frame, "contentWindow", { value: child });
+  child.location = { origin };
+  const handshake = [];
+  child.parent = { postMessage(data, target) {
+    handshake.push([data, target]);
+    send(child, data);
+  } };
+  const receive = (section, source = child.parent, from = origin) =>
+    child.dispatchEvent(new dom.MessageEvent("message", {
+      source, origin: from, data: { type: "qbase-preview:settings-section", section },
+    }));
+  child.postMessage = (data, target) => {
+    assert.equal(target, origin);
+    assert.equal(data.type, "qbase-preview:settings-section");
+    receive(data.section);
+  };
+  const { host } = createMockHost({
+    config: { ...DEFAULT_PREVIEW_CONFIG, host: "desktop", surface: "settings" }, frame: child,
+  });
+  open("about");
+  open("cli");
+  const delivered = [];
+  const stop = host.subscribeSettingsSection(section => delivered.push(section));
+  assert.deepEqual(handshake, [[{ type: "qbase:settings-surface-ready" }, origin]]);
+  assert.deepEqual(delivered, ["cli"]);
+  receive("about", main);
+  receive("about", child.parent, "https://example.invalid");
+  receive("invalid");
+  for (const section of ["about", "cli", "cli"]) open(section);
+  assert.equal(find("settings"), frame);
+  assert.deepEqual(delivered, ["cli", "about", "cli", "cli"]);
+  stop();
+  open("about");
+  assert.equal(delivered.length, 4);
+});
+
 test("shell accepts main snapshots, isolates modal focus and resets hidden windows while unframed", async t => {
   const { vite, dom, root, createElement, flushSync } = await mountPreviewDom(t);
   const { PreviewShell } = await vite.ssrLoadModule("/preview/shell/PreviewShell.tsx");
@@ -1183,6 +1260,43 @@ async function assertDisclosurePanels(container) {
 // Playwright module entry when using an external browser installation.
 if (process.env.QBASE_PREVIEW_URL) {
   for (const engine of ["chromium", "firefox"]) {
+    test(`${engine} settings iframe handshake forwards pending and repeated anchors`, async t => {
+      const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
+      const browser = await playwright[engine].launch();
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+      page.setDefaultTimeout(6000);
+      const url = new URL(process.env.QBASE_PREVIEW_URL);
+      url.search = "?host=desktop&surface=main&frame=1&env=skill-blocked&cli=disabled";
+      const resume = Promise.withResolvers();
+      t.after(() => resume.resolve());
+      await page.route("**/app.html?*", async route => {
+        if (new URL(route.request().url()).searchParams.get("surface") === "settings") await resume.promise;
+        await route.continue();
+      });
+      await page.goto(url.href);
+      const main = page.frameLocator('[data-preview-surface="main"]');
+      await main.getByText("应用接入", { exact: true }).first().click();
+      const cli = main.getByText("前往设置补齐", { exact: true });
+      const about = main.getByText("更新本地服务", { exact: true });
+      await about.waitFor();
+      await cli.click();
+      const settings = page.locator('[data-preview-surface="settings"]');
+      await settings.waitFor();
+      assert.equal(new URL(await settings.getAttribute("src"), url).searchParams.get("section"), "cli");
+      // Keep the settings document pending while the mounted main window sends a newer intent.
+      await about.dispatchEvent("click");
+      resume.resolve();
+      const frame = settings.contentFrame();
+      await frame.locator("#settings-about.settings-anchor-highlight").waitFor();
+      await cli.dispatchEvent("click");
+      await frame.locator("#settings-cli.settings-anchor-highlight").waitFor();
+      await about.dispatchEvent("click");
+      await frame.locator("#settings-about.settings-anchor-highlight").waitFor();
+      assert.equal(await settings.count(), 1);
+      assert.equal(new URL(await settings.getAttribute("src"), url).searchParams.get("section"), "cli");
+    });
+
     test(`${engine} contains overflow across consecutive viewport resizes`, async t => {
       const playwright = await import(process.env.QBASE_PLAYWRIGHT || "playwright");
       const browser = await playwright[engine].launch();
@@ -2068,7 +2182,7 @@ test("shared tool presets retain launcher, Skill actions and Obsidian registrati
 
 test("settings maintenance respects launcher conflicts, legacy hosts and browser isolation", async () => {
   let installs = 0;
-  const make = query => createPreviewHost({
+  const make = query => createMockHost({
     config: parsePreviewConfig("?surface=settings&" + query),
     onInstall: () => { installs++; },
   }).host;
@@ -2090,7 +2204,7 @@ test("settings maintenance respects launcher conflicts, legacy hosts and browser
 
 test("preview maintenance is exclusive to the desktop settings surface", async () => {
   for (const surface of ["main", "shell-install", "shell-retry", "shell-upgrade", "shell-wait"]) {
-    const { host } = createPreviewHost({
+    const { host } = createMockHost({
       config: parsePreviewConfig("?host=desktop&surface=" + surface),
       onInstall: () => assert.fail("unexpected handoff"),
     });

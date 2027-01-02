@@ -1,17 +1,26 @@
 import { createContext, useContext } from "react";
 import type { GuiUpdate } from "@qbase/core/daemon-protocol";
-import type { AutostartStatus, Client, Surface, SettingsSection, CliLauncherStatus, ServiceAction } from "../client";
+import type { Client } from "../client";
 import type { ThemeMode } from "../hooks";
 
-export function syncNativeWindowTheme(
-  desktop: boolean,
-  invoke: ((command: string, args: { theme: ThemeMode }) => Promise<unknown>) | undefined,
-  theme: ThemeMode,
-): void {
-  if (desktop && invoke) void invoke("set_window_theme", { theme }).catch(() => {});
-}
+export type { Client };
+export type Surface = "main" | "settings";
+export type SettingsSection = "about" | "cli";
+export type AutostartStatus = {
+  supported: boolean;
+  enabled: boolean;
+  pending_approval?: boolean;
+  reason?: string;
+};
 
-export type { AutostartStatus, Client, Surface, SettingsSection, CliLauncherStatus, ServiceAction };
+export type CliLauncherStatus = { supported: false } | {
+  supported: true;
+  state: "enabled" | "disabled" | "conflict";
+  path: string;
+  in_path?: boolean;
+  reason?: string;
+};
+export type ServiceAction = "restart" | "repair" | "uninstall" | "update_core" | "update_gui" | "update_all";
 
 export type HostCliLauncherBridge = {
   readonly supported: boolean;
@@ -66,6 +75,7 @@ export type HostBridge = {
   readonly runtimeLocation?: "app_translocation" | "mounted_volume";
   readonly expiredMessage: string;
   readonly openSurface: (surface: Surface, options?: { section?: SettingsSection }) => void;
+  readonly subscribeSettingsSection?: (onSection: (section: SettingsSection) => void) => () => void;
   readonly syncWindowTheme?: (theme: ThemeMode) => void;
   readonly cliLauncher: HostCliLauncherBridge;
   readonly serviceLifecycle: HostServiceLifecycleBridge;

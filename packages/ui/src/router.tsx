@@ -9,7 +9,7 @@ import {
   type ErrorComponentProps,
 } from "@tanstack/react-router";
 import { ErrorFallbackCard } from "./components/ErrorFallbackCard";
-import type { SettingsSection } from "./client";
+import type { SettingsSection } from "./platform/runtime";
 import type { ClientErrorReporter } from "./platform/error-reporting";
 import type { ThemeMode } from "./hooks";
 import { useAppRuntime } from "./platform/runtime";

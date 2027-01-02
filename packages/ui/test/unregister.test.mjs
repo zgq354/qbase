@@ -2,8 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { Window } from "happy-dom";
-import { buildSync } from "esbuild";
-import { fileURLToPath } from "node:url";
+import { buildTestApp } from "./app-bundle.mjs";
 
 const dom = new Window({ url: "http://localhost/" });
 for (const name of ["window", "document", "self", "location", "history", "HTMLElement", "Element", "Node",
@@ -11,28 +10,9 @@ for (const name of ["window", "document", "self", "location", "history", "HTMLEl
   globalThis[name] = dom[name];
 }
 
-// Bundle the real surfaces, router, portals and preview client in one React runtime.
-const bundle = buildSync({
-  absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
-  stdin: { resolveDir: fileURLToPath(new URL("..", import.meta.url)), contents: `
-    export { useAppStore } from "./src/store/app-store";
-    export { toast } from "./src/components/Toaster";
-    export { AppRoot } from "./src/AppRoot";
-    export { createAppRouter } from "./src/router";
-    export { createRoot } from "react-dom/client";
-    export { createElement } from "react";
-    export { createMemoryHistory } from "@tanstack/react-router";
-    export { createMockClient, createPreviewHost } from "./preview/mocks/mock-client";
-    export { DEFAULT_PREVIEW_CONFIG } from "./preview/config";
-    export { createDaemonQueryClient, publishSkills, qbaseKeys } from "./src/data/queries";
-  ` },
-  bundle: true, write: false, format: "cjs", jsx: "automatic", loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"' },
-});
-const mod = {};
-new Function("module", bundle.outputFiles[0].text)(mod);
 const { AppRoot, createAppRouter, createRoot, createElement, createMemoryHistory, createMockClient,
-  createPreviewHost, DEFAULT_PREVIEW_CONFIG, createDaemonQueryClient, qbaseKeys } = mod.exports;
+  createMockHost, DEFAULT_PREVIEW_CONFIG, createDaemonQueryClient, qbaseKeys, useAppStore, toast,
+  publishSkills, QueryObserver, decodeVaults, createMockRegistry } = buildTestApp();
 test.after(() => dom.close());
 
 async function until(check) {
@@ -49,10 +29,10 @@ const dialogOption = title => [...document.querySelectorAll('[role="dialog"] .co
   .find(card => card.textContent.includes(title));
 const click = async label => (await until(() => button(label))).click();
 
-async function mount(t, host = "browser-rw", surface = "main", missing = false, configureClient, overrides = {}) {
-  mod.exports.useAppStore.getState().resetForTest();
+async function mount(t, host = "browser-rw", surface = "main", missing = false, configureClient, overrides = {}, registry) {
+  useAppStore.getState().resetForTest();
   const config = { ...DEFAULT_PREVIEW_CONFIG, host, surface, ...overrides };
-  const client = createMockClient({ config });
+  const client = createMockClient({ config, registry });
   configureClient?.(client);
   const read = client.read.bind(client);
   if (missing) client.read = async (path, ...args) => {
@@ -63,7 +43,7 @@ async function mount(t, host = "browser-rw", surface = "main", missing = false, 
   const router = createAppRouter();
   router.update({ history: createMemoryHistory({ initialEntries: ["/"] }) });
   const queryClient = createDaemonQueryClient();
-  const bridge = createPreviewHost({ config }).host;
+  const bridge = createMockHost({ config }).host;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   root.render(createElement(AppRoot, {
     runtime: { client, host: bridge }, router, queryClient,
@@ -74,7 +54,11 @@ async function mount(t, host = "browser-rw", surface = "main", missing = false, 
     document.body.replaceChildren();
   });
   const list = () => queryClient.getQueryData(qbaseKeys.vaults);
-  await until(() => list()?.length === 2);
+  if (surface === "settings") {
+    await until(() => document.querySelector(".settings-content h1") && button("检查更新"));
+  } else {
+    await until(() => list() && document.querySelector(".switcher-trigger, .welcome-shell"));
+  }
   return { list, router, client, queryClient, bridge };
 }
 
@@ -104,10 +88,10 @@ test("switcher cancel preserves both vaults, confirm selects overview, external 
   assert.equal(queryClient.getQueryData(qbaseKeys.snapshots(first.vaultKey)), undefined);
   // Let the initial ready refresh finish so only the change event can drive this transition.
   await delay(300);
-  mod.exports.useAppStore.getState().setCheckVisible(second.vaultKey, true);
+  useAppStore.getState().setCheckVisible(second.vaultKey, true);
   await client.unregisterVault(second.vaultKey);
   await until(() => document.querySelector(".welcome-shell") && router.state.location.pathname === "/");
-  assert.equal(mod.exports.useAppStore.getState().checkVisibleByVault[second.vaultKey], undefined);
+  assert.equal(useAppStore.getState().checkVisibleByVault[second.vaultKey], undefined);
 });
 
 test("missing vault can be removed directly from the empty card", async t => {
@@ -115,6 +99,87 @@ test("missing vault can be removed directly from the empty card", async t => {
   await click("取消跟踪此知识库");
   await click("确认取消跟踪");
   await until(() => list().length === 1);
+});
+
+test("desktop settings becomes interactive with an empty registry", async t => {
+  await mount(t, "desktop", "settings", false, undefined, { scenario: "zero-vault" });
+  assert.ok(button("检查更新"));
+  assert.equal(button("取消跟踪"), undefined);
+});
+
+test("independent mock subscriptions reconcile only the settings cache on focus and resumed ready", async t => {
+  const config = { ...DEFAULT_PREVIEW_CONFIG, host: "desktop", surface: "main" };
+  const registry = createMockRegistry();
+  const mainClient = createMockClient({ config, registry });
+  const main = createDaemonQueryClient();
+  const mainStream = new AbortController();
+  const mainEvents = [];
+  const observer = new QueryObserver(main, {
+    queryKey: qbaseKeys.vaults,
+    queryFn: ({ signal }) => mainClient.read("vaults", decodeVaults, signal),
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  const watching = mainClient.events("", mainStream.signal, event => {
+    mainEvents.push(event.type);
+    if (event.type === "vaults.changed") void main.invalidateQueries({ queryKey: qbaseKeys.vaults });
+  }, () => assert.fail("main stream interrupted"));
+  t.after(async () => { mainStream.abort(); await watching; unsubscribe(); main.clear(); });
+  const [first, second] = (await observer.refetch()).data;
+
+  // Exercise the real settings surface and its cache. We control mock delivery here,
+  // not HTTP retry timing (covered by browser-session.test.mjs).
+  const outage = new AbortController();
+  const resume = Promise.withResolvers();
+  t.after(() => resume.resolve());
+  const settingsEvents = [];
+  let reconnect;
+  const settings = await mount(t, "desktop", "settings", false, client => {
+    const events = client.events.bind(client);
+    client.events = async (key, signal, emit, onReconnect) => {
+      reconnect = t.mock.fn(onReconnect);
+      const deliver = event => { settingsEvents.push(event.type); emit(event); };
+      await events(key, AbortSignal.any([signal, outage.signal]), event => {
+        if (event.type === "vaults.changed") settingsEvents.push("dropped");
+        else deliver(event);
+      }, reconnect);
+      if (signal.aborted) return;
+      reconnect();
+      await resume.promise;
+      return events(key, signal, deliver, reconnect);
+    };
+  }, {}, registry);
+  assert.notEqual(mainClient, settings.client);
+  assert.notEqual(main, settings.queryClient);
+  await until(() => settings.list() && !settings.queryClient.isFetching());
+  assert.deepEqual(settings.list(), [first, second]);
+  const mainList = () => observer.getCurrentResult().data;
+  const updates = cache => cache.getQueryState(qbaseKeys.vaults).dataUpdateCount;
+
+  await mainClient.unregisterVault(first.vaultKey);
+  await until(() => mainList().length === 1);
+  assert.deepEqual(mainList(), [second]);
+  assert.deepEqual(settingsEvents, ["ready", "dropped"]);
+  assert.deepEqual(settings.list(), [first, second]);
+  window.dispatchEvent(new Event("focus"));
+  await until(() => settings.list().length === 1);
+  assert.deepEqual(settings.list(), [second]);
+
+  outage.abort();
+  await until(() => reconnect.mock.callCount() === 1);
+  const before = updates(settings.queryClient);
+  await mainClient.unregisterVault(second.vaultKey);
+  await until(() => mainList().length === 0);
+  assert.deepEqual(mainEvents, ["ready", "vaults.changed", "vaults.changed"]);
+  assert.deepEqual(settingsEvents, ["ready", "dropped"]);
+  assert.deepEqual(settings.list(), [second]);
+  const mainBeforeResume = updates(main);
+  resume.resolve();
+  await until(() => settings.list().length === 0);
+  assert.deepEqual(settingsEvents, ["ready", "dropped", "ready"]);
+  assert.equal(updates(settings.queryClient), before + 1);
+  assert.equal(updates(main), mainBeforeResume);
+  assert.equal(main.isFetching(), 0);
+  assert.equal(reconnect.mock.callCount(), 1);
 });
 
 test("standalone settings removes a single registration", async t => {
@@ -140,7 +205,7 @@ test("browser settings keeps the remaining vault and clears only removed vault s
   const [a, b] = list();
   for (const v of list()) {
     queryClient.setQueryData(qbaseKeys.check(v.vaultKey), { ok: true });
-    mod.exports.useAppStore.getState().setCheckVisible(v.vaultKey, true);
+    useAppStore.getState().setCheckVisible(v.vaultKey, true);
   }
   await click("取消跟踪");
   await click("确认取消跟踪");
@@ -148,7 +213,7 @@ test("browser settings keeps the remaining vault and clears only removed vault s
   assert.equal(list()[0].vaultKey, b.vaultKey);
   assert.equal(queryClient.getQueryData(qbaseKeys.check(a.vaultKey)), undefined);
   assert.ok(queryClient.getQueryData(qbaseKeys.check(b.vaultKey)));
-  const visible = mod.exports.useAppStore.getState().checkVisibleByVault;
+  const visible = useAppStore.getState().checkVisibleByVault;
   assert.equal(visible[a.vaultKey], undefined);
   assert.equal(visible[b.vaultKey], true);
 });
@@ -193,7 +258,7 @@ test("browser settings reconciles NOT_FOUND even without an event", async t => {
 test("an event before a lost unregister response still clears the removed vault", async t => {
   const { client, list, queryClient } = await mount(t);
   const [a] = list();
-  const store = mod.exports.useAppStore;
+  const store = useAppStore;
   const response = Promise.withResolvers();
   const unregister = client.unregisterVault;
   client.unregisterVault = async key => {
@@ -238,9 +303,9 @@ test("a removed vault's late write cannot block or overwrite a surviving vault's
   first.resolve({ outcome: "failed", code: "NOT_FOUND" });
   await until(() => queryClient.isMutating() === 1);
   assert.ok(button("保存中…"));
-  assert.equal(mod.exports.useAppStore.getState().feedbacksByVault[a.vaultKey], undefined);
+  assert.equal(useAppStore.getState().feedbacksByVault[a.vaultKey], undefined);
   second.resolve({ outcome: "failed", code: "FORBIDDEN" });
-  await until(() => mod.exports.useAppStore.getState().feedbacksByVault[b.vaultKey]);
+  await until(() => useAppStore.getState().feedbacksByVault[b.vaultKey]);
 });
 
 test("registry refresh invalidates operational data for a changed surviving identity", async t => {
@@ -299,7 +364,7 @@ test("older authenticated services hide all unregister controls but keep onboard
 
 test("publishing Skill results cancels a manual check without confirming cached data", async t => {
   const messages = [];
-  t.mock.method(mod.exports.toast, "success", title => messages.push(title));
+  t.mock.method(toast, "success", title => messages.push(title));
   let pending;
   const { queryClient } = await mount(t, "desktop", "settings", false, client => {
     client.checkUpdates = signal => new Promise(resolve => { pending = { signal, resolve }; });
@@ -310,7 +375,7 @@ test("publishing Skill results cancels a manual check without confirming cached 
   await until(() => document.body.textContent.includes("已是最新"));
   await click("检查更新");
   await until(() => pending);
-  mod.exports.publishSkills(queryClient, { clients: [] });
+  publishSkills(queryClient, { clients: [] });
   assert.ok(pending.signal.aborted);
   pending.resolve(cached);
   await delay(0);
@@ -320,7 +385,7 @@ test("publishing Skill results cancels a manual check without confirming cached 
 
 test("only successful manual checks confirm the current version, including repeat clicks", async t => {
   const messages = [];
-  t.mock.method(mod.exports.toast, "success", (title, options) => messages.push([title, options?.description]));
+  t.mock.method(toast, "success", (title, options) => messages.push([title, options?.description]));
   const current = { needsUpdate: false, channel: "beta", gui: { published: false } };
   let report = current;
   const { queryClient, bridge } = await mount(t, "desktop", "settings", false, client => {
@@ -580,9 +645,9 @@ test("settings persists theme and follows remote preference changes", async t =>
   const signal = new AbortController().signal;
   assert.equal((await client.preferences(signal)).theme, "dark");
   await client.preferences(signal, { theme: "light", preferredAiLauncher: "codex" });
-  await until(() => mod.exports.useAppStore.getState().preferredAiLauncher === "codex");
+  await until(() => useAppStore.getState().preferredAiLauncher === "codex");
   assert.equal(document.documentElement.dataset.theme, "light");
-  mod.exports.useAppStore.getState().setPreferredAiLauncher("claude");
+  useAppStore.getState().setPreferredAiLauncher("claude");
   await until(() => queryClient.getQueryData(qbaseKeys.preferences)?.preferredAiLauncher === "claude");
 });
 
@@ -627,7 +692,7 @@ for (const surface of ["settings", "main"]) {
     stored = { theme: "dark", preferredAiLauncher: "codex" };
     window.dispatchEvent(new Event("focus"));
     await until(() => document.documentElement.dataset.theme === "dark");
-    assert.equal(mod.exports.useAppStore.getState().preferredAiLauncher, "codex");
+    assert.equal(useAppStore.getState().preferredAiLauncher, "codex");
   });
 }
 

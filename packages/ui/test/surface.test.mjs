@@ -6,6 +6,9 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
+import { initializeHostSession, createHostSession, parseSettingsSection } from "../src/platform/host/host-session.ts";
+import { createProductionHost } from "../src/platform/host/production-host.ts";
+
 const uiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 test("browser mode strips one-time ticket while preserving settings surface hash", async (t) => {
@@ -34,13 +37,14 @@ test("browser mode strips one-time ticket while preserving settings surface hash
     delete globalThis.history;
   });
 
-  const mod = await import("../src/client.ts?browser-settings-test=" + Date.now());
+  const { presentation, subscribeBrowserSurface } = createHostSession();
+  const mod = createProductionHost(presentation);
   assert.equal(mod.desktop, false);
   assert.equal(mod.initialSurface, "settings");
   assert.equal(replacedUrl, "#/settings");
 
   let observed = "";
-  const unsub = mod.subscribeBrowserSurface((surface) => {
+  const unsub = subscribeBrowserSurface((surface) => {
     observed = surface;
   });
   mod.openSurface("main");
@@ -54,8 +58,8 @@ test("browser mode strips one-time ticket while preserving settings surface hash
   assert.equal(observed, "settings");
   mod.openSurface("settings", { section: "cli" });
   assert.equal(globalThis.location.hash, "#/settings?section=cli");
-  assert.equal(mod.parseSettingsSection("about"), "about");
-  assert.equal(mod.parseSettingsSection("settings"), undefined);
+  assert.equal(parseSettingsSection("about"), "about");
+  assert.equal(parseSettingsSection("settings"), undefined);
   unsub();
 });
 
@@ -69,7 +73,7 @@ test("settings anchors connect the update CTA, integration CTA, and update refre
   assert.match(settings, /id="settings-cli"/);
   assert.match(settings, /id="settings-about"/);
   const settingsSurface = readFileSync(resolve(uiRoot, "src/surfaces/SettingsWindowSurface.tsx"), "utf8");
-  assert.match(settingsSurface, /qbase:settings-section/);
+  assert.match(settingsSurface, /host\.subscribeSettingsSection/);
   assert.match(settingsSurface, /sectionRequest=\{requestedSection\}/);
   assert.match(settings, /selected === "about"[\s\S]*?updateCheck\.refetch\(\)/);
 });
@@ -77,16 +81,15 @@ test("settings anchors connect the update CTA, integration CTA, and update refre
 test("settings surface retains section events before its lazy module mounts", () => {
   const surface = readFileSync(resolve(uiRoot, "src/surfaces/SettingsWindowSurface.tsx"), "utf8");
   const settings = readFileSync(resolve(uiRoot, "src/modules/settings/settings.tsx"), "utf8");
-  assert.match(surface, /addEventListener\("qbase:settings-section", receive\)/);
+  assert.match(surface, /host\.subscribeSettingsSection\?\.\(/);
   assert.match(surface, /setRequestedSection\(\{ section: value, nonce: \+\+sectionNonce\.current \}\)/);
   assert.match(surface, /sectionRequest=\{requestedSection\}/);
-  assert.match(surface, /const pending = \(window as any\).__qbasePendingSettingsSection/);
-  assert.match(surface, /delete \(window as any\).__qbasePendingSettingsSection/);
+  assert.doesNotMatch(surface, /window as any|postMessage|__qbasePendingSettingsSection|qbase:settings-section/);
   assert.match(settings, /sectionRequest\.nonce === handledSectionNonce\.current/);
   assert.match(settings, /focusSettingsSection\(sectionRequest\.section\)/);
 });
 
-test("a retained CLI request wins over an initial About prop under StrictMode effects", () => {
+test("a retained CLI request wins over an initial About prop under StrictMode effects", t => {
   const surfaceSource = readFileSync(resolve(uiRoot, "src/surfaces/SettingsWindowSurface.tsx"), "utf8");
   const { outputText } = ts.transpileModule(surfaceSource, {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
@@ -102,12 +105,15 @@ test("a retained CLI request wins over an initial About prop under StrictMode ef
   fakeWindow.parent = fakeWindow;
   fakeWindow.__qbasePendingSettingsSection = "cli";
   globalThis.window = fakeWindow;
+  t.after(() => { delete globalThis.window; });
+  const host = createProductionHost({ desktop: true, initialSurface: "settings", hostCapabilities: {} });
+  const cleanups = [];
   const react = {
     Suspense: "suspense",
     lazy: () => function LazySettings() {},
     useRef: current => ({ current }),
     useState: initial => [initial, request => consumed.push(request)],
-    useEffect: effect => { effect()?.(); effect(); },
+    useEffect: effect => { effect()?.(); cleanups.push(effect()); },
   };
   const mocks = {
     "../data/preferences": { supportsPreferences: () => false },
@@ -118,7 +124,7 @@ test("a retained CLI request wins over an initial About prop under StrictMode ef
     react,
     "../client": {},
     "@qbase/core/daemon-protocol": {},
-    "../platform/runtime": { useHostBridge: () => ({ autostart: { supported: false } }) },
+    "../platform/runtime": { useHostBridge: () => host },
     "../components/CopyCommandButton": { CopyCommandButton: "copy" },
     "../store/app-store": { useAppStore: selector => selector({ sessionExpired: false }) },
     "react/jsx-runtime": createRequire(import.meta.url)("react/jsx-runtime"),
@@ -137,7 +143,17 @@ test("a retained CLI request wins over an initial About prop under StrictMode ef
   assert.deepEqual(consumed, [{ section: "cli", nonce: 1 }]);
   assert.equal(fakeWindow.__qbasePendingSettingsSection, undefined);
   assert.equal(eventListeners.has("qbase:settings-section"), true);
-  delete globalThis.window;
+  for (const section of ["invalid", "about", "cli", "cli"]) {
+    fakeWindow.__qbasePendingSettingsSection = section;
+    eventListeners.get("qbase:settings-section")(new CustomEvent("qbase:settings-section", { detail: { section } }));
+    assert.equal("__qbasePendingSettingsSection" in fakeWindow, false);
+  }
+  assert.deepEqual(consumed, [
+    { section: "cli", nonce: 1 }, { section: "about", nonce: 2 },
+    { section: "cli", nonce: 3 }, { section: "cli", nonce: 4 },
+  ]);
+  for (const cleanup of cleanups) cleanup?.();
+  assert.equal(eventListeners.has("qbase:settings-section"), false);
 });
 
 test("browser mode preserves hash route path when no one-time ticket is present", async (t) => {
@@ -161,7 +177,7 @@ test("browser mode preserves hash route path when no one-time ticket is present"
     delete globalThis.history;
   });
 
-  const mod = await import("../src/client.ts?browser-hash-route-test=" + Date.now());
+  const mod = createProductionHost(createHostSession().presentation);
   assert.equal(mod.desktop, false);
   assert.equal(mod.initialSurface, "main");
   assert.equal(replacedUrl, "#/v/vault-demo/versions");
@@ -173,7 +189,7 @@ test("desktop settings anchors fall back when an older shell lacks the capabilit
   globalThis.location = { hash: "", origin: "http://127.0.0.1:4321" };
   globalThis.history = { replaceState() {} };
   t.after(() => { delete globalThis.window; delete globalThis.location; delete globalThis.history; });
-  const mod = await import("../src/client.ts?old-shell-anchor=" + Date.now());
+  const mod = createProductionHost(createHostSession().presentation);
   mod.openSurface("settings", { section: "about" });
   assert.equal(opened, "http://127.0.0.1:4321/#surface=settings");
 });
@@ -184,7 +200,7 @@ test("desktop settings anchors use the advertised whitelist capability", async (
   globalThis.location = { hash: "", origin: "http://127.0.0.1:4321" };
   globalThis.history = { replaceState() {} };
   t.after(() => { delete globalThis.window; delete globalThis.location; delete globalThis.history; });
-  const mod = await import("../src/client.ts?new-shell-anchor=" + Date.now());
+  const mod = createProductionHost(createHostSession().presentation);
   mod.openSurface("settings", { section: "cli" });
   assert.equal(opened, "http://127.0.0.1:4321/#surface=settings&section=cli");
 });
@@ -351,3 +367,78 @@ test("desktop titlebar seams align across main, welcome, and settings surfaces",
   assert.match(css.split("@media (max-width: 720px)")[1], /\.desk\.desk-desktop \.sidebar\s*\{[^}]*top:\s*1px;/);
   assert.match(css, /:root\[data-platform="windows"\] \.desk\.desk-desktop \.sidebar-inner\s*\{[^}]*padding-top:\s*17px;/);
 });
+
+for (const [scenario, hash, normalized] of [
+  ["desktop", "#surface=settings", "/"],
+  ["browser ticket", "#ticket=once&surface=settings&section=about", "#/settings?section=about"],
+  ["settings anchor", "#/settings?section=about", "#/settings?section=about"],
+  ["vault route", "#/v/vault-demo/versions", "#/v/vault-demo/versions"],
+  ["nested ticket", "#/v/x/versions?ticket=once", "#/v/x/versions"],
+  ["mixed query", "#/v/x/versions?x=1&ticket=a&ticket=b", "#/v/x/versions?x=1"],
+  ["encoded key", "#/v/x/versions?%74icket=once&q=a%20b&surface=settings", "#/v/x/versions?q=a%20b&surface=settings"],
+  ["untouched", "#/vaults/a/b?q=a%20b", "#/vaults/a/b?q=a%20b"],
+  ["replace failure", "#ticket=once", null],
+]) {
+  test("main consumes credentials synchronously before router creation: " + scenario, t => {
+    const grant = { token: "a".repeat(64), scope: "read", surface: "settings", settings_section: "about" };
+    const desktop = scenario === "desktop";
+    const calls = [];
+    globalThis.window = desktop ? { qbaseSession: grant } : {};
+    globalThis.location = { hash };
+    globalThis.history = {
+      replaceState(_state, _title, url) {
+        calls.push("replace");
+        if (normalized === null) throw new DOMException("blocked", "SecurityError");
+        location.hash = url === "/" ? "" : url;
+      },
+    };
+    globalThis.document = { getElementById() {} };
+    t.after(() => {
+      for (const key of ["window", "document", "location", "history"]) delete globalThis[key];
+    });
+    const modules = {
+      "./platform/host/host-session": { initializeHostSession },
+      "./router": { createAppRouter() {
+        calls.push("router");
+        assert.equal("qbaseSession" in window, false);
+        assert.equal(location.hash || "/", normalized);
+        return { history: { location: { pathname: location.hash.slice(1) } } };
+      } },
+      "./platform/host/production-host": { createProductionHost(presentation) {
+        calls.push("host");
+        const host = createProductionHost(presentation);
+        assert.equal(host.desktop, desktop);
+        if (desktop || normalized.startsWith("#/settings")) assert.equal(host.initialSettingsSection, "about");
+        else assert.equal(host.initialSurface, "main");
+        assert.equal("takeCredentials" in host, false);
+        assert.doesNotMatch(JSON.stringify(host), /once|a{64}/);
+        return host;
+      } },
+      "./client": { connect(connection) {
+        calls.push("connect");
+        const credentials = connection.takeCredentials();
+        assert.equal(credentials.grant?.token, desktop ? grant.token : undefined);
+        assert.equal(credentials.ticket, scenario === "browser ticket" ? "once" : null);
+        assert.deepEqual(connection.takeCredentials(), { grant: undefined, ticket: null });
+        return Promise.resolve({ isActive: () => false });
+      } },
+      "./data/queries": { createDaemonQueryClient() {} },
+      "./platform/module-loader": { startLazyModule() {} },
+      "./surfaces/MainWindowSurface": { isNavKey: () => true, preloadMain() {} },
+      "react-dom/client": { createRoot() {} },
+    };
+    const { outputText } = ts.transpileModule(readFileSync(resolve(uiRoot, "src/main.tsx"), "utf8"), {
+      compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
+    });
+    const start = () => new Function("require", "exports", outputText)(id => modules[id] ?? {}, {});
+    if (normalized === null) {
+      assert.throws(start, { name: "SecurityError" });
+      assert.deepEqual(calls, ["replace"]);
+      assert.throws(start, /已初始化/);
+      return;
+    }
+    start();
+    assert.throws(start, /已初始化/);
+    assert.deepEqual(calls, ["replace", "router", "host", "connect"]);
+  });
+}

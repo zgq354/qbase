@@ -35,18 +35,25 @@ test("query failures and malformed receipts never imply success", () => {
   assert.throws(() => decodeReply(JSON.stringify(failure("constructor"))));
 });
 
-test("disconnect only queries the original session and never replays a write", async (t) => {
+test("DOM-free client import and injected connection: disconnect only queries the original session and never replays a write", async (t) => {
   const token = "a".repeat(64);
   const original = globalThis.fetch;
   t.after(() => (globalThis.fetch = original));
-  globalThis.window = { qbaseSession: { token, scope: "read_write" } };
-  globalThis.history = { replaceState() {} };
-  globalThis.location = { hash: "" };
-  t.after(() => {
-    delete globalThis.window;
-    delete globalThis.history;
-    delete globalThis.location;
-  });
+  for (const key of ["window", "document", "location", "history", "localStorage"]) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, key);
+    if (descriptor) t.after(() => Object.defineProperty(globalThis, key, descriptor));
+    delete globalThis[key];
+    assert.equal(key in globalThis, false);
+  }
+  const { connect } = await import("../src/client.ts");
+  const host = {
+    browser: undefined,
+    shellHint: undefined,
+    onWake: () => () => {},
+    yieldForeground: async () => {},
+    expired: "expired",
+    takeCredentials: () => ({ grant: { token, scope: "read_write" }, ticket: null }),
+  };
   let instance = "one",
     writes = 0,
     lookups = 0,
@@ -63,9 +70,7 @@ test("disconnect only queries the original session and never replays a write", a
     if (writes === 2) instance = "two";
     throw Error("lost");
   };
-  const { connect } = await import("../src/client.ts");
-  assert.equal(window.qbaseSession, undefined);
-  const client = await connect(() => (stopped = true));
+  const client = await connect(host, () => (stopped = true));
   const write = () => client.write("vault", "backup/sync", "fp", {});
   assert.equal((await write()).outcome, "partial_success");
   assert.equal((await write()).outcome, "unknown");

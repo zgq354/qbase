@@ -1,35 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { buildSync } from "esbuild";
-import { fileURLToPath } from "node:url";
+import { buildTestApp } from "./app-bundle.mjs";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
-const bundle = buildSync({
-  absWorkingDir: root,
-  stdin: {
-    resolveDir: root,
-    contents: `
-      export { AppRoot } from "./src/AppRoot";
-      export { createAppRouter } from "./src/router";
-      export { createRoot } from "react-dom/client";
-      export { createElement } from "react";
-      export { createMemoryHistory } from "@tanstack/react-router";
-      export { createMockClient, createPreviewHost } from "./preview/mocks/mock-client";
-      export { DEFAULT_PREVIEW_CONFIG } from "./preview/config";
-      export { createDaemonQueryClient, qbaseKeys } from "./src/data/queries";
-      export { toast } from "./src/components/Toaster";
-    `,
-  },
-  bundle: true, write: false, format: "cjs", jsx: "automatic", loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"' },
-});
-const mod = {};
-new Function("module", bundle.outputFiles[0].text)(mod);
 const {
   AppRoot, createAppRouter, createRoot, createElement, createMemoryHistory,
-  createMockClient, createPreviewHost, DEFAULT_PREVIEW_CONFIG, createDaemonQueryClient, qbaseKeys, toast,
-} = mod.exports;
+  createMockClient, createMockHost, DEFAULT_PREVIEW_CONFIG, createDaemonQueryClient, qbaseKeys, toast,
+} = buildTestApp();
 
 async function setup() {
   const { Window } = await import("happy-dom");
@@ -75,7 +52,7 @@ async function openOverview(t, configure, host = "browser-rw", env = "full", ope
   const queryClient = createDaemonQueryClient();
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   root.render(createElement(AppRoot, {
-    runtime: { client, host: { ...createPreviewHost({ config }).host, ...(openSurface && { openSurface }) } }, router, queryClient,
+    runtime: { client, host: { ...createMockHost({ config }).host, ...(openSurface && { openSurface }) } }, router, queryClient,
   }));
   t.after(() => {
     root.unmount();
